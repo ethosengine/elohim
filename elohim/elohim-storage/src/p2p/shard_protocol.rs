@@ -180,6 +180,17 @@ pub enum ShardRequest {
         #[serde(with = "crate::blob_store::byte_cid_serde")]
         cid: ByteCid,
     },
+    /// A unit of a composite, with the recovery layout its holder needs when
+    /// the publisher disappears. Appended so existing frames retain their tags.
+    /// Older peers cannot acknowledge this as a bare push without the layout.
+    Place {
+        #[serde(with = "serde_bytes")]
+        data: Vec<u8>,
+        h_app_id: String,
+        manifest: Box<crate::sharding::ShardManifest>,
+        stripe_index: u32,
+        unit_index: u32,
+    },
 }
 
 /// Lightweight content summary for inventory listing

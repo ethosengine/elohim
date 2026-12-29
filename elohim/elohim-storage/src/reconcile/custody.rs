@@ -23,7 +23,7 @@
 //! Local store presence is queried via the trait `LocalBlobStore` so the
 //! reconcile pass can be unit-tested without a real blob store.
 
-use crate::blob_store::{BlobStore, Exists};
+use crate::blob_store::BlobStore;
 use crate::db::diesel_schema::{economic_events, peer_blob_inventory, rea_commitments};
 use crate::db::models::{NewEconomicEvent, ReaCommitment};
 use crate::error::StorageError;
@@ -495,14 +495,16 @@ pub fn salvage_pass(
     use std::collections::{BTreeMap, BTreeSet};
     let mut outcome = SalvageOutcome::default();
 
-    // Only LIVE obligations drive a pass. A cancelled, terminated or
-    // superseded row records what was once promised; it asks nothing of this
-    // node now. Sweeping them was half of matthew's 2026-09-13 saturation —
-    // five rows named the same 231 MB blob, one of them cancelled, and every
-    // pass re-raced a commitment nobody held.
+    // Only active obligations drive demand. Keep our own other states solely
+    // to avoid recreating an interrupted proposal or a withdrawn pledge.
     let custody_rows = rea_commitments::table
         .filter(rea_commitments::action.eq("custody-blob"))
-        .filter(rea_commitments::state.ne_all(crate::db::models::commitment_withdrawn_states::ALL))
+        .filter(
+            rea_commitments::state
+                .eq("active")
+                .and(rea_commitments::finished.eq(0))
+                .or(rea_commitments::provider.eq_any([self_read_cid, self_write_cid])),
+        )
         .load::<ReaCommitment>(conn)
         .map_err(|e| StorageError::Database(format!("load custody-blob commitments: {e}")))?;
 
@@ -517,6 +519,7 @@ pub fn salvage_pass(
         receiver: String,
     }
     let mut wants: BTreeMap<String, BlobWant> = BTreeMap::new();
+    let mut self_pledges = BTreeSet::new();
     for c in &custody_rows {
         // Only a byte-CID marker names bytes; anything else is skipped here as it
         // is in `reconcile_pass`.
@@ -527,6 +530,12 @@ pub fn salvage_pass(
         else {
             continue;
         };
+        if c.provider == self_read_cid || c.provider == self_write_cid {
+            self_pledges.insert(blob.clone());
+        }
+        if c.state != "active" || c.finished != 0 {
+            continue;
+        }
         let entry = wants.entry(blob).or_insert_with(|| BlobWant {
             providers: BTreeSet::new(),
             receiver: c.receiver.clone(),
@@ -546,8 +555,10 @@ pub fn salvage_pass(
         //
         // Inventory rows are keyed by the author's TRANSPORT id while a provider is
         // an `agent_cid` (or, for legacy rows, a transport id), so a provider's
-        // evidence is read under every spelling `peer_transport_manifest` binds to it.
-        let mut honored = 0usize;
+        // evidence is read under its authenticated transport identities. A
+        // legacy pledge and an agent pledge can describe the very same holder.
+        // Deduplicate only after checking each promise against its own evidence.
+        let mut honored = BTreeSet::new();
         for provider in &want.providers {
             let identities = holder_identities(conn, provider)?;
             if crate::db::peer_blob_inventory::holds_bound_fresh(
@@ -556,11 +567,21 @@ pub fn salvage_pass(
                 &blob,
                 &fresh_before,
             )? {
-                honored += 1;
+                let holder = if provider == self_read_cid || provider == self_write_cid {
+                    self_write_cid.to_string()
+                } else if crate::identity_namespace::is_agent_cid(provider) {
+                    provider.clone()
+                } else {
+                    crate::p2p::transport_authority::authenticated_agent_for_transport(
+                        conn, provider,
+                    )
+                    .unwrap_or_else(|| provider.clone())
+                };
+                honored.insert(holder);
             }
         }
 
-        if honored >= cfg.target_replicas {
+        if honored.len() >= cfg.target_replicas {
             continue; // already resilient
         }
         outcome.under_replicated += 1;
@@ -573,7 +594,7 @@ pub fn salvage_pass(
         // authored last tick carries `self_write_cid` (agent_cid), while a legacy
         // row it authored before the resolver carries `self_read_cid` (transport).
         // Either means "no duplicate adopt".
-        if want.providers.contains(self_write_cid) || want.providers.contains(self_read_cid) {
+        if self_pledges.contains(&blob) {
             continue; // already a provider for this blob — idempotent, no duplicate adopt
         }
 
@@ -661,8 +682,7 @@ pub struct ManifestBackfillOutcome {
     pub errors: usize,
 }
 
-/// [`LocalBlobStore`] naming exactly the units this pass just verified: the chunks of
-/// a payload whose whole BLAKE3 the store has recomputed. Avoids a second listing.
+/// [`LocalBlobStore`] naming only the individual units verified during this pass.
 struct VerifiedUnits<'a>(&'a [ByteCid]);
 
 impl LocalBlobStore for VerifiedUnits<'_> {
@@ -671,15 +691,9 @@ impl LocalBlobStore for VerifiedUnits<'_> {
     }
 }
 
-/// The custody units of a persisted manifest row this node holds whole: the chunks of
-/// an unstriped payload (a striped payload's shards are derived bytes the local store
-/// does not hold under their own CIDs, so they are never self-claimed here).
-fn unstriped_units(row: &crate::db::models::ShardManifestRow) -> Option<Vec<ByteCid>> {
-    let manifest = crate::db::shard_manifests::hydrate_manifest(row).ok()?;
-    manifest
-        .stripes
-        .is_empty()
-        .then(|| manifest.custody_units())
+fn has_location(conn: &mut SqliteConnection, unit: &ByteCid, agent_cid: &str) -> bool {
+    crate::db::shard_locations::get_locations_for_shard(conn, &unit.to_string())
+        .is_ok_and(|rows| rows.iter().any(|row| row.peer_id == agent_cid))
 }
 
 /// Record self-held evidence for each unit not already claimed under `agent_cid`.
@@ -694,10 +708,7 @@ fn claim_units(
     let probe = VerifiedUnits(units);
     let mut recorded = 0;
     for unit in units {
-        let already = crate::db::shard_locations::get_locations_for_shard(conn, &unit.to_string())
-            .map(|rows| rows.iter().any(|l| l.peer_id == agent_cid))
-            .unwrap_or(false);
-        if already {
+        if has_location(conn, unit, agent_cid) {
             continue;
         }
         match crate::services::self_stewardship::record_self_held_shard(
@@ -738,10 +749,7 @@ async fn claim_held_units(
         if recorded >= cap {
             break;
         }
-        let already = crate::db::shard_locations::get_locations_for_shard(conn, &unit.to_string())
-            .map(|rows| rows.iter().any(|l| l.peer_id == agent_cid))
-            .unwrap_or(false);
-        if already || blob_store.get_chunk(&unit).await.is_err() {
+        if has_location(conn, &unit, agent_cid) || blob_store.get_chunk(&unit).await.is_err() {
             continue;
         }
         recorded += claim_units(conn, &[unit], agent_cid, h_app_id, errors);
@@ -761,8 +769,8 @@ async fn claim_held_units(
 /// candidate. This node's `agent_cid` changes across a non-prod DNA reinstall, and a
 /// manifest written by the ingest path records no self-held row, so the claim is
 /// re-asserted under the live identity (`self_held_reclaimed`) when the store still
-/// holds the payload hash-verified ([`Exists::Verified`]). Steady state writes
-/// nothing.
+/// holds verified units. Each unit requires its own read, even when the whole
+/// object verifies. Steady state writes nothing.
 ///
 /// `self_agent_cid` is this node's resolved `agent_cid` (`uhCAk…`); `None` skips
 /// self-held recording for the pass. `record_self_held_shard` refuses anything that is
@@ -779,6 +787,9 @@ pub async fn manifest_backfill_pass(
     outcome.blobs_scanned = cids.len();
     let agent = self_agent_cid.filter(|c| crate::identity_namespace::is_agent_cid(c));
 
+    // Deposited shards have their own payload entries. A whole striped object
+    // alone is no reason to hash it or probe all its derived shards every tick.
+    let deposited: std::collections::HashSet<_> = cids.iter().copied().collect();
     let mut candidates: Vec<(ByteCid, String)> = Vec::new();
     // Re-claim work is capped independently so a store full of already-manifested
     // payloads cannot make one pass unbounded.
@@ -797,15 +808,37 @@ pub async fn manifest_backfill_pass(
                 if reclaims >= batch_cap {
                     continue;
                 }
-                let Some(units) = unstriped_units(&existing) else {
+                let Ok(manifest) = crate::db::shard_manifests::hydrate_manifest(&existing) else {
+                    outcome.errors += 1;
                     continue;
                 };
-                if blob_store.exists(cid).await != Exists::Verified {
+                if manifest.blob_cid != *cid {
+                    outcome.errors += 1;
+                    continue;
+                }
+                // Spend the verification budget only on missing claims. Presence
+                // and existing projections can skip work, never authorize a claim.
+                let needs_claim = manifest.custody_units().iter().any(|unit| {
+                    (manifest.stripes.is_empty() || deposited.contains(unit))
+                        && !has_location(conn, unit, agent_cid)
+                });
+                if !needs_claim {
                     continue;
                 }
                 reclaims += 1;
-                outcome.self_held_reclaimed +=
-                    claim_units(conn, &units, agent_cid, h_app_id, &mut outcome.errors);
+                let Ok(recovery) =
+                    crate::sharding::verified_local_recovery(blob_store, &manifest).await
+                else {
+                    outcome.errors += 1;
+                    continue;
+                };
+                outcome.self_held_reclaimed += claim_units(
+                    conn,
+                    &recovery.held_units,
+                    agent_cid,
+                    h_app_id,
+                    &mut outcome.errors,
+                );
             }
             Ok(None) => candidates.push((*cid, content_id)),
             Err(e) => {
@@ -1967,6 +2000,57 @@ mod tests {
     }
 
     #[test]
+    fn one_bound_inventory_row_cannot_satisfy_two_provider_spellings() {
+        let p = test_pool();
+        let mut conn = p.get().unwrap();
+        let now = chrono::Utc::now();
+        let blob = cid_of('a');
+        let (agent, transport) = bind_transport(&mut conn, "holder", [42u8; 32]);
+        insert_custody_commitment(&mut conn, "legacy", &transport, "owner", &blob);
+        insert_custody_commitment(&mut conn, "current", &agent, "owner", &blob);
+        mark_hosting(&mut conn, &transport, &blob, now);
+        let (outcome, _) = run_salvage(&mut conn, now);
+        assert_eq!(outcome.under_replicated, 1);
+        assert_eq!(outcome.commitments_authored, 1);
+
+        let (other, peer) = bind_transport(&mut conn, "other", [43u8; 32]);
+        insert_custody_commitment(&mut conn, "other", &other, "owner", &blob);
+        mark_hosting(&mut conn, &peer, &blob, now);
+        let (repaired, _) = run_salvage(&mut conn, now);
+        assert_eq!(repaired.under_replicated, 0);
+        assert_eq!(repaired.commitments_authored, 0);
+    }
+
+    #[test]
+    fn salvage_does_not_credit_or_recreate_an_inactive_self_pledge() {
+        let p = test_pool();
+        let mut conn = p.get().unwrap();
+        let now = chrono::Utc::now();
+        let blob = cid_of('b');
+        for provider in ["peer", "self"] {
+            insert_custody_commitment(&mut conn, provider, provider, "steward", &blob);
+            mark_hosting(&mut conn, provider, &blob, now);
+        }
+        for (state, finished, deficit) in [
+            ("created", 0, 1),
+            ("active", 0, 0),
+            ("active", 1, 1),
+            ("cancelled", 0, 1),
+        ] {
+            diesel::update(rea_commitments::table.filter(rea_commitments::id.eq("self")))
+                .set((
+                    rea_commitments::state.eq(state),
+                    rea_commitments::finished.eq(finished),
+                ))
+                .execute(&mut conn)
+                .unwrap();
+            let (outcome, author) = run_salvage(&mut conn, now);
+            assert_eq!(outcome.under_replicated, deficit, "{state}");
+            assert!(author.authored.lock().unwrap().is_empty());
+        }
+    }
+
+    #[test]
     fn salvage_under_replicated_self_closest_authors() {
         let p = test_pool();
         let mut conn = p.get().unwrap();
@@ -2321,6 +2405,34 @@ mod tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn a_verified_whole_cannot_vouch_for_an_absent_manifest_unit() {
+        let pool = test_pool();
+        let mut conn = pool.get().unwrap();
+        let store = BlobStore::new_memory();
+        let original = b"owned";
+        let stored = store.store(original).await.unwrap();
+        let mut manifest = crate::sharding::ShardEncoder::new(Default::default())
+            .create_manifest(original, "application/octet-stream", "commons")
+            .unwrap();
+        let absent = elohim_epr::address::compute_bytes_cid(b"other");
+        manifest.chunks[0].cid = absent;
+        crate::db::shard_manifests::record_generated_manifest(
+            &mut conn,
+            &format!("blob:{}", stored.cid),
+            "content",
+            &manifest,
+        )
+        .unwrap();
+
+        let pass = manifest_backfill_pass(&mut conn, &store, Some(UNIT_AGENT), "content", 64)
+            .await
+            .unwrap();
+        assert_eq!(pass.errors, 0);
+        assert!(self_rows(&mut conn, &absent).is_empty());
+        assert_eq!(self_rows(&mut conn, &stored.cid), vec!["self-held"]);
+    }
+
     /// A payload cut into several chunks (under the striping threshold): the backfill
     /// rows every chunk the store serves, not only the payload.
     #[tokio::test]
@@ -2358,9 +2470,8 @@ mod tests {
         assert_eq!(again.units_recorded, 0);
     }
 
-    /// An upload whose manifest is erasure-coded: the per-payload arm never self-claims
-    /// a striped manifest's derived shards, so the unit sweep is what rows the chunks
-    /// the node serves and any shard another node pushed here.
+    /// An erasure-coded upload earns claims for deposited units only.
+    /// The unit sweep also covers the chunks of the original payload.
     #[tokio::test]
     async fn striped_upload_rows_cover_every_served_unit() {
         let pool = test_pool();
@@ -2394,6 +2505,14 @@ mod tests {
             .expect("pass");
         assert_eq!(outcome.errors, 0);
 
+        for (_, shard) in manifest.shards() {
+            if shard.cid != pushed.cid {
+                assert!(
+                    self_rows(&mut conn, &shard.cid).is_empty(),
+                    "derived shard was never deposited"
+                );
+            }
+        }
         let served = store.list_units().expect("list_units");
         assert!(served.contains(&pushed.cid), "the pushed shard is a unit");
         for chunk in &stored.chunks {

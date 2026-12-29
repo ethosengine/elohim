@@ -113,14 +113,10 @@ habits:
       - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
-      DELTA 2026-12-26 (Act I, status unchanged). With the fixture ledger blocked,
-      `session_envelope` let a second writer take the lifecycle lock during both
-      collection and claimed open. An interrupted close reused its witness. The
-      landing fixture closed only its helper after release. See the session tests
-      in `epr-cli` and `genesis/orchestrator/prepush-landing.test.mjs`.
-    evidence-fingerprint: sha256:03851d4bf6d48395
-    evidence-bytes: 286770
-    evidence-entries: 190
+      DELTA 2026-12-29 (local cache checks, status unchanged). Cache-rebuild now covers time collisions during eviction, capacity during replacement and concurrent publication. The cache crate passed 28 default and 53 native tests plus native Clippy. The app gate passed 4,764 tests. No distributed cache performance or grant-invalidation verdict.
+    evidence-fingerprint: sha256:f6e7bb44d5f00287
+    evidence-bytes: 287592
+    evidence-entries: 193
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
@@ -189,15 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-26 (status unchanged). The native three-device regression in
-      `elohim/eprfs/eprfs-peer/tests/support/custody.rs` restored the exact output after the first
-      holder shut down. An install alone indexed no custody. A separate custody act preserved the
-      derivation and the second device recorded the bytes it served. One fixture roster, loopback
-      transport and in-memory flow records exercise the byte path. The test measures no independent
-      human, household or public settlement. See Steward-account in the artifact custody and reciprocal compute plan.
-    evidence-fingerprint: sha256:10e6bc363a855747
-    evidence-bytes: 36813
-    evidence-entries: 26
+      DELTA 2026-12-29 (verified code e68a11711c, status unchanged). The raw placement decision now belongs to the P2pShard rule. The full elohim-storage gate recorded bafyreievywbc257… with 6,036 passes, zero failures and 58 ignored across 20 summaries. Dual household 20261229T052609Z-e68a1171 passed all 34 steps. Both transports placed shards, five libp2p transfers completed the cold read in 1,488 ms of reassembly, and a second loss produced an incomplete response in 88 ms. Next prove whole and ordered-chunk recovery from an empty peer.
+    evidence-fingerprint: sha256:ae3b572e0e934484
+    evidence-bytes: 39807
+    evidence-entries: 34
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
@@ -262,10 +253,10 @@ habits:
       - "Unrouted CI repetition (algedonic sensor, observation only): fold unrouted-finding-recurrence@1 --env concern=doorway-failover per its procedure in .claude/epr-meta/measures.yaml (max `seen` of open, concern-less .claude/data/ci-findings.jsonl rows thrown by steps of this habit's own stories); lens unrouted-finding-recurrence-doorway-failover@1 reads red at 3 or more on `epr flow report --bound unrouted-finding-recurrence-doorway-failover`."
       - "Fleet apex-root count (observation, algedonic-designer 2026-10-28): fold edge-apex-root-unserved@1 per its procedure in .claude/epr-meta/measures.yaml (newest ten elohim-edge runs where scripts/ci/verify-served-shell.sh checked https://elohim.host: a run without its `✓ … https://elohim.host/ boots` line, or with an apex served-shell-boots assertion, counts as unserved; a run where the check did not run is excluded); lens edge-apex-root-unserved-ceiling@1 reads it on `epr flow report --bound edge-apex-root-unserved-ceiling`, soft 1, hard 2; with no readable console the reading is unmeasured. First reading 2026-11-02: 0 of 10 (#1760–#1784, all `✓`)."
     evidence: >
-      DELTA 2026-12-27 (RED preserved). Superseding the December 26 counter reset, subscription restores health immediately while short_sessions_accumulate_until_a_live_stable_session shows three retries remain visible through a failed probe and clear only after ten seconds with a successful live probe. Doorway passed 2,044 tests with seven ignored and elohim-compute passed 50. Integrated household evidence remains outstanding.
-    evidence-fingerprint: sha256:da26c1210247658d
-    evidence-bytes: 159977
-    evidence-entries: 119
+      DELTA 2026-12-29 (household harness, status unchanged). With recovery::transport=debug, the hc version probe read the logging banner as the version. Isolating the probe restored 0.7.0 parity checks on dual and libp2p starts. Both direct-storage drills excluded Doorway and supply no gateway failover evidence.
+    evidence-fingerprint: sha256:8ffcf2af324c1545
+    evidence-bytes: 160288
+    evidence-entries: 120
     refs:
       - "genesis/docs/superpowers/plans/2026-07-31-doorway-federation-failover-sprint-plan.md"
       - "genesis/data/timeline/backlog/self-heal-adam-projection-catchup-exhaustion-full-arc.md"
@@ -1161,10 +1152,10 @@ habits:
       - "jenkins-bridge drift over the latest observed edge build prints no `undisclosed capability` against the ACTIVE offer (the declared-vs-observed gap; checked only once the offer is active)"
       - "cd genesis/a2o && pnpm exec cucumber-js -p custody-rehearsal checks @concern:artifact-store-stewarded, @concern:service-contribution-accounted and @concern:infrastructure-reciprocity against an archived graph without admitting a Jenkins claim"
     evidence: >
-      DELTA 2026-12-26 (Pantry-rehearsal second review, status unchanged). Both receipt orders refuse reuse of one provider operation across grants, scopes, receivers and resources in the supplied history. A different provider cannot cancel it. Point deliveries reject interval metadata. EPR passed 570 tests and Jenkins bridge 25 (one ignored in each), with 5 scenarios and 22 steps green. Cross-read uniqueness still needs verified provider history before live use.
-    evidence-fingerprint: sha256:6a68bbac45ba9e8e
-    evidence-bytes: 6934
-    evidence-entries: 8
+      DELTA 2026-12-28 (planning, status unchanged). Redis-compat is an optional client experiment after native cache recovery, scoped object draws and peer performance. The Quilt delivery master separates adapter results from custody and acceptance.
+    evidence-fingerprint: sha256:4466de5b211462d9
+    evidence-bytes: 7389
+    evidence-entries: 10
     refs:
       - genesis/a2o/features/storage/artifact-store-stewarded.feature
       - genesis/a2o/features/compute/service-contribution-accounted.feature

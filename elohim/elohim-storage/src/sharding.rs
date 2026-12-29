@@ -46,7 +46,7 @@ pub enum ShardError {
         need: usize,
         have: usize,
     },
-    #[error("shard {stripe}/{index} does not hash to its declared cid")]
+    #[error("shard {stripe}/{index} does not match its declared length or cid")]
     ShardMismatch { stripe: u32, index: u8 },
     #[error("reassembled payload hashes to {actual}, manifest declares {expected}")]
     PayloadMismatch { expected: String, actual: String },
@@ -173,6 +173,22 @@ pub struct Stripe {
     pub shards: Vec<ShardRef>,
 }
 
+impl Stripe {
+    // Both callers validate the enclosing manifest once before looking up a slot.
+    fn verify_shard(&self, index: usize, bytes: &[u8]) -> Result<&ShardRef, ShardError> {
+        let shard = self.shards.get(index).ok_or_else(|| {
+            ShardError::Inconsistent(format!("stripe {} has no shard {index}", self.index))
+        })?;
+        if bytes.len() != shard.len as usize || compute_bytes_cid(bytes) != shard.cid {
+            return Err(ShardError::ShardMismatch {
+                stripe: self.index,
+                index: shard.index,
+            });
+        }
+        Ok(shard)
+    }
+}
+
 /// The shard manifest (DNA `ShardManifest`, `elohim` DNA `content_store` integrity).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShardManifest {
@@ -256,6 +272,29 @@ impl ShardManifest {
             )));
         }
         Ok(())
+    }
+
+    /// Check one received unit against the caller's chosen manifest and payload.
+    /// A byte CID may recur at different positions. Count each verified position
+    /// once within this manifest, regardless of how many times it arrives.
+    pub fn verify_shard(
+        &self,
+        expected_blob: &ByteCid,
+        stripe_index: u32,
+        shard_index: u8,
+        bytes: &[u8],
+    ) -> Result<(u32, &ShardRef), ShardError> {
+        if self.blob_cid != *expected_blob {
+            return Err(ShardError::Inconsistent(
+                "shard manifest names a different payload".into(),
+            ));
+        }
+        self.validate()?;
+        let stripe = self.stripes.get(stripe_index as usize).ok_or_else(|| {
+            ShardError::Inconsistent(format!("manifest has no stripe {stripe_index}"))
+        })?;
+        let shard = stripe.verify_shard(usize::from(shard_index), bytes)?;
+        Ok((stripe.index, shard))
     }
 
     /// Every shard in stripe order: `(stripe index, shard)`.
@@ -531,17 +570,11 @@ fn reconstruct_stripe(
     supplied: &[Option<Vec<u8>>],
     data: u8,
 ) -> Result<Vec<u8>, ShardError> {
-    let mut shards: Vec<Option<Vec<u8>>> = Vec::with_capacity(declared.shards.len());
-    for (i, shard_ref) in declared.shards.iter().enumerate() {
-        let shard = supplied.get(i).cloned().flatten();
-        match shard {
-            Some(bytes) if compute_bytes_cid(&bytes) != shard_ref.cid => {
-                return Err(ShardError::ShardMismatch {
-                    stripe: declared.index,
-                    index: shard_ref.index,
-                })
-            }
-            other => shards.push(other),
+    let mut shards = vec![None; declared.shards.len()];
+    for (index, slot) in supplied.iter().enumerate() {
+        if let Some(bytes) = slot {
+            let verified = declared.verify_shard(index, bytes)?;
+            shards[usize::from(verified.index)] = Some(bytes.clone());
         }
     }
     let have = shards.iter().filter(|s| s.is_some()).count();
@@ -562,11 +595,107 @@ fn reconstruct_stripe(
     Ok(stripe)
 }
 
+/// How this node could supply a payload whose CID it has verified locally.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecoverySource {
+    Whole,
+    Chunks,
+    Shards,
+}
+
+#[derive(Debug)]
+pub struct LocalRecovery {
+    /// None if the available units cannot reproduce the declared payload.
+    pub source: Option<RecoverySource>,
+    /// Verified manifest units only. A whole object implies no shard deposits.
+    pub held_units: Vec<ByteCid>,
+}
+
+// A transferred unit can itself be a multi-chunk payload. Never read a larger
+// payload into memory just because its CID appears in a shard slot.
+async fn read_unit(store: &BlobStore, cid: &ByteCid, len: u32) -> Option<bytes::Bytes> {
+    let bytes = match store.get_chunk(cid).await {
+        Ok(bytes) => bytes,
+        Err(_) if store.size(cid).await.ok() == Some(u64::from(len)) => {
+            store.get(cid).await.ok()?
+        }
+        Err(_) => return None,
+    };
+    (bytes.len() == len as usize).then_some(bytes)
+}
+
+/// Local custody audit, never a remote presence probe. Read units independently
+/// even when a whole copy exists. Otherwise hash the reassembly in order, keeping
+/// at most one stripe in memory. A short stripe cannot borrow another's surplus.
+pub async fn verified_local_recovery(
+    store: &BlobStore,
+    manifest: &ShardManifest,
+) -> Result<LocalRecovery, ShardError> {
+    manifest.validate()?;
+    let whole = store.size(&manifest.blob_cid).await.ok() == Some(manifest.byte_len)
+        && store.exists(&manifest.blob_cid).await == crate::blob_store::Exists::Verified;
+    let mut held_units = Vec::new();
+    let mut hash = blake3::Hasher::new();
+    let mut complete;
+    let path = match manifest.erasure.erasure()? {
+        Erasure::None => {
+            complete = !manifest.chunks.is_empty();
+            for chunk in &manifest.chunks {
+                if chunk.len > manifest.chunker.max {
+                    return Err(ShardError::Inconsistent(
+                        "chunk exceeds declared maximum".into(),
+                    ));
+                }
+                if let Some(bytes) = read_unit(store, &chunk.cid, chunk.len).await {
+                    held_units.push(chunk.cid);
+                    if !whole && complete {
+                        hash.update(&bytes);
+                    }
+                } else {
+                    complete = false;
+                }
+            }
+            RecoverySource::Chunks
+        }
+        Erasure::RsGf8x11dV1 { data, parity } => {
+            let rs = ReedSolomon::new(usize::from(data), usize::from(parity))
+                .map_err(|error| ShardError::Codec(error.to_string()))?;
+            complete = !manifest.stripes.is_empty();
+            for stripe in &manifest.stripes {
+                let mut supplied = Vec::with_capacity(stripe.shards.len());
+                let mut have = 0;
+                for shard in &stripe.shards {
+                    let bytes = read_unit(store, &shard.cid, shard.len).await;
+                    if bytes.is_some() {
+                        held_units.push(shard.cid);
+                        have += 1;
+                    }
+                    if !whole && complete {
+                        supplied.push(bytes.map(|b| b.to_vec()));
+                    }
+                }
+                complete &= have >= usize::from(data);
+                if !whole && complete {
+                    hash.update(&reconstruct_stripe(&rs, stripe, &supplied, data)?);
+                }
+            }
+            RecoverySource::Shards
+        }
+    };
+    let source = if whole {
+        Some(RecoverySource::Whole)
+    } else if complete && ByteCid::from_digest(*hash.finalize().as_bytes()) == manifest.blob_cid {
+        Some(path)
+    } else {
+        None
+    };
+    Ok(LocalRecovery { source, held_units })
+}
+
 /// Do we hold a payload as its custody units? Under `none`, the payload itself must be
 /// present; erasure-coded, every stripe needs `data` present shards. Structural
 /// ([`BlobStore::present`]: names and lengths, no hashing): this answers probes, and a
-/// reader verifies on read. A custody act that must know the bytes are whole asks
-/// [`BlobStore::holds_verified`] instead.
+/// reader verifies on read. For a local custody audit use [`verified_local_recovery`].
 pub async fn holds_as_shards(store: &BlobStore, manifest: &ShardManifest) -> bool {
     if manifest.stripes.is_empty() {
         return store.present(&manifest.blob_cid).await;
@@ -690,6 +819,60 @@ mod tests {
                 index: 5
             })
         );
+    }
+
+    #[test]
+    fn shard_membership_checks_payload_position_length_and_bytes() {
+        let (manifest, shards) = small_stripes()
+            .encode(&xorshift_bytes(2_503), "x", "commons")
+            .unwrap();
+        let blob = &manifest.blob_cid;
+        let unit = &shards[1][4];
+        assert_eq!(
+            manifest.verify_shard(blob, 1, 4, unit).unwrap(),
+            (1, &manifest.stripes[1].shards[4])
+        );
+        let other = compute_bytes_cid(b"other payload");
+        assert!(manifest.verify_shard(&other, 1, 4, unit).is_err());
+        assert!(manifest.verify_shard(blob, 3, 4, unit).is_err());
+        assert!(manifest.verify_shard(blob, 1, 7, unit).is_err());
+        for bytes in [
+            &unit[..unit.len() - 1],
+            &shards[0][4][..],
+            &shards[1][5][..],
+        ] {
+            assert_eq!(
+                manifest.verify_shard(blob, 1, 4, bytes),
+                Err(ShardError::ShardMismatch {
+                    stripe: 1,
+                    index: 4
+                })
+            );
+        }
+        let mut malformed = manifest.clone();
+        malformed.stripes[1].shards[4].index = 3;
+        assert!(malformed.verify_shard(blob, 1, 4, unit).is_err());
+
+        // Even a complete set must not silently accept an undeclared extra unit.
+        let mut supplied = all_present(&shards);
+        supplied[1].push(Some(unit.clone()));
+        assert!(ShardEncoder::reconstruct(&manifest, &supplied).is_err());
+    }
+
+    #[test]
+    fn shard_membership_distinguishes_repeated_stripes_from_replay() {
+        let data = xorshift_bytes(1001).repeat(2);
+        let (manifest, shards) = small_stripes().encode(&data, "x", "commons").unwrap();
+        let mut positions = std::collections::HashSet::new();
+        let verify = |stripe| {
+            manifest
+                .verify_shard(&manifest.blob_cid, stripe, 2, &shards[0][2])
+                .unwrap()
+        };
+        assert!(positions.insert(verify(0)));
+        assert!(!positions.insert(verify(0)));
+        assert!(positions.insert(verify(1)));
+        assert_eq!(positions.len(), 2);
     }
 
     #[test]
@@ -950,6 +1133,96 @@ mod tests {
         let out = ShardEncoder::reconstruct(&manifest, &supplied).unwrap();
         assert_eq!(out.len(), LEN);
         assert!(out == data);
+    }
+
+    #[tokio::test]
+    async fn local_recovery_verifies_chunks_in_order_without_a_whole_entry() {
+        let store = BlobStore::new_memory();
+        let data = xorshift_bytes(6 * 1024 * 1024);
+        let mut manifest = ShardEncoder::new(ShardConfig::default())
+            .create_manifest(&data, "x", "commons")
+            .unwrap();
+        assert!(manifest.chunks.len() > 1);
+        let mut offset = 0;
+        for chunk in &manifest.chunks {
+            let end = offset + chunk.len as usize;
+            store.store(&data[offset..end]).await.unwrap();
+            offset = end;
+        }
+        let audit = verified_local_recovery(&store, &manifest).await.unwrap();
+        assert_eq!(audit.source, Some(RecoverySource::Chunks));
+        assert_eq!(audit.held_units, manifest.custody_units());
+        manifest.chunks.swap(0, 1);
+        assert_eq!(
+            verified_local_recovery(&store, &manifest)
+                .await
+                .unwrap()
+                .source,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn local_recovery_never_credits_derived_shards_for_a_whole_copy() {
+        let store = BlobStore::new_memory();
+        let data = xorshift_bytes(2_503);
+        let manifest = small_stripes()
+            .create_manifest(&data, "x", "commons")
+            .unwrap();
+        store.store(&data).await.unwrap();
+        let audit = verified_local_recovery(&store, &manifest).await.unwrap();
+        assert_eq!(audit.source, Some(RecoverySource::Whole));
+        assert!(audit.held_units.is_empty());
+        crate::blob_store::tests::spoil_inline_payload(&store, &manifest.blob_cid);
+        assert_eq!(
+            verified_local_recovery(&store, &manifest)
+                .await
+                .unwrap()
+                .source,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn local_recovery_needs_verified_quorum_even_in_the_tail() {
+        let store = BlobStore::new_memory();
+        let (mut manifest, shards) = small_stripes()
+            .encode(&xorshift_bytes(2_503), "x", "commons")
+            .unwrap();
+        for stripe in &shards {
+            for i in [0, 2, 4, 6] {
+                store.store(&stripe[i]).await.unwrap();
+            }
+        }
+        let audit = verified_local_recovery(&store, &manifest).await.unwrap();
+        assert_eq!(audit.source, Some(RecoverySource::Shards));
+        assert_eq!(audit.held_units.len(), 12);
+        let original = manifest.blob_cid;
+        manifest.blob_cid = compute_bytes_cid(b"another payload");
+        assert_eq!(
+            verified_local_recovery(&store, &manifest)
+                .await
+                .unwrap()
+                .source,
+            None
+        );
+        manifest.blob_cid = original;
+        store.store(&shards[0][1]).await.unwrap();
+        let victim = manifest.stripes[2].shards[4].cid;
+        crate::blob_store::tests::spoil_inline_payload(&store, &victim);
+        assert!(holds_as_shards(&store, &manifest).await);
+        let audit = verified_local_recovery(&store, &manifest).await.unwrap();
+        assert_eq!(audit.source, None);
+        assert!(!audit.held_units.contains(&victim));
+        assert_eq!(audit.held_units.len(), 12, "5 + 4 + 3 is insufficient");
+        store.store(&shards[2][5]).await.unwrap();
+        assert_eq!(
+            verified_local_recovery(&store, &manifest)
+                .await
+                .unwrap()
+                .source,
+            Some(RecoverySource::Shards)
+        );
     }
 
     #[tokio::test]

@@ -33,9 +33,7 @@ use crate::sharding::{ShardEncoder, ShardManifest};
 use diesel::SqliteConnection;
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
 use futures::stream::{FuturesUnordered, StreamExt};
-use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
@@ -113,7 +111,7 @@ pub struct SwarmFetchParams<'a> {
 #[derive(Debug)]
 pub struct SwarmFetchOutcome {
     /// Reassembled composite bytes — `Some` when every required chunk landed,
-    /// or when an RS manifest reached its `data_shards` reconstruction floor.
+    /// or when every RS stripe reached its `data_shards` reconstruction floor.
     pub bytes: Option<Vec<u8>>,
     pub shards_fetched: usize,
     pub shards_failed: usize,
@@ -124,12 +122,52 @@ pub struct SwarmFetchOutcome {
     pub elapsed: Duration,
 }
 
-/// The number of landed units below which a striped manifest certainly cannot be
-/// reconstructed: `data` shards for every stripe. Each stripe still needs its own
-/// `data` (checked by reconstruction); an unstriped manifest needs every chunk.
-fn reconstructible_threshold(manifest: &ShardManifest) -> Option<usize> {
-    let data = usize::from(manifest.data_shards());
-    (!manifest.stripes.is_empty() && data > 0).then(|| data * manifest.stripes.len())
+/// Reserve one race per missing position up to each stripe's recovery floor.
+/// Indices are positions in custody_units(), so equal CIDs in different
+/// positions still have distinct roles. Only a miss releases a spare.
+struct ShardRaces {
+    ready: VecDeque<usize>,
+    spares: Vec<VecDeque<usize>>,
+    width: usize,
+    missing: usize,
+}
+
+impl ShardRaces {
+    fn new(manifest: &ShardManifest, local: &HashMap<usize, Vec<u8>>) -> Self {
+        let mut ready = VecDeque::new();
+        let mut spares = Vec::with_capacity(manifest.stripes.len());
+        let width = usize::from(manifest.data_shards()) + usize::from(manifest.erasure.parity);
+        if manifest.stripes.is_empty() {
+            ready.extend((0..manifest.chunks.len()).filter(|i| !local.contains_key(i)));
+        }
+        for (stripe, _) in manifest.stripes.iter().enumerate() {
+            let start = stripe * width;
+            let mut absent: VecDeque<_> = (start..start + width)
+                .filter(|i| !local.contains_key(i))
+                .collect();
+            let needed = absent
+                .len()
+                .saturating_sub(usize::from(manifest.erasure.parity));
+            ready.extend(absent.drain(..needed));
+            spares.push(absent);
+        }
+        Self {
+            missing: ready.len(),
+            ready,
+            spares,
+            width,
+        }
+    }
+
+    fn finish(&mut self, index: usize, landed: bool) {
+        if landed {
+            self.missing -= 1;
+        } else if let Some(stripe) = index.checked_div(self.width) {
+            if let Some(next) = self.spares.get_mut(stripe).and_then(VecDeque::pop_front) {
+                self.ready.push_back(next);
+            }
+        }
+    }
 }
 
 /// Reassemble a payload from landed units keyed by position in
@@ -174,22 +212,7 @@ fn reassemble(manifest: &ShardManifest, fetched: &mut HashMap<usize, Vec<u8>>) -
     (compute_bytes_cid(&bytes) == manifest.blob_cid).then_some(bytes)
 }
 
-fn should_start_shard_race(landed: &AtomicUsize, threshold: Option<usize>) -> bool {
-    threshold.is_none_or(|needed| landed.load(Ordering::Acquire) < needed)
-}
-
-fn desired_network_inflight(
-    landed: usize,
-    threshold: Option<usize>,
-    total_inflight: usize,
-) -> usize {
-    let ceiling = total_inflight.max(1);
-    threshold
-        .map(|needed| needed.saturating_sub(landed).min(ceiling))
-        .unwrap_or(ceiling)
-}
-
-/// Fetch every shard named by `manifest`, spread across `composite_holders`
+/// Fetch enough units per stripe of `manifest`, spread across `composite_holders`
 /// (rotated per shard via `plan_shard_holders`) and any per-shard hosts
 /// already known in `peer_blob_inventory`, bounded by
 /// `params.total_inflight` concurrent shard races. Each landed shard
@@ -208,6 +231,16 @@ pub async fn fetch_shards_via_swarm(
     params: &SwarmFetchParams<'_>,
 ) -> SwarmFetchOutcome {
     let started = Instant::now();
+    if let Err(error) = manifest.validate() {
+        warn!(%error, "refusing invalid shard layout before scheduling");
+        return SwarmFetchOutcome {
+            bytes: None,
+            shards_fetched: 0,
+            shards_failed: manifest.custody_units().len(),
+            distinct_source_peers: 0,
+            elapsed: started.elapsed(),
+        };
+    }
 
     // Per-shard inventory: batched, one query per shard (small N — the 1MB
     // banding caps a realistic manifest at low hundreds of shards). Absent
@@ -225,30 +258,29 @@ pub async fn fetch_shards_via_swarm(
         }
     }
 
-    let plan = plan_shard_holders(&units, composite_holders, &per_shard_hosts);
+    let mut plan = plan_shard_holders(&units, composite_holders, &per_shard_hosts);
 
     // Local-first: a shard already on disk needs no race at all. Splitting
     // this from the network plan keeps `distinct_source_peers` honest (only
     // network-served shards count) and avoids wasting a swarm slot on a
     // shard we already have.
     let mut fetched: HashMap<usize, Vec<u8>> = HashMap::new();
-    let mut to_race: Vec<(usize, ByteCid, Vec<String>)> = Vec::new();
-    for (index, (shard_cid, candidates)) in plan.into_iter().enumerate() {
-        match params.blob_store.get(&shard_cid).await {
-            Ok(bytes) => {
-                fetched.insert(index, bytes.to_vec());
-            }
-            Err(_) => to_race.push((index, shard_cid, candidates)),
+    for (index, shard_cid) in units.iter().enumerate() {
+        // An unstriped chunk may exist only as part of another payload.
+        // Large standalone units can themselves be chunked, requiring get().
+        let local = match params.blob_store.get(shard_cid).await {
+            Err(_) if manifest.stripes.is_empty() => params.blob_store.get_chunk(shard_cid).await,
+            other => other,
+        };
+        if let Ok(bytes) = local {
+            fetched.insert(index, bytes.to_vec());
         }
     }
 
+    let network_race_count = units.len() - fetched.len();
+    let mut races = ShardRaces::new(manifest, &fetched);
     let mut completed_network_races = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
-    let reconstructible_at = reconstructible_threshold(manifest);
-    let landed = Arc::new(AtomicUsize::new(fetched.len()));
-    let network_race_count = to_race.len();
-
-    let mut pending = to_race.into_iter();
     let mut results = FuturesUnordered::new();
     let cmd_tx = params.cmd_tx;
     let connected = params.connected;
@@ -270,12 +302,8 @@ pub async fn fetch_shards_via_swarm(
         params.per_peer_timeout,
         MAX_PER_SHARD_TIMEOUT,
     );
-    let make_race = |(index, shard_cid, candidates): (usize, ByteCid, Vec<String>)| {
-        let landed = Arc::clone(&landed);
+    let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
         async move {
-            if !should_start_shard_race(&landed, reconstructible_at) {
-                return None;
-            }
             // Q11 atomic timing budget: ONE shard's race, not the surrounding
             // swarm fan-out.
             let shard_fetch_started = Instant::now();
@@ -292,29 +320,22 @@ pub async fn fetch_shards_via_swarm(
                 crate::metrics::ConvergenceAtom::ShardFetch,
                 shard_fetch_started.elapsed(),
             );
-            Some((index, shard_cid, outcome))
+            (index, shard_cid, outcome)
         }
     };
 
-    let initial_target = desired_network_inflight(
-        landed.load(Ordering::Acquire),
-        reconstructible_at,
-        params.total_inflight,
-    );
-    while results.len() < initial_target {
-        let Some(task) = pending.next() else {
+    // One bounded fan-out across stripes. Refill after every completion,
+    // including a failed local write, so a final failed slot cannot strand work.
+    loop {
+        while results.len() < params.total_inflight.max(1) {
+            let Some(index) = races.ready.pop_front() else {
+                break;
+            };
+            let (cid, candidates) = &mut plan[index];
+            results.push(make_race(index, *cid, std::mem::take(candidates)));
+        }
+        let Some((index, shard_cid, outcome)) = results.next().await else {
             break;
-        };
-        results.push(make_race(task));
-    }
-
-    // Process each completion before polling the fan-out again. A successful
-    // persistence advances `landed`, so the next pending future observes the
-    // RS threshold and declines to start. Breaking drops/cancels races already
-    // in flight; no new parity work is admitted after reconstructibility.
-    while let Some(result) = results.next().await {
-        let Some((index, shard_cid, outcome)) = result else {
-            continue;
         };
         completed_network_races += 1;
         match outcome {
@@ -337,12 +358,11 @@ pub async fn fetch_shards_via_swarm(
                     );
                     crate::metrics::inc_blob_swarm_shard_fetched("miss");
                     crate::metrics::add_blob_fetch_wasted_bytes("unpersisted_shard", bytes.len());
-                    continue;
+                } else {
+                    source_peers.insert(source_peer);
+                    fetched.insert(index, bytes);
+                    crate::metrics::inc_blob_swarm_shard_fetched("hit");
                 }
-                source_peers.insert(source_peer);
-                fetched.insert(index, bytes);
-                landed.fetch_add(1, Ordering::Release);
-                crate::metrics::inc_blob_swarm_shard_fetched("hit");
             }
             // A unit is never itself a composite — a Manifest reply here means a
             // misbehaving or confused peer; treat as a miss.
@@ -354,27 +374,8 @@ pub async fn fetch_shards_via_swarm(
             }
         }
 
-        if reconstructible_at.is_some_and(|needed| fetched.len() >= needed) {
-            break;
-        }
-
-        // Refill only after incorporating this completion. For RS manifests,
-        // successful landings lower the desired in-flight count, so a slot
-        // vacated by a hit does not admit an unnecessary parity race. A miss
-        // leaves the target unchanged and admits one bounded replacement.
-        let refill_target = desired_network_inflight(
-            landed.load(Ordering::Acquire),
-            reconstructible_at,
-            params.total_inflight,
-        );
-        while results.len() < refill_target {
-            let Some(task) = pending.next() else {
-                break;
-            };
-            results.push(make_race(task));
-        }
+        races.finish(index, fetched.contains_key(&index));
     }
-    drop(results);
 
     let shards_fetched = fetched.len();
     let shards_failed = units.len().saturating_sub(shards_fetched);
@@ -384,8 +385,7 @@ pub async fn fetch_shards_via_swarm(
     }
     // bounded-work: units.len() — reassembly walks the already-completed
     // `fetched` map exactly once; no I/O, no retry.
-    let required = reconstructible_threshold(manifest).unwrap_or(units.len());
-    let bytes = if shards_fetched >= required {
+    let bytes = if races.missing == 0 {
         reassemble(manifest, &mut fetched)
     } else {
         None
@@ -456,56 +456,72 @@ pub async fn race_fetch_with_swarm(
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
-    let outcome = race_fetch_dual(
-        blob_hash,
-        candidates.clone(),
-        params.cmd_tx,
-        |p: &str| params.connected.contains(p),
-        params.per_shard_parallelism,
-        params.per_peer_timeout,
-    )
-    .await;
+    // The publisher can disappear immediately after placement. A survivor
+    // with a striped layout can go straight to the missing unit races.
+    let budget = crate::p2p::blob_fetch::FetchBudget::for_stall(params.per_peer_timeout);
+    let local = crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_hash)
+        .filter(|m| !m.stripes.is_empty() && budget.admits_manifest(m));
+    let manifest = if let Some(layout) = local {
+        Box::new(layout)
+    } else {
+        let outcome = race_fetch_dual(
+            blob_hash,
+            candidates.clone(),
+            params.cmd_tx,
+            |p: &str| params.connected.contains(p),
+            params.per_shard_parallelism,
+            params.per_peer_timeout,
+        )
+        .await;
 
-    match outcome {
-        FetchOutcome::Hit { bytes, source_peer } => SwarmRaceOutcome::Hit { bytes, source_peer },
-        FetchOutcome::Manifest { manifest, .. } => {
-            let content_id = format!("blob:{}", manifest.blob_cid);
-            if let Err(e) = crate::db::shard_manifests::record_generated_manifest(
-                conn,
-                &content_id,
-                "lamad",
-                &manifest,
-            ) {
-                warn!(
-                    target: "elohim_storage::blob_swarm",
-                    blob_cid = %manifest.blob_cid,
-                    error = %e,
-                    "Q3: failed to persist manifest received from a peer"
-                );
+        match outcome {
+            FetchOutcome::Hit { bytes, source_peer } => {
+                return SwarmRaceOutcome::Hit { bytes, source_peer }
             }
-
-            let swarm_outcome =
-                fetch_shards_via_swarm(&manifest, &candidates, conn, fresh_after, params).await;
-            match swarm_outcome.bytes {
-                Some(bytes) if swarm_outcome.shards_failed > 0 => {
-                    SwarmRaceOutcome::Reconstructible {
-                        bytes,
-                        landed: swarm_outcome.shards_fetched,
-                        missing: swarm_outcome.shards_failed,
-                    }
+            FetchOutcome::Manifest { manifest, .. } => {
+                if manifest.blob_cid != *blob_hash
+                    || !budget.admits_manifest(&manifest)
+                    || manifest.validate().is_err()
+                {
+                    return SwarmRaceOutcome::Miss;
                 }
-                Some(bytes) => SwarmRaceOutcome::Hit {
-                    bytes,
-                    source_peer: "swarm".to_string(),
-                },
-                None => SwarmRaceOutcome::ManifestPersistedIncomplete {
-                    manifest,
-                    missing_shards: swarm_outcome.shards_failed,
-                },
+                let content_id = format!("blob:{}", manifest.blob_cid);
+                if let Err(e) = crate::db::shard_manifests::record_generated_manifest(
+                    conn,
+                    &content_id,
+                    "lamad",
+                    &manifest,
+                ) {
+                    warn!(
+                        target: "elohim_storage::blob_swarm",
+                        blob_cid = %manifest.blob_cid,
+                        error = %e,
+                        "Q3: failed to persist manifest received from a peer"
+                    );
+                }
+
+                manifest
             }
+            FetchOutcome::Miss | FetchOutcome::BudgetExhausted => return SwarmRaceOutcome::Miss,
+            FetchOutcome::NoCandidates => return SwarmRaceOutcome::NoCandidates,
         }
-        FetchOutcome::Miss | FetchOutcome::BudgetExhausted => SwarmRaceOutcome::Miss,
-        FetchOutcome::NoCandidates => SwarmRaceOutcome::NoCandidates,
+    };
+    let swarm_outcome =
+        fetch_shards_via_swarm(&manifest, &candidates, conn, fresh_after, params).await;
+    match swarm_outcome.bytes {
+        Some(bytes) if swarm_outcome.shards_failed > 0 => SwarmRaceOutcome::Reconstructible {
+            bytes,
+            landed: swarm_outcome.shards_fetched,
+            missing: swarm_outcome.shards_failed,
+        },
+        Some(bytes) => SwarmRaceOutcome::Hit {
+            bytes,
+            source_peer: "swarm".to_string(),
+        },
+        None => SwarmRaceOutcome::ManifestPersistedIncomplete {
+            manifest,
+            missing_shards: swarm_outcome.shards_failed,
+        },
     }
 }
 
@@ -980,65 +996,154 @@ mod tests {
     #[test]
     fn rs_4_7_stops_admitting_races_at_four_landed_shards() {
         let (rs, _) = rs_4_7(b"seven bytes of payload");
-        let threshold = reconstructible_threshold(&rs);
-        let landed = AtomicUsize::new(3);
-        assert!(should_start_shard_race(&landed, threshold));
-        landed.fetch_add(1, Ordering::Release);
-        for _ in 0..4 {
-            assert!(!should_start_shard_race(&landed, threshold));
+        let mut races = ShardRaces::new(&rs, &HashMap::new());
+        assert_eq!(races.ready.len(), 4);
+        while let Some(index) = races.ready.pop_front() {
+            races.finish(index, true);
         }
-    }
-
-    #[test]
-    fn rs_4_7_successes_reduce_inflight_before_refill() {
-        let threshold = Some(4);
-        let mut started = desired_network_inflight(0, threshold, 8);
-        let mut inflight = started;
-
-        for landed in 1..=4 {
-            inflight -= 1;
-            let target = desired_network_inflight(landed, threshold, 8);
-            if inflight < target {
-                started += target - inflight;
-                inflight = target;
-            }
-        }
-
-        assert_eq!(started, 4, "successful data races must not admit parity");
-        assert_eq!(inflight, 0);
+        assert_eq!(races.missing, 0);
+        assert_eq!(races.spares[0].len(), 3);
     }
 
     #[test]
     fn rs_4_7_miss_admits_one_bounded_replacement() {
-        let threshold = Some(4);
-        let mut started = desired_network_inflight(0, threshold, 8);
-        let mut inflight = started - 1; // one of the first four races missed
-        let target = desired_network_inflight(0, threshold, 8);
-        if inflight < target {
-            started += target - inflight;
-            inflight = target;
+        let (rs, _) = rs_4_7(b"first three landed");
+        let local = HashMap::from([(0, vec![]), (1, vec![]), (2, vec![])]);
+        let mut races = ShardRaces::new(&rs, &local);
+        for expected in 3..7 {
+            assert_eq!(races.ready.len(), 1);
+            let index = races.ready.pop_front().unwrap();
+            assert_eq!(index, expected);
+            races.finish(index, false);
         }
-
-        assert_eq!(started, 5);
-        assert_eq!(inflight, 4);
+        assert!(races.ready.is_empty());
+        assert_eq!(races.missing, 1);
     }
 
-    #[test]
-    fn rs_4_7_with_three_landed_remains_incomplete() {
-        let (rs, _) = rs_4_7(b"seven bytes of payload");
-        let landed = AtomicUsize::new(3);
-        assert!(should_start_shard_race(
-            &landed,
-            reconstructible_threshold(&rs)
-        ));
+    #[tokio::test]
+    async fn surplus_in_one_stripe_never_stops_recovery_of_a_short_tail() {
+        let (mut manifest, first) = rs_4_7(b"first stripe");
+        let (mut tail, last) = rs_4_7(b"tail");
+        // Two independent encodings keep this fixture small.
+        tail.stripes[0].index = 1;
+        manifest.stripes.extend(tail.stripes);
+        manifest.chunks.extend(tail.chunks);
+        manifest.byte_len += tail.byte_len;
+        manifest.blob_cid = compute_bytes_cid(b"first stripetail");
+        manifest.validate().unwrap();
+        // Real verified local reads and persistence, with a controlled peer
+        // behind the transport channel. Eight local shards satisfy the old
+        // aggregate cutoff but only three belong to the tail.
+        let store = BlobStore::new_memory();
+        for bytes in first[0].iter().take(5).chain(last[0].iter().take(3)) {
+            store.store(bytes).await.unwrap();
+        }
+        let pool = crate::test_util::test_pool();
+        let mut conn = pool.get().unwrap();
+        let peer = libp2p::PeerId::from(libp2p::identity::Keypair::generate_ed25519().public())
+            .to_string();
+        let (tx, mut rx) = mpsc::channel(4);
+        let parity = last[0][4].clone();
+        let responder = tokio::spawn(async move {
+            let mut requested = Vec::new();
+            while let Some(crate::p2p::P2PCommand::FetchBlob { cid, reply, .. }) = rx.recv().await {
+                requested.push(cid);
+                let answer = if cid == compute_bytes_cid(&parity) {
+                    Ok(crate::p2p::blob_fetch::BlobFetchReply::Bytes(
+                        parity.clone(),
+                    ))
+                } else {
+                    Err("unavailable".to_string())
+                };
+                let _ = reply.send(answer);
+            }
+            requested
+        });
+        crate::db::shard_manifests::record_generated_manifest(
+            &mut conn, "layout", "lamad", &manifest,
+        )
+        .unwrap();
+        let result = race_fetch_with_swarm(
+            &manifest.blob_cid,
+            vec![peer.clone()],
+            &mut conn,
+            "2020-01-01T00:00:00Z",
+            &SwarmFetchParams {
+                cmd_tx: &tx,
+                connected: &HashSet::from([peer]),
+                per_shard_parallelism: 1,
+                total_inflight: 1,
+                per_peer_timeout: Duration::from_secs(2),
+                self_cid: "receiver",
+                blob_store: &store,
+            },
+        )
+        .await;
+        drop(tx);
+        assert_eq!(
+            responder.await.unwrap(),
+            vec![
+                manifest.stripes[1].shards[3].cid,
+                manifest.stripes[1].shards[4].cid
+            ]
+        );
+        let SwarmRaceOutcome::Reconstructible { bytes, landed, .. } = result else {
+            panic!("expected recovery from persisted placement layout");
+        };
+        assert_eq!(landed, 9);
+        assert_eq!(bytes, b"first stripetail");
+        assert_eq!(
+            store
+                .get(&manifest.stripes[1].shards[4].cid)
+                .await
+                .unwrap()
+                .as_ref(),
+            last[0][4]
+        );
+    }
+
+    #[tokio::test]
+    async fn locally_shared_chunks_do_not_need_standalone_payload_markers() {
+        let mut data = vec![0; 6 * 1024 * 1024];
+        blake3::Hasher::new().finalize_xof().fill(&mut data);
+        let manifest = chunked(&data);
+        assert!(manifest.stripes.is_empty() && manifest.chunks.len() > 1);
+        let store = BlobStore::new_memory();
+        store.store(&data).await.unwrap();
+        assert!(store.get(&manifest.chunks[0].cid).await.is_err());
+        let pool = crate::test_util::test_pool();
+        let mut conn = pool.get().unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let result = fetch_shards_via_swarm(
+            &manifest,
+            &[],
+            &mut conn,
+            "2020-01-01T00:00:00Z",
+            &SwarmFetchParams {
+                cmd_tx: &tx,
+                connected: &HashSet::new(),
+                per_shard_parallelism: 1,
+                total_inflight: 1,
+                per_peer_timeout: Duration::from_secs(1),
+                self_cid: "receiver",
+                blob_store: &store,
+            },
+        )
+        .await;
+        assert_eq!(result.bytes.unwrap(), data);
+        assert_eq!(result.distinct_source_peers, 0);
+        assert_eq!(result.shards_failed, 0);
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
     fn chunked_manifest_never_skips_a_missing_shard() {
-        let chunked = chunked(b"a small chunked payload");
-        let landed = AtomicUsize::new(2);
-        assert_eq!(reconstructible_threshold(&chunked), None);
-        assert!(should_start_shard_race(&landed, None));
+        let manifest = chunked(b"a small chunked payload");
+        let mut races = ShardRaces::new(&manifest, &HashMap::new());
+        assert_eq!(races.ready.pop_front(), Some(0));
+        races.finish(0, false);
+        assert_eq!(races.missing, 1);
+        assert!(races.ready.is_empty());
     }
 
     // ── T2: dual-plane heal-on-read ──────────────────────────────

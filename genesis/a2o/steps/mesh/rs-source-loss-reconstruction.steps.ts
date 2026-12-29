@@ -13,14 +13,14 @@
  *     distribute_shards acknowledgement and delivery peers must already carry
  *     live custody eligibility. Seeded shard-manifest rows are not evidence.
  *
- * The source-loss leg is intentionally @wip until a live owned mesh has the
- * required remote custody bindings. A missing binding is a named precondition
+ * These process faults require a live owned mesh with remote custody
+ * bindings. A missing binding is a named precondition
  * failure before the 68 MiB PUT or any process fault.
  */
 
 import { strict as assert } from 'node:assert';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomFillSync, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { stripVTControlCharacters } from 'node:util';
@@ -43,6 +43,15 @@ import { E2EWorld } from '../../src/framework/world.js';
 import { meshControl } from '../dataplane/epr-app-deliverability.helpers.js';
 
 import { artifact, byteAddress, type OversizedArtifact } from './oversized-blob-ingest.steps.js';
+import {
+  coldSurvivors,
+  fixtureStripes,
+  inventory,
+  requirePlacement,
+  transferEvidence,
+  type ManifestWire,
+  type Placement,
+} from './rs-source-loss.helpers.js';
 
 const HOUSEHOLD_PEERS = ['matthew', 'jessica', 'james'] as const;
 type HouseholdPeerName = (typeof HOUSEHOLD_PEERS)[number];
@@ -52,31 +61,18 @@ const SURVIVORS: readonly HouseholdPeerName[] = ['jessica', 'james'];
 
 const MESH_LOCK = householdMeshDir();
 
-interface ManifestWire {
-  blob_cid: string;
-  encoding: string;
-  data_shards: number;
-  total_shards: number;
-  shard_cides: string[];
-}
-
 interface DeliveryPeerWire {
   peerId?: string;
   commitments?: unknown;
-}
-
-interface Placement {
-  manifest: ManifestWire;
-  shardHashes: string[];
-  indicesByPeer: Map<HouseholdPeerName, number[]>;
 }
 
 interface DrillState {
   lock?: ChildProcessWithoutNullStreams;
   placement?: Placement;
   sourceDown: boolean;
+  jamesDown?: boolean;
   contentId?: string;
-  survivorLogBefore: Map<HouseholdPeerName, string>;
+  transferLog?: string;
   reconstructedBy?: HouseholdPeerName;
   reconstructedHash?: string;
   cleanup?: () => Promise<void>;
@@ -84,11 +80,14 @@ interface DrillState {
 
 const states = new WeakMap<E2EWorld, DrillState>();
 
-After({ tags: '@rs-source-loss', timeout: 360_000 }, async function (this: E2EWorld) {
-  // Cucumber must see restoration failures; world.runCleanup intentionally
-  // swallows callback errors and cannot certify a process-fault drill.
-  await states.get(this)?.cleanup?.();
-});
+After(
+  { tags: '@rs-source-loss or @rs-insufficient', timeout: 360_000 },
+  async function (this: E2EWorld) {
+    // Cucumber must see restoration failures; world.runCleanup intentionally
+    // swallows callback errors and cannot certify a process-fault drill.
+    await states.get(this)?.cleanup?.();
+  }
+);
 
 function logFields(log: string): Record<string, unknown>[] {
   return log.split(/\r?\n/).flatMap(line => {
@@ -106,7 +105,7 @@ function logFields(log: string): Record<string, unknown>[] {
 function stateFor(world: E2EWorld): DrillState {
   let state = states.get(world);
   if (!state) {
-    state = { sourceDown: false, survivorLogBefore: new Map() };
+    state = { sourceDown: false };
     states.set(world, state);
   }
   return state;
@@ -140,6 +139,7 @@ async function jsonAt<T>(url: string, path: string): Promise<T> {
 async function headShard(url: string, hash: string): Promise<number | undefined> {
   const response = await fetch(`${url}/shard/${encodeURIComponent(hash)}`, {
     method: 'HEAD',
+    redirect: 'error',
     signal: AbortSignal.timeout(10_000),
   });
   if (response.status === 404) return undefined;
@@ -155,6 +155,7 @@ async function headShard(url: string, hash: string): Promise<number | undefined>
 
 async function directBlob(url: string, hash: string): Promise<Uint8Array> {
   const response = await fetch(`${url}/blob/${encodeURIComponent(hash)}`, {
+    redirect: 'error',
     signal: AbortSignal.timeout(240_000),
   });
   const bytes = new Uint8Array(await response.arrayBuffer());
@@ -162,16 +163,13 @@ async function directBlob(url: string, hash: string): Promise<Uint8Array> {
   return bytes;
 }
 
-const RS_SHARD_BYTES = 17 * 1024 * 1024;
 const runSpecificArtifacts = new WeakSet<OversizedArtifact>();
 
 function makeRunSpecific(art: OversizedArtifact): void {
   if (runSpecificArtifacts.has(art)) return;
-  // Change every data shard, not only the first one: a single prefix would
-  // leave three data shards identical across runs and permit a primed fixture.
-  for (let index = 0; index < 4; index += 1) {
-    art.bytes.set(randomBytes(64), index * RS_SHARD_BYTES);
-  }
+  // Fresh input throughout, including the tail stripe, prevents earlier runs
+  // from supplying any of the shard CIDs used as transfer witnesses.
+  randomFillSync(art.bytes);
   art.hash = byteAddress(art.bytes);
   runSpecificArtifacts.add(art);
 }
@@ -182,6 +180,27 @@ Given(
     makeRunSpecific(artifact(this));
   }
 );
+
+async function restoreStopped(state: DrillState): Promise<void> {
+  const names: HouseholdPeerName[] = [];
+  if (state.jamesDown) names.push('james');
+  if (state.sourceDown) names.push(INGEST_PEER);
+  if (names.length === 0) return;
+  await meshControl('storage-restart', ...names);
+  state.sourceDown = false;
+  state.jamesDown = false;
+}
+
+async function assertStopped(name: HouseholdPeerName): Promise<void> {
+  const url = peerUrl(name);
+  const response = await fetch(`${url}/health`, {
+    signal: AbortSignal.timeout(2_000),
+  }).catch(() => undefined);
+  assert.ok(
+    !response && !findSinglePidByArgv(storagePeerArgvMatch(new URL(url).port)),
+    `${name} still answers or has a running storage process`
+  );
+}
 
 async function lockOwnedMesh(world: E2EWorld): Promise<void> {
   const state = stateFor(world);
@@ -212,10 +231,7 @@ async function lockOwnedMesh(world: E2EWorld): Promise<void> {
 
   state.cleanup = async () => {
     try {
-      if (state.sourceDown) {
-        await meshControl('storage-restart', INGEST_PEER);
-        state.sourceDown = false;
-      }
+      await restoreStopped(state);
       await Promise.all(
         HOUSEHOLD_PEERS.map(async name => {
           const response = await fetch(`${peerUrl(name)}/health`, {
@@ -315,6 +331,7 @@ When(
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: art.bytes,
+      redirect: 'error',
       signal: AbortSignal.timeout(240_000),
     });
     art.putStatus = response.status;
@@ -351,127 +368,41 @@ When(
   }
 );
 
-function normalizedManifest(manifest: ManifestWire): {
-  encoding: string;
-  dataShards: number;
-  totalShards: number;
-  hashes: string[];
-} {
-  return {
-    encoding: manifest.encoding,
-    dataShards: manifest.data_shards,
-    totalShards: manifest.total_shards,
-    hashes: manifest.shard_cides,
-  };
+function localHead(peer: HouseholdPeerName) {
+  const url = peerUrl(peer);
+  return async (cid: string) => headShard(url, cid);
 }
 
-async function placementAcknowledged(
-  contentId: string,
-  indicesByPeer: Map<HouseholdPeerName, number[]>
-): Promise<boolean> {
-  const fields = logFields(await readFile(peerLogPath(INGEST_PEER), 'utf8'));
-  const acknowledged = fields.some(
-    row =>
-      row.content_id === contentId &&
-      row.message === 'Shard distribution complete' &&
-      Number(row.shards) >= 4
-  );
-  if (!acknowledged) {
-    return false;
-  }
-  for (const name of SURVIVORS) {
-    const holder = requireFixtureStoragePeer(fixture(), name).agentPubKey;
-    assert.ok(holder, `${name} lacks its custody agent identity in the owned fixture`);
-    for (const index of indicesByPeer.get(name) ?? []) {
-      if (
-        !fields.some(
-          row =>
-            row.content_id === contentId &&
-            row.message === 'Shard distributed' &&
-            row.peer === holder &&
-            row.shard_index === index &&
-            (row.transport === 'libp2p' || row.transport === 'iroh')
-        )
-      )
-        return false;
-    }
-  }
-  return true;
+function holderIdentity(name: HouseholdPeerName): string {
+  const holder = requireFixtureStoragePeer(fixture(), name).agentPubKey;
+  assert.ok(holder, `${name} lacks its custody agent identity in the owned fixture`);
+  return holder;
 }
 
-async function readPlacement(
-  art: OversizedArtifact,
-  contentId: string
-): Promise<Placement | undefined> {
+async function readPlacement(art: OversizedArtifact, contentId: string): Promise<Placement> {
   const manifest = await jsonAt<ManifestWire>(
     peerUrl(INGEST_PEER),
     `/manifest/${encodeURIComponent(art.hash)}`
   );
-  const normalized = normalizedManifest(manifest);
-  const manifestHash = manifest.blob_cid;
-  assert.equal(
-    manifestHash,
+  const stripes = fixtureStripes(manifest, art.hash, art.bytes.length);
+  const matthew = await inventory(stripes, INGEST_PEER, localHead(INGEST_PEER));
+  const survivors = await coldSurvivors(
+    stripes,
     art.hash,
-    `manifest hash ${String(manifestHash)} does not match this run's artifact ${art.hash}`
+    localHead('jessica'),
+    localHead('james')
   );
-  if (
-    normalized.encoding !== 'rs-4-7' ||
-    normalized.dataShards !== 4 ||
-    normalized.totalShards !== 7 ||
-    normalized.hashes.length !== 7 ||
-    new Set(normalized.hashes).size !== 7
-  ) {
-    throw new Error(
-      `NEEDS_ELIGIBLE_REMOTE_CUSTODY: ${art.hash} manifest is not RS-4-7: ` +
-        `${JSON.stringify(manifest)}`
-    );
-  }
-
-  const indicesByPeer = new Map<HouseholdPeerName, number[]>();
-  for (const name of HOUSEHOLD_PEERS) {
-    const present: number[] = [];
-    for (const [index, hash] of normalized.hashes.entries()) {
-      // HEAD is intentionally the only shard inventory read. GET /shard and
-      // GET /blob are healing reads and would make this precondition circular.
-      const size = await headShard(peerUrl(name), hash);
-      if (size !== undefined) {
-        assert.equal(
-          size,
-          RS_SHARD_BYTES,
-          `${name} holds RS shard ${index} at ${size} bytes; expected ${RS_SHARD_BYTES}`
-        );
-        present.push(index);
-      }
-    }
-    indicesByPeer.set(name, present);
-  }
-
-  const all = new Set(Array.from(indicesByPeer.values()).flat());
-  const survivors = new Set(SURVIVORS.flatMap(name => indicesByPeer.get(name) ?? []));
-  const noWholeCopy = SURVIVORS.every(name => (indicesByPeer.get(name)?.length ?? 0) < 7);
-  if (
-    all.size !== 7 ||
-    survivors.size < 4 ||
-    SURVIVORS.some(name => (indicesByPeer.get(name)?.length ?? 0) >= 4) ||
-    !noWholeCopy
-  ) {
-    return undefined;
-  }
-
-  for (const name of SURVIVORS) {
-    assert.equal(
-      await headShard(peerUrl(name), art.hash),
-      undefined,
-      `${name} already holds the complete artifact; refusing a warm-copy recovery proof`
-    );
-  }
-
-  if (!(await placementAcknowledged(contentId, indicesByPeer))) return undefined;
-  return { manifest, shardHashes: normalized.hashes, indicesByPeer };
+  const placement = { stripes, survivors };
+  const fields = logFields(await readFile(peerLogPath(INGEST_PEER), 'utf8'));
+  requirePlacement(placement, matthew, fields, contentId, {
+    jessica: holderIdentity('jessica'),
+    james: holderIdentity('james'),
+  });
+  return placement;
 }
 
 Then(
-  "Matthew's log records Jessica and James acknowledging their assigned shards of this artifact",
+  "Matthew logs each survivor's shard acknowledgements and local-only checks find all seven indices of every stripe across the household",
   { timeout: 240_000 },
   async function (this: E2EWorld): Promise<void> {
     const art = artifact(this);
@@ -481,12 +412,8 @@ Then(
     let last: string | undefined;
     while (Date.now() < deadline) {
       try {
-        const placement = await readPlacement(art, contentId);
-        if (placement) {
-          stateFor(this).placement = placement;
-          return;
-        }
-        last = 'seven shard indices / survivor floor / distribution acknowledgement not observed';
+        stateFor(this).placement = await readPlacement(art, contentId);
+        return;
       } catch (error) {
         last = String(error);
       }
@@ -515,13 +442,6 @@ When(
       pid && processAlive(pid),
       `NEEDS_OWNED_SUBSTRATE: no unique live ingest peer on ${port}`
     );
-    state.survivorLogBefore = new Map(
-      await Promise.all(
-        SURVIVORS.map(async name => {
-          return [name, await readFile(peerLogPath(name), 'utf8')] as const;
-        })
-      )
-    );
     state.sourceDown = true;
     await meshControl('storage-stop', INGEST_PEER);
     const response = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
@@ -535,7 +455,7 @@ When(
 );
 
 Then(
-  'local-only non-fetching presence checks show Jessica and James together hold at least four distinct shards of its seven 17 MiB shards, fewer than four each, and no complete copy',
+  'local-only checks show Jessica and James hold at least four distinct indices together in every stripe, fewer than four each and no complete copy',
   function (this: E2EWorld) {
     assert.ok(
       stateFor(this).placement,
@@ -550,8 +470,7 @@ When(
   async function (this: E2EWorld) {
     const state = stateFor(this);
     assert.ok(state.sourceDown, 'Matthew was not stopped by this drill');
-    await meshControl('storage-restart', INGEST_PEER);
-    state.sourceDown = false;
+    await restoreStopped(state);
   }
 );
 
@@ -568,31 +487,28 @@ Then(
 );
 
 When(
-  'the client requests the artifact directly from Jessica while Matthew remains stopped',
+  "with Matthew stopped the harness repeats both survivors' local-only checks immediately before the client requests the artifact directly from Jessica",
   { timeout: 300_000 },
   async function (this: E2EWorld): Promise<void> {
     const state = stateFor(this);
     const art = artifact(this);
     assert.ok(state.placement, 'no RS placement witness was recorded');
-    const target = SURVIVORS.find(
-      name => (state.placement?.indicesByPeer.get(name)?.length ?? 0) < 4
+    const target = 'jessica';
+    const cold = await coldSurvivors(
+      state.placement.stripes,
+      art.hash,
+      localHead(target),
+      localHead('james')
     );
-    assert.ok(target, 'no surviving peer met the below-four local shard requirement');
-    let localShards = 0;
-    for (const hash of state.placement.shardHashes) {
-      if ((await headShard(peerUrl(target), hash)) !== undefined) localShards += 1;
-    }
-    assert.ok(
-      localShards < 4,
-      `${target} warmed enough shards before the read; refusing a cold-read claim`
-    );
-    assert.equal(
-      await headShard(peerUrl(target), art.hash),
-      undefined,
-      `${target} has a complete local copy`
-    );
-    state.survivorLogBefore.set(target, await readFile(peerLogPath(target), 'utf8'));
+    assert.deepEqual(cold, state.placement.survivors, 'survivor inventory changed after placement');
+    const before = await readFile(peerLogPath(target), 'utf8');
     const bytes = await directBlob(peerUrl(target), art.hash);
+    const after = await readFile(peerLogPath(target), 'utf8');
+    assert.ok(
+      after.startsWith(before),
+      'Receiver log rotated during the read; source evidence is incomplete'
+    );
+    state.transferLog = after.slice(before.length);
     state.reconstructedHash = byteAddress(bytes);
     const sourceStillDown = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
       signal: AbortSignal.timeout(2_000),
@@ -615,23 +531,29 @@ Then('the returned bytes match the original artifact hash', function (this: E2EW
 });
 
 Then(
-  'local-only checks show Jessica now holds at least four distinct shards of this artifact',
+  'local-only checks show Jessica now holds at least four distinct indices in every stripe',
   async function (this: E2EWorld) {
     const state = stateFor(this);
     assert.ok(
       state.placement && state.reconstructedBy === 'jessica',
       'Jessica did not complete the read'
     );
-    let held = 0;
-    for (const hash of state.placement.shardHashes) {
-      if ((await headShard(peerUrl('jessica'), hash)) === 17 * 1024 * 1024) held += 1;
+    const held = await inventory(state.placement.stripes, 'jessica', localHead('jessica'));
+    for (const [index, indices] of held.entries()) {
+      assert.ok(
+        indices.length >= 4,
+        `Jessica holds only ${indices.length} indices of stripe ${index} after recovery`
+      );
     }
-    assert.ok(held >= 4, `Jessica holds only ${held} distinct shards after recovery`);
+    this.attach(
+      JSON.stringify({ artifactHash: artifact(this).hash, ...state.placement, recovered: held }),
+      'application/json'
+    );
   }
 );
 
 Then(
-  "Jessica's transfer log records successful receipt from James of a verified missing shard of this artifact, identifying the shard hash and peer transport during this read",
+  'Jessica logs a verified transfer from James during this read for every stripe, naming the transport and a shard CID absent from her pre-read inventory',
   { timeout: 60_000 },
   async function (this: E2EWorld): Promise<void> {
     const state = stateFor(this);
@@ -642,33 +564,16 @@ Then(
     assert.ok(source, 'No distinct surviving source peer');
     const sourceStatus = await jsonAt<{ peerId: string }>(peerUrl(source), '/p2p/status');
     assert.ok(sourceStatus.peerId, 'Source peer has no transport identity');
-    const after = await readFile(peerLogPath(receiver), 'utf8');
-    const before = state.survivorLogBefore.get(receiver) ?? '';
-    assert.ok(
-      after.startsWith(before),
-      'Receiver log rotated during the drill; source evidence is incomplete'
-    );
-    const evidence = logFields(after.slice(before.length));
-    const sourceIndices = placement.indicesByPeer.get(source) ?? [];
-    const receiverIndices = placement.indicesByPeer.get(receiver) ?? [];
-    const sourceLine = evidence.find(row => {
-      return (
-        row.message === 'share-blob received' &&
-        row.source_peer === sourceStatus.peerId &&
-        (row.transport === 'libp2p' || row.transport === 'iroh') &&
-        sourceIndices.some(
-          index => !receiverIndices.includes(index) && row.blob_cid === placement.shardHashes[index]
-        )
-      );
-    });
-    assert.ok(sourceLine, 'direct reconstruction emitted no same-line P2P shard source evidence');
+    assert.ok(state.transferLog, 'No receiver log entries during the read');
+    const evidence = logFields(state.transferLog);
+    const transfers = transferEvidence(placement, evidence, sourceStatus.peerId);
     this.attach(
       JSON.stringify({
         artifactHash: artifact(this).hash,
         receiver,
         source,
         sourcePeerId: sourceStatus.peerId,
-        sourceLine,
+        transfers,
       }),
       'application/json'
     );
@@ -678,12 +583,73 @@ Then(
 Then(
   'Matthew has no running storage process and does not answer direct storage requests',
   async function () {
-    const response = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
-      signal: AbortSignal.timeout(2_000),
-    }).catch(() => undefined);
-    assert.ok(
-      !response && !findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(INGEST_PEER)).port)),
-      'Matthew remains reachable or has a running storage process'
+    await assertStopped(INGEST_PEER);
+  }
+);
+
+When(
+  'the harness also stops James before Jessica receives a read request',
+  { timeout: 180_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(destructiveAllowed() && state.sourceDown && state.placement && state.lock);
+    await assertStopped(INGEST_PEER);
+    const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl('james')).port));
+    assert.ok(pid && processAlive(pid), 'no unique live storage process for James');
+    state.jamesDown = true;
+    await meshControl('storage-stop', 'james');
+    await assertStopped('james');
+  }
+);
+
+async function assertIsolatedInventory(world: E2EWorld): Promise<void> {
+  const state = stateFor(world);
+  assert.ok(state.jamesDown && state.sourceDown && state.placement);
+  await Promise.all([assertStopped(INGEST_PEER), assertStopped('james')]);
+  const head = localHead('jessica');
+  const held = await inventory(state.placement.stripes, 'jessica', head);
+  assert.deepEqual(held, state.placement.survivors.jessica);
+  assert.ok(held.every(indices => indices.length < 4));
+  assert.equal(await head(artifact(world).hash), undefined, 'Jessica has a whole copy');
+}
+
+Then(
+  'Jessica has fewer than four indices of each stripe and no complete copy',
+  { timeout: 60_000 },
+  async function (this: E2EWorld) {
+    await assertIsolatedInventory(this);
+  }
+);
+
+Then(
+  'a direct read from Jessica reports the artifact incomplete within ten seconds without changing her inventory',
+  { timeout: 60_000 },
+  async function (this: E2EWorld) {
+    const hash = artifact(this).hash;
+    const start = performance.now();
+    const response = await fetch(`${peerUrl('jessica')}/blob/${hash}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await response.text();
+    const elapsedMs = performance.now() - start;
+    assert.equal(response.status, 404, 'expected a declared incomplete artifact');
+    assert.match(text, /^Blob incomplete: shard \d+ of 35 \([^)]+\) missing$/);
+    assert.ok(elapsedMs <= 10_000);
+    await assertIsolatedInventory(this);
+    this.attach(
+      JSON.stringify({ hash, elapsedMs, status: response.status, text }),
+      'application/json'
     );
+  }
+);
+
+When(
+  'the harness restores James and Matthew',
+  { timeout: 320_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(state.sourceDown && state.jamesDown);
+    await restoreStopped(state);
   }
 );

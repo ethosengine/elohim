@@ -374,3 +374,99 @@ async fn a_stale_claim_temp_is_tolerated_and_removed_only_by_the_owner() {
         );
     }
 }
+
+/// The unlocked storage adapter and the marked EPR payload store can
+/// exchange verified bytes. Opening the other's root is never an import.
+#[tokio::test]
+async fn explicit_transfer_preserves_chunk_boundaries_and_concurrent_ranges() {
+    use std::io::Cursor;
+    use tokio::io::AsyncReadExt;
+
+    let source = private_root();
+    let destination = private_root();
+    let payload = bytes(47, 9 * 1024 * 1024);
+    let writer = BlobStore::new(source.path()).await.unwrap();
+    let original = writer.store(&payload).await.unwrap();
+    drop(writer);
+    assert!(original.chunks.len() > 2);
+
+    let before = snapshot(source.path());
+    for owner in [true, false] {
+        assert!(refused_unmarked(
+            source.path(),
+            &open(source.path(), owner).await
+        ));
+        assert_eq!(snapshot(source.path()), before);
+    }
+
+    let legacy = BlobStore::new(source.path()).await.unwrap();
+    let shared = BlobStore::open_shared(destination.path()).await.unwrap();
+    let data = legacy.get(&original.cid).await.unwrap();
+    let boundary = original.chunks[0].len as usize;
+    // Split the transport one byte before the first content-defined cut.
+    let split = boundary - 1;
+    let stream = Cursor::new(data.slice(..split)).chain(Cursor::new(data.slice(split..)));
+    let imported = shared.store_stream(stream).await.unwrap();
+    assert_eq!(imported.cid, original.cid);
+    assert_eq!(imported.layout_cid, original.layout_cid);
+    assert_eq!(imported.chunks, original.chunks);
+    drop(shared);
+
+    let before = snapshot(destination.path());
+    assert!(refused_marked(&BlobStore::new(destination.path()).await));
+    assert_eq!(snapshot(destination.path()), before);
+
+    let owner = BlobStore::open_owner(destination.path()).await.unwrap();
+    let first = BlobStore::open_shared(destination.path()).await.unwrap();
+    let second = BlobStore::open_shared(destination.path()).await.unwrap();
+    let cid = &original.cid;
+    let start = split as u64;
+    let end = start + 3;
+    let tail = payload.len() - 5;
+    let (old_range, owner_range, shared_range, shared_tail) = tokio::join!(
+        legacy.get_range(cid, start, end),
+        owner.get_range(cid, start, end),
+        first.get_range(cid, start, end),
+        second.get_range(cid, tail as u64, u64::MAX),
+    );
+    for range in [old_range, owner_range, shared_range] {
+        assert_eq!(&range.unwrap()[..], &payload[split..split + 3]);
+    }
+    assert_eq!(&shared_tail.unwrap()[..], &payload[tail..]);
+}
+
+/// A corrupt last chunk invalidates even a prefix read. Recover by
+/// streaming a verified independent copy back into the unlocked store.
+#[tokio::test]
+async fn a_shared_copy_repairs_an_unlocked_payload_after_a_refused_range() {
+    use std::io::Cursor;
+
+    let live = private_root();
+    let backup = private_root();
+    let legacy = BlobStore::new(live.path()).await.unwrap();
+    let shared = BlobStore::open_shared(backup.path()).await.unwrap();
+    let data = bytes(49, 9 * 1024 * 1024);
+    let original = legacy.store(&data).await.unwrap();
+    let saved = shared.store(&data).await.unwrap();
+    assert_eq!(saved.cid, original.cid);
+    assert!(original.chunks.len() > 1);
+
+    let tail = original.chunks.last().unwrap().cid;
+    let path = elohim_blob_store::fanout_path(&live.path().join("chunks"), &tail.to_string());
+    let mut damaged = std::fs::read(&path).unwrap();
+    damaged[0] ^= 1;
+    std::fs::write(&path, damaged).unwrap();
+    assert!(legacy.present(&original.cid).await);
+    assert!(matches!(
+        legacy.get_range(&original.cid, 0, 1).await,
+        Err(BlobStoreError::HashMismatch { .. })
+    ));
+    assert_eq!(legacy.exists(&original.cid).await, Exists::Quarantined);
+
+    let verified = shared.get(&saved.cid).await.unwrap();
+    let repaired = legacy.store_stream(Cursor::new(verified)).await.unwrap();
+    assert_eq!(repaired.layout_cid, original.layout_cid);
+    assert_eq!(repaired.chunks, original.chunks);
+    assert_eq!(&legacy.get(&original.cid).await.unwrap()[..], &data[..]);
+    assert!(!live.path().join(marker::FILE).exists());
+}

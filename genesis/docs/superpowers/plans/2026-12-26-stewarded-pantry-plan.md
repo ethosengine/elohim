@@ -6,7 +6,12 @@ class: architecture
 date: 2026-12-26
 steward: human:matthew
 serves: [consuming-apps-serve-never-control]
-cites: []
+domain: D5
+sprint: verify-track
+cites:
+  - "quilt-evidence-temperature-composition-design | Separates working copies from pledged custody and reader reach. | sha256:da9837e3a28a8f72 | path: genesis/docs/superpowers/specs/2026-07-24-quilt-evidence-temperature-composition-design.md"
+  - "artifact-custody-and-reciprocal-compute-plan | Defines who can take credit and how a third party can audit a delivery. | sha256:c22f9341b1c36245 | path: genesis/docs/superpowers/plans/2026-12-26-artifact-custody-and-reciprocal-compute-plan.md"
+  - bridges/.epr-meta/consuming-apps-serve-never-control.habit.md
 tags: [artifact-store, stewardship, pantry, compute, reciprocity]
 ---
 
@@ -20,7 +25,30 @@ work again. Matthew still needs a disk.
 ## Evidence ladder
 
 - [ ] **Pantry-rehearsal** — An archived Jenkins graph survives source loss and a pantry failure with metered service and no Jenkins settlement (serves consuming-apps-serve-never-control)
+The [December 26 review](../../../../bridges/.epr-meta/consuming-apps-serve-never-control.habit.md)
+records five passing scenarios and 22 steps on a 1,179-byte graph. Both ledgers
+showed no claim on December 28. Reproduce the original case before asking for
+review. Preserve that receipt separately from the live service.
+
+- [ ] **Pantry-receipt** — A delivery can be credited only to an authorized provider operation (serves consuming-apps-serve-never-control)
+
+Start with a second read that omits the earlier provider operation in
+`bridges/jenkins/tests/stewarded.rs`. Check replay, expiry and withdrawal against
+`elohim/epr-rea/src/fold.rs` and the peer receipt path in
+`elohim/eprfs/eprfs-peer/src/blob_mount.rs`. Run `just gate elohim-epr`, `just gate eprfs`
+and `just gate jenkins-bridge`. The authorized service produces the receipt.
+Jenkins supplies provenance. The receiver must recover the original on retry.
+A missing provider history leaves credit unresolved.
+
 - [ ] **Pantry-live** — Independent provider grants bind each verified transfer and repair to the steward on an owned household (serves consuming-apps-serve-never-control)
+
+On the owned household, use the custody cases below with the scoped store from
+`sprint-lands-each-closure-once/E` and the reach check from `dataplane-convergence/K12`.
+Record the refusal after withdrawal and the replacement provider's distinct receipt.
+Compare the accountable operators using `blob-durability/Steward-account` before
+claiming independence. Pass the checked receipts to `blob-durability/Commons-mirror`.
+The [delivery master](2026-05-11-tiered-quilt-delivery-master.md) names the
+release inventory and rollback checks that inform capacity.
 - [ ] **Pantry-canary** — A bounded hp-micro10 pantry yields to the registry under pressure (serves consuming-apps-serve-never-control)
 
 ## Reproduce the isolated rung

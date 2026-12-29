@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 4
+version: 11
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -197,3 +197,39 @@ version: 4
 - **IR-G8.3** — **Step 3: Run iroh stress** — assert p99(iroh) ≤ p99(libp2p) within 10% (loopback bench shows iroh wins p50 by 4×–290×; p99 should stay ≤ libp2p without much slack) @requires:harbor-registry @requires:alpha-cluster-6peer
 
 - **IR-G8.4** — **Step 4: Commit** with the result table embedded in the test as a doc comment @requires:harbor-registry @requires:alpha-cluster-6peer
+
+- **Grant-lifecycle** — A cold reader can establish the standing of a grant at service time
+
+  Verify: Revoke before first projection, replay earlier evidence and delay the lifecycle read. Distinguish projection time from the witnessed act. Refuse new credit while standing is unresolved and preserve valid earlier service.
+
+- **REA-routing** — A recovering peer can tell which authority can supply each missing commitment
+
+  Verify: Replay wrong-notary, unanchored, author-only and genuinely missing cases. Identify each reason, do not advertise an unsupported source and prove a legitimately late row still heals.
+
+- **REA-divergence** — A peer stops repeating an unresolved lookup and can recover when evidence arrives
+
+  After: REA-routing
+
+  Verify: Use a correctly routed unresolved ID. Measure bounded retries and visible unresolved status, then supply late evidence and observe convergence. Silence must never certify absence.
+
+- **Cache-rebuild** — A peer can discard hot state and rebuild it under a device budget
+
+  Verify: With elohim-cache-core record the budget, TTL, hits, evictions, memory high water and refill latency. Flush a hot index and subscription cursor, miss a signal, restart and recover from the elected head. Expire stale session state, distinguish disposable counters from metered events and show no extra pledge, authority or service credit.
+
+- **Cache-reach** — A warm cache respects current reach through invalidation and partition
+
+  After: Cache-rebuild, K12
+
+  Verify: Prime as an admitted reader. Change the head and revoke access during a partition. Require refusal when standing cannot be established, no cross-reader leakage, bounded simultaneous refill and convergence after reconnect despite duplicate or reordered signals. Test both direct and Doorway reads.
+
+- **App-continuity** — An elected app keeps serving a consistent bundle after a storage peer stops
+
+  After: N6, Cache-reach
+
+  Verify: Require the Household-storage report. Use app-bundle-elected-delivery and app-blob-heal-on-read with cold and warm clients, remove the publisher during an update and compare HTML and asset CIDs against one elected release. Exercise a failed candidate, restart and invalidation. Measure time to usable app, p95 and p99 under archive load against declared budgets.
+
+- **Peer-performance** — Each participating runtime can serve or draw within its advertised device budget
+
+  After: Cache-reach
+
+  Verify: Require Household-storage and Object-draw. Replay native cold and warm draws, indexed lookups, expiry, concurrent misses and recovery over each supported transport with one, two and three useful peers. Compare a constrained client, storage peer and host. Record latency distributions, throughput, amplification, memory and queues against predeclared per-role budgets. Mark unsupported roles explicitly. Disable external bridges throughout.

@@ -1,0 +1,148 @@
+import { strict as assert } from 'node:assert';
+
+import { assertByteCid } from '../../src/framework/byte-address.js';
+
+const MIB = 1024 * 1024;
+const DATA = 4;
+const TOTAL = 7;
+const STRIPE_BYTES = 16 * MIB;
+
+interface Stripe {
+  index: number;
+  byte_len: number;
+  shards: { cid: string; len: number; index: number }[];
+}
+
+// The raw storage /manifest response follows ShardManifest in sharding.rs.
+export interface ManifestWire {
+  blob_cid: string;
+  byte_len: number;
+  erasure: { id: string; data: number; parity: number };
+  stripes: Stripe[];
+}
+
+export function fixtureStripes(manifest: ManifestWire, hash: string, size: number): Stripe[] {
+  assert.equal(size, 68 * MIB, 'expected the 68 MiB source-loss fixture');
+  assert.equal(manifest.blob_cid, hash, 'manifest does not describe this run');
+  assert.equal(manifest.byte_len, size, 'manifest byte length');
+  assert.deepEqual(manifest.erasure, { id: 'rs-gf8-0x11d-v1', data: DATA, parity: TOTAL - DATA });
+  assert.equal(manifest.stripes.length, Math.ceil(size / STRIPE_BYTES), 'stripe count');
+  // All data is fresh random input. Aliasing would make a receipt ambiguous.
+  const seen = new Set([hash]);
+  for (const [position, stripe] of manifest.stripes.entries()) {
+    const length = Math.min(STRIPE_BYTES, size - position * STRIPE_BYTES);
+    assert.equal(stripe.index, position, 'stripe order');
+    assert.equal(stripe.byte_len, length, `stripe ${position} coverage`);
+    assert.equal(stripe.shards.length, TOTAL, `stripe ${position} shard count`);
+    for (const [index, shard] of stripe.shards.entries()) {
+      assert.equal(shard.index, index, `stripe ${position} shard order`);
+      assert.equal(shard.len, Math.ceil(length / DATA), `stripe ${position} shard ${index} length`);
+      assertByteCid(shard.cid, 'fixture shard');
+      assert.ok(!seen.has(shard.cid), `repeated fixture CID ${shard.cid}`);
+      seen.add(shard.cid);
+    }
+  }
+  return manifest.stripes;
+}
+
+type Head = (cid: string) => Promise<number | undefined>;
+
+export async function inventory(stripes: Stripe[], peer: string, head: Head): Promise<number[][]> {
+  const held: number[][] = [];
+  for (const stripe of stripes) {
+    const indices: number[] = [];
+    for (const shard of stripe.shards) {
+      const size = await head(shard.cid);
+      if (size === undefined) continue;
+      assert.equal(size, shard.len, `${peer} stripe ${stripe.index} shard ${shard.index} length`);
+      indices.push(shard.index);
+    }
+    held.push(indices);
+  }
+  return held;
+}
+
+export async function coldSurvivors(stripes: Stripe[], hash: string, jessica: Head, james: Head) {
+  const left = await inventory(stripes, 'jessica', jessica);
+  const right = await inventory(stripes, 'james', james);
+  for (const { index } of stripes) {
+    const distinct = new Set([...left[index], ...right[index]]);
+    assert.ok(distinct.size >= DATA, `stripe ${index} has only ${distinct.size} survivor indices`);
+    assert.ok(left[index].length < DATA, `jessica warmed stripe ${index}`);
+    assert.ok(right[index].length < DATA, `james warmed stripe ${index}`);
+  }
+  assert.equal(await jessica(hash), undefined, 'jessica holds a complete copy');
+  assert.equal(await james(hash), undefined, 'james holds a complete copy');
+  return { jessica: left, james: right };
+}
+
+export interface Placement {
+  stripes: Stripe[];
+  survivors: Awaited<ReturnType<typeof coldSurvivors>>;
+}
+
+type LogRow = Record<string, unknown>;
+
+export function requirePlacement(
+  { stripes, survivors }: Placement,
+  matthew: number[][],
+  fields: LogRow[],
+  contentId: string,
+  holders: { jessica: string; james: string }
+): void {
+  const rows = fields.filter(row => row.content_id === contentId);
+  let assigned = 0;
+  for (const { index, shards } of stripes) {
+    const all = new Set([
+      ...matthew[index],
+      ...survivors.jessica[index],
+      ...survivors.james[index],
+    ]);
+    assert.equal(all.size, TOTAL, `stripe ${index} incomplete household placement`);
+    for (const name of ['jessica', 'james'] as const) {
+      for (const position of survivors[name][index]) {
+        assigned++;
+        assert.ok(
+          rows.some(
+            row =>
+              row.message === 'Shard distributed' &&
+              row.peer === holders[name] &&
+              row.stripe_index === index &&
+              row.shard_index === position &&
+              row.shard_cid === shards[position].cid &&
+              (row.transport === 'libp2p' || row.transport === 'iroh')
+          ),
+          `missing acknowledgement for ${name} stripe ${index} shard ${position}`
+        );
+      }
+    }
+  }
+  assert.ok(
+    rows.some(
+      row => row.message === 'Shard distribution complete' && Number(row.shards) >= assigned
+    ),
+    'distribution has not completed for all survivor placements'
+  );
+}
+
+export function transferEvidence(
+  { stripes, survivors }: Placement,
+  fields: LogRow[],
+  peerId: string
+) {
+  return stripes.map(({ index, shards }) => {
+    const missing = survivors.james[index].filter(i => !survivors.jessica[index].includes(i));
+    const sourceLine = fields.find(
+      row =>
+        row.message === 'share-blob received' &&
+        row.source_peer === peerId &&
+        missing.some(
+          i =>
+            (row.transport === 'libp2p' && row.blob_cid === shards[i].cid) ||
+            (row.transport === 'iroh' && row.blob_hash === shards[i].cid)
+        )
+    );
+    assert.ok(sourceLine, `stripe ${index} lacks verified transfer from James of a missing shard`);
+    return { stripe: index, sourceLine };
+  });
+}

@@ -1535,10 +1535,7 @@ pub enum P2PCommand {
     /// Push a shard to a peer for replication
     PushShard {
         peer_id: PeerId,
-        cid: ByteCid,
-        data: Vec<u8>,
-        /// App scope of the placement, so the holder can claim its own custody.
-        h_app_id: Option<String>,
+        request: Box<ShardRequest>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     /// List connected peers with identify info
@@ -2332,9 +2329,7 @@ impl P2PHandle {
         label: &str,
         libp2p_id: Option<&str>,
         iroh_addr: Option<IrohPushAddr>,
-        cid: &ByteCid,
-        data: Vec<u8>,
-        h_app_id: &str,
+        request: ShardRequest,
     ) -> Result<&'static str, String> {
         use crate::p2p::transport_paths::{global, OpClass, Route, Transport};
         let mut eligible: Vec<Transport> = Vec::with_capacity(2);
@@ -2360,16 +2355,14 @@ impl P2PHandle {
             let started = std::time::Instant::now();
             let res: Result<(), String> = match t {
                 Transport::Libp2p => match libp2p_id {
-                    Some(id) => self.push_shard(id, cid, data.clone(), Some(h_app_id)).await,
+                    Some(id) => self.send_shard_push(id, request.clone()).await,
                     None => Err("no libp2p binding".to_string()),
                 },
                 Transport::Iroh => {
                     #[cfg(feature = "p2p-iroh")]
                     {
                         match iroh_addr.clone() {
-                            Some(addr) => {
-                                push_shard_over_iroh(addr, cid, data.clone(), h_app_id).await
-                            }
+                            Some(addr) => push_shard_over_iroh(addr, &request).await,
                             None => Err("no iroh binding".to_string()),
                         }
                     }
@@ -2399,6 +2392,18 @@ impl P2PHandle {
         data: Vec<u8>,
         h_app_id: Option<&str>,
     ) -> Result<(), String> {
+        self.send_shard_push(
+            peer_id,
+            ShardRequest::Push {
+                cid: *cid,
+                data,
+                h_app_id: h_app_id.map(str::to_string),
+            },
+        )
+        .await
+    }
+
+    async fn send_shard_push(&self, peer_id: &str, request: ShardRequest) -> Result<(), String> {
         let peer_id: PeerId = peer_id
             .parse()
             .map_err(|e| format!("Invalid peer ID: {e}"))?;
@@ -2406,9 +2411,7 @@ impl P2PHandle {
         self.command_tx
             .send(P2PCommand::PushShard {
                 peer_id,
-                cid: *cid,
-                data,
-                h_app_id: h_app_id.map(str::to_string),
+                request: Box::new(request),
                 reply: tx,
             })
             .await
@@ -2480,10 +2483,30 @@ impl P2PHandle {
         pool: &crate::db::DbPool,
         h_app_id: &str,
     ) -> Result<usize, String> {
+        // Single creates, bulk creates and boot backfill all pass this boundary.
+        // Raw shares are readable. Scoped custody needs its own encrypted path.
+        let (expected, reach) = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| format!("placement DB connection: {e}"))?;
+            crate::db::content_diesel::placement_target(
+                &mut conn,
+                &crate::db::AppContext::new(h_app_id),
+                content_id,
+            )
+            .map_err(|e| e.to_string())?
+            .ok_or("missing content for shard placement")?
+        };
+        if !crate::reach_verifier::rules::p2p_shard::permits_raw_placement(&reach) {
+            return Err("content reach excludes raw shard distribution".into());
+        }
         let encoder = crate::sharding::ShardEncoder::new(crate::sharding::ShardConfig::default());
         let (manifest, stripe_shards) = encoder
-            .encode(blob_data, "application/octet-stream", "commons")
+            .encode(blob_data, "application/octet-stream", &reach)
             .map_err(|e| format!("shard manifest encode: {e}"))?;
+        if expected.as_deref().and_then(|cid| ByteCid::parse(cid).ok()) != Some(manifest.blob_cid) {
+            return Err("content no longer references this payload".into());
+        }
         // The custody units in placement order, with their bytes: the stripes'
         // shards when erasure-coded, else the payload's chunks.
         let units: Vec<(ByteCid, Vec<u8>)> = if manifest.stripes.is_empty() {
@@ -2545,7 +2568,7 @@ impl P2PHandle {
             .select(&crate::services::peer_selection::SelectionInput {
                 h_app_id,
                 content_id,
-                content_reach: "commons", // TODO(plan-1-followup): derive from content manifest
+                content_reach: &reach,
                 desired_count: total_shards,
             })
             .map_err(|e| format!("peer selection: {e}"))?;
@@ -2593,9 +2616,7 @@ impl P2PHandle {
             map
         };
 
-        // Self-stewardship seam. `peer_statuses` is structurally SELF-ONLY today
-        // (author-local rows; cross-agent aggregation deferred in the
-        // infrastructure zome), so `peer_selection` can select THIS node. Dialing
+        // The selector can choose this node alongside remote holders. Dialing
         // yourself is wrong — you have no transport binding to yourself, so the
         // selection landed on the "unresolvable" arm and every shard was skipped
         // (`elohim_shard_push_peer_unresolved_total` climbing on exactly the pod
@@ -2696,7 +2717,23 @@ impl P2PHandle {
                 let Some(store) = pantry else {
                     continue;
                 };
-                let held = VerifiedRead::of(store, hash).await;
+                // FastCDC chunks of the source are not its Reed-Solomon units.
+                // Deposit only our assigned RS units from a verified source,
+                // then require a whole read by the same CID a peer will ask for.
+                let held = if !manifest.stripes.is_empty() {
+                    if self_full_copy_verified {
+                        if let Err(error) = store.store(shard_data).await {
+                            warn!(content_id, shard_index = i, %error, "local shard deposit failed");
+                            continue;
+                        }
+                    }
+                    VerifiedRead {
+                        unit: *hash,
+                        verified: store.get(hash).await.is_ok(),
+                    }
+                } else {
+                    VerifiedRead::of(store, hash).await
+                };
                 let Ok(mut conn) = pool.get() else { continue };
                 match crate::services::self_stewardship::record_self_held_shard(
                     &mut conn,
@@ -2710,6 +2747,8 @@ impl P2PHandle {
                             content_id,
                             shard_index = i,
                             peer = %peer.peer_id,
+                            stripe_index = slot.stripe_index,
+                            shard_cid = %hash,
                             "Shard recorded as self-held (unit read back verified from the local pantry; no push)"
                         );
                         // Cross-pod convergence: announce this self-held custody
@@ -2779,21 +2818,31 @@ impl P2PHandle {
             // the same key the pull leg and the reconcile arms observe under.
             let dial_label: String = dial_id.cloned().unwrap_or_else(|| peer.peer_id.clone());
 
+            let request = if manifest.stripes.is_empty() && manifest.chunks.len() == 1 {
+                ShardRequest::Push {
+                    cid: *hash,
+                    data: shard_data.clone(),
+                    h_app_id: Some(h_app_id.to_string()),
+                }
+            } else {
+                ShardRequest::Place {
+                    data: shard_data.clone(),
+                    h_app_id: h_app_id.to_string(),
+                    manifest: Box::new(manifest.clone()),
+                    stripe_index: slot.stripe_index,
+                    unit_index: u32::try_from(i).map_err(|_| "unit index exceeds wire limit")?,
+                }
+            };
             match self
-                .push_shard_routed(
-                    &dial_label,
-                    dial_id.map(String::as_str),
-                    iroh_addr,
-                    hash,
-                    shard_data.clone(),
-                    h_app_id,
-                )
+                .push_shard_routed(&dial_label, dial_id.map(String::as_str), iroh_addr, request)
                 .await
             {
                 Ok(transport) => {
                     tracing::info!(
                         content_id,
                         shard_index = i,
+                        stripe_index = slot.stripe_index,
+                        shard_cid = %hash,
                         peer = %peer.peer_id,
                         dial = %dial_label,
                         transport,
@@ -5328,21 +5377,14 @@ impl P2PNode {
             }
             P2PCommand::PushShard {
                 peer_id,
-                cid,
-                data,
-                h_app_id,
+                request,
                 reply,
             } => {
-                let request = ShardRequest::Push {
-                    cid,
-                    data,
-                    h_app_id,
-                };
                 let request_id = swarm
                     .behaviour_mut()
                     .shard_protocol
-                    .send_request(&peer_id, request);
-                debug!(peer = %peer_id, cid = %cid, request_id = ?request_id, "Sent shard push request to peer");
+                    .send_request(&peer_id, *request);
+                debug!(peer = %peer_id, request_id = ?request_id, "Sent shard push request to peer");
                 self.pending_shard_pushes
                     .lock()
                     .await
@@ -11771,26 +11813,19 @@ fn iroh_push_addr_for(_agent_cid: &str, _libp2p_id: Option<&str>) -> Option<Iroh
 }
 
 /// Write-time custody push over the iroh shard ALPN — the same
-/// `ShardRequest::Push` the libp2p leg sends, answered by the shared
+/// push or composite placement the libp2p leg sends, answered by the shared
 /// `ShardService` responder (`PushAck`).
 #[cfg(feature = "p2p-iroh")]
 async fn push_shard_over_iroh(
     addr: iroh::EndpointAddr,
-    cid: &ByteCid,
-    data: Vec<u8>,
-    h_app_id: &str,
+    request: &ShardRequest,
 ) -> Result<(), String> {
     use crate::p2p_iroh::IrohShardClient;
     let leg = crate::p2p_iroh::iroh_fetch_leg().ok_or_else(|| "iroh leg not ready".to_string())?;
     let client = IrohShardClient::new(leg.endpoint());
-    let request = ShardRequest::Push {
-        cid: *cid,
-        data,
-        h_app_id: Some(h_app_id.to_string()),
-    };
     match tokio::time::timeout(
         std::time::Duration::from_secs(30),
-        client.request(addr, &request),
+        client.request(addr, request),
     )
     .await
     {
