@@ -489,7 +489,8 @@ of one branch queue; a newer run does not abort the active one.
 
 `pipeline-results.mjs` holds the shared classification: `SUCCESS` and
 `UNSTABLE` count as success, `FAILURE` is a failure, `ABORTED` is waste, and
-`NOT_BUILT` is skipped. A `NOT_BUILT` build did not run and an `ABORTED` build
+`NOT_BUILT` is skipped. A `NOT_BUILT` build usually did not run (the exceptions are under
+[A pipeline shows `NOT_BUILT`](#a-pipeline-shows-not_built)) and an `ABORTED` build
 never reached a verdict, so neither is a pass. A downstream build ends
 `ABORTED` when a person stops it or when the orchestrator run waiting on it is
 aborted; a long-running pipeline keeps running even then. A newer Edge, DNA or Sophia
@@ -555,7 +556,7 @@ long-running pipeline that no selected pipeline depends on is dispatched
 without waiting, so its baseline advances at dispatch. If it later fails, the
 failure shows only in that pipeline's own Jenkins view, and the next push does
 not re-dispatch it unless its files change again or a `[build:*]` tag names it.
-Per-pipeline baselines never add a pipeline to the selection; every run reads
+Per-pipeline baselines never add a pipeline to the selection; every `auto` run without `FORCE_COMMIT` reads
 them, through the already-built filter described below, to drop pipelines already built.
 
 For example, a run builds DNA and edge together; DNA succeeds and edge fails. The DNA baseline moves to this commit and edge's
@@ -726,7 +727,7 @@ which spans several pushes after a failed run. Jenkins also marks a step stale
 when a build-process file's hash changed and propagates staleness through step
 dependencies, while the local walker matches build-process files only when they
 appear in the diff and does not propagate. Jenkins adds Genesis on `dev`, never dispatches the orchestrator itself, cannot see the Sophia
-manifest, and on every run drops pipelines already built at the commit unless
+manifest, and on every `auto` run without `FORCE_COMMIT` drops pipelines already built at the commit unless
 force-dispatched. To
 compare Jenkins's own plan with what it dispatched, read the
 `build-graph-reconciliation.json` that `reconcile-build-graph.mjs` archives on
@@ -734,7 +735,7 @@ the orchestrator build.
 
 ### A pipeline shows `NOT_BUILT`
 
-Nothing ran, so it has not passed. Something other than the orchestrator or a
+It has not passed, and usually nothing ran. Something other than the orchestrator or a
 person started the build and it skipped itself. Two other cases did run in part: an
 Edge or DNA build that a newer one interrupted can end so, even after it began to deploy,
 and so does a validate-only Edge run that could not measure the fleet. Check the orchestrator build for the same
@@ -779,7 +780,7 @@ each downstream job on the pushed branch (the cross-repository conductor job
 runs on its pinned branch), and each pipeline chooses its environment from the
 branch name.
 
-- dev → alpha, main → prod (paused); from any other branch the orchestrator deploys nothing
+- dev → alpha; main → prod, and an orchestrated Edge deploy on main rolls alpha too, because the orchestrator sends `FORCE_BUILD` and `FORCE_DEPLOY`. Production is only recorded as paused in a comment; the Edge prod deploy stage has no check for it. From any other branch the orchestrator deploys nothing
 
 Genesis, for example, sends `main` to `elohim.host`, `staging` and `staging-*`
 to `staging.elohim.host`, and every other branch to `alpha.elohim.host`. Only
@@ -787,7 +788,7 @@ to `staging.elohim.host`, and every other branch to `alpha.elohim.host`. Only
 [Triggers](#triggers)); a pull-request run starts the `PR-<n>` Edge job,
 which never deploys. On `dev`, the `elohim-edge` alpha deploy stage runs on every
 orchestrator dispatch that is not below deploy. Below deploy are, for example,
-`[edge:validate-only]`, a `[run:…]` tag, and a change that makes only the
+`[edge:validate-only]`, a `[run:…]` tag with neither `[build:edge]` nor `[deploy-only]` beside it, and a change that makes only the
 `dataplane-validation` step stale while no `[build:edge]` forces a full run. So any other
 push to `dev` that selects edge can roll alpha's peer pods, unless the DNA build beside it
 does not end `SUCCESS`. The comment above `VERSION_ENDPOINTS` in the orchestrator
