@@ -49,3 +49,5 @@ DELTA 2026-12-29e (RED preserved): The retained Resiliency shift finished author
 DELTA 2026-12-29f (RED preserved): Review caught a live test using the shared expiry for a renewed pilot. The corrected saga test passed. One second after the shared deadline, the policy test admitted Resiliency and refused Lenses. Both plans pin the whole policy, so prior authorizations still require revalidation.
 
 DELTA 2026-12-29g (RED preserved): The first Resiliency report mapped 58 of its 58 assertions but omitted the Jenkins bridge retirement and the stale-edge backlog from T6. A second reader caught both. We stopped verification and added a source-only inventory and a check of numbered deliveries to the skill. No planning or product acceptance follows from the fraction.
+
+DELTA 2026-12-29h (RED preserved) — The Resiliency review at dc1737afa9 mapped 74 assertions from 19 sources. Four decisions and three challenges remain. The shift exhausted its retry budget before fulfillment. The planning-steward agent still needs a Steward to sponsor its Contributor affiliation. A successor must verify the gates and obtain independent planning acceptance before replay.

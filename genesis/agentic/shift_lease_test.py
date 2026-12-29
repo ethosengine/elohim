@@ -367,6 +367,23 @@ class ShiftLease(unittest.TestCase):
         thread.start()
         return address, thread, errors
 
+    def test_session_show_shares_one_response_deadline_across_all_lease_checks(self):
+        env = {'BERTH_SESSION': self.session, lease.PROXY_ENV[0]: '@fixture', lease.PROXY_ENV[1]: 'fixture-token'}
+        for argv, clock, timeouts, expected in [
+            (['session-show'], [0, 0, 7, 8], [5, 30, 23, 22], 0),
+            (['session-show'], [0, 0, 7, 31], [5, 30, 23], 3),
+            (['who', 'mesh'], [0, 0, 7], [5, 5], 3),
+        ]:
+            with self.subTest(argv=argv, clock=clock), patch.object(lease.socket, 'socket') as factory, \
+                    patch.object(lease.time, 'monotonic', side_effect=clock):
+                stream = factory.return_value.__enter__.return_value
+                stream.recv.side_effect = [b'{"exit":0,', b'"stdout":"",', b'"stderr":""}\n']
+                result = lease.proxy_request(argv, env)
+                self.assertEqual(result['exit'], expected)
+                if expected:
+                    self.assertIn('timed out', result['stderr'])
+                self.assertEqual([call.args[0] for call in stream.settimeout.call_args_list], timeouts)
+
     def test_proxy_refuses_grant_holder_claim_and_release(self):
         ok, _, reason = self.berth.claim('cargo', self.session, ttl_s=1800)
         self.assertTrue(ok, reason)
@@ -506,7 +523,8 @@ class ShiftLease(unittest.TestCase):
                                       'argv': [sys.executable, '-c', script]}]
         fixture.fixture.freeze()
         process = fixture.launch('claude')
-        fixture.wait_for(marker.exists)
+        # The worker must finish four delegated commands before it can write the marker.
+        fixture.wait_for(marker.exists, timeout=30)
         result = json.loads(marker.read_text())
         self.assertTrue(all(row['exit'] == 0 for row in result), result)
         host = Berth(d=fixture.env['BERTH_DIR'], policy_path='/nonexistent/shift-fixture-policy')
