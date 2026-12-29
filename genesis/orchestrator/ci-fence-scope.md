@@ -336,6 +336,8 @@ runs in full and no `fence proof:` line appears for it. Check these five before 
    `bootstrapInventoryAt` returns for the commit must be empty. For a gate that runs cargo that list also names
    `CARGO_TARGET_POOL_FAMILY`. To keep a warm build folder, put the family in the worktree's own record (`detect_family`
    in `pool-lib.sh`) instead of the environment.
+   It also names a cargo or rustup setting that the gate would take from the shell, such as `CARGO_BUILD_JOBS`
+   (`jenkins-bridge`, 28 December), outside the few that `gate-bootstrap-inventory.json` allows. A gate whose manifest or policy sets that name itself, as `eprfs` does, is not affected.
 3. **Both devices have the same key.** `gateKeyMaterial`, called with the environment of `gateChildEnv`, gives the key and
    its parts without a run. For `orchestrator` and `orchestrator-tree` the Node version is a part. For `orchestrator-tree`
    so are the release or version of every tool in `treeEnv.tools` (`suite-reads.json`), and whether each setting marked
