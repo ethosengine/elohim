@@ -97,10 +97,10 @@ impl ExtractionCache {
     }
 
     /// Check if an app's extraction is current (matching hash, not expired).
-    pub async fn is_current(&self, app_id: &str, blob_hash: &str) -> bool {
+    pub async fn is_current(&self, app_id: &str, blob_cid: &str) -> bool {
         let index = self.index.read().await;
         match index.get(app_id) {
-            Some(entry) => entry.blob_hash == blob_hash && !self.is_expired(entry),
+            Some(entry) => entry.blob_hash == blob_cid && !self.is_expired(entry),
             None => false,
         }
     }
@@ -141,7 +141,7 @@ impl ExtractionCache {
     pub async fn put_app(
         &self,
         app_id: &str,
-        blob_hash: &str,
+        blob_cid: &str,
         files: Vec<(String, Vec<u8>)>,
     ) -> Result<(), CacheError> {
         let total_size: u64 = files.iter().map(|(_, data)| data.len() as u64).sum();
@@ -172,7 +172,7 @@ impl ExtractionCache {
         index.insert(
             app_id.to_string(),
             AppCacheEntry {
-                blob_hash: blob_hash.to_string(),
+                blob_hash: blob_cid.to_string(),
                 extracted_at: now,
                 last_accessed: now,
                 total_size,
@@ -207,15 +207,15 @@ impl ExtractionCache {
         Ok(())
     }
 
-    /// Evict every extraction made from `blob_hash`, whatever key it was
+    /// Evict every extraction made from `blob_cid`, whatever key it was
     /// cached under. Returns how many were evicted.
-    pub async fn evict_blob(&self, blob_hash: &str) -> Result<usize, CacheError> {
+    pub async fn evict_blob(&self, blob_cid: &str) -> Result<usize, CacheError> {
         let _publication = self.publication.lock().await;
         let app_ids: Vec<String> = {
             let index = self.index.read().await;
             index
                 .iter()
-                .filter(|(_, entry)| entry.blob_hash == blob_hash)
+                .filter(|(_, entry)| entry.blob_hash == blob_cid)
                 .map(|(app_id, _)| app_id.clone())
                 .collect()
         };

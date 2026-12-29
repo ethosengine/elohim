@@ -450,7 +450,7 @@ pub enum SwarmRaceOutcome {
 /// ingress convention) and attempt the full swarm-spread shard fetch before
 /// giving up.
 pub async fn race_fetch_with_swarm(
-    blob_hash: &ByteCid,
+    blob_cid: &ByteCid,
     candidates: Vec<String>,
     conn: &mut SqliteConnection,
     fresh_after: &str,
@@ -459,13 +459,13 @@ pub async fn race_fetch_with_swarm(
     // The publisher can disappear immediately after placement. A survivor
     // with a striped layout can go straight to the missing unit races.
     let budget = crate::p2p::blob_fetch::FetchBudget::for_stall(params.per_peer_timeout);
-    let local = crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_hash)
+    let local = crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid)
         .filter(|m| !m.stripes.is_empty() && budget.admits_manifest(m));
     let manifest = if let Some(layout) = local {
         Box::new(layout)
     } else {
         let outcome = race_fetch_dual(
-            blob_hash,
+            blob_cid,
             candidates.clone(),
             params.cmd_tx,
             |p: &str| params.connected.contains(p),
@@ -479,7 +479,7 @@ pub async fn race_fetch_with_swarm(
                 return SwarmRaceOutcome::Hit { bytes, source_peer }
             }
             FetchOutcome::Manifest { manifest, .. } => {
-                if manifest.blob_cid != *blob_hash
+                if manifest.blob_cid != *blob_cid
                     || !budget.admits_manifest(&manifest)
                     || manifest.validate().is_err()
                 {
@@ -623,7 +623,7 @@ pub fn enrich_candidates(
 /// existing `parallelism` knob; no new retry loop, no queue, no second
 /// concurrency dial.
 pub async fn race_fetch_dual(
-    blob_hash: &ByteCid,
+    blob_cid: &ByteCid,
     candidates: Vec<String>,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
     // `Sync` (not just `Fn`) because the dual path boxes the libp2p leg into a
@@ -637,7 +637,7 @@ pub async fn race_fetch_dual(
     if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
         return race_both_planes(
             leg,
-            blob_hash,
+            blob_cid,
             candidates,
             cmd_tx,
             &is_connected,
@@ -648,7 +648,7 @@ pub async fn race_fetch_dual(
     }
 
     race_fetch(
-        blob_hash,
+        blob_cid,
         candidates,
         cmd_tx,
         &is_connected,
@@ -675,7 +675,7 @@ pub async fn race_fetch_dual(
 )]
 async fn race_both_planes(
     leg: &'static crate::p2p_iroh::IrohFetchLeg,
-    blob_hash: &ByteCid,
+    blob_cid: &ByteCid,
     candidates: Vec<String>,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
     is_connected: &(impl Fn(&str) -> bool + Sync),
@@ -684,7 +684,7 @@ async fn race_both_planes(
 ) -> FetchOutcome {
     use futures::future::FutureExt;
 
-    let wire_addr = *blob_hash;
+    let wire_addr = *blob_cid;
 
     // iroh reachability is INDEPENDENT of libp2p connectedness: a peer we are
     // not libp2p-connected to may still be dialable over QUIC. So enrich over
@@ -700,7 +700,7 @@ async fn race_both_planes(
     let legs = plan_race_legs(iroh_targets.len(), libp2p_candidates);
     if legs == RaceLegs::Libp2pOnly {
         return race_fetch(
-            blob_hash,
+            blob_cid,
             candidates,
             cmd_tx,
             is_connected,
@@ -716,7 +716,7 @@ async fn race_both_planes(
     if legs == RaceLegs::Both {
         in_flight.push(
             race_fetch(
-                blob_hash,
+                blob_cid,
                 candidates.clone(),
                 cmd_tx,
                 is_connected,
@@ -751,7 +751,7 @@ async fn race_both_planes(
                         );
                         tracing::warn!(
                             target: "elohim_storage::blob_fetch",
-                            blob_hash = %wire,
+                            blob_cid = %wire,
                             source_peer = %peer_id,
                             transport = "iroh",
                             after_s = started.elapsed().as_secs(),
@@ -783,7 +783,7 @@ async fn race_both_planes(
                             ))) if manifest.blob_cid == wire => {
                                 tracing::debug!(
                                     target: "recovery::transport",
-                                    blob_hash = %wire,
+                                    blob_cid = %wire,
                                     source_peer = %peer_id,
                                     transport = "iroh",
                                     units = manifest.custody_units().len(),
@@ -809,7 +809,7 @@ async fn race_both_planes(
                         );
                         tracing::warn!(
                             target: "elohim_storage::blob_fetch",
-                            blob_hash = %wire,
+                            blob_cid = %wire,
                             source_peer = %peer_id,
                             transport = "iroh",
                             after_ms = started.elapsed().as_millis() as u64,
@@ -835,7 +835,7 @@ async fn race_both_planes(
                             );
                             tracing::debug!(
                                 target: "recovery::transport",
-                                blob_hash = %wire,
+                                blob_cid = %wire,
                                 source_peer = %peer_id,
                                 transport = "iroh",
                                 "share-blob received"
@@ -847,7 +847,7 @@ async fn race_both_planes(
                         } else {
                             tracing::warn!(
                                 target: "elohim_storage::blob_fetch",
-                                blob_hash = %wire,
+                                blob_cid = %wire,
                                 source_peer = %peer_id,
                                 transport = "iroh",
                                 bytes = bytes.len(),
@@ -868,7 +868,7 @@ async fn race_both_planes(
                             );
                             warn!(
                                 target: "elohim_storage::blob_swarm",
-                                blob_hash = %wire,
+                                blob_cid = %wire,
                                 source_peer = %peer_id,
                                 "T2: iroh-served bytes failed hash verification — discarded"
                             );

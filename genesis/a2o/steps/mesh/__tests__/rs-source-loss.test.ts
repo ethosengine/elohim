@@ -148,14 +148,16 @@ void test('repeated shard indices require distinct placement acknowledgements an
   const receipts: Record<string, string>[] = stripes.map(s => ({
     message: 'share-blob received',
     source_peer: 'James',
-    ...(s.index === 4
-      ? { transport: 'iroh', blob_hash: s.shards[2].cid }
-      : { transport: 'libp2p', blob_cid: s.shards[2].cid }),
+    transport: s.index === 4 ? 'iroh' : 'libp2p',
+    blob_cid: s.shards[2].cid,
   }));
   assert.equal(transferEvidence(placement, receipts, 'James').length, 5);
   receipts[4].source_peer = 'other';
   assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
   receipts[4].source_peer = 'James';
-  receipts[4].blob_hash = stripes[4].shards[0].cid;
+  receipts[4].transport = 'unknown';
+  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+  receipts[4].transport = 'iroh';
+  receipts[4].blob_cid = stripes[4].shards[0].cid;
   assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
 });

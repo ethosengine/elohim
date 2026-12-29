@@ -136,11 +136,8 @@ export function transferEvidence(
       row =>
         row.message === 'share-blob received' &&
         row.source_peer === peerId &&
-        missing.some(
-          i =>
-            (row.transport === 'libp2p' && row.blob_cid === shards[i].cid) ||
-            (row.transport === 'iroh' && row.blob_hash === shards[i].cid)
-        )
+        (row.transport === 'libp2p' || row.transport === 'iroh') &&
+        missing.some(i => row.blob_cid === shards[i].cid)
     );
     assert.ok(sourceLine, `stripe ${index} lacks verified transfer from James of a missing shard`);
     return { stripe: index, sourceLine };
