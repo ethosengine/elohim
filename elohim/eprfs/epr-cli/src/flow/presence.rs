@@ -52,7 +52,7 @@ pub struct Disclosure {
 }
 
 /// A disclosure with every field set, for the serve statement's stored sample.
-#[cfg(test)]
+#[cfg(all(test, feature = "peer"))]
 pub(crate) fn maximal_disclosure() -> Disclosure {
     Disclosure {
         offers: vec![Offer {

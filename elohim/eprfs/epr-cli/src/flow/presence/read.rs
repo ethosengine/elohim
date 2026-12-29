@@ -420,7 +420,10 @@ impl Query<'_> {
         } = self;
         let mut rows = vec![];
         let mut issues = Vec::new();
+        #[cfg(feature = "peer")]
         let mut heads = BTreeMap::<String, Value>::new();
+        #[cfg(not(feature = "peer"))]
+        let heads = BTreeMap::<String, Value>::new();
         let (input, local) = std::thread::scope(|scope| {
             #[cfg(feature = "peer")]
             scope.spawn(|| {

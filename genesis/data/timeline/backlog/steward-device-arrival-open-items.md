@@ -6287,7 +6287,7 @@ storage after seeding is suspected and not proven.
 
 **Done when** the stall is found in storage's own readings, and a seeding run leaves app files reachable.
 
-## Row 353 — two warnings stand in `epr-cli` when it is built without `peer` (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
+## Row 353 — `epr-cli` has clippy errors when it is built without `peer` (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 
 Astra read the help list (46854da0) and named two older warnings. `heads` in `src/flow/presence/read.rs` is declared mutable, and only
 code under `peer` changes it. `maximal_disclosure` in `src/flow/presence.rs` is compiled for every test build, and its one caller is in
@@ -6296,7 +6296,12 @@ Read in the source, not compiled.
 
 **Done when** clippy with warnings denied passes for the library and its tests without `peer`.
 
-**Change made (2026-12-29), not yet compiled without `peer`.** `heads` is mutable only under `peer`, and `maximal_disclosure` is compiled only for tests with `peer`. The row stays open until the clippy run above passes.
+**Changed (2026-12-29).** `heads` is mutable only under `peer`, and `maximal_disclosure` is compiled only for tests with `peer`.
+
+**Compiled on Ethosengine (2026-12-30), clippy with warnings denied, library and tests.** With default features it passes. Without `peer`
+it fails before and after this change: 9 errors in the library and 25 with tests at def914de, 8 and 24 with the change. The one that went
+is the unused `mut` on `heads`. The rest are in `src/device/arrival.rs`, `src/device/supervise.rs` and `src/flow/mod.rs`: items that only
+code under `peer` uses, tests that name peer types, and a branch that always returns. The row stays open.
 
 ## Row 354 — a worktree installed without setup scripts fails the tree suite with a message that names no cause (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 
