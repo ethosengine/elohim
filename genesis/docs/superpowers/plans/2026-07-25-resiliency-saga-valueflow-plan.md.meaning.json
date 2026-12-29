@@ -1,0 +1,35 @@
+{
+  "purpose": "Separate identifying the missing chapter from proving custody admission",
+  "collectives": [
+    "fixture:builders",
+    "fixture:reviewers"
+  ],
+  "left": {
+    "term": "Chapter 12 coverage",
+    "scope": "Locate the chapter missing from the historical eleven",
+    "sourceCid": "bafkreibrzptgcosh4lcmjk33gfkkaanxbt6bqn42xiruw6ae6rytlc5weu",
+    "passage": "The landed status covers the implementation above. The September receipt recorded at\n`b407cad7f` covered eleven chapters. The saga now has twelve commitments. A device\nwithout the original receipt cannot independently confirm that run or infer a regression.\n\nChapter 12 remains work in progress. Its feature names\n`@concern:addresses-are-declared-profiles`. The `saga-status.py` reader only recognizes\nconcerns beginning with `saga-`. Until the reader can match the actual tag to the exact\nfeature, inspect the report by surface and concern. Leave this discrepancy open.\nNeither an absent match nor the earlier eleven passes settles custody admission.",
+    "requires": {
+      "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue": true
+    }
+  },
+  "right": {
+    "term": "Chapter 12 coverage",
+    "scope": "Verify admission for Trusted and higher scopes",
+    "sourceCid": "bafkreifqeqwu36s5xuh25acx5wqahmqddpkkknpszr7e2sfrhda254qp3e",
+    "passage": "@e2e @dataplane @act:i @wip @concern:addresses-are-declared-profiles @requires:household-nodes @requires:owned-substrate\nFeature: Chapter 12 — sharing scope determines whether custody can admit a head\n  Matthew wants to keep private work private and know when a shared release has\n  earned the protection it promises. Jessica and James each run a household\n  peer, named \"jessica\" and \"james\"; Matthew's peer is named \"matthew\".\n\n  A head names the current version of an item. A DHT head announces that version\n  in the distributed network's shared record. Each item carries a sharing scope.\n  The three lowest scopes, Private, SelfScope and Intimate, keep work with its\n  author or their closest people; that work creates no DHT heads and needs no\n  custody quorum. Trusted and the scopes above it (Familiar, Community, Public,\n  Commons) share work beyond that circle, so other peers must be able to rely\n  on it being kept.\n\n  A channel is a named stream of releases, and its admitted head is the release\n  other peers currently rely on. At Trusted scope and above, an election\n  records a proposed release and the outcome of evaluating it. Custody admission\n  checks whether that election has the evidence required by its declared\n  policy. Permission to share does not itself supply that evidence.",
+    "requires": {
+      "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue": true,
+      "bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji": true
+    }
+  },
+  "predicates": {
+    "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue": "The review identifies Chapter 12 by its feature and @concern:addresses-are-declared-profiles",
+    "bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji": "At Trusted scope and above, custody admission requires evidence satisfying the declared policy"
+  },
+  "evidence": [
+    "bafkreibrzptgcosh4lcmjk33gfkkaanxbt6bqn42xiruw6ae6rytlc5weu"
+  ],
+  "counterexamples": [],
+  "supersedes": null
+}

@@ -3,6 +3,7 @@ title: "Resiliency Saga — July implementation and open card checks"
 id: resiliency-saga-valueflow
 tier: plan
 serves: [dataplane-convergence, planning-converges]
+planningReview: genesis/docs/superpowers/sprints/2026-12-29-resiliency-planning-review.json
 relatedNodeIds:
   - genesis/a2o/features/dataplane/resiliency-saga/06-heads-converge.feature
   - genesis/a2o/features/dataplane/resiliency-saga/10-card-tells-truth.feature
@@ -73,6 +74,14 @@ After each CI dataplane run: `genesis/scripts/jenkins-sync.sh` (or the delivery-
 
 Recipe-edge enforcement in Rust · `walk <recipe-id>` · `epr flow status` perf (25.1s debug / 2.6s release, measured) · `.epr-meta flows:` slice-2 · regression re-commitment · per-scenario body CIDs in reports · Loki step primitive · committing/sharing flows.jsonl (fabric spec gap #11) · anycast · matthew's captured UUID chain (operator-scope migration) · commons Capacity producer policy · CollectiveStewardMode unblock (coordinator-zome change).
 
+**Where those asks live (checked 2026-12-29).** None is a card check.
+
+- These have an entry in `genesis/data/timeline/backlog/`: `eprfs-recipe-edge-enforcement`, `eprfs-walk-recipe-id`, `eprfs-status-perf`, `eprfs-regression-recommitment`, `a2o-report-body-cids`, `a2o-loki-step-primitive`. Anycast is in `doorway-utility-plane-and-borrowed-infra-exit-doctrine`.
+- `capacity-tier-pledge-producer` records a pledge producer completed on 2026-07-31. This review did not recheck it or establish that it settles the producer policy.
+- The `flows:` binding is slice 2 in section 9 of the cited fabric spec. The backlog entry `eprfs-flow-bindings-slice2` asks for language bindings, which is different work.
+- The steward mode refusal is specified in `genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md`. No backlog entry for lifting it was found.
+- No current home was found for sharing `flows.jsonl` or for migrating matthew's captured UUID chain. The fabric spec has no item numbered 11. The steward decides whether to place or retire each one.
+
 ## Can a household rely on the card? (2026-12-26)
 
 The landed status covers the implementation above. The September receipt recorded at
@@ -84,6 +93,11 @@ Chapter 12 remains work in progress. Its feature names
 concerns beginning with `saga-`. Until the reader can match the actual tag to the exact
 feature, inspect the report by surface and concern. Leave this discrepancy open.
 Neither an absent match nor the earlier eleven passes settles custody admission.
+
+Finding chapter 12 and proving it are separate obligations. The lookup stays with
+Resiliency below. The admission proof stays with row 9 of
+`genesis/data/timeline/backlog/arch-native-dev-plane-backlog.md`, which carries the
+2026-11-05 ruling that wrote the chapter as stories only.
 
 - [ ] **Resiliency** — Reconcile card evidence with the existing saga and its outstanding checks (serves planning-converges)
 

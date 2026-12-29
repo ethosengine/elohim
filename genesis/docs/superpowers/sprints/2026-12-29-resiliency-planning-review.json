@@ -1,0 +1,625 @@
+{
+  "title": "Resiliency plan: writer's two-way comparison",
+  "status": "Writer's comparison for independent review. It records no acceptance, no product result and no completed reader assessment. The session names below are appointment labels.",
+  "planning": {
+    "plan": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+    "sourceRevision": "17510de11190c3ef920fe2bbc5a79ac8094ba8ee",
+    "sessions": {
+      "implementer": "planning-resiliency-1229/writer",
+      "reader": "planning-resiliency-1229/reader"
+    },
+    "comparison": {
+      "methodCid": "bafkreib44vzpcferypry7vhyd2ije7vngv2pu26fpijpghwjgk7xndk26q",
+      "scopeCid": "bafkreiamhkr5azxrxostb7pstmw6qi7e4ke4stubgisydpdrtmynfpk464",
+      "meaningCid": "bafyreia7naqh6xa3vnxqhui6bfxdoqlzpkg2znjhpvnuywv63yjwkq2dfa",
+      "sources": {
+        "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md": "bafkreicqxv62daqv6uuw4idtlvk3appjo2uggcfhnm7v3sxmkp3frxpy2e",
+        "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md": "bafkreia3g4ja3cbiy5tbalgscnjdtsjnb7h7npo2njvazxkdcfazgci5pq",
+        "genesis/docs/superpowers/sprints/2026-07-31-saga-close-regression-cure-sprint.md": "bafkreicxngsmlohnssd542dmcgu643atkz3gqdfxzczypuj62hkprsbbuq",
+        "genesis/docs/superpowers/sprints/2026-11-05-regenesis-1/plan.md": "bafkreiaku2hjw3jcygiidkx66s57hw3ukn22mpfp7ph6wm6pxkotfmfdgy",
+        "genesis/docs/superpowers/specs/2026-12-29-planning-convergence-design.md": "bafkreigh37nmbw3scqmpzwoow4cr4sw3pkfosbjae3jnmc3jjvmdcmdhhq",
+        "genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md": "bafkreibyqwsmlx6wfqnvepe7gdqstemhdyihlp2jp5mgzw52d7i4p6bxsa",
+        "genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md": "bafkreibtcek4k4ehp4dnroqinwduthlff33esoe3coah4mciq7dcfw6fne",
+        "genesis/data/timeline/backlog/resilience-unmeasured-vs-zero-honest-denominators.md": "bafkreihxwuulkqzq6qbye75hhdzmehjry6qjoxvq7r2pyl7kfv5mxltk5m",
+        "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md": "bafkreicfv4hfbc2gynibkbfjl4t6o574yd5kxtet3kvv3gg6ci6clxqk5u"
+      },
+      "forward": [
+        {
+          "id": "why-one-story",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "Every session restarted the resiliency story from symptoms (card zeros) because the story existed only as scattered epics and memories.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The original need: a newcomer can find the story and its next check. The delivered plan keeps the sentence and the reconciliation serves it."
+        },
+        {
+          "id": "why-household-dark",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "so the imagodei DHT holds zero household memberships and every downstream identity join is honestly empty.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept as a dated July 2026 finding. The delivered wording is past tense because it does not describe the present state."
+        },
+        {
+          "id": "why-commitments-unseen",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "commitments were written the whole time, structurally invisible.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Retained as the cause that T2 addressed."
+        },
+        {
+          "id": "ten-scenario-commitments",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "ten a2o chapter features as `scenario`-stage artifacts (each minting an Active `a2o:scenario-green` Commitment)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The original scope is chapters 01 to 10. Chapters 11 and 12 are later additions and are traced to their own sources."
+        },
+        {
+          "id": "computed-frontier",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "Each session now reads a computed frontier (`SAGA resiliency: N/10 green · frontier: chNN …`) instead of re-deriving the story.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Historical reader behaviour. The reader matches only concerns beginning with saga-, so it cannot currently match chapter 12."
+        },
+        {
+          "id": "chapter-01",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "matthew boots a device",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 01, original. Covered by the historical eleven. No card check depends on it directly."
+        },
+        {
+          "id": "chapter-02",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "household forms",
+          "disposition": "partial",
+          "residual": "holders-for-this-version",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 02, original. It samples named members on alpha-A. Membership of every other observed holder remains with Card-holders."
+        },
+        {
+          "id": "chapter-03",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "matthew uploads elohim-host-landing into his eprfs",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 03, original. Covered by the historical eleven. It names the item all three card checks use."
+        },
+        {
+          "id": "chapter-04",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "hosts a doorway",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 04, original. Covered by the historical eleven. Serving a page says nothing about custody."
+        },
+        {
+          "id": "chapter-05",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "adam co-stewards (rea-agreement, Mishpat-notarized)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 05, original. Covered by the historical eleven. An agreement is a promise and adds no holder to the card count."
+        },
+        {
+          "id": "chapter-06",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "their blobs sync to one head",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-reconcile",
+          "reason": "Chapter 06, original. Card-reconcile uses its served and declared heads to select the version being counted."
+        },
+        {
+          "id": "chapter-07",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "custody witnessed honestly",
+          "disposition": "partial",
+          "residual": "honesty-rules",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 07, original. Its global stocked gauge shows that some custody is witnessed. It cannot name the holders."
+        },
+        {
+          "id": "chapter-08",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "each node reports capacity",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 08, original. Covered by the historical eleven. Capacity stays with its source flow and proves no holding."
+        },
+        {
+          "id": "chapter-09",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "in-kind doorway-operator agreements, projector caches carry the head",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "Chapter 09, original. Card-rendered reuses its commitment and pledged-byte check and keeps promises apart from observed holdings."
+        },
+        {
+          "id": "chapter-10",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "the resilience card tells the truth on elohim.host and alpha.elohim.host.",
+          "disposition": "partial",
+          "residual": "rendered-card-unproven",
+          "home": "dataplane-convergence/Card-reconcile",
+          "reason": "Chapter 10, original. Its API counts feed Card-reconcile. What a person sees on each doorway remains with Card-rendered."
+        },
+        {
+          "id": "per-checkout-evidence",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "agent-side, since `.eprfs/` is per-checkout derived state",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "A negative constraint. A device without the receipt cannot confirm the run or infer a regression from its absence."
+        },
+        {
+          "id": "task-1",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T1 — Review + commit in-flight cures: ceremony founder election + deployments.json roster (839a2f9b8), doorway human_id preference (b20a739f1), capacity reporter + identity-fill darkness observability (9b97db750)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the implementation record with its commits. The historical tick is not renewed proof."
+        },
+        {
+          "id": "task-2",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T2 — mishpat→rea replication mirror (cid=entry_hash; Revoke cancels), `replication_commitment` fold in elohim-facings (provider_role tiering, never the humans.household_id join), three T15 stubs replaced, `load_custodian_relation` state filter (6eaaf4046)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept with its negative constraint: the commitment fold never uses the humans.household_id join."
+        },
+        {
+          "id": "task-3",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T3 — `custody_facing` observation loader feeding the ae7c695b8 typed folds: evidence from `shard_locations.status`, commitment standing from active custody-blob rows, shard→blob via manifests; binding honesty rules (failure→unknown-preserving-evidence; StockedWarm only by recorded pledge; PeerAsserted never reaches Stocked); `elohim_custody_class_count{class}` gauges (6eaaf4046)",
+          "disposition": "partial",
+          "residual": "honesty-rules",
+          "home": "planning-converges/Resiliency",
+          "reason": "The delivered loader stays in the implementation record. Its honesty rules still bind the open holder count."
+        },
+        {
+          "id": "task-4",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T4 — ten chapter features + label-aware Prometheus + runLook glue; born-red chapters 2/5/7/9/10 are the loop's work queue (89eb92c64)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the implementation record. The work queue is described as July's, not as current work."
+        },
+        {
+          "id": "task-5",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T5 — `resiliency-saga` recipe + `epr flow fulfill` (Produce on all-green, Dismiss on regression, generatedAt-idempotent, discharged-set skip) (a581fee74)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the implementation record. A chapter's fulfilment cannot discharge a card check."
+        },
+        {
+          "id": "task-6",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "- [x] T6 — `saga-status.py` frontier reader (green/emit-due/regressed/red/pending-env/unprojected; <0.1s), session-start SAGA line, `jenkins-sync.sh` actuator (born `.claude/scripts/saga-sync.sh`, relocated same day), 8 backlog items for deliberate v1 exclusions (35abe6f38)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the implementation record. The eight backlog items were not matched one to one with the twelve listed exclusions, which are traced separately below."
+        },
+        {
+          "id": "historical-eleven",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "saga-status.py --full EXIT=0 reads 11/11 chapters fulfilled (Produce events 2026-07-25..2026-08-22, no Dismiss)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The delivered plan labels this as 11 of today's 12 commitments."
+        },
+        {
+          "id": "historical-run",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "every chapter passed>0, failed=0, pending=0 at b407cad7f (in dev)",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "A recorded household result for chapters 01 to 11 at one revision. The receipt was absent from the writer's checkout, so this review did not confirm it."
+        },
+        {
+          "id": "planning-needs-no-environment",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "requires_env: []",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The delivered plan limits this field to planning. The card checks still need household peers, both doorways and authorized viewers."
+        },
+        {
+          "id": "ladder-1",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "1. Next genesis build: `Seed Household Formation` exits 0/2 with affirmed ≥ 1 (was: FATAL exit 1).",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept verbatim in the historical ladder."
+        },
+        {
+          "id": "ladder-2",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "2. `elohim_identity_fill_discovered_cids ≥ 1` then `elohim_identity_fill_total{action=\"created\"} > 0` → ch02 flips.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept verbatim in the historical ladder. Activity counters do not identify any holder's collective."
+        },
+        {
+          "id": "ladder-3",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "3. `elohim_custodian_free_bytes > 0` per pod → ch08 flips.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept verbatim in the historical ladder."
+        },
+        {
+          "id": "ladder-4-mirror",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "4. `rea_commitments` gains mirrored replicates-* rows → ch05;",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept verbatim in the historical ladder. Mirrored rows are promises."
+        },
+        {
+          "id": "ladder-4-pledged-bytes",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "`commitmentBackedReplication.totalPledgedBytes ≥ 1` → ch09.",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "Kept in the historical ladder and reused through chapter 09. Pledged bytes must stay distinct from stewardship on the displayed card."
+        },
+        {
+          "id": "ladder-5",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "5. Custody class gauges non-vacuous → ch07.",
+          "disposition": "partial",
+          "residual": "holders-for-this-version",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the historical ladder. A non-empty gauge leaves the holders of this version unidentified."
+        },
+        {
+          "id": "ladder-6",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "6. Both doorways report the same non-zero stewarding count → ch10 — the epic's finish line.",
+          "disposition": "subsumed",
+          "home": "dataplane-convergence/Card-reconcile",
+          "reason": "Card-reconcile keeps both positive doorway counts and adds the observed holder count, one head, one window and one scope. Two equal stale counts pass the original line and must fail the new check."
+        },
+        {
+          "id": "after-each-run",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "converts green verdicts into fulfillment events; `saga-status.py` shows the frontier.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Kept in the plan with an added limit: a chapter verdict cannot discharge a card check or prove an unmatched chapter."
+        },
+        {
+          "id": "honesty-rules",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "binding honesty rules (failure→unknown-preserving-evidence; StockedWarm only by recorded pledge; PeerAsserted never reaches Stocked)",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-holders",
+          "reason": "These original constraints ground the open check: unavailable evidence leaves the count unknown and a peer assertion alone adds no holder."
+        },
+        {
+          "id": "excluded-recipe-edges",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "Recipe-edge enforcement in Rust",
+          "disposition": "deferred",
+          "home": "backlog:eprfs-recipe-edge-enforcement",
+          "reason": "Excluded from the July scope. The entry carries the same ask.",
+          "next": "Prioritize or retire the entry when recipe edges are next changed."
+        },
+        {
+          "id": "excluded-walk",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "`walk <recipe-id>`",
+          "disposition": "deferred",
+          "home": "backlog:eprfs-walk-recipe-id",
+          "reason": "Excluded from the July scope. The entry carries the same ask.",
+          "next": "Prioritize or retire the entry when the flow walk is next changed."
+        },
+        {
+          "id": "excluded-status-performance",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "`epr flow status` perf (25.1s debug / 2.6s release, measured)",
+          "disposition": "deferred",
+          "home": "backlog:eprfs-status-perf",
+          "reason": "Excluded from the July scope. The entry carries the same ask and the July measurements, which were not repeated here.",
+          "next": "Measure the current release before choosing a fix."
+        },
+        {
+          "id": "excluded-flows-binding",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "`.epr-meta flows:` slice-2",
+          "disposition": "reference",
+          "decision": "## Deliberately out of scope (backlogged)",
+          "home": "genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md",
+          "reason": "Section 9 of the fabric spec defines this as slice 2. The similarly named backlog entry asks for language bindings and is not this work."
+        },
+        {
+          "id": "excluded-recommitment",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "regression re-commitment",
+          "disposition": "deferred",
+          "home": "backlog:eprfs-regression-recommitment",
+          "reason": "Excluded from the July scope. The entry carries the same ask.",
+          "next": "Decide how a recovered chapter earns a new fulfilment."
+        },
+        {
+          "id": "excluded-body-cids",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "per-scenario body CIDs in reports",
+          "disposition": "deferred",
+          "home": "backlog:a2o-report-body-cids",
+          "reason": "Excluded from the July scope. The entry carries the same ask.",
+          "next": "Record the tested scenario's address in the report itself."
+        },
+        {
+          "id": "excluded-loki-step",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "Loki step primitive",
+          "disposition": "deferred",
+          "home": "backlog:a2o-loki-step-primitive",
+          "reason": "Excluded from the July scope. The entry carries the same ask.",
+          "next": "Take it up when a chapter needs evidence that exists only in logs."
+        },
+        {
+          "id": "excluded-sharing-flows",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "committing/sharing flows.jsonl (fabric spec gap #11)",
+          "disposition": "reference",
+          "decision": "## Deliberately out of scope (backlogged)",
+          "home": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "reason": "Only the exclusion survives, in this plan. No backlog entry was found and the fabric spec has no item numbered 11. Placement is an open decision."
+        },
+        {
+          "id": "excluded-anycast",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "(Anycast deferred.)",
+          "disposition": "deferred",
+          "home": "backlog:doorway-utility-plane-and-borrowed-infra-exit-doctrine",
+          "reason": "Excluded from the July scope. The entry separates the near client-side option from true anycast.",
+          "next": "Follow the entry's near and far horizons in the doorway work."
+        },
+        {
+          "id": "excluded-uuid-chain",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "matthew's captured UUID chain (operator-scope migration)",
+          "disposition": "reference",
+          "decision": "## Deliberately out of scope (backlogged)",
+          "home": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "reason": "Only the exclusion survives, in this plan. No backlog entry was found. Placement is an open decision."
+        },
+        {
+          "id": "excluded-capacity-policy",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "commons Capacity producer policy",
+          "disposition": "reference",
+          "decision": "## Deliberately out of scope (backlogged)",
+          "home": "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md",
+          "reason": "The entry records a pledge producer completed on 2026-07-31. This review did not recheck it or establish that it settles the policy question."
+        },
+        {
+          "id": "excluded-steward-mode",
+          "source": "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md",
+          "passage": "CollectiveStewardMode unblock (coordinator-zome change)",
+          "disposition": "reference",
+          "decision": "## Deliberately out of scope (backlogged)",
+          "home": "genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md",
+          "reason": "The spec requires the typed refusal. No backlog entry for lifting it was found."
+        },
+        {
+          "id": "chapter-11",
+          "source": "genesis/docs/superpowers/sprints/2026-07-31-saga-close-regression-cure-sprint.md",
+          "passage": "`11-pull-queue-retires.feature` (@concern:saga-11) registered",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "Chapter 11, a later addition from 2026-07-31. It is the eleventh chapter of the historical result and was never part of the original ten."
+        },
+        {
+          "id": "chapter-12-lookup",
+          "source": "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md",
+          "passage": "The recorded eleven-chapter result excludes chapter 12.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "The review must identify chapter 12 by its feature and its actual concern. The saga reader cannot match that concern yet, so the lookup stays open.",
+          "predicates": [
+            "bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue"
+          ]
+        },
+        {
+          "id": "chapter-12-admission",
+          "source": "genesis/docs/superpowers/sprints/2026-11-05-regenesis-1/plan.md",
+          "passage": "- **R2:** Private/SelfScope/Intimate create zero DHT heads; Trusted+ admit elections under a versioned custody admission policy in `adoptionDiscipline` (own policy epoch). Not implemented this sprint; stories only.",
+          "disposition": "deferred",
+          "home": "backlog:arch-native-dev-plane-backlog/row-9",
+          "reason": "Chapter 12, a later addition from 2026-11-05. Row 9 carries the same ruling. Finding the chapter does not prove custody admission, and no result for it was found.",
+          "next": "Implement the admission policy under row 9, then run the chapter 12 scenarios on household peers.",
+          "predicates": [
+            "bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji"
+          ]
+        },
+        {
+          "id": "recheck-twelve-and-three",
+          "source": "genesis/docs/superpowers/specs/2026-12-29-planning-convergence-design.md",
+          "passage": "Recheck the twelve commitments in the [resiliency saga](../plans/2026-07-25-resiliency-saga-valueflow-plan.md) and its three remaining card checks.",
+          "disposition": "mapped",
+          "home": "planning-converges/Resiliency",
+          "reason": "A later planning requirement. It asks for this comparison and gives no product credit."
+        },
+        {
+          "id": "holders-for-this-version",
+          "source": "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md",
+          "passage": "version-specific holders",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-holders",
+          "reason": "First open card check, added 2026-12-26. It needs witnessed locations for one version joined to membership evidence for every holder. It has no predecessor."
+        },
+        {
+          "id": "holder-row-without-a-holder",
+          "source": "genesis/docs/superpowers/sprints/2026-07-31-saga-close-regression-cure-sprint.md",
+          "passage": "both nodes hold the bytes with a holder row under a key belonging to",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-holders",
+          "reason": "A dated case where a stored row did not identify a holder. It supports excluding a seeded row with no witnessed custody. The seeded test itself is a later strengthening declared on the station."
+        },
+        {
+          "id": "counts-reconciled",
+          "source": "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md",
+          "passage": "count reconciliation",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-reconcile",
+          "reason": "Second open card check, added 2026-12-26. It requires Card-holders first and must reject two equal stale snapshots."
+        },
+        {
+          "id": "rendered-evidence",
+          "source": "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md",
+          "passage": "rendered evidence open",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "Third open card check, added 2026-12-26. It requires Card-reconcile first and compares each viewer only with that viewer's authorized response."
+        },
+        {
+          "id": "rendered-card-unproven",
+          "source": "genesis/docs/superpowers/sprints/2026-07-31-saga-close-regression-cure-sprint.md",
+          "passage": "**ch10 rendered-card scenario** remains @wip @browser-only — CI proves",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "The July sprint already separated the API claim from what a person sees. The dataplane run still excludes the browser scenario."
+        },
+        {
+          "id": "unmeasured-state-shown",
+          "source": "genesis/data/timeline/backlog/resilience-unmeasured-vs-zero-honest-denominators.md",
+          "passage": "snapshot panel render a distinct \"not yet distributed\" state — never a",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "The rendered check exercises missing manifests, unknown observations and measured zero as different states."
+        },
+        {
+          "id": "live-and-known-peers",
+          "source": "genesis/data/timeline/backlog/resilience-unmeasured-vs-zero-honest-denominators.md",
+          "passage": "types to represent live peers vs known peers\")",
+          "disposition": "mapped",
+          "home": "dataplane-convergence/Card-rendered",
+          "reason": "The rendered check keeps live peers distinct from known peers."
+        },
+        {
+          "id": "seeded-content-measured",
+          "source": "genesis/data/timeline/backlog/resilience-unmeasured-vs-zero-honest-denominators.md",
+          "passage": "For seeded content to be measured at all, the seed/import path must",
+          "disposition": "deferred",
+          "home": "backlog:resilience-unmeasured-vs-zero-honest-denominators",
+          "reason": "Producer work outside this plan. The card checks can observe its effect and cannot discharge it.",
+          "next": "Decide who authors the manifest for seeded content through the design gate the entry names."
+        }
+      ],
+      "reverse": {
+        "planning-converges/Resiliency": [
+          "why-one-story",
+          "why-household-dark",
+          "why-commitments-unseen",
+          "ten-scenario-commitments",
+          "computed-frontier",
+          "chapter-01",
+          "chapter-02",
+          "chapter-03",
+          "chapter-04",
+          "chapter-05",
+          "chapter-07",
+          "chapter-08",
+          "per-checkout-evidence",
+          "task-1",
+          "task-2",
+          "task-3",
+          "task-4",
+          "task-5",
+          "task-6",
+          "historical-eleven",
+          "historical-run",
+          "planning-needs-no-environment",
+          "ladder-1",
+          "ladder-2",
+          "ladder-3",
+          "ladder-4-mirror",
+          "ladder-5",
+          "after-each-run",
+          "chapter-11",
+          "chapter-12-lookup",
+          "recheck-twelve-and-three"
+        ],
+        "dataplane-convergence/Card-holders": [
+          "honesty-rules",
+          "holders-for-this-version",
+          "holder-row-without-a-holder"
+        ],
+        "dataplane-convergence/Card-reconcile": [
+          "chapter-06",
+          "chapter-10",
+          "ladder-6",
+          "counts-reconciled"
+        ],
+        "dataplane-convergence/Card-rendered": [
+          "chapter-09",
+          "ladder-4-pledged-bytes",
+          "rendered-evidence",
+          "rendered-card-unproven",
+          "unmeasured-state-shown",
+          "live-and-known-peers"
+        ],
+        "backlog:eprfs-recipe-edge-enforcement": [
+          "excluded-recipe-edges"
+        ],
+        "backlog:eprfs-walk-recipe-id": [
+          "excluded-walk"
+        ],
+        "backlog:eprfs-status-perf": [
+          "excluded-status-performance"
+        ],
+        "backlog:eprfs-regression-recommitment": [
+          "excluded-recommitment"
+        ],
+        "backlog:a2o-report-body-cids": [
+          "excluded-body-cids"
+        ],
+        "backlog:a2o-loki-step-primitive": [
+          "excluded-loki-step"
+        ],
+        "backlog:doorway-utility-plane-and-borrowed-infra-exit-doctrine": [
+          "excluded-anycast"
+        ],
+        "backlog:arch-native-dev-plane-backlog/row-9": [
+          "chapter-12-admission"
+        ],
+        "backlog:resilience-unmeasured-vs-zero-honest-denominators": [
+          "seeded-content-measured"
+        ],
+        "genesis/docs/superpowers/specs/2026-07-18-epr-rea-valueflow-fabric-design.md": [
+          "excluded-flows-binding"
+        ],
+        "genesis/docs/superpowers/specs/2026-05-28-mutual-storage-replication-dwelling-hub-design.md": [
+          "excluded-steward-mode"
+        ],
+        "genesis/data/timeline/backlog/capacity-tier-pledge-producer.md": [
+          "excluded-capacity-policy"
+        ],
+        "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md": [
+          "excluded-sharing-flows",
+          "excluded-uuid-chain"
+        ]
+      },
+      "counterexamples": [
+        "Two doorways can report the same non-zero count from equally stale snapshots. Card-reconcile has not yet demonstrated that it rejects this."
+      ],
+      "missingDependencies": [
+        "The saga reader cannot match chapter 12's actual concern to its feature, so no frontier reading covers all twelve commitments."
+      ],
+      "decisions": [
+        "Steward: place or retire the ask to share flow records.",
+        "Steward: place or retire the migration of matthew's captured UUID chain.",
+        "Steward: decide whether lifting the steward mode refusal needs a backlog entry.",
+        "Steward: confirm whether the completed pledge producer settles the commons capacity producer policy."
+      ]
+    }
+  }
+}
