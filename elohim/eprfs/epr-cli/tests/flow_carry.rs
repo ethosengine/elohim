@@ -697,9 +697,10 @@ fn a_granted_claim_ignores_an_inherited_session_env_and_runtime_ancestor() {
 fn a_granted_claim_refuses_expired_revoked_voided_or_foreign_runner_grants() {
     // Expired: the grant ends while its miss is still open.
     let f = Local::new();
-    let (_, grant) = f.grant(Utc::now() + TimeDelta::seconds(3));
+    let until = Local::soon();
+    let (_, grant) = f.grant(until);
     let (intent, miss) = f.post_miss(PROJECT, MISS_REF);
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    Local::wait_past(until);
     let before = f.records().len();
     assert_refused(
         &f,
@@ -1963,7 +1964,8 @@ fn a_decline_under_another_grant_does_not_release_a_live_claim() {
 #[test]
 fn carry_observe_refuses_a_grant_that_is_absent_or_not_a_carry_grant_and_keeps_an_expired_one() {
     let f = Local::new();
-    let (clause, grant) = f.grant(Utc::now() + TimeDelta::seconds(3));
+    let until = Local::soon();
+    let (clause, grant) = f.grant(until);
     let (_, miss) = f.post_miss(PROJECT, MISS_REF);
     let (miss, root) = (miss.to_string(), f.root_text());
     let observe = |measure: &str, grant: &str| {
@@ -1995,7 +1997,7 @@ fn carry_observe_refuses_a_grant_that_is_absent_or_not_a_carry_grant_and_keeps_a
     }
 
     // An expired grant is exactly what carry-grant-expired@1 reports.
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    Local::wait_past(until);
     let (code, observed, stderr) = observe("carry-grant-expired@1", &grant);
     assert_eq!(code, 0, "{stderr}");
     assert_eq!(observed["written"], true);

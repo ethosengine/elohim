@@ -741,7 +741,9 @@ fn an_expired_grant_fails_without_a_void_or_a_breach_notice() {
     let f = Fixture::new();
     f.stand(MATTHEW);
     f.affirm();
-    let until = grant_until(TimeDelta::seconds(2));
+    // Far enough that a loaded host still records the grant before it ends.
+    let ends = Utc::now() + TimeDelta::seconds(30);
+    let until = ends.to_rfc3339();
     let grant = f.json(
         "record",
         &[
@@ -761,7 +763,9 @@ fn an_expired_grant_fails_without_a_void_or_a_breach_notice() {
     );
     let commitment = grant["commitment"].as_str().unwrap().to_string();
     f.bind_envelope(SESSION, MATTHEW);
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    if let Ok(wait) = (ends - Utc::now() + TimeDelta::seconds(1)).to_std() {
+        std::thread::sleep(wait);
+    }
     let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
     let out = void_grant_command(&f, &commitment)
         .output()

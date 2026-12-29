@@ -789,8 +789,9 @@ fn a_voided_or_expired_grant_signs_nothing() {
 
     // A grant that has ended is refused by its own end, before any claim is read.
     let mut carrier = Carrier::new();
-    let (f, grant) = granted(MEASURE, Utc::now() + TimeDelta::seconds(3));
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    let until = Local::soon();
+    let (f, grant) = granted(MEASURE, until);
+    Local::wait_past(until);
     carrier.commit = git(f.root(), &["rev-parse", "HEAD"], b"");
     carrier.grant = grant;
     carrier.f = f;

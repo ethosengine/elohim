@@ -314,6 +314,18 @@ impl Local {
         self.ok(&args)
     }
 
+    /// An end soon enough to wait for, and far enough that a loaded host still records the grant first.
+    pub fn soon() -> DateTime<Utc> {
+        Utc::now() + chrono::TimeDelta::seconds(30)
+    }
+
+    /// Wait until a grant valid until `until` has ended.
+    pub fn wait_past(until: DateTime<Utc>) {
+        if let Ok(wait) = (until - Utc::now() + chrono::TimeDelta::seconds(1)).to_std() {
+            std::thread::sleep(wait);
+        }
+    }
+
     /// Stand as the steward, affirm, record a grant valid until `until` for eprfs on `self/*`,
     /// and bind the recording session's envelope. Returns (clause CID, grant Commitment CID).
     pub fn grant(&self, until: DateTime<Utc>) -> (String, String) {
