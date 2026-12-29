@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'n
 import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+
 import {
   AdminWebsocket,
   AppWebsocket,
@@ -106,9 +107,11 @@ async function peer(name: string, relay: number, resume = false) {
   const log = name + (resume ? '-resumed' : '') + '.log';
   const child = start('holochain', ['--piped', '-c', config], log);
   const url = (p: number) => new URL('ws://127.0.0.1:' + p);
-  for (let i = 0; !readFileSync(resolve(dir, log), 'utf8').includes('Conductor ready.'); i++) {
+  let polls = 0;
+  while (!readFileSync(resolve(dir, log), 'utf8').includes('Conductor ready.')) {
     assert.equal(child.exitCode, null, 'Conductor stopped. See ' + log);
-    assert(i < 360, 'Conductor startup timed out. See ' + log);
+    assert(polls < 360, 'Conductor startup timed out. See ' + log);
+    polls++;
     await delay(500);
   }
   const admin = await AdminWebsocket.connect({ url: url(adminPort), wsClientOptions });

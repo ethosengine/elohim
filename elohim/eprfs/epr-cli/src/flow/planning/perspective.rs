@@ -10,12 +10,21 @@ const METHOD: &str =
     include_str!("../../../../../../.epr-meta/elohim/algorithms/planning-focus.json");
 const POLICY: &str = include_str!("../../../../../../.epr-meta/elohim/planning-pilots.json");
 
+fn expiry(policy: &Value, path: &str) -> Option<u64> {
+    match policy.get("expiresUnixByPlan") {
+        None => policy["expiresUnix"].as_u64(),
+        Some(overrides) => overrides
+            .as_object()?
+            .get(path)
+            .unwrap_or(&policy["expiresUnix"])
+            .as_u64(),
+    }
+}
+
 fn allowed(policy: &Value, path: &str, now: u64) -> bool {
     policy["method"] == "planning-focus"
         && policy["pilots"][path].is_string()
-        && policy["expiresUnix"]
-            .as_u64()
-            .is_some_and(|expiry| now < expiry)
+        && expiry(policy, path).is_some_and(|expiry| now < expiry)
 }
 
 pub(super) fn authority(root: &Path, path: &str, q: &Query, now: u64) -> FlowResult<Value> {
@@ -43,7 +52,7 @@ pub(super) fn authority(root: &Path, path: &str, q: &Query, now: u64) -> FlowRes
     }
     Ok(
         json!({"perspective":name,"methodCid":body_cid(METHOD).to_string(),"authorityCid":body_cid(POLICY).to_string(),
-        "authority":policy["authority"],"expiresUnix":policy["expiresUnix"],"pilot":policy["pilots"][path],
+        "authority":policy["authority"],"expiresUnix":expiry(&policy, path),"pilot":policy["pilots"][path],
         "role":q.role,"capability":q.capability,"freshness":"Local ledger at read time. Only current disclosed team offers count. Missing signals remain unknown."}),
     )
 }
@@ -121,8 +130,13 @@ mod tests {
     #[test]
     fn governance_expires_and_is_path_exact() {
         let p: Value = serde_json::from_str(POLICY).unwrap();
-        let expiry = p["expiresUnix"].as_u64().unwrap();
-        for path in p["pilots"].as_object().unwrap().keys() {
+        let old = p["expiresUnix"].as_u64().unwrap();
+        for (path, station) in p["pilots"].as_object().unwrap() {
+            let expiry = expiry(&p, path).unwrap();
+            assert_eq!(expiry > old, station == "planning-converges/Resiliency");
+            let mut invalid = p.clone();
+            invalid["expiresUnixByPlan"][path] = Value::Null;
+            assert!(!allowed(&invalid, path, 0));
             assert!(allowed(&p, path, expiry - 1));
             assert!(!allowed(&p, path, expiry));
         }

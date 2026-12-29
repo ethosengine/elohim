@@ -169,6 +169,39 @@ class PlanningDelegation(unittest.TestCase):
             self.host.original_plan(self.contract)
             self.assertEqual(run.call_args.args[0], ['brit', 'show', 'original:plan.md'])
 
+    def test_replay_requires_located_sources_and_predicate_dispositions(self):
+        m = {key: {'items': [], 'total': 0, 'omitted': 0}
+             for key in ('shared', 'leftOnly', 'rightOnly', 'conflicts', 'counterexamples', 'evidence')}
+        m.update(proposalCid='proposal', left={'sourceCid': 'plan'}, right={'sourceCid': 'scenario'},
+                 sourcesLocated=[True, True])
+        m['rightOnly'].update(items=[{'predicate': 'custody', 'required': True}], total=1)
+        m['shared'].update(items=[{'predicate': 'excluded', 'required': False}], total=1)
+        self.view['convergence'] = {'meaning': m}
+        rows = [row['address'] + ' pending' for row in self.view['stations']['items']]
+        answer = '\n'.join([*rows, 'MEANING proposal plan scenario', 'custody evidence absent',
+                            'excluded out of scope', 'UNCHANGED'])
+        def passes(text):
+            return self.host.assessment_passed(text, False, self.view)
+        self.assertTrue(passes(answer))
+        for remove in ('custody', 'excluded', 'proposal', 'scenario'):
+            self.assertFalse(passes(answer.replace(remove, 'other')))
+        m['rightOnly']['omitted'] = 1
+        self.assertFalse(passes(answer))
+        m['rightOnly']['omitted'] = 0
+        m['sourcesLocated'][1] = False
+        self.assertFalse(passes(answer))
+        self.assertTrue(self.host.assessment_passed('Next action and limits\nREADER_PASS', True, self.view))
+
+    def test_feature_drift_changes_replay_even_when_the_plan_is_unchanged(self):
+        meaning = {'proposalCid': 'proposal', 'sourcesLocated': [True, True]}
+        self.view['convergence'] = {'meaning': meaning}
+        with patch.object(state, 'flow_rows', return_value=[]):
+            before = self.host.flow_snapshot(self.contract, self.view)
+            meaning['peerHistory'] = {'directQualificationDevices': 1}
+            self.assertEqual(before, self.host.flow_snapshot(self.contract, self.view))
+            meaning['sourcesLocated'][1] = False
+            self.assertNotEqual(before, self.host.flow_snapshot(self.contract, self.view))
+
     def test_source_revision_must_be_pinned_and_reachable(self):
         self.host.require_source({})
         with self.assertRaisesRegex(state.Refused, 'original plan'):

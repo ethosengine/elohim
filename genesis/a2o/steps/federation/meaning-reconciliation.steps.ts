@@ -1,5 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+
 import { Given, Then, When } from '@cucumber/cucumber';
 
 interface Reading {
@@ -34,7 +36,7 @@ Given(
   { timeout: 1_200_000 },
   function (this: Walk) {
     if (!process.env.MEANING_TRANSPORT_TEST) return 'skipped';
-    const out = execFileSync('scripts/meaning-fixture.sh', [], {
+    const out = execFileSync(resolve('scripts/meaning-fixture.sh'), [], {
       encoding: 'utf8',
       timeout: 1_190_000,
       maxBuffer: 4194304,
@@ -57,7 +59,11 @@ When('both stewards approve counting reports for the same reconciliation', funct
 Then(
   'the third peer can trace the count of one report to the two definitions and votes',
   function (this: Walk) {
-    assert.deepEqual(Object.values(this.before.approvals).sort(), [this.first, this.second].sort());
+    const byId = (a: string, b: string) => a.localeCompare(b);
+    assert.deepEqual(
+      Object.values(this.before.approvals).sort(byId),
+      [this.first, this.second].sort(byId)
+    );
     assert.deepEqual(
       Object.keys(this.comparison.shared).map(id => this.predicates[id]),
       ['A delivery was reported']

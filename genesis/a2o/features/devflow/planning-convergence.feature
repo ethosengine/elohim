@@ -78,3 +78,10 @@ Feature: A newcomer can find prerequisites and distinguish local from household 
     When I mark the design complete in a copy with no delivery evidence
     Then the plan and the inventory both show eight of nine stations with a clear local status
     And all nine still have no local claim
+
+  @concern:meaning-reconciliation @regression
+  Scenario: Finding the twelfth chapter does not establish custody
+    Given the Resiliency plan identifies the chapter outside the eleven historical results
+    When I compare custody admission before and after each source changes
+    Then the two readers agree on the missing evidence and recover when the sources return
+    And the comparison changes no station acceptance

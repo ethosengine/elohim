@@ -355,7 +355,7 @@ Then(
 );
 
 interface TickComparison extends Journey {
-  readings: Array<{ total: number; device: { legible: number; counts: Record<string, number> } }>;
+  readings: { total: number; device: { legible: number; counts: Record<string, number> } }[];
 }
 
 When(
@@ -423,3 +423,143 @@ Then(
 Then('all nine still have no local claim', function (this: TickComparison) {
   for (const view of this.readings) assert.equal(view.device.counts['no claim'], 9);
 });
+
+interface MeaningTerms {
+  total: number;
+  items: { predicate: string; required: boolean; label: string }[];
+}
+
+interface CustodyView {
+  convergence: {
+    scopeCid: string;
+    meaning: {
+      authority: string;
+      peerHistory: unknown;
+      unavailable: string | null;
+      proposalCid: string;
+      sourcesLocated: boolean[];
+      relation: string;
+      shared: MeaningTerms;
+      rightOnly: MeaningTerms;
+      left: { passage?: string };
+    };
+  };
+}
+
+interface CustodyJourney extends MeaningJourney {
+  observed: boolean[][];
+}
+
+Given(
+  'the Resiliency plan identifies the chapter outside the eleven historical results',
+  function (this: CustodyJourney) {
+    this.sources = [
+      'genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md',
+      'genesis/a2o/features/dataplane/resiliency-saga/12-custody-admission-is-scoped.feature',
+    ];
+    this.observed = [];
+  }
+);
+
+When(
+  'I compare custody admission before and after each source changes',
+  { timeout: 190_000 },
+  function (this: CustodyJourney) {
+    const root = mkdtempSync(resolve(tmpdir(), 'planning-custody-'));
+    const [saga, chapter] = this.sources;
+    const sidecar = saga + '.meaning.json';
+    const copy = (file: string, to = file) => {
+      mkdirSync(dirname(resolve(root, to)), { recursive: true });
+      copyFileSync(resolve('../..', file), resolve(root, to));
+    };
+    const inspect = <T>(...args: string[]): T =>
+      JSON.parse(
+        execFileSync(eprBinary, ['flow', ...args, '--root', root, '--json'], {
+          encoding: 'utf8',
+          timeout: 30000,
+        })
+      ) as T;
+    try {
+      const fixture = 'elohim/eprfs/fixtures/meaning-resiliency.json';
+      const predicates = {
+        shared: 'bafkreiddr5sjvudcpef7jaeyjgcb7jr4tywnsocydbtpxcaqmacnsvwhue',
+        rightOnly: 'bafkreigb3yzlt5xqiumr5ummpoig4ca53rbzg374og33pr3hirqu674kji',
+      };
+      copy(fixture);
+      const pinned = inspect<{ proposalCid: string }>('meaning', 'compare', fixture);
+      assert.equal(
+        pinned.proposalCid,
+        'bafyreiefglqj2xb3fs33m4e2h3ta2qfbwtfdxxoo5vjky7gk32suwv2wxi'
+      );
+      // A later reconciliation gets its own plan pin, preserving the two obligations.
+      copy(existsSync(resolve('../..', sidecar)) ? sidecar : fixture, sidecar);
+      copy('.claude/epr-meta/recipes.yaml');
+      copy('.claude/epr-meta/measures.yaml');
+      for (const habit of [
+        'genesis/agentic/.epr-meta/planning-converges',
+        'elohim/elohim-storage/.epr-meta/dataplane-convergence',
+      ]) {
+        copy(habit + '.habit.md');
+        copy(habit + '.stations.md');
+      }
+      let original: string | undefined;
+      let originalScope: string | undefined;
+      for (const drift of [null, chapter, saga, null]) {
+        for (const file of this.sources) copy(file);
+        if (drift) writeFileSync(resolve(root, drift), '\n', { flag: 'a' });
+        this.reading = inspect('meaning', 'explain', sidecar, saga, chapter);
+        const { comparison, proposalCid, sourcesLocated } = this.reading;
+        original ??= proposalCid;
+        assert.equal(proposalCid, original);
+        assert.equal(this.reading.authority, 'unverified');
+        this.observed.push(sourcesLocated);
+        const view = inspect<CustodyView>(
+          'planning',
+          '--on',
+          saga,
+          '--convergence',
+          '--limit',
+          '1'
+        );
+        const { meaning, scopeCid } = view.convergence;
+        originalScope ??= scopeCid;
+        assert.equal(meaning.authority, 'unverified');
+        assert.equal(meaning.peerHistory, null);
+        if (drift === saga) {
+          assert.match(meaning.unavailable ?? '', /no longer matches/);
+          continue;
+        }
+        assert.equal(scopeCid, originalScope);
+        assert.equal(meaning.proposalCid, original);
+        assert.deepEqual(meaning.sourcesLocated, sourcesLocated);
+        assert.equal(meaning.relation, 'broader');
+        assert.equal(meaning.relation, comparison.leftToRight);
+        for (const key of ['shared', 'rightOnly'] as const) {
+          const terms = meaning[key];
+          assert.equal(terms.total, 1);
+          const [{ predicate, required }] = terms.items;
+          assert.equal(predicate, predicates[key]);
+          assert.equal(required, true);
+          assert.deepEqual(comparison[key], { [predicate]: true });
+        }
+        assert.match(meaning.rightOnly.items[0].label, /Trusted.*declared policy/);
+        assert.equal(meaning.left.passage, undefined);
+      }
+      this.ledgerWritten = existsSync(resolve(root, '.eprfs/status/flows.jsonl'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+Then(
+  'the two readers agree on the missing evidence and recover when the sources return',
+  function (this: CustodyJourney) {
+    assert.deepEqual(this.observed, [
+      [true, true],
+      [true, false],
+      [false, true],
+      [true, true],
+    ]);
+  }
+);

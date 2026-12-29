@@ -344,7 +344,11 @@ operation receipt. A missing seat leaves acceptance outstanding.
 End with a fresh read-only replay of the first authoring prompt. The host
 compares the original and delivered plans with the current projection.
 The answer must account for every station by address before ending with
-`UNCHANGED`. The host rechecks the approval CID, scope, prerequisite seals,
+`UNCHANGED`. When the plan has a meaning comparison, check both dated definitions. Include
+`MEANING <proposalCid> <left.sourceCid> <right.sourceCid>` on its own line.
+Start a separate line with each unmatched, excluded or conflicting predicate
+CID and describe its disposition. Missing pages or changed sources hold replay.
+The host rechecks the approval CID, scope, prerequisite seals,
 validator evidence and clean revision. A superseding approval, changed
 evidence or request for another edit prevents closure. On interruption, inspect
 `just dev shift status <id>` and resume the original shift. Keep the original

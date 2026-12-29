@@ -2629,10 +2629,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --convergence --explain --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-29d (RED preserved): The bounded F4 reading matched native meaning explain on the exact proposal and both dated sources. The stronger execution condition remains unproven. The active policy withheld meaning@1, so peer history stayed unknown. A fixture counted only admitted reports for the same proposal. All 31 focused Rust tests, 23 shift attribution tests and 31 story steps passed. No vote or acceptance was recorded.
-    evidence-fingerprint: sha256:a604dd7d9e0458cb
-    evidence-bytes: 7785
-    evidence-entries: 20
+      DELTA 2026-12-29e (RED preserved): The retained Resiliency shift finished authoring, then exhausted five gate attempts on a single-UID ownership fixture. The ownership check now passes on Shem and inside the worker namespace. Seven planning scenarios passed 35 steps. Changing Chapter 12 alone invalidated its source while leaving the plan scope and station states intact. Appointment and product evidence remain separate.
+    evidence-fingerprint: sha256:9a7c07654f2a0608
+    evidence-bytes: 8209
+    evidence-entries: 21
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.

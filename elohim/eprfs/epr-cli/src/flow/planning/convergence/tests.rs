@@ -282,3 +282,34 @@ fn inventory_does_not_credit_a_challenged_tick_or_regression() {
         assert_eq!(result["progress"]["household"]["legible"], 0);
     }
 }
+
+#[test]
+fn only_bounded_direct_feature_links_can_locate_meaning() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let path = "genesis/a2o/features/test.feature";
+    fs::create_dir_all(root.join("genesis/a2o/features")).unwrap();
+    fs::write(root.join(path), "scenario").unwrap();
+    fs::write(root.join("genesis/a2o/private.feature"), "private").unwrap();
+    let read = |links: &str| {
+        let fm = flow::parse_frontmatter(&format!("---\n{links}\n---\n"));
+        linked_scenarios(root, &fm).collect::<Vec<_>>()
+    };
+    assert_eq!(read(&format!("relatedNodeIds: [{path}]")), ["scenario"]);
+    assert!(governed(root, path, false).is_none());
+    assert!(read(&format!("traces: [{path}]")).is_empty());
+    assert!(read("relatedNodeIds: [genesis/a2o/features/../private.feature]").is_empty());
+    let missing = "  - genesis/a2o/features/missing.feature\n".repeat(32);
+    assert!(read(&format!("relatedNodeIds:\n{missing}  - {path}")).is_empty());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            root.join(path),
+            root.join("genesis/a2o/features/link.feature"),
+        )
+        .unwrap();
+        assert!(read("relatedNodeIds: [genesis/a2o/features/link.feature]").is_empty());
+    }
+    fs::write(root.join(path), vec![b'a'; 2_097_153]).unwrap();
+    assert!(read(&format!("relatedNodeIds: [{path}]")).is_empty());
+}

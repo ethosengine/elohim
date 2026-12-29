@@ -51,7 +51,6 @@ pub(super) fn method(root: &Path) -> FlowResult<Value> {
 // Only the published comparison in a planning report can be read here. No private
 // reader logs, journals, shift directories or arbitrary paths from document text.
 fn governed(root: &Path, path: &str, report: bool) -> Option<String> {
-    let rel = Path::new(path);
     let permitted = if report {
         path.starts_with("genesis/docs/superpowers/sprints/") && path.ends_with(".json")
     } else {
@@ -60,10 +59,17 @@ fn governed(root: &Path, path: &str, report: bool) -> Option<String> {
                 || path.starts_with("genesis/data/timeline/")
                 || (path.contains("/.epr-meta/") && path.ends_with(".habit.md")))
     };
-    if !permitted
-        || !rel
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    if !permitted {
+        return None;
+    }
+    confined_text(root, path)
+}
+
+fn confined_text(root: &Path, path: &str) -> Option<String> {
+    let rel = Path::new(path);
+    if !rel
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
         return None;
     }
@@ -78,6 +84,22 @@ fn governed(root: &Path, path: &str, report: bool) -> Option<String> {
         return None;
     }
     std::fs::read_to_string(file).ok()
+}
+
+// Only explicit scenario links participate in locating a meaning. They never
+// broaden the Markdown sources accepted in a published planning review.
+fn linked_scenarios<'a>(
+    root: &'a Path,
+    fm: &'a flow::Frontmatter,
+) -> impl Iterator<Item = String> + 'a {
+    let key = "relatedNodeIds";
+    fm.list(key)
+        .iter()
+        .map(String::as_str)
+        .chain(fm.get(key))
+        .filter(|p| p.starts_with("genesis/a2o/features/") && p.ends_with(".feature"))
+        .take(32)
+        .filter_map(|path| confined_text(root, path))
 }
 
 #[derive(Deserialize)]
@@ -462,6 +484,7 @@ fn assess(
         a.problems
             .insert(format!("Inspect {issues} declaration or scope issues"));
     }
+    let fm = flow::parse_frontmatter(text);
     if let Some(m) = meaning {
         let proposal = &m["proposal"];
         let mut located = [false; 2];
@@ -472,12 +495,14 @@ fn assess(
                 located[i] |=
                     d["sourceCid"] == pin && d["passage"].as_str().is_some_and(|p| t.contains(p));
             }
+            located == [true, true]
         };
-        locate(text);
-        for atom in atoms {
-            if let Some(t) = governed(root, atom, false) {
-                locate(&t);
-            }
+        if !locate(text) {
+            atoms
+                .into_iter()
+                .filter_map(|atom| governed(root, atom, false))
+                .chain(linked_scenarios(root, &fm))
+                .any(|source| locate(&source));
         }
         if located != [true, true] {
             a.missing
@@ -514,7 +539,6 @@ fn assess(
             "shared":diff["shared"],"leftOnly":diff["leftOnly"],"rightOnly":diff["rightOnly"]}),
         );
     }
-    let fm = flow::parse_frontmatter(text);
     let Some(report) = fm.get("planningReview") else {
         a.missing
             .insert("Obtain an independent two-way comparison of the original scope".into());
@@ -937,6 +961,9 @@ fn print_meaning(m: &Value) {
         label(&m["right"]["scope"]),
         label(&m["relation"])
     );
+    if m["sourcesLocated"] != json!([true, true]) {
+        println!("Source evidence incomplete · recheck both dated definitions");
+    }
     for (key, title) in [
         ("shared", "Shared"),
         ("leftOnly", "Left only"),
@@ -960,6 +987,12 @@ fn print_meaning(m: &Value) {
             "Historical reports · {} proposing devices · {} qualifying devices",
             history["proposalDevices"], history["qualificationDevices"]
         );
+        if let Some(count) = history
+            .get("directQualificationDevices")
+            .and_then(Value::as_u64)
+        {
+            println!("Direct revisions · {count} qualifying devices");
+        }
     } else {
         println!("Peer meaning history unavailable");
     }
