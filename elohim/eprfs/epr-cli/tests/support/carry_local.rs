@@ -314,6 +314,32 @@ impl Local {
         self.ok(&args)
     }
 
+    /// [`Self::grant`] for `project`, ending soon enough to wait for. The end is set just before the
+    /// grant is recorded, and a host too loaded to record it in time gets a later one, so the outcome
+    /// does not depend on the host's speed. Returns (end, clause CID, grant Commitment CID).
+    pub fn grant_soon_over(&self, project: &str) -> (DateTime<Utc>, String, String) {
+        self.affirm();
+        for seconds in [3, 12, 48, 192] {
+            let until = Utc::now() + chrono::TimeDelta::seconds(seconds);
+            match self.record_grant(project, until) {
+                Ok((clause, grant)) => {
+                    self.bind_envelope();
+                    self.stand(MATTHEW);
+                    return (until, clause, grant);
+                }
+                Err(refusal) => assert!(Utc::now() >= until, "{refusal}"),
+            }
+        }
+        panic!("no grant was recorded before its own end");
+    }
+
+    /// Wait until a grant valid until `until` has ended.
+    pub fn wait_past(until: DateTime<Utc>) {
+        if let Ok(wait) = (until - Utc::now() + chrono::TimeDelta::seconds(1)).to_std() {
+            std::thread::sleep(wait);
+        }
+    }
+
     /// Stand as the steward, affirm, record a grant valid until `until` for eprfs on `self/*`,
     /// and bind the recording session's envelope. Returns (clause CID, grant Commitment CID).
     pub fn grant(&self, until: DateTime<Utc>) -> (String, String) {
@@ -348,6 +374,11 @@ impl Local {
 
     /// [`Self::grant_unbound`] for the gate project `project`.
     pub fn grant_unbound_for(&self, project: &str, until: DateTime<Utc>) -> (String, String) {
+        self.affirm();
+        self.record_grant(project, until).unwrap()
+    }
+
+    fn affirm(&self) {
         let root = self.root_text();
         self.ok(&[
             "actor",
@@ -370,27 +401,41 @@ impl Local {
                 "yes, I stand",
             ],
         );
-        let grant = self.covenant(
+    }
+
+    fn record_grant(
+        &self,
+        project: &str,
+        until: DateTime<Utc>,
+    ) -> Result<(String, String), String> {
+        let (code, grant, stderr) = self.run(&[
+            "covenant",
             "record",
-            &[
-                "--kind",
-                "grantsCarry",
-                "--party",
-                MATTHEW,
-                "--quote",
-                "carry my self branches",
-                "--valid-until",
-                &until.to_rfc3339(),
-                "--project",
-                project,
-                "--ref",
-                "self/*",
-            ],
-        );
-        (
+            "--repo",
+            &self.root_text(),
+            "--session",
+            SESSION,
+            "--kind",
+            "grantsCarry",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "carry my self branches",
+            "--valid-until",
+            &until.to_rfc3339(),
+            "--project",
+            project,
+            "--ref",
+            "self/*",
+            "--json",
+        ]);
+        if code != 0 {
+            return Err(format!("grant until {until}: exit {code}: {grant}{stderr}"));
+        }
+        Ok((
             grant["cid"].as_str().unwrap().to_string(),
             grant["commitment"].as_str().unwrap().to_string(),
-        )
+        ))
     }
 
     /// Record a revocation of `clause` in the still-unbound recording session.

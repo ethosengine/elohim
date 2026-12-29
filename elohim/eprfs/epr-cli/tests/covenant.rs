@@ -741,27 +741,45 @@ fn an_expired_grant_fails_without_a_void_or_a_breach_notice() {
     let f = Fixture::new();
     f.stand(MATTHEW);
     f.affirm();
-    let until = grant_until(TimeDelta::seconds(2));
-    let grant = f.json(
-        "record",
-        &[
-            "--kind",
-            "grantsCarry",
-            "--party",
-            MATTHEW,
-            "--quote",
-            "short-lived words",
-            "--valid-until",
-            &until,
-            "--project",
-            "eprfs",
-            "--ref",
-            "self/*",
-        ],
-    );
+    // A host too loaded to record the grant before its own end gets a later one.
+    let (ends, grant) = [2, 12, 48, 192]
+        .into_iter()
+        .find_map(|seconds| {
+            let ends = Utc::now() + TimeDelta::seconds(seconds);
+            let out = f.run(
+                "record",
+                &[
+                    "--kind",
+                    "grantsCarry",
+                    "--party",
+                    MATTHEW,
+                    "--quote",
+                    "short-lived words",
+                    "--valid-until",
+                    &ends.to_rfc3339(),
+                    "--project",
+                    "eprfs",
+                    "--ref",
+                    "self/*",
+                ],
+            );
+            if out.status.success() {
+                let grant: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
+                return Some((ends, grant));
+            }
+            assert!(
+                Utc::now() >= ends,
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            None
+        })
+        .expect("a grant is recorded before its own end");
     let commitment = grant["commitment"].as_str().unwrap().to_string();
     f.bind_envelope(SESSION, MATTHEW);
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    if let Ok(wait) = (ends - Utc::now() + TimeDelta::seconds(1)).to_std() {
+        std::thread::sleep(wait);
+    }
     let before = std::fs::read(f.root().join(".eprfs/status/flows.jsonl")).unwrap();
     let out = void_grant_command(&f, &commitment)
         .output()

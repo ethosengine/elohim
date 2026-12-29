@@ -150,8 +150,8 @@ struct Carrier {
     household: Option<Value>,
 }
 
-/// A device whose brit signs with its device key, holding a grant for `project` until `until`.
-fn granted(project: &str, until: DateTime<Utc>) -> (Local, String) {
+/// A device whose brit signs with its device key.
+fn signing_host() -> Local {
     let f = Local::new();
     let tools = f.tools.path();
     let brit = tools.join("brit-build-ref");
@@ -164,6 +164,12 @@ fn granted(project: &str, until: DateTime<Utc>) -> (Local, String) {
     }
     wait_for_stub(&brit);
     std::fs::write(tools.join("agent"), agent(&f).1).unwrap();
+    f
+}
+
+/// [`signing_host`], holding a grant for `project` until `until`.
+fn granted(project: &str, until: DateTime<Utc>) -> (Local, String) {
+    let f = signing_host();
     let (_, grant) = f.grant_unbound_for(project, until);
     f.bind_envelope();
     f.stand(MATTHEW);
@@ -789,8 +795,9 @@ fn a_voided_or_expired_grant_signs_nothing() {
 
     // A grant that has ended is refused by its own end, before any claim is read.
     let mut carrier = Carrier::new();
-    let (f, grant) = granted(MEASURE, Utc::now() + TimeDelta::seconds(3));
-    std::thread::sleep(std::time::Duration::from_secs(4));
+    let f = signing_host();
+    let (until, _, grant) = f.grant_soon_over(MEASURE);
+    Local::wait_past(until);
     carrier.commit = git(f.root(), &["rev-parse", "HEAD"], b"");
     carrier.grant = grant;
     carrier.f = f;
