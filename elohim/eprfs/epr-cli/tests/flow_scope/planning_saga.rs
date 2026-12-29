@@ -147,7 +147,12 @@ fn assert_ranking(root: &Path) {
         "1",
     ];
     // After expiry the same test guards against accidental promotion.
-    if elohim_epr_cli::flow::arrival::now() >= policy["expiresUnix"].as_u64().unwrap() {
+    let deadline = policy["expiresUnixByPlan"]
+        .get(PLAN)
+        .unwrap_or(&policy["expiresUnix"])
+        .as_u64()
+        .unwrap();
+    if elohim_epr_cli::flow::arrival::now() >= deadline {
         assert!(!run_flow(root, &args).status.success());
         return;
     }

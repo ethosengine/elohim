@@ -133,7 +133,9 @@ mod tests {
         let old = p["expiresUnix"].as_u64().unwrap();
         for (path, station) in p["pilots"].as_object().unwrap() {
             let expiry = expiry(&p, path).unwrap();
-            assert_eq!(expiry > old, station == "planning-converges/Resiliency");
+            let renewed = station == "planning-converges/Resiliency";
+            assert_eq!(expiry > old, renewed);
+            assert_eq!(allowed(&p, path, old + 1), renewed);
             let mut invalid = p.clone();
             invalid["expiresUnixByPlan"][path] = Value::Null;
             assert!(!allowed(&invalid, path, 0));
