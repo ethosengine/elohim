@@ -20,3 +20,10 @@ Feature: A participant can read one feature in context
     And one deployment supports both the relay week and the fresh hub check
     And the final cutover requires continuity and both deployment checks
     And the broader continuity plan links back to naming without inheriting its stations
+
+  @concern:meaning-reconciliation
+  Scenario: Keep the distinction between two readings of unattended work
+    Given another device found the work without a requester cue and a session acknowledged it
+    When I compare that reading with execution without a live session
+    Then I can count discovery without a cue and see that execution without a session remains unproven
+    And the comparison changes no station acceptance

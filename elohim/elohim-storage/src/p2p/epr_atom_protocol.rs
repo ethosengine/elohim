@@ -314,6 +314,8 @@ pub fn verify_incoming_epr(wire_bytes: &[u8]) -> Result<(elohim_epr::Epr, cid::C
     elohim_epr::validate_coupling(&epr.envelope)
         .map_err(|e| VerifyError::Validation(e.to_string()))?;
 
+    crate::services::epr_service::verify_meaning(&epr)
+        .map_err(|e| VerifyError::Validation(e.to_string()))?;
     let cid = epr.envelope.cid;
     Ok((epr, cid))
 }

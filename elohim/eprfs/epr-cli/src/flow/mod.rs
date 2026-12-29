@@ -32,6 +32,7 @@ pub mod intend;
 pub mod ledger;
 pub mod ledger_view;
 pub mod mapping;
+mod meaning;
 pub mod measures;
 pub mod memory;
 pub mod misses;
@@ -166,6 +167,7 @@ fn flag_hint(word: &str, own: &[&str]) -> String {
 const SUBCOMMANDS: &[&str] = &[
     "project",
     "backlog",
+    "meaning",
     "planning",
     "walk",
     "status",
@@ -448,6 +450,7 @@ pub fn run(args: &[String]) -> FlowResult<ExitCode> {
         "report" => run_report(&args[1..]),
         "reading" => run_reading(&args[1..]),
         "stocks" => run_stocks(&args[1..]),
+        "meaning" => meaning::run(&args[1..]),
         "planning" => planning::run(&args[1..]),
         "backlog" => run_backlog(&args[1..]),
         "concerns" => run_concerns(&args[1..]),
@@ -4117,6 +4120,7 @@ fn usage() -> String {
      BLOCKED-BY-ENV against the same manifest)\n  \
      | memory collective|pin|contribute|project|feedback|graduate [--input PATH] [--session ID] [--json] [--root DIR] \
      (collective explains local declaration and strict input contracts; no network publication)\n  \
+     | meaning define|compare|explain|share|inbox|reading|propose|respond|ratify|withdraw (governance calls prepared locally) [--json]\n  \
      | planning (--on <plan-or-habit-path> | --inventory) [--limit 1..20] [--offset N] [--json] [--root DIR]\n  \
      | backlog [--unplaced] [--all] [--item backlog:<slug>[/row-<N>]] [--json] [--root DIR] \
      (every backlog file and ledger row with its folded state; declared status shown, never folded)\n  \

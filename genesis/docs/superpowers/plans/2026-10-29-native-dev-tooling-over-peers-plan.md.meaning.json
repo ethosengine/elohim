@@ -1,0 +1,35 @@
+{
+  "purpose": "Count unattended reports only",
+  "collectives": [
+    "fixture:builders",
+    "fixture:reviewers"
+  ],
+  "left": {
+    "term": "unattended",
+    "scope": "Discovery on December 16",
+    "sourceCid": "bafkreibwov3e3r5wkxjipzh2aqafhu3cygd4ykkieqjayci6deshbefxv4",
+    "passage": "State, 2026-12-16: the Verify is met, and the station is ticked on it. Shem's hand-over of `self/shem-f4-1216` at `041deead4731` posted one `eprfs-live-corpus` miss. Ethosengine's watcher found it and proposed the carry (Berth #8943); a live session there acknowledged 21 s later (#8946), as the 2026-11-27 ruling asks of a carrier. No note from Shem naming the ref or the miss to Ethosengine was found in Shem's ledger.",
+    "requires": {
+      "bafkreiazdqpn6fplwokbzin43pxhcoaw423hdmaiq7zo3tbgdttimpk2y4": true
+    }
+  },
+  "right": {
+    "term": "unattended",
+    "scope": "Execution under a grant on December 25",
+    "sourceCid": "bafkreiaw22h6fmuqnrfpulv5xbuqbsfkyz5jxequpejt2dhmmhs7c3okmu",
+    "passage": "DELTA 2026-12-25 (RED preserved, F4-ask-unattended): built and tested on fixtures only: `carry-watch` runs a gate that a live grant covers with no session asked, by the steward's ruling of 2026-12-25, and stops the gate when the grant ends or a halt or revocation is read, and publishes nothing then. A live run in which a sibling carries a hand-over's gate with no session told is still owed.",
+    "requires": {
+      "bafkreiazdqpn6fplwokbzin43pxhcoaw423hdmaiq7zo3tbgdttimpk2y4": true,
+      "bafkreied3slsct6bu57vkvr66uuwok3owdqy2pplfpiba2s5ghcokrafhe": true
+    }
+  },
+  "predicates": {
+    "bafkreiazdqpn6fplwokbzin43pxhcoaw423hdmaiq7zo3tbgdttimpk2y4": "A sibling discovered the work without a requester cue",
+    "bafkreied3slsct6bu57vkvr66uuwok3owdqy2pplfpiba2s5ghcokrafhe": "No live session acknowledged execution"
+  },
+  "evidence": [
+    "bafkreibwov3e3r5wkxjipzh2aqafhu3cygd4ykkieqjayci6deshbefxv4"
+  ],
+  "counterexamples": [],
+  "supersedes": null
+}

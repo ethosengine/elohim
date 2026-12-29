@@ -43,6 +43,41 @@ pub struct EprVerifyError {
 // Ingest
 // ---------------------------------------------------------------------------
 
+/// Meaning claims bind the reviewed payload to its own knowledge CID. Neither
+/// this check nor a valid transport signature establishes a collective mandate.
+pub(crate) fn verify_meaning(epr: &elohim_epr::Epr) -> Result<(), StorageError> {
+    use elohim_epr::{
+        cid::{compute_cid, compute_raw_cid},
+        meaning::Reconciliation,
+        EprKind,
+    };
+    if epr.envelope.schema_key != "meaning@1" {
+        return Ok(());
+    }
+    if epr.payload.len() > 65536
+        || epr.envelope.kind != EprKind::Claim
+        || epr.envelope.schema_ref
+            != compute_raw_cid(include_bytes!("../../../epr/meaning.schema.json"))
+        || epr.envelope.coupling.knowledge != Some(compute_cid(&epr.payload))
+    {
+        return Err(StorageError::InvalidInput(
+            "invalid meaning claim binding".into(),
+        ));
+    }
+    let p: Reconciliation = serde_ipld_dagcbor::from_slice(&epr.payload)
+        .map_err(|e| StorageError::InvalidInput(e.to_string()))?;
+    p.compare()
+        .map_err(|e| StorageError::InvalidInput(e.into()))?;
+    if serde_ipld_dagcbor::to_vec(&p).map_err(|e| StorageError::InvalidInput(e.to_string()))?
+        != epr.payload
+    {
+        return Err(StorageError::InvalidInput(
+            "noncanonical meaning payload".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Validate an Epr (stages 1–3) and persist to storage.
 /// Stage 4 (payload schema validation) is deferred to Phase 3.
 ///
@@ -72,7 +107,7 @@ pub fn ingest(conn: &mut SqliteConnection, epr: Epr) -> Result<EprIngestResult, 
     validate_coupling(&epr.envelope)
         .map_err(|e: EprError| StorageError::InvalidInput(format!("coupling: {e}")))?;
 
-    // Stage 4: payload schema — DEFERRED to Phase 3 (needs manifest resolver)
+    verify_meaning(&epr)?;
 
     // Persist — no resolver-backed verify, so stamp fields are None
     let atom = to_atom(&epr, &canonical, None, None);
@@ -144,6 +179,8 @@ pub fn ingest_with_cache(
     // Stage 3: coupling
     validate_coupling(&epr.envelope)
         .map_err(|e: EprError| StorageError::InvalidInput(format!("coupling: {e}")))?;
+
+    verify_meaning(&epr)?;
 
     // Stage 2B (A.7): resolver-backed Ed25519 verify
     let signer_cid_str = epr.envelope.proof.signer.to_string();

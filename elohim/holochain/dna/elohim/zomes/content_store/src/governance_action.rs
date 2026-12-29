@@ -399,10 +399,50 @@ pub fn vote_on_governance_action(
             )))
         })?;
 
+    // A comparison describes content. Do not label the claim as an agent
+    // or let a prepared vote silently attach to a different proposal.
+    let meaning = parent_metadata["parameters_json"]["schema"] == "meaning@1";
+    if meaning {
+        let evidence = input
+            .evidence
+            .as_ref()
+            .ok_or_else(|| wasm_error!("missing comparison"))?;
+        let until = parent_metadata["closes_at"]
+            .as_str()
+            .and_then(|s| s.parse::<Timestamp>().ok())
+            .ok_or_else(|| wasm_error!("invalid closing time"))?;
+        if parent_content.content_type != "governance-action:proposal"
+            || parent_metadata["parameters_json"]["proposalCid"] != subject_cid
+            || evidence["proposalCid"] != subject_cid
+            || sys_time()? >= until
+        {
+            return Err(wasm_error!("closed or mismatched comparison"));
+        }
+        match input.vote_value.as_str() {
+            "approve" => {
+                let party = evidence["collective"]
+                    .as_str()
+                    .ok_or_else(|| wasm_error!("missing collective"))?;
+                if !parent_metadata["eligibility_predicate"]["collectives"]
+                    .as_array()
+                    .is_some_and(|parties| parties.iter().any(|p| p == party))
+                    || !meaning_mandate(party, &agent_info()?.agent_initial_pubkey.to_string())?
+                {
+                    return Err(wasm_error!("unproven collective mandate"));
+                }
+            }
+            "reject" | "abstain"
+                if evidence["reason"]
+                    .as_str()
+                    .is_some_and(|s| !s.trim().is_empty()) => {}
+            _ => return Err(wasm_error!("invalid comparison response")),
+        }
+    }
+
     let attestation_input = IssueAttestationInput {
         attestation_kind: child_kind.to_string(),
         subject_cid,
-        subject_kind: "agent".to_string(),
+        subject_kind: if meaning { "content" } else { "agent" }.to_string(),
         title: format!("{} vote on {}", input.vote_value, parent_content.title),
         description: None,
         reach: parent_content.reach,
@@ -485,4 +525,121 @@ pub fn get_governance_action_with_children(
         children,
         unproven,
     })
+}
+
+/// Read-only observer projection. The caller replays the comparison and
+/// supplies its computed CID and the two collectives it actually names.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct MeaningQuery {
+    pub action: String,
+    pub proposal: String,
+    pub collectives: [String; 2],
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct MeaningReading {
+    pub query: MeaningQuery,
+    pub observed_at_us: i64,
+    pub approvals: std::collections::BTreeMap<String, String>,
+    pub unresolved: u32,
+    pub both_observed: bool,
+    pub closed: bool,
+    pub responses: std::collections::BTreeMap<String, String>,
+}
+
+#[hdk_extern]
+pub fn meaning_reading(query: MeaningQuery) -> ExternResult<MeaningReading> {
+    let standing = get_governance_action_with_children(query.action.clone())?;
+    if query.collectives[0] >= query.collectives[1]
+        || standing.parent.governance_kind != "governance-action:proposal"
+        || standing.parent.proposer_cid.is_empty()
+        || standing.parent.subject_cid != query.proposal
+    {
+        return Err(wasm_error!("unproven parent or different reading"));
+    }
+    let hash =
+        EntryHash::try_from(query.action.clone()).map_err(|_| wasm_error!("invalid action"))?;
+    let parent = get(hash, GetOptions::default())?.ok_or_else(|| wasm_error!("missing parent"))?;
+    let content = parent
+        .entry()
+        .to_app_option::<Content>()
+        .ok()
+        .flatten()
+        .ok_or_else(|| wasm_error!("missing content"))?;
+    let meta: serde_json::Value = serde_json::from_str(&content.metadata_json)
+        .map_err(|_| wasm_error!("invalid metadata"))?;
+    if meta["parameters_json"]["schema"] != "meaning@1"
+        || meta["parameters_json"]["proposalCid"] != query.proposal
+        || meta["eligibility_predicate"]["collectives"] != serde_json::json!(query.collectives)
+        || meta["threshold"] != serde_json::json!({"type":"m-of-n","m":2,"n":2})
+    {
+        return Err(wasm_error!("different purpose or electorate"));
+    }
+    let close = standing
+        .parent
+        .closes_at
+        .parse::<Timestamp>()
+        .map_err(|_| wasm_error!("invalid closing time"))?;
+    let mut responses = std::collections::BTreeMap::new();
+    let proven = crate::attestation::get_proven_attestations_for_subject(&query.proposal)?;
+    let mut unresolved = standing.unproven.saturating_add(proven.unproven);
+    let mut approvals = std::collections::BTreeMap::new();
+    let mut issuers = std::collections::BTreeSet::new();
+    for vote in standing.children {
+        if vote.attestation_kind != "attestation:proposal-vote"
+            || vote.subject_cid != query.proposal
+        {
+            continue;
+        }
+        let Some(row) = proven.attestations.iter().find(|v| {
+            v.cid == vote.cid && v.issuer_cid == vote.issuer_cid && !v.withdrawn && !v.newer_unread
+        }) else {
+            unresolved = unresolved.saturating_add(1);
+            continue;
+        };
+        let m: serde_json::Value = serde_json::from_str(&row.metadata_json).unwrap_or_default();
+        let evidence = &m["evidence_json"]["summary_metric"];
+        if m["parent_governance_action_cid"] != query.action
+            || evidence["proposalCid"] != query.proposal
+        {
+            continue;
+        }
+        if let Some(choice @ ("reject" | "abstain")) = m["vote_value"].as_str() {
+            responses.insert(vote.cid, choice.to_string());
+            continue;
+        }
+        let Some(party) = evidence["collective"].as_str() else {
+            continue;
+        };
+        if m["vote_value"] != "approve" || !query.collectives.iter().any(|c| c == party) {
+            continue;
+        }
+        let valid = meaning_mandate(party, &vote.issuer_cid)?;
+        if valid && issuers.insert(vote.issuer_cid) {
+            approvals.insert(party.to_string(), vote.cid);
+        }
+    }
+    let observed = sys_time()?;
+    Ok(MeaningReading {
+        query,
+        observed_at_us: observed.as_micros(),
+        closed: observed >= close,
+        responses,
+        both_observed: observed < close && approvals.len() == 2 && unresolved == 0,
+        approvals,
+        unresolved,
+    })
+}
+
+fn meaning_mandate(party: &str, issuer: &str) -> ExternResult<bool> {
+    match call(
+        CallTargetCell::OtherRole("imagodei".into()),
+        ZomeName::from("imagodei"),
+        "meaning_steward".into(),
+        None,
+        (party.to_string(), issuer.to_string()),
+    )? {
+        ZomeCallResponse::Ok(bytes) => bytes.decode().map_err(|e| wasm_error!(e)),
+        _ => Err(wasm_error!("steward evidence unavailable")),
+    }
 }

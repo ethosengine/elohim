@@ -131,6 +131,28 @@ pub fn spawn_transport_manifest_announcer(
                 debug!("transport manifest announcer: no address yet — skipping tick");
                 continue;
             };
+            // Opt-in handoff for a native cold start. Never overwrite another
+            // file. The operator chooses when to issue a fresh introduction.
+            if let (Some(path), Ok(bytes)) = (
+                std::env::var_os("ELOHIM_IROH_EXPORT_INTRODUCTION"),
+                serde_json::to_vec(&ann),
+            ) {
+                use tokio::io::AsyncWriteExt;
+                match tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(path)
+                    .await
+                {
+                    Ok(mut file) => {
+                        if let Err(e) = file.write_all(&bytes).await {
+                            warn!(error = %e, "could not write signed introduction");
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => warn!(error = %e, "could not create signed introduction"),
+                }
+            }
             match ann.to_bytes() {
                 Ok(bytes) => {
                     if let Err(e) = inputs.publisher.publish(TRANSPORT_MANIFEST_TOPIC, bytes) {

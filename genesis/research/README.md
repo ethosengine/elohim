@@ -251,6 +251,8 @@ Three companions follow that argument.
 - The [graduation evaluation of W3C OWL 2 →](epr:owl2-graduation-floor-ceiling-ontology-2026-07-23) weighs what we take and refuse from the field's most serious ontology attempt. We most need a first-class term for *where the ontology's judgment ends and a person's begins*. No formalism has one. Our own corpus has already authored it three times.
 - The [letter to the shapes and policy practitioners →](epr:letter-to-shapes-practitioners-where-rule-ends-2026-07-23) sets out what we can offer back. It coincides with SHACL 1.2 Core's Working Draft and the ODRL CG's work on evaluator semantics. The *refer* verdict, the positive witness and the derived-vocabulary declaration all run here. The clock remains a gap.
 
+[When two communities say the same thing and mean something different](open-ontologies-cross-pollination-2026-12-28.md) revisits OWL 2 through ten Open Ontologies trials. Follow a disputed entitlement, a public service and two meanings of unattended work.
+
 [Holochain implementation guide](../../elohim/holochain/README.md)
 
 **Letter to Holo and Holochain core (2026-10-08)**

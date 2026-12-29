@@ -240,6 +240,22 @@ pub struct BootstrapOutcome {
     pub own: usize,
 }
 
+/// Accept one explicitly handed-over signed manifest. This supplies a dial
+/// target only. Local identity and reach checks still apply on every read.
+pub fn introduce(book: &IrohPeerBook, own: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        bytes.len() <= MAX_MANIFEST_RESPONSE_BYTES,
+        "oversized introduction"
+    );
+    let entry = serde_json::from_slice(bytes)?;
+    let result = verify_and_upsert(book, Some(own), vec![entry]);
+    anyhow::ensure!(
+        result.accepted == 1,
+        "expected a verified introduction to another peer"
+    );
+    Ok(())
+}
+
 /// Decode → **verify** → upsert. The one place doorway-sourced entries enter
 /// the book, and the reason the book's signature invariant survives the
 /// concession (see the module docs).
@@ -279,7 +295,7 @@ pub fn verify_and_upsert(
             crate::metrics::inc_iroh_manifest_announcement("accepted");
             info!(
                 node = %ann.iroh_node_id, addrs = ?ann.iroh_direct_addrs,
-                "iroh peer learned from the doorway bulletin board"
+                "iroh peer learned from a signed introduction"
             );
         } else {
             out.stale += 1;
@@ -452,6 +468,20 @@ mod tests {
     }
 
     /// The happy path, and the shape the doorway is expected to hand back.
+    #[test]
+    fn direct_introduction_seeds_only_a_verified_other_peer() {
+        let book = IrohPeerBook::new();
+        let ann = signed(&[9u8; 32], 4001, 100);
+        let bytes = serde_json::to_vec(&ann).unwrap();
+        assert!(introduce(&book, &ann.iroh_node_id, &bytes).is_err());
+        let mut changed = as_json(&ann);
+        changed["iroh_direct_addrs"] = serde_json::json!(["127.0.0.1:4002"]);
+        assert!(introduce(&book, "other", &serde_json::to_vec(&changed).unwrap()).is_err());
+        assert!(book.is_empty());
+        introduce(&book, "other", &bytes).unwrap();
+        assert_eq!(book.len(), 1);
+    }
+
     #[test]
     fn a_verified_manifest_seeds_the_book() {
         let book = IrohPeerBook::new();

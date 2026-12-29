@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
@@ -175,3 +175,78 @@ Then(
     assert.equal(this.roadmap.stations.total, 0);
   }
 );
+
+interface MeaningJourney {
+  sources: string[];
+  reading: {
+    authority: string;
+    sourcesLocated: boolean[];
+    proposal: { predicates: Record<string, string> };
+    comparison: {
+      leftToRight: string;
+      shared: Record<string, boolean>;
+      rightOnly: Record<string, boolean>;
+    };
+  };
+  ledgerWritten: boolean;
+}
+
+Given(
+  'another device found the work without a requester cue and a session acknowledged it',
+  function (this: MeaningJourney) {
+    this.sources = [
+      'genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md',
+      'genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md',
+    ].map(file => resolve('../..', file));
+  }
+);
+
+When(
+  'I compare that reading with execution without a live session',
+  function (this: MeaningJourney) {
+    const root = mkdtempSync(resolve(tmpdir(), 'meaning-'));
+    try {
+      this.reading = JSON.parse(
+        execFileSync(
+          eprBinary,
+          [
+            'flow',
+            'meaning',
+            'explain',
+            resolve(
+              '../../genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md.meaning.json'
+            ),
+            ...this.sources,
+            '--root',
+            root,
+            '--json',
+          ],
+          { encoding: 'utf8' }
+        )
+      );
+      this.ledgerWritten = existsSync(resolve(root, '.eprfs/status/flows.jsonl'));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+);
+
+Then(
+  'I can count discovery without a cue and see that execution without a session remains unproven',
+  function (this: MeaningJourney) {
+    const { comparison, proposal, sourcesLocated } = this.reading;
+    assert.deepEqual(sourcesLocated, [true, true]);
+    assert.equal(comparison.leftToRight, 'broader');
+    const labels = (group: Record<string, boolean>) =>
+      Object.keys(group).map(id => proposal.predicates[id]);
+    assert.deepEqual(labels(comparison.shared), [
+      'A sibling discovered the work without a requester cue',
+    ]);
+    assert.deepEqual(labels(comparison.rightOnly), ['No live session acknowledged execution']);
+  }
+);
+
+Then('the comparison changes no station acceptance', function (this: MeaningJourney) {
+  assert.equal(this.reading.authority, 'unverified');
+  assert.equal(this.ledgerWritten, false);
+});

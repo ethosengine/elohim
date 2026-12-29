@@ -1050,3 +1050,42 @@ pub fn affirm_membership(input: AffirmMembershipInput) -> ExternResult<ActionHas
     // MembershipCommitted — no signal code needed here.
     Ok(membership_hash)
 }
+
+/// Check the mandate for an evidence reading at this observer. The first
+/// version admits only the original, still serving founder of each collective.
+#[hdk_extern]
+pub fn meaning_steward(input: (String, String)) -> ExternResult<bool> {
+    let (collective, issuer) = input;
+    let hash = decode_collective_cid_to_action(&collective)?;
+    let Some(record) = get_collective_by_action(hash.clone())? else {
+        return Err(wasm_error!("collective unavailable"));
+    };
+    let agent = format!("agent:{issuer}");
+    let Some(group) = record.entry().to_app_option::<Collective>().ok().flatten() else {
+        return Ok(false);
+    };
+    if record.action().author().to_string() != issuer || group.founder_agent_cid != agent {
+        return Ok(false);
+    }
+    for membership in list_memberships_for_collective(hash)? {
+        let Some(m) = membership
+            .entry()
+            .to_app_option::<Membership>()
+            .ok()
+            .flatten()
+        else {
+            continue;
+        };
+        if membership.action().author() == record.action().author()
+            && m.collective_cid == collective
+            && m.member_cid == agent
+            && m.sponsor_cid.as_deref() == Some("founder")
+            && matches!(m.role, MembershipRole::Steward)
+            && matches!(m.member_kind, MemberKind::Person)
+            && membership_is_current(&membership)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}

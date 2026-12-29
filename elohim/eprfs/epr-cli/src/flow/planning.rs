@@ -119,9 +119,15 @@ pub(super) fn render(
     view.rows.sort_by_key(|r| r["action"] == "accepted");
     let mut seen = BTreeSet::new();
     links.retain(|link| seen.insert(link.clone()));
-    let report = json!({"version":"planning-flow@1","scope":path,"cid":super::body_cid(&text).to_string(),
+    let mut report = json!({"version":"planning-flow@1","scope":path,"cid":super::body_cid(&text).to_string(),
         "offset":page.offset,"summary":view.summary,"stations":page.slice(&view.rows),
         "links":page.slice(&links),"issues":page.slice(&view.issues)});
+    if let Some(m) = super::meaning::adjacent(root, path) {
+        if !as_json {
+            super::meaning::render(&m);
+        }
+        report["meaning"] = m;
+    }
     if as_json {
         println!("{report}");
     } else {

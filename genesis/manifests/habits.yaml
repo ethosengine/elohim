@@ -2604,10 +2604,10 @@ habits:
       - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
       - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
     evidence: >
-      DELTA 2026-12-26f: isolated resilience-card composition preserved 12 scenario commitments, added three intents and replayed unchanged. Six check references survived projection. A synthetic chapter 10 pass, regression and recovery reached two consumers through an explicit test join. Local station states did not change. Native cross-flow impact display remains open.
-    evidence-fingerprint: sha256:2e13180e93be0dc0
-    evidence-bytes: 1781
-    evidence-entries: 6
+      DELTA 2026-12-29 (RED preserved): both meaning scenarios passed all 11 steps. F4 retained the unanswered question about execution without a session. A third reader verified a delivery proposal across libp2p and iroh, saw both collectives approve it in Holochain, and saw one approval after restarting across withdrawal. Two admitted iroh devices exchanged qualifications separately. No station was accepted. Wider planning coverage and independent acceptance remain open.
+    evidence-fingerprint: sha256:3ac1dd8783fe2608
+    evidence-bytes: 2253
+    evidence-entries: 7
     guard: >
       Keep evidence and authority separate. A declaration, a historical tick and a peer report
       each tell a reader something different. Publishing a planning repair grants no product acceptance.
@@ -2972,10 +2972,10 @@ habits:
       - "python3 .claude/scripts/research-mint-check.py --strict --max-undeclared 46 (exit 0 = no declared take is owed or broken and no more than 46 notes are undeclared; 46 is the count of 2026-11-26 and is lowered as notes declare)"
       - "python3 .claude/scripts/_lib/__tests__/research_mint_check_test.py"
     evidence: >
-      DELTA 2026-12-08b (RED preserved; shem session 0e8227cb, written in the working tree at dev b224e1bd7; the survey and its rows reached dev on 2026-12-10): the steward ruled the same day that the `.epr-meta` scope is the seat of a station and asked for the beads survey's takes to go to the backlog. Its eleven takes now have homes: seven in the drift entry's ruled slice (`plan-ledger-drift-station-records-orphan-on-every-edit`), four in rows 18 to 20 of agentic-harness-borrows-backlog; rows 21 and 22 were added for what the slice leaves. `python3 .claude/scripts/research-mint-check.py --strict --max-undeclared 46` reads 55 notes, 9 declared, 46 undeclared, 77 takes checked, 21 failing: the same 21 owed before this note existed. The habit stays red on those and on the 46 undeclared notes.
-    evidence-fingerprint: sha256:e7669efba54e6653
-    evidence-bytes: 3305
-    evidence-entries: 4
+      DELTA 2026-12-29 (RED preserved). Open Ontologies now separates native libp2p, iroh and Holochain evidence from web compatibility. Independent cold start and cross-space agreement remain unmeasured.
+    evidence-fingerprint: sha256:da2e071086cfe40a
+    evidence-bytes: 3742
+    evidence-entries: 6
     guard: >
       The check verifies what a note declares and does not read prose for takes, so
       a note can under-declare; the reader of its mint pass is the guard for that.
