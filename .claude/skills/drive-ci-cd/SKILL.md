@@ -69,7 +69,7 @@ has already run them, that device should push: its own greens count for it more 
 
 "What judges gates" includes `.husky/**`, `genesis/orchestrator/gate-*.mjs`, `pool-policy.json`,
 `elohim/eprfs/eprfs-peer/**` (its tests too) and a `gate.projects` entry; the list is
-`genesis/orchestrator/gate-governance-paths.mjs`. One such file refuses every sibling green in the push, and
+`genesis/orchestrator/gate-governance-paths.mjs`. One such file refuses every sibling green in the push (a push to `dev` that arms the Fence-scope rule with `GATE_FENCE_SCOPE=on` and `GATE_CONFLICTS=on` can be an exception, see `genesis/orchestrator/ci-fence-scope.md`; while `fence_scope.mode` in `pool-policy.json` is `prove`, every result such a push reuses is also run in full, so it saves no time), and
 the line reads `not reused: governance-class change: <path>`. That is not a red: the gate runs. Projects under
 `gate_reuse.withheld` always run.
 
@@ -204,7 +204,7 @@ and other branches moved between devices; the push hook does not ask about it. W
 - Orchestrator runs queue, and one run can cover several pushes.
 - You cannot start a build in Jenkins. A `[build:…]` tag in the **tip** commit's message normally adds a pipeline and removes none:
   `[build:eprfs]` and `[build:epr]` ask nothing of alpha themselves, but what your files select, a held range or a waiting app deploy can. `sophia` and `conductor` exist too. On `dev`, `[build:app]` deploys the web app to alpha; `app`, `dna` and
-  `genesis` also seed it with content; `[build:edge]` can restart its peers (section 6).
+  `genesis` also seed it with content; `[build:edge]` seeds too and can restart its peers (section 6).
   More: `genesis/orchestrator/README.md`.
 - Diagnosis: skills `ci-triage`, then `pipeline-diagnostics`.
 
