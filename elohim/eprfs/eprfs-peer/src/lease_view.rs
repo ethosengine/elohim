@@ -76,16 +76,22 @@
 //! at most one is effective during a partition, not merely after it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cid::Cid;
 use elohim_epr_rea::{FlowEvent, FlowRecord, SidecarFlowStore};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::admission::Admission;
 use crate::allow::{single_slot, slots, via_device, KIND_SLOT, MEASURE_SLOT};
 use crate::error::PeerError;
 use crate::head_table::{DeviceHead, EventChain, HeadTable, OwnAnnounce};
 use crate::steward_scope::Settlement;
+
+mod captured;
+mod kept;
+
+pub use kept::LeaseRebuild;
 
 /// The measure berth records are folded under (T1).
 pub const BERTH_EVENTS_MEASURE: &str = "dev-berth-events@1";
@@ -98,7 +104,7 @@ pub type Resource = String;
 
 /// The berth record kinds that open, extend, mark or close a lease, and the mooring that a
 /// session's leases live under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LeaseKind {
     /// A session moored (or refreshed its mooring); it names no resource.
     Moor,
@@ -126,7 +132,8 @@ impl LeaseKind {
 }
 
 /// One lease-bearing berth record, read from a flow event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseEvent {
     /// The record CID in this store. For an own claim this is what peers nack.
     pub cid: Cid,
@@ -300,20 +307,28 @@ impl LeaseStore {
         log_end: u64,
         records: impl IntoIterator<Item = (u64, Cid, FlowRecord)>,
     ) -> LeaseStore {
-        let mut store = LeaseStore {
-            log_end: Some(log_end),
-            ..LeaseStore::default()
-        };
-        let mut written = 0_u64;
+        let mut store = LeaseStore::default();
+        store.extend_with_records(log_end, records);
+        store
+    }
+
+    /// The records after those this store already holds, in one captured prefix that now ends at
+    /// `log_end`. The next event's position is the number of events held, plus one.
+    fn extend_with_records(
+        &mut self,
+        log_end: u64,
+        records: impl IntoIterator<Item = (u64, Cid, FlowRecord)>,
+    ) {
+        self.log_end = Some(log_end);
+        let mut written = u64::try_from(self.events.events().len()).unwrap_or(u64::MAX);
         for (offset, cid, record) in records {
-            store.record_offsets.insert(offset);
+            self.record_offsets.insert(offset);
             let FlowRecord::Event(event) = record else {
                 continue;
             };
             written = written.saturating_add(1);
-            store.push_event(written, Some(offset), cid, event);
+            self.push_event(written, Some(offset), cid, event);
         }
-        store
     }
 
     fn push_event(&mut self, written: u64, offset: Option<u64>, cid: Cid, event: FlowEvent) {
@@ -452,17 +467,53 @@ pub enum FoldCoverageState {
     Inapplicable { record_count: u64, covered: u64 },
 }
 
-/// `store`'s lease records and event CIDs.
+/// `store`'s lease records and event CIDs: those kept from an earlier call plus what was appended
+/// since, or all of them read again when nothing kept can be used.
 ///
 /// # Errors
 ///
 /// [`PeerError::FlowStore`] when the store cannot be read.
 pub fn lease_events(store: &SidecarFlowStore) -> Result<LeaseStore, PeerError> {
-    let prefix = store.records_with_offsets().map_err(PeerError::FlowStore)?;
-    Ok(LeaseStore::from_records_with_offsets(
-        prefix.end_offset,
-        prefix.records,
-    ))
+    let place = kept::Place::for_this_program(store.log_path()).map_err(|why| why.to_string());
+    let place = place.as_ref().map_err(String::as_str);
+    let answer = kept::read(store, place, kept::ADDED_LIMIT)?;
+    if let kept::Way::Built(kept::Unused::Unusable(why)) = &answer.way {
+        warn_once(&format!("not used: {why}"));
+    }
+    warn_unsaved(&answer.saved);
+    Ok(answer.store)
+}
+
+/// As [`lease_events`], always from the whole log, and how the kept file compared with it. The kept
+/// file is written anew.
+///
+/// # Errors
+///
+/// [`PeerError::FlowStore`] when the store cannot be read.
+pub fn rebuild_lease_events(
+    store: &SidecarFlowStore,
+) -> Result<(LeaseStore, LeaseRebuild), PeerError> {
+    let place = kept::Place::for_this_program(store.log_path()).map_err(|why| why.to_string());
+    let (events, found, saved) = kept::rebuild(store, place.as_ref().map_err(String::as_str))?;
+    warn_unsaved(&saved);
+    if saved == kept::Saved::LeftToAnother {
+        warn_once("not written anew: another program is writing it");
+    }
+    Ok((events, found))
+}
+
+fn warn_unsaved(saved: &kept::Saved) {
+    if let kept::Saved::Failed(why) = saved {
+        warn_once(&format!("not written: {why}"));
+    }
+}
+
+/// The answer is right without the kept file, only slower; a daemon says so once.
+fn warn_once(what: &str) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        eprintln!("kept lease store {what}");
+    }
 }
 
 /// Where a lease on a steward-scoped resource stands for this device.

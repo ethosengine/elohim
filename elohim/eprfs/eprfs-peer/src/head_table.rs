@@ -569,6 +569,24 @@ impl EventChain {
         &self.events
     }
 
+    /// Every running digest, one after the other.
+    pub(crate) fn digest_bytes(&self) -> Vec<u8> {
+        self.digests.iter().flatten().copied().collect()
+    }
+
+    /// The chain that [`EventChain::events`] and [`EventChain::digest_bytes`] gave; `None` unless
+    /// there is one digest for each event.
+    pub(crate) fn from_kept(events: Vec<Cid>, digests: &[u8]) -> Option<EventChain> {
+        let digests = digests.chunks_exact(Sha256::output_size());
+        if !digests.remainder().is_empty() || digests.len() != events.len() {
+            return None;
+        }
+        Some(EventChain {
+            digests: digests.map(Output::<Sha256>::clone_from_slice).collect(),
+            events,
+        })
+    }
+
     /// The digest over all of them, in hex.
     pub(crate) fn digest(&self) -> Option<String> {
         self.digests.last().map(|digest| format!("{digest:x}"))
