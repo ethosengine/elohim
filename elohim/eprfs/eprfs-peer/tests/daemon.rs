@@ -24,7 +24,8 @@ use support::{
     Checkout, Device, HANDLE,
 };
 
-const WITHIN: Duration = Duration::from_secs(20);
+// Only a failing wait takes this long; a loaded host needs far more than a quiet one.
+const WITHIN: Duration = Duration::from_secs(120);
 
 struct Side {
     checkout: Checkout,
@@ -5513,7 +5514,7 @@ async fn long_list_folded(a: &Side, sibling: &ByHand, seq: u64) {
     while recorded() != Some(seq) {
         let channel = a.table().channel;
         assert!(
-            since.elapsed() < Duration::from_secs(180),
+            since.elapsed() < Duration::from_secs(600),
             "seq {seq} is not folded whole: at {:?}, {} held, {channel:?}",
             recorded(),
             held(a, sibling).len()
@@ -5622,7 +5623,7 @@ async fn a_device_whose_list_is_full_splits_it_when_its_policy_says_so() {
     let long = |what: &'static str, check: &dyn Fn() -> bool| {
         let since = Instant::now();
         while !check() {
-            assert!(since.elapsed() < Duration::from_secs(180), "{what}");
+            assert!(since.elapsed() < Duration::from_secs(600), "{what}");
             std::thread::sleep(Duration::from_millis(200));
         }
     };

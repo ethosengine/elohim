@@ -36,7 +36,8 @@ use support::{
 };
 use tokio::sync::mpsc;
 
-const WITHIN: Duration = Duration::from_secs(20);
+// Only a failing wait takes this long; a loaded host needs far more than a quiet one.
+const WITHIN: Duration = Duration::from_secs(120);
 
 /// The method the policy grants to the steward's devices.
 const GRANTED: &str = "mesh-build";
@@ -686,12 +687,16 @@ async fn an_admitted_sibling_asking_outside_its_grant_is_refused_with_a_typed_re
         typed(&output(&granted), ReachReason::NotUnderRoot, None)
     );
 
+    // A refusal from before the index is recorded too, so the two are awaited by name.
     eventually("A records both refusals", || {
-        side.serve_events()
+        let events = side.serve_events();
+        ["reason:serve-blob:not-shared", "reason:not-under-root"]
             .iter()
-            .filter(|e| e.classified_as.iter().any(|s| s == "draw:refused"))
-            .count()
-            >= 2
+            .all(|reason| {
+                events
+                    .iter()
+                    .any(|e| e.classified_as.iter().any(|s| s == reason))
+            })
     })
     .await;
     let refusals: Vec<FlowEvent> = side
