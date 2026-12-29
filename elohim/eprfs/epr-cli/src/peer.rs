@@ -2472,8 +2472,8 @@ fn rebuild_line(found: &LeaseRebuild) -> String {
     match found {
         LeaseRebuild::Agree => "agree".to_string(),
         LeaseRebuild::Differ => {
-            "differ: the kept file did not match the flow store and was replaced; the answer below \
-             is read from the flow store. This is a defect, or somebody changed the kept file"
+            "differ: the kept file did not match the flow store; the answer below is read from the \
+             flow store. This is a defect, or somebody changed the kept file"
                 .to_string()
         }
         LeaseRebuild::NoKeptFile => "no kept file".to_string(),
