@@ -58,3 +58,10 @@ Feature: A newcomer can find prerequisites and distinguish local from household 
     And conductor and storage checks can proceed while the version policy is unsettled
     And checking both schools on screen needs both results while planning can proceed independently
     And the ballot waits for the within-school check and that check lists the ballot as affected
+
+  @concern:meaning-reconciliation
+  Scenario: Keep the distinction between two readings of unattended work
+    Given another device found the work without a requester cue and a session acknowledged it
+    When I compare that reading with execution without a live session
+    Then I can count discovery without a cue and see that execution without a session remains unproven
+    And the comparison changes no station acceptance

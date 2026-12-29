@@ -151,6 +151,8 @@ pub struct RegistryCorrection {
 /// "seals not computed" the same reading, and they are not the same fact.
 #[derive(Debug, Serialize)]
 pub struct ContextResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meaning: Option<serde_json::Value>,
     pub identity: Identity,
     pub repository_agent: Option<String>,
     pub repository_identity_issue: Option<String>,
@@ -495,6 +497,9 @@ pub fn context_with(root: &Path, target: &str, notes: usize) -> FlowResult<Conte
     let validators = super::planning::relations::context_checks(root, &records, &reconciliation);
     Ok(ContextResult {
         validators,
+        meaning: path
+            .as_deref()
+            .and_then(|p| super::meaning::adjacent(root, p)),
         repository_agent,
         repository_identity_issue,
         actionable,
@@ -896,6 +901,9 @@ impl ContextResult {
     /// Human presentation of the same derived decisions exposed in JSON. Assertion
     /// lists truncate explicitly; evidence issues remain visible for every shown assertion.
     pub fn render(&self) {
+        if let Some(m) = &self.meaning {
+            super::meaning::render(m);
+        }
         let target = self
             .identity
             .path

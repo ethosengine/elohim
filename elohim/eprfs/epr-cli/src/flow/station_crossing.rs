@@ -69,6 +69,7 @@ pub fn is_crossing_envelope(event: &FlowEvent) -> bool {
             slot == &format!("measure:{MEASURE}")
                 || slot == &format!("measure:{MEASURE_V2}")
                 || slot == "measure:feedback-claim@1"
+                || slot == "measure:meaning@1"
         })
 }
 
@@ -320,6 +321,7 @@ fn validate_attribution(kind: &str, seen: &BTreeMap<&str, &str>) -> Result<(), S
 #[cfg(feature = "peer")]
 pub fn shape_registry() -> eprfs_peer::ShapeRegistry {
     let registry = eprfs_peer::ShapeRegistry::none()
+        .with("meaning@1", super::meaning::crossing::validate)
         .with(MEASURE, validate)
         .with(MEASURE_V2, validate);
     #[cfg(feature = "feedback-readings")]

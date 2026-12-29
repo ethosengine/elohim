@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:elohim:meaning:1",
+  "title": "Proposed shared evidence reading",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["purpose", "collectives", "left", "right", "predicates", "evidence", "counterexamples", "supersedes"],
+  "properties": {
+    "purpose": {"type": "string", "minLength": 1},
+    "collectives": {"type": "array", "minItems": 2, "maxItems": 2, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "left": {"$ref": "#/$defs/definition"},
+    "right": {"$ref": "#/$defs/definition"},
+    "predicates": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
+    "evidence": {"$ref": "#/$defs/references"},
+    "counterexamples": {"$ref": "#/$defs/references"},
+    "supersedes": {"type": ["string", "null"]}
+  },
+  "$defs": {
+    "references": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "definition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["term", "scope", "passage", "sourceCid", "requires"],
+      "properties": {
+        "term": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "minLength": 1},
+        "passage": {"type": "string", "minLength": 1},
+        "sourceCid": {"type": "string", "minLength": 1},
+        "requires": {"type": "object", "additionalProperties": {"type": "boolean"}}
+      }
+    }
+  }
+}

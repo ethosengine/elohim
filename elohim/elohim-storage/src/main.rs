@@ -4252,6 +4252,16 @@ async fn async_main(
         let book = iroh_peer_book
             .clone()
             .expect("iroh node exists => peer book exists");
+        // An operator-supplied signed introduction can seed a cold native peer.
+        // It grants no application standing and does not require a web endpoint.
+        if let Some(path) = std::env::var_os("ELOHIM_IROH_INTRODUCTION") {
+            let bytes = tokio::fs::read(path).await?;
+            elohim_storage::p2p_iroh::doorway_bootstrap::introduce(
+                &book,
+                &iroh_n.node_id().to_string(),
+                &bytes,
+            )?;
+        }
         let inventory_fetch = elohim_storage::p2p_iroh::IrohInventoryFetch::new(
             p2p_node.as_ref().map(|node| node.handle().command_sender()),
         );

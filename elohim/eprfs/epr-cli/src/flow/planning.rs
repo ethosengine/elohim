@@ -209,6 +209,12 @@ pub(super) fn render(
     for (key, value) in base.as_object().into_iter().flatten() {
         report[key] = value.clone();
     }
+    if let Some(m) = super::meaning::adjacent(root, path) {
+        if !as_json {
+            super::meaning::render(&m);
+        }
+        report["meaning"] = m;
+    }
     if as_json {
         println!("{report}");
     } else {

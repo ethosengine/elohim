@@ -172,3 +172,58 @@ overlay = local changes relative to that truth
 ## Design Rule
 
 `eprfs` knows how EPR-governed data collapses into a filesystem tree on this machine. It does not know what that tree means. A repository, household archive, learning path bundle, or application source tree should all be able to use the same projection contract.
+
+## Compare two meanings
+
+The F4 handover on December 16 showed discovery without a cue. A live
+session still answered. On December 25 the stronger test called for execution
+under a grant without an answering session. Read both passages from the
+checkout root with a current build of `epr`.
+
+```sh
+plan=genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
+habit=genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md
+epr flow meaning explain "$plan.meaning.json" "$plan" "$habit" --json
+epr flow planning --on "$plan" --limit 2
+epr flow context "$plan"
+```
+
+The adjacent file pins both sources by their full byte content. A changed
+source needs review. The passage helps a person locate the claim. A matching
+passage alone cannot prove that the interpretation is sound. A household agent
+can propose predicates and look for counterexamples locally. A reader still
+has to check the proposed scope, supporting evidence and omissions.
+
+A predicate is addressed by the raw CID of its exact UTF-8 wording. Each
+definition is a conjunction. An omitted predicate leaves a question open.
+An explicit false conflicts with a true requirement. The comparison reports
+which reading is broader and retains every condition unique to either side.
+A proposal's DAG-CBOR CID changes with its purpose, parties, terms, source
+versions, references or predecessor. A new CID needs its own votes.
+
+`epr flow meaning compare <file> --json` shows the full disclosure and
+`proposalCid`. To send those passages and their references to the steward's
+admitted devices, use `epr flow meaning share <file> <proposalCid> proposal`.
+A peer can return a revised file with its own CID, the original CID in
+`supersedes`, and `qualification` as the last argument. Both ends need the
+`meaning@1` validator and active channel policy. Check `epr flow meaning inbox`
+for historical reports. Queuing does not establish receipt or agreement.
+Source files and local planning records stay on the device.
+
+The governance verbs `propose`, `respond`, `ratify`, `withdraw` and `reading`
+prepare local Holochain calls. They print `submitted: false`. The fixture
+client in `genesis/a2o/scripts/meaning-reconciliation.ts` submits them using
+each participant's own cell. The observer checks current founder stewardship,
+distinct authors, the proposal and electorate, standing votes, and the closing
+time. Its answer describes evidence available at that instant. It cannot
+accept work, transfer resources or grant rights.
+
+Run `genesis/a2o/scripts/meaning-fixture.sh` with absolute paths in `EPR_BIN`
+and `IROH_RELAY_BIN`. Supply the storage `iroh_planes` test executable built
+with `p2p-iroh` in `MEANING_TRANSPORT_TEST` for the combined run. Without
+that executable the script only exercises governance. Each trial creates
+three local conductors and a local relay under `genesis/local-dev/meaning`.
+The test introduces them with signed agent information. The transport test
+uses loopback libp2p and iroh endpoints, independent of the conductor sockets.
+The shared proposal CID joins the two observations. No Doorway, translation
+service or household inference endpoint is needed.

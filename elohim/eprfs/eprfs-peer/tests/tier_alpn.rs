@@ -1010,3 +1010,63 @@ async fn a_listing_is_rederived_under_the_callers_own_tree_limits() {
     b.close().await;
     server.router.shutdown().await.expect("shutdown");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn meaning_crosses_between_admitted_devices_without_conferring_acceptance() {
+    use elohim_epr::meaning::{Reconciliation, Relation};
+    let h = household();
+    let admission = Arc::new(RwLock::new(Admission::from_roster(
+        &h.rows, &h.a.did, &h.verify,
+    )));
+    let a = store(&tier_id(&h.a));
+    let b = store(&tier_id(&h.b));
+    let first = serve(&h.key_a, &a, admission.clone(), tier_id(&h.a)).await;
+    let second = serve(&h.key_b, &b, admission, tier_id(&h.b)).await;
+    for raw in [
+        include_str!("../../../../genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md.meaning.json"),
+        include_str!("../../fixtures/meaning-delivery.json"),
+    ] {
+        let proposed: Reconciliation = serde_json::from_str(raw).unwrap();
+        let bytes = serde_ipld_dagcbor::to_vec(&proposed).unwrap();
+        let cid = a.tier.insert(&bytes);
+        let root = channel_root(&a.tier, &[("proposal", &cid)]);
+        let read = call(
+            second.router.endpoint(),
+            &first.addr,
+            TierRequest::Read {
+                root,
+                path: tp("channel/events/proposal"),
+            },
+        )
+        .await;
+        let TierAnswer::Read(leaf) = read else {
+            panic!("missing proposal")
+        };
+        assert_eq!(leaf.cid, cid);
+        let received: Reconciliation = serde_ipld_dagcbor::from_slice(&leaf.bytes).unwrap();
+        let reading = received.compare().unwrap();
+        assert_eq!(reading.left_to_right, Relation::Broader);
+        assert_eq!(reading.right_only.len(), 1);
+        let reply = serde_json::to_vec(&(cid.to_string(), reading)).unwrap();
+        let answer = b.tier.insert(&reply);
+        let root = channel_root(&b.tier, &[("reply", &answer)]);
+        let TierAnswer::Read(response) = call(
+            first.router.endpoint(),
+            &second.addr,
+            TierRequest::Read {
+                root,
+                path: tp("channel/events/reply"),
+            },
+        )
+        .await
+        else {
+            panic!("missing qualification")
+        };
+        assert_eq!(
+            response.bytes.as_ref(),
+            serde_json::to_vec(&(cid.to_string(), proposed.compare().unwrap())).unwrap()
+        );
+    }
+    first.router.shutdown().await.unwrap();
+    second.router.shutdown().await.unwrap();
+}

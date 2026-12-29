@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: planning-converges
-version: 5
+version: 12
 ---
 
 - **Inventory** — The planner can find legacy surfaces and report omissions
@@ -59,3 +59,43 @@ version: 5
 - **Lenses** — Reconcile the lens service claims with their verification boundaries
 
   Verify: Trace storage, conductor and screen assertions in both directions. Preserve governance decisions, replay unchanged and require an independent reader and appointed acceptance.
+
+- **Meaning** — Readers distinguish shared evidence from stronger local conditions
+
+  Verify: Compare unattended work and delivery reports. Replay from pinned sources without accepting a station.
+
+- **Comparison** — Explain the limits of a proposed shared reading
+
+  After: Meaning
+
+  Verify: Compare both F4 revisions and retain the unmet condition.
+
+- **Crossing** — Admitted workspaces can exchange a qualification
+
+  After: Comparison
+
+  Verify: Fetch a proposal over iroh and verify its source. Count no device vote.
+
+- **Native-exchange** — A third peer can fetch the same reading over both transports
+
+  After: Meaning
+
+  Verify: Exchange by CID with Doorway unavailable.
+
+- **Agreement** — Two collectives can ratify a shared evidence rule
+
+  After: Native-exchange
+
+  Verify: Read proven votes and independently verify both mandates.
+
+- **Recovery** — A disconnected reader can revisit an agreement
+
+  After: Agreement
+
+  Verify: Reconnect after revocation and distinguish history from current authority.
+
+- **Walk-back** — An independent reader can trace the shared conclusion
+
+  After: Recovery, Crossing
+
+  Verify: Recover both cases and show missing evidence without widening reach.
