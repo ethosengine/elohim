@@ -103,17 +103,18 @@ Expected size on ThinkPad's log: 7 to 10 MB. JSON would work and is slower to re
 7. Write a new kept file if step 6 ran, or if the added part was larger than the limit in section 5.
    A failed write is reported once and never fails the call.
 
-Two consequences:
+What follows from this:
 
 - The prefix is hashed at every call and never decoded, so its text need not be held in memory.
 - The digest for a new kept file is the prefix's digest continued over the very bytes that were decoded.
   It never comes from reading the log again.
 - `prefix_len` must be 0 or follow a newline. Check it when the file is written and when it is read.
 
-**The digest is BLAKE3, not SHA-256.** The one cost that still grows with the log is this hash. SHA-256
-costs Shem 0.4 to 0.7 s for each pass because its processor has no SHA instructions; BLAKE3 is designed to
-be fast without them, and `eprfs-peer` already depends on it. This has not been measured on Shem: measure
-first (section 8). The kept file names its digest by its format number, so nothing compares one kind with
+**The digest is BLAKE3, not SHA-256.** It runs over the whole prefix at every call. Shem's processor has no
+SHA instructions, so SHA-256 costs it 0.4 to 0.7 s of processor time for each pass over 74.5 MB. BLAKE3 took
+0.073 to 0.076 s there: five passes in one thread, 0.108 to 0.145 s elapsed at a load of 25, measured by Shem on
+2026-12-28 with the C code of version 1.8.5, the version in the eprfs lock file. `eprfs-peer` already depends
+on the Rust crate, which was not timed. The kept file names its digest by its format number, so nothing compares one kind with
 the other.
 
 ## 5. When the kept file is written again
@@ -203,9 +204,9 @@ lease records into a view. The last is as today. Report them apart, so that the 
 it is reached. If the replay becomes the largest, the next step is to drop lease records that can no longer
 matter, which is a change of meaning and needs a design of its own.
 
-**Measure before building:** one BLAKE3 pass over Shem's 74 MB log, in the profile `epr` ships with, and the
-replay alone on the same log. If the hash takes more than 0.1 s of processor time, look at the choice of
-digest again.
+**Measure before building:** the replay alone on Shem's log, and one pass of the BLAKE3 Rust crate in the profile
+`epr` ships with. The C code took 0.073 s of processor time (section 4), so about 0.15 s is expected at 150 MB. If
+the crate takes more than 0.1 s for the 74 MB log, look at its build settings first.
 
 ## 9. Tests
 
