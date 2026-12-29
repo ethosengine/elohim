@@ -230,6 +230,11 @@ pub struct SidecarFlowStore {
 const VERIFIED_PREFIX_CACHE_SUBDIRECTORY: &str = "elohim/flow-verified-prefix";
 #[cfg(feature = "sidecar")]
 const VERIFIED_PREFIX_CACHE_READERS: usize = 4;
+
+/// How much of a log may follow its checkpoint before a read writes a new one. Writing hashes the whole
+/// log again, takes the lock its appenders wait for and syncs; the tail is verified at every read anyway.
+#[cfg(feature = "sidecar")]
+const VERIFIED_PREFIX_CACHE_LAG: usize = 2 * 1024 * 1024;
 #[cfg(feature = "sidecar")]
 const VERIFIED_PREFIX_CACHE_FILES: usize = 64;
 #[cfg(feature = "sidecar")]
@@ -523,7 +528,7 @@ fn decode_flow_records_with_reader(
                 .get(prefix_len_usize..)
                 .ok_or_else(|| FabricError::Decode("cached prefix is not UTF-8 aligned".into()))?;
             records.extend(decode_flow_record_segment(tail, prefix_len, true)?);
-            if prefix_len_usize < contents.len() {
+            if tail.len() > VERIFIED_PREFIX_CACHE_LAG {
                 advance_verified_prefix_cache(
                     log_path,
                     cache_directory,
@@ -1769,7 +1774,7 @@ mod tests {
 
     #[cfg(feature = "sidecar")]
     #[test]
-    fn verified_prefix_cache_extends_after_append() {
+    fn verified_prefix_cache_extends_only_after_enough_was_appended() {
         let dir = tempfile::tempdir().unwrap();
         let cache = tempfile::tempdir().unwrap();
         let mut store = SidecarFlowStore::open(dir.path()).unwrap();
@@ -1779,16 +1784,27 @@ mod tests {
         records_for_test_cache(&store, cache.path()).unwrap();
         let before = read_cache(&store, cache.path());
 
+        // A short tail is read and verified, and the checkpoint stays where it was.
         store
             .append(FlowRecord::Edge(edge("b", "c", 2, "second")))
             .unwrap();
-        assert_eq!(
-            records_for_test_cache(&store, cache.path()).unwrap().len(),
-            2
-        );
+        for _ in 0..2 {
+            let read = records_for_test_cache(&store, cache.path()).unwrap();
+            assert_eq!(read, store.records().unwrap());
+            assert_eq!(read.len(), 2);
+            let kept = read_cache(&store, cache.path());
+            assert_eq!(kept.prefix_len, before.prefix_len);
+            assert_eq!(kept.digest, before.digest);
+        }
+
+        let long = "x".repeat(VERIFIED_PREFIX_CACHE_LAG);
+        store
+            .append(FlowRecord::Edge(edge(&long, "d", 3, "third")))
+            .unwrap();
+        let read = records_for_test_cache(&store, cache.path()).unwrap();
+        assert_eq!(read, store.records().unwrap());
         let after = read_cache(&store, cache.path());
-        assert!(after.prefix_len > before.prefix_len);
-        assert_eq!(after.record_count, 2);
+        assert_eq!(after.record_count, 3);
         assert_eq!(
             after.prefix_len,
             std::fs::metadata(store.log_path()).unwrap().len()
