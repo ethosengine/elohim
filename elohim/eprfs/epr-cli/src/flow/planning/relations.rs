@@ -178,7 +178,7 @@ fn resources(rows: &[Value], records: &Records, edges: &mut Vec<Value>) {
 
 // Verify placement against a unique live item. Its identity alone says
 // nothing about whether the product commitment has been delivered.
-fn placement(files: &[backlog::File], from: &str, target: &str) -> FlowResult<Value> {
+pub(super) fn placement(files: &[backlog::File], from: &str, target: &str) -> FlowResult<Value> {
     let mut link = edge(from, target, "satisfies", "missing", false);
     let Some((slug, row)) = backlog::parse_address(target) else {
         return Ok(link);

@@ -65,3 +65,9 @@ Feature: A newcomer can find prerequisites and distinguish local from household 
     When I compare that reading with execution without a live session
     Then I can count discovery without a cue and see that execution without a session remains unproven
     And the comparison changes no station acceptance
+
+  Scenario: A checklist does not establish that a feature survived reconciliation
+    Given I start with the doorway naming plan
+    When I ask for convergence with one station per page
+    Then the whole feature has a bounded reading with an unmeasured historical comparison
+    And the reading separates local progress from household reports and grants no acceptance

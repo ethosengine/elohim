@@ -291,7 +291,7 @@ Add a `planning` object with the following fields.
 
 Copy `planning`, `commitment`, `scope_cid`, `baseline_revision` and `deadline` into
 the original authorization. Omit landing and household grants. Inspect
-`epr flow planning --on <plan> --perspective focus --dependencies --station <station> --json`.
+`epr flow planning --on <plan> --perspective focus --dependencies --station <station> --convergence --json`.
 The launcher checks the newest commitment and the evidence required by that
 station at selection and again before commitment, fulfillment, replay and closure.
 If evidence regresses, preserve the receipts and inspect the failed dependency.
@@ -349,6 +349,18 @@ validator evidence and clean revision. A superseding approval, changed
 evidence or request for another edit prevents closure. On interruption, inspect
 `just dev shift status <id>` and resume the original shift. Keep the original
 deadline. A local planning decision grants no product or wider method approval.
+
+### Optional planning comparison for a shared review
+
+Keep the original report private. The existing prose arrays remain valid. When sharing is authorized, publish just the reviewed planning fields as a JSON report under `genesis/docs/superpowers/sprints/`. Link its repository path from `planningReview` in plan frontmatter before measuring. Read `epr flow planning --on <path> --convergence --explain --json`. This gives the current scope and method even while the expected report is missing.
+
+The report's `planning` object carries `plan`, the full original `sourceRevision`, distinct `sessions.implementer` and `sessions.reader` references approved for disclosure, and a `comparison` object. Keep the private report's focus method separate. Copy `convergence.method.cid` into `comparison.methodCid` and `convergence.scopeCid` into `comparison.scopeCid`.
+
+- `sources` maps one to 64 governed Markdown paths to raw file CIDs. Include the plan itself at `sourceRevision` and trace at least one original assertion to it. For other sources, pin durable passages in docs, timeline records or habit atoms. Keep each source and the report within 2 MiB. Exclude private logs, symlinks and personal memory.
+- `forward` lists the reader's original assertions. Each has a unique `id`, `source` path, verbatim `passage`, `disposition`, `home` and `reason`. Use `lines` for the current nonstation candidate line numbers reported by the explanation. Keep a task under its governing station. The surviving home is a station address or verified backlog address. Give unscheduled backlog work a concrete `next` action or an owner and reason to revisit.
+- Use `mapped`, `subsumed`, `duplicate` with a `survivor` assertion ID, `partial` with a different `residual` assertion ID, or `deferred` with a backlog address. For `reference`, `retired` and `superseded`, cite the exact `decision` passage in a pinned source and the surviving home or source path. A steward verifies authority. Keep `contested` and `abandoned` open for a ruling.
+- `reverse` maps each home back to the array of original IDs. List `counterexamples`, `missingDependencies` and `decisions` as arrays of outstanding questions. If a meaning comparison applies, include its `meaningCid` and list the relevant predicate CIDs in each assertion's `predicates`. Check both definitions and preserve every extra condition.
+- Reopen the feature after publishing. Match the source passages, evidence heads and review findings. Never use a favorable reading as an appointment, an acceptance receipt or permission to disclose more material.
 
 ## Notes from a sandboxed step
 

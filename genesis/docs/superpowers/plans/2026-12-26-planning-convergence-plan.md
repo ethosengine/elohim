@@ -42,6 +42,10 @@ Start a new feature at Inventory. Check the relevant prerequisites before advanc
 
 - [ ] **Ceremony** — A successor can resume the authorized feature without repeating completed effects (serves planning-converges)
 
+- [ ] **Measures** — A participant can challenge a convergence reading from its sources (serves planning-converges)
+
+Read the [convergence design](../specs/2026-12-29-planning-convergence-design.md) before comparing the baseline with the new reading. Preserve the distinct historical meanings of a promise. An outstanding product obligation can have a complete planning record.
+
 ## Run a bounded shift
 
 - [x] **Doorway-naming** — A new participant can distinguish the implemented relay from the outstanding discovery journey (serves planning-converges)

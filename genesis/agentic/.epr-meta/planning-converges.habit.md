@@ -11,6 +11,8 @@ active: false
 checks:
   - "a2o @concern:planning-converges (genesis/a2o/features/devflow/planning-convergence.feature)"
   - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
+  - "epr flow planning --inventory --convergence --limit 2 --json"
+  - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --convergence --explain --limit 2 --json"
   - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
 guard: >
   Keep evidence and authority separate. A declaration, a historical tick and a peer report
@@ -37,3 +39,4 @@ DELTA 2026-12-28b: A fresh reader distinguished adopted records from private dra
 DELTA 2026-12-28c: An isolated reader passed the revised procedure with a full sender, a full receiver and unknown capacity. This was a paper exercise. Two expiry tests now observe live work before the frozen deadline and passed under load. Runtime limits and pilot acceptance are unchanged.
 DELTA 2026-12-28d: Resiliency measured four stations, then exhausted controller restarts before dispatch because the scoped read blocked heartbeats. Three real supervisor tests passed with a delayed read, a changed scope and a replacement controller. The replacement had to read again. These tests grant no pilot acceptance.
 DELTA 2026-12-29 (RED preserved): both meaning scenarios passed all 11 steps. F4 retained the unanswered question about execution without a session. A third reader verified a delivery proposal across libp2p and iroh, saw both collectives approve it in Holochain, and saw one approval after restarting across withdrawal. Two admitted iroh devices exchanged qualifications separately. No station was accepted. Wider planning coverage and independent acceptance remain open.
+DELTA 2026-12-29b (RED preserved): Five planning scenarios passed all 27 steps. The advisory inventory found 448 of 488 plans and specs without a direct station. No published comparison established scope fidelity. An isolated nine-station doorway comparison replayed unchanged. Removing the resolver and A3 invalidated it. The new comparison recovered eight homes and the reader supplied the missing A3 condition. Household disclosure was incomplete. Independent acceptance remains open.

@@ -250,3 +250,54 @@ Then('the comparison changes no station acceptance', function (this: MeaningJour
   assert.equal(this.reading.authority, 'unverified');
   assert.equal(this.ledgerWritten, false);
 });
+
+let convergence: {
+  authority: string;
+  advice: string[];
+  fidelity: { total: number | null };
+  progress: { device: unknown; household: unknown; total: number };
+  findings: { items: unknown[] };
+};
+
+When('I ask for convergence with one station per page', { timeout: 190_000 }, function () {
+  const result = JSON.parse(
+    execFileSync(
+      eprBinary,
+      [
+        'flow',
+        'planning',
+        '--on',
+        plan,
+        '--convergence',
+        '--limit',
+        '1',
+        '--root',
+        resolve(process.cwd(), '../..'),
+        '--json',
+      ],
+      { encoding: 'utf8', timeout: 180_000 }
+    )
+  );
+  convergence = result.convergence;
+  assert.equal(result.stations.items.length, 1);
+  assert.equal(convergence.progress.total, result.stations.total);
+});
+
+Then(
+  'the whole feature has a bounded reading with an unmeasured historical comparison',
+  function () {
+    assert.ok(convergence.progress.total > 1);
+    assert.equal(convergence.fidelity.total, null);
+    assert.ok(convergence.findings.items.length <= 1);
+    assert.ok(convergence.advice.includes('insufficient evidence'));
+  }
+);
+
+Then(
+  'the reading separates local progress from household reports and grants no acceptance',
+  function () {
+    assert.ok(convergence.progress.device);
+    assert.ok(convergence.progress.household);
+    assert.equal(convergence.authority, 'advisory');
+  }
+);

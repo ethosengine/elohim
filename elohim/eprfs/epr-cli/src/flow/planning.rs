@@ -4,6 +4,7 @@ use super::{placement, stations, FlowError, FlowResult};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, process::ExitCode};
 
+mod convergence;
 mod perspective;
 pub(super) mod relations;
 
@@ -31,6 +32,7 @@ pub(super) struct Query {
     role: Option<String>,
     capability: Option<String>,
     explain: bool,
+    pub(super) convergence: bool,
     impact: bool,
     dependencies: bool,
     depth: usize,
@@ -49,7 +51,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let mut on = None;
     let mut inventory = false;
     let mut args = rest.iter();
-    const USAGE: &str = "planning (--on <plan-or-habit-path> | --inventory) [--perspective focus|declaration] [--focus ADDRESS] [--role ROLE] [--capability HABIT] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth 1..32] [--limit 1..20] [--offset N] [--json]";
+    const USAGE: &str = "planning (--on <plan-or-habit-path> | --inventory) [--convergence] [--perspective focus|declaration] [--focus ADDRESS] [--role ROLE] [--capability HABIT] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth 1..32] [--limit 1..20] [--offset N] [--json]";
     if matches!(rest.as_slice(), [flag] if flag == "--help" || flag == "-h") {
         println!("epr flow {USAGE}");
         return Ok(ExitCode::SUCCESS);
@@ -70,6 +72,7 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
             "--focus" => query.focus = Some(args.next().ok_or_else(usage)?.clone()),
             "--role" => query.role = Some(args.next().ok_or_else(usage)?.clone()),
             "--capability" => query.capability = Some(args.next().ok_or_else(usage)?.clone()),
+            "--convergence" => query.convergence = true,
             "--explain" => query.explain = true,
             "--dependencies" if !query.impact => query.dependencies = true,
             "--impact" if !query.dependencies => query.impact = true,
@@ -100,7 +103,14 @@ pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
                 && !query.dependencies
                 && query.station.is_none() =>
         {
-            inventory_view(&opts.root, page, opts.json)
+            if query.convergence {
+                query.page = page;
+                super::sprint::run_view(&opts.root, opts.json, None, Some(query))
+            } else {
+                let declared = stations::declared(&opts.root);
+                stations::require_complete(&declared)?;
+                inventory_view(&opts.root, page, opts.json, &declared, None)
+            }
         }
         (false, Some(path)) => {
             query.page = page;
@@ -209,11 +219,21 @@ pub(super) fn render(
     for (key, value) in base.as_object().into_iter().flatten() {
         report[key] = value.clone();
     }
-    if let Some(m) = super::meaning::adjacent(root, path) {
+    if let Some(m) = (!query.convergence)
+        .then(|| super::meaning::adjacent(root, path))
+        .flatten()
+    {
         if !as_json {
             super::meaning::render(&m);
         }
         report["meaning"] = m;
+    }
+    if query.convergence {
+        let reading = convergence::feature(root, path, &text, declared, &view, &query, &report)?;
+        if !as_json {
+            convergence::print_feature(&reading, query.explain);
+        }
+        report["convergence"] = reading;
     }
     if as_json {
         println!("{report}");
@@ -290,13 +310,22 @@ pub(super) fn render(
     Ok(ExitCode::SUCCESS)
 }
 
-fn inventory_view(root: &Path, page: Page, as_json: bool) -> FlowResult<ExitCode> {
-    let declared = stations::declared(root);
-    stations::require_complete(&declared)?;
+pub(super) fn inventory_view(
+    root: &Path,
+    page: Page,
+    as_json: bool,
+    declared: &stations::Declared,
+    evidence: Option<&View>,
+) -> FlowResult<ExitCode> {
     let docs = placement::active_docs(root);
     let coverage = super::stasis::coverage_for(root, &docs);
     let mut rows = Vec::new();
     let mut placed = 0usize;
+    let mut population = convergence::Population::default();
+    let method = evidence
+        .is_some()
+        .then(|| convergence::method(root))
+        .transpose()?;
     for doc in docs {
         let text = std::fs::read_to_string(root.join(&doc.path))?;
         let fm = super::parse_frontmatter(&text);
@@ -321,14 +350,24 @@ fn inventory_view(root: &Path, page: Page, as_json: bool) -> FlowResult<ExitCode
             _ if governed == 0 => 2,
             _ => 3,
         };
-        rows.push((priority,doc.path.clone(),json!({"path":doc.path,"status":status,"captured":captured,
-            "named":named.len(),"declared":governed,"issues":issues,"directLinks":direct_links(&text).len()})));
+        let mut row = json!({"path":doc.path,"status":status,"captured":captured,
+            "named":named.len(),"declared":governed,"issues":issues,"directLinks":direct_links(&text).len()});
+        if let Some(m) = &method {
+            row["convergence"] = population.observe(root, &doc.path, &text, declared, m, issues);
+        }
+        rows.push((priority, doc.path.clone(), row));
     }
     rows.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
     let docs: Vec<_> = rows.into_iter().map(|(_, _, r)| r).collect();
-    let report = json!({"version":"planning-inventory@1","scope":"placement active plans and specs",
+    let mut report = json!({"version":"planning-inventory@1","scope":"placement active plans and specs",
         "total":docs.len(),"captured":coverage.captured,"withDeclaredStations":placed,
         "offset":page.offset,"documents":page.slice(&docs)});
+    if let Some(m) = method {
+        report["convergence"] = population.finish(m, evidence);
+        if !as_json {
+            convergence::print_population(&report["convergence"]);
+        }
+    }
     if as_json {
         println!("{report}");
     } else {

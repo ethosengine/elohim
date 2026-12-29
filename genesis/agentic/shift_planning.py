@@ -68,7 +68,7 @@ def projection(contract, *, selecting=False):
                 or revision(root) != contract['baseline_revision']):
             raise Refused('planning delegation or baseline differs from this commitment')
     view = json.loads(run(['epr', 'flow', 'planning', '--on', p['plan'], '--perspective', 'focus',
-                           '--dependencies', '--station', p['station'], '--json'], root,
+                           '--dependencies', '--station', p['station'], '--convergence', '--json'], root,
                           timeout=planning_read_timeout(contract)))
     if (view.get('perspective') != 'focus' or view.get('pilot') != p['station']
             or view.get('scope') != p['plan'] or view.get('commitment') != contract['commitment']
@@ -150,6 +150,9 @@ def assessment(contract, pending, step, view, reader):
         original = original_plan(contract)
         text = (step['prompt'] + '\nRepeat the authoring comparison read-only. For every station give '
                 'one line starting with the exact address followed by a space and your comparison. '
+                'Inspect the advisory convergence reading. Explain outstanding differences and what '
+                'the observer could not see. Preserve the original scope in both directions. '
+                'The reading never grants approval or overrides the independent comparison. '
                 'End with UNCHANGED only if no declaration, claim, evidence or edit is needed.\n'
                 + json.dumps(view) + '\nOriginal plan\n' + original)
     return argv, text + '\nDelivered plan\n' + source

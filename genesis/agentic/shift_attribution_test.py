@@ -121,6 +121,16 @@ class PlanningDelegation(unittest.TestCase):
             state.native_context({k: v for k, v in self.contract.items() if k != 'planning'})
             self.assertEqual(run.call_args.kwargs, {})
 
+    def test_convergence_advises_without_replacing_the_shift_decision(self):
+        reading = {'authority': 'advisory', 'advice': ['insufficient evidence', 'decision needed']}
+        with patch.object(self.host, 'run', return_value=json.dumps({**self.view, 'convergence': reading})) as run:
+            self.assertEqual(self.host.projection(self.contract)['convergence'], reading)
+            self.assertIn('--convergence', run.call_args_list[0].args[0])
+        with patch.object(self.host, 'run', return_value=json.dumps({
+                **self.view, 'closureHeld': True, 'convergence': {'advice': ['ready for review']}})):
+            with self.assertRaisesRegex(state.Refused, 'unavailable or regressed'):
+                self.host.projection(self.contract)
+
     def test_only_local_scoped_authority_and_same_replay_procedure(self):
         self.host.validate(self.contract)
         for update in [{'mode': 'delivery'}, {'planning': {**self.policy, 'station': 'other/Product'}},

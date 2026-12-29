@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: planning-converges
-version: 12
+version: 13
 ---
 
 - **Inventory** — The planner can find legacy surfaces and report omissions
@@ -99,3 +99,9 @@ version: 12
   After: Recovery, Crossing
 
   Verify: Recover both cases and show missing evidence without widening reach.
+
+- **Measures** — A participant can challenge a convergence reading from its sources
+
+  After: Coverage, Comparison
+
+  Verify: Compare feature and inventory readings with a missing source, an unsupported tick and a withheld peer receipt. Replay a reviewed fixture, challenge one omitted and one invented condition, and verify that no product verdict changes.

@@ -114,6 +114,14 @@ Keep the source with the smallest competent scope. Where another scope needs to 
 
 Test both directions. Fill the child's active workload while the parent has room, then reverse them. Local work must stay findable and the parent must receive no private detail. A parent waiting on a decision can show that dependency without copying the child's backlog. Report stasis separately for each observed boundary. A local pass cannot certify its parent or siblings.
 
+## Measure a feature before and after the pass
+
+Read `epr flow planning --on <plan> --convergence --explain --json`. Keep the scope, method, source revision and evidence pins with the existing comparison. Compare like cohorts. Use `epr flow planning --inventory --convergence --json` for population totals. Follow a bounded page to the next feature. A missing report leaves semantic coverage unknown even if every checklist item was extracted.
+
+Give an independent reader the original sources before showing the proposed mapping. Reconstruct the original promises and test the reverse trace for invented work. Challenge a positive result with a dated counterexample. Check both sources of a changed meaning. Keep unmatched conditions, missing dependencies and decisions visible. Record lost conditions, false challenges, time spent and the reader’s disagreements alongside any reduction in review effort.
+
+Use the optional structured comparison in `genesis/agentic/SHIFT.md`. Keep the private report local. Share only a reviewed extract within its authorized reach. Compare the same feature with a peer receipt withheld. Separate the reviewed historical claim from what this participant can verify. The lens advises and challenges. It cannot accept a station, change priority, dissolve a claim or permit deletion.
+
 ## Test planning stasis
 
 Can a successor act without rereading the whole feature? Use the smallest set of links that answers the question. A spec states the promise, a plan explains the order, a station names a checkable outcome, a task names a concrete step and a habit names a continuing behaviour and its check. Reuse the relevant homes. Never require all five for each document.

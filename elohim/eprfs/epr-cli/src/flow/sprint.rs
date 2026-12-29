@@ -264,14 +264,15 @@ pub(super) fn run_view(
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
     let records = timing::time("ledger.local-records", || crossing::local_records(raw));
     // Gate draws and landing history are unrelated to a single plan or habit.
-    let requests = if scope.is_none() {
+    let global_sprint = scope.is_none() && page.is_none();
+    let requests = if global_sprint {
         timing::time("sprint.requests", || {
             misses::requests_with_reports(&ledger, &records, || reports)
         })
     } else {
         Vec::new()
     };
-    let draws = if scope.is_none() {
+    let draws = if global_sprint {
         timing::time("sprint.draws", || {
             super::sprint_draws::summary(&ledger, &records)
         })
@@ -279,7 +280,7 @@ pub(super) fn run_view(
         serde_json::Value::Null
     };
     #[cfg(feature = "peer")]
-    let landings = if scope.is_none() {
+    let landings = if global_sprint {
         timing::time("sprint.landings", || {
             super::sprint_draws::landings(&records, &requests)
         })
@@ -304,7 +305,7 @@ pub(super) fn run_view(
     let mut highlights = Vec::new();
     let mut counts = std::collections::BTreeMap::new();
     let render = timing::leg("render");
-    if !as_json && scope.is_none() {
+    if !as_json && global_sprint {
         println!(
             "Sprint · {} declarations · {} ledger",
             root.display(),
@@ -347,7 +348,7 @@ pub(super) fn run_view(
         let claims = timing::time("sprint.stations.claims", || readings.claims(s));
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
-        if scope.is_none()
+        if global_sprint
             && !active
             && !matches!(
                 s.habit.as_str(),
@@ -515,24 +516,48 @@ pub(super) fn run_view(
     drop(stations_leg);
     let _render = timing::leg("render");
     let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
-    if let (Some(page), Some(q)) = (page, scope.as_ref()) {
-        return super::planning::render(
-            root,
-            &q.path,
-            &declared,
-            page,
-            as_json,
-            super::planning::View {
-                rows,
-                summary: json!({"observer":here,"device":total.device_counts,"household":total.household_counts,
-            "differences":total.differ.len(),"peerHeads":heads.len(),
-            "freshCompleteHeads":heads.values().filter(|h|h["fresh"]==true && h["incomplete"]==false && h["disclosure"]==true).count(),
-            "basis":basis}),
-                issues: q.issues.clone(),
-                peer_warnings: warnings,
-            },
-            &records,
-        );
+    if let Some(page) = page {
+        let mut view = super::planning::View {
+            rows,
+            summary: json!({"observer":here,"device":total.device_counts,"household":total.household_counts,
+                "differences":total.differ.len(),"peerHeads":heads.len(),
+                "freshCompleteHeads":heads.values().filter(|h|h["fresh"]==true && h["incomplete"]==false && h["disclosure"]==true).count(),
+                "basis":basis}),
+            issues: scope.as_ref().map(|q| q.issues.clone()).unwrap_or_default(),
+            peer_warnings: warnings,
+        };
+        if page.convergence {
+            // Peer age changes on every read. Pin the actual disclosed heads and
+            // freshness class, without copying peer identities into the roll-up.
+            let pins: BTreeMap<_, _> = heads
+                .iter()
+                .map(|(device, h)| {
+                    (
+                        device,
+                        (
+                            &h["root"],
+                            &h["foldedSeq"],
+                            &h["fresh"],
+                            &h["incomplete"],
+                            &h["disclosure"],
+                        ),
+                    )
+                })
+                .collect();
+            view.summary["peerBasisCid"] = json!(eprfs_core::BlobCid::compute_raw(
+                &serde_json::to_vec(&pins)?
+            )
+            .as_cid()
+            .to_string());
+        }
+        return match scope.as_ref() {
+            Some(q) => {
+                super::planning::render(root, &q.path, &declared, page, as_json, view, &records)
+            }
+            None => {
+                super::planning::inventory_view(root, page.page, as_json, &declared, Some(&view))
+            }
+        };
     }
     if as_json {
         println!(
