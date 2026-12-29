@@ -13,8 +13,8 @@
  *     distribute_shards acknowledgement and delivery peers must already carry
  *     live custody eligibility. Seeded shard-manifest rows are not evidence.
  *
- * The source-loss leg is intentionally @wip until a live owned mesh has the
- * required remote custody bindings. A missing binding is a named precondition
+ * These process faults require a live owned mesh with remote custody
+ * bindings. A missing binding is a named precondition
  * failure before the 68 MiB PUT or any process fault.
  */
 
@@ -70,6 +70,7 @@ interface DrillState {
   lock?: ChildProcessWithoutNullStreams;
   placement?: Placement;
   sourceDown: boolean;
+  jamesDown?: boolean;
   contentId?: string;
   transferLog?: string;
   reconstructedBy?: HouseholdPeerName;
@@ -79,11 +80,14 @@ interface DrillState {
 
 const states = new WeakMap<E2EWorld, DrillState>();
 
-After({ tags: '@rs-source-loss', timeout: 360_000 }, async function (this: E2EWorld) {
-  // Cucumber must see restoration failures; world.runCleanup intentionally
-  // swallows callback errors and cannot certify a process-fault drill.
-  await states.get(this)?.cleanup?.();
-});
+After(
+  { tags: '@rs-source-loss or @rs-insufficient', timeout: 360_000 },
+  async function (this: E2EWorld) {
+    // Cucumber must see restoration failures; world.runCleanup intentionally
+    // swallows callback errors and cannot certify a process-fault drill.
+    await states.get(this)?.cleanup?.();
+  }
+);
 
 function logFields(log: string): Record<string, unknown>[] {
   return log.split(/\r?\n/).flatMap(line => {
@@ -177,6 +181,27 @@ Given(
   }
 );
 
+async function restoreStopped(state: DrillState): Promise<void> {
+  const names: HouseholdPeerName[] = [];
+  if (state.jamesDown) names.push('james');
+  if (state.sourceDown) names.push(INGEST_PEER);
+  if (names.length === 0) return;
+  await meshControl('storage-restart', ...names);
+  state.sourceDown = false;
+  state.jamesDown = false;
+}
+
+async function assertStopped(name: HouseholdPeerName): Promise<void> {
+  const url = peerUrl(name);
+  const response = await fetch(`${url}/health`, {
+    signal: AbortSignal.timeout(2_000),
+  }).catch(() => undefined);
+  assert.ok(
+    !response && !findSinglePidByArgv(storagePeerArgvMatch(new URL(url).port)),
+    `${name} still answers or has a running storage process`
+  );
+}
+
 async function lockOwnedMesh(world: E2EWorld): Promise<void> {
   const state = stateFor(world);
   const owned = fixture();
@@ -206,10 +231,7 @@ async function lockOwnedMesh(world: E2EWorld): Promise<void> {
 
   state.cleanup = async () => {
     try {
-      if (state.sourceDown) {
-        await meshControl('storage-restart', INGEST_PEER);
-        state.sourceDown = false;
-      }
+      await restoreStopped(state);
       await Promise.all(
         HOUSEHOLD_PEERS.map(async name => {
           const response = await fetch(`${peerUrl(name)}/health`, {
@@ -448,8 +470,7 @@ When(
   async function (this: E2EWorld) {
     const state = stateFor(this);
     assert.ok(state.sourceDown, 'Matthew was not stopped by this drill');
-    await meshControl('storage-restart', INGEST_PEER);
-    state.sourceDown = false;
+    await restoreStopped(state);
   }
 );
 
@@ -562,12 +583,73 @@ Then(
 Then(
   'Matthew has no running storage process and does not answer direct storage requests',
   async function () {
-    const response = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
-      signal: AbortSignal.timeout(2_000),
-    }).catch(() => undefined);
-    assert.ok(
-      !response && !findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(INGEST_PEER)).port)),
-      'Matthew remains reachable or has a running storage process'
+    await assertStopped(INGEST_PEER);
+  }
+);
+
+When(
+  'the harness also stops James before Jessica receives a read request',
+  { timeout: 180_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(destructiveAllowed() && state.sourceDown && state.placement && state.lock);
+    await assertStopped(INGEST_PEER);
+    const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl('james')).port));
+    assert.ok(pid && processAlive(pid), 'no unique live storage process for James');
+    state.jamesDown = true;
+    await meshControl('storage-stop', 'james');
+    await assertStopped('james');
+  }
+);
+
+async function assertIsolatedInventory(world: E2EWorld): Promise<void> {
+  const state = stateFor(world);
+  assert.ok(state.jamesDown && state.sourceDown && state.placement);
+  await Promise.all([assertStopped(INGEST_PEER), assertStopped('james')]);
+  const head = localHead('jessica');
+  const held = await inventory(state.placement.stripes, 'jessica', head);
+  assert.deepEqual(held, state.placement.survivors.jessica);
+  assert.ok(held.every(indices => indices.length < 4));
+  assert.equal(await head(artifact(world).hash), undefined, 'Jessica has a whole copy');
+}
+
+Then(
+  'Jessica has fewer than four indices of each stripe and no complete copy',
+  { timeout: 60_000 },
+  async function (this: E2EWorld) {
+    await assertIsolatedInventory(this);
+  }
+);
+
+Then(
+  'a direct read from Jessica reports the artifact incomplete within ten seconds without changing her inventory',
+  { timeout: 60_000 },
+  async function (this: E2EWorld) {
+    const hash = artifact(this).hash;
+    const start = performance.now();
+    const response = await fetch(`${peerUrl('jessica')}/blob/${hash}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    const text = await response.text();
+    const elapsedMs = performance.now() - start;
+    assert.equal(response.status, 404, 'expected a declared incomplete artifact');
+    assert.match(text, /^Blob incomplete: shard \d+ of 35 \([^)]+\) missing$/);
+    assert.ok(elapsedMs <= 10_000);
+    await assertIsolatedInventory(this);
+    this.attach(
+      JSON.stringify({ hash, elapsedMs, status: response.status, text }),
+      'application/json'
     );
+  }
+);
+
+When(
+  'the harness restores James and Matthew',
+  { timeout: 320_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(state.sourceDown && state.jamesDown);
+    await restoreStopped(state);
   }
 );
