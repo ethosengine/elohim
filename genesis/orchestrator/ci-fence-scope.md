@@ -318,6 +318,12 @@ for anything else, a red included whose commit, `HEAD` or inputs moved or that l
 like any other. One `different` is a red, and a `failed` proves nothing. Where the record is not whole, no line is
 printed.
 
+A `different` does not say which device was wrong. A key holds the inputs of a gate, not how busy the machine is, so a test
+that races a clock can be green on one device and red on another under one key, and both are genuine. The first
+proving push met this on 29 December: `a_voided_or_expired_grant_signs_nothing` gave itself 3 seconds to record a grant, and
+Shem, under load, needed longer. It still counts as `different`. Repair the test so that it no longer depends on the
+clock, then prove again; a green taken from a device cannot show such a weakness, only a full run can.
+
 An armed push writes no confirmation row, and a gate that the live rule read says `mode=live` in its row. Either keeps
 the push from counting toward CD-fence-scope. A judge file that is changed and
 changed back between the two asks is still not seen.
