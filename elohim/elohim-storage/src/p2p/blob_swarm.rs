@@ -1065,12 +1065,12 @@ mod tests {
         .unwrap();
         let result = race_fetch_with_swarm(
             &manifest.blob_cid,
-            std::slice::from_ref(&peer),
+            vec![peer.clone()],
             &mut conn,
             "2020-01-01T00:00:00Z",
             &SwarmFetchParams {
                 cmd_tx: &tx,
-                connected: &HashSet::from([peer.clone()]),
+                connected: &HashSet::from([peer]),
                 per_shard_parallelism: 1,
                 total_inflight: 1,
                 per_peer_timeout: Duration::from_secs(2),
