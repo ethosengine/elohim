@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-29 (integration, status unchanged). Both transports now label verified shard receipts with blob_cid. The mixed-transport regression failed for the Iroh stripe before the change and all four tests passed afterwards, including rejection of an unknown transport. Address lint passed without a waiver and cache tests passed in both configurations (53 native, 28 default).
-    evidence-fingerprint: sha256:faefb2a5f3fd2fa7
-    evidence-bytes: 40190
-    evidence-entries: 35
+      DELTA 2026-12-29 (Store-integrity, local evidence, status unchanged). The ten one_copy tests pass with all features. A one-bit fault in a middle chunk shared by two 9 MiB payloads used to leave both offers live. Direct and shared range reads now withdraw both, failed shared repair stays visible and each payload must verify again. Separate store roots supplied verified replacements for a whole object, the shared unit, a truncated tail and a pinned parity unit. A missing tail and a legacy inline fallback also reproduced stale offers before the fix. Network repair, independent custody and station acceptance remain open.
+    evidence-fingerprint: sha256:383910592965d79c
+    evidence-bytes: 40816
+    evidence-entries: 36
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

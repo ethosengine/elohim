@@ -223,6 +223,12 @@ enum Mode {
 #[derive(Default)]
 struct ServableIndex {
     set: std::collections::HashSet<ByteCid>,
+    /// Ephemeral dependencies of advertised multi-unit payloads, rebuilt on
+    /// verification or scrub. A fault can withdraw every affected offer
+    /// without opening other layouts or hashing their bytes on a listing.
+    layouts: std::collections::HashMap<ByteCid, Box<[ByteCid]>>,
+    /// Reverse edges keep a missing-unit probe independent of inventory size.
+    dependents: std::collections::HashMap<ByteCid, std::collections::HashSet<ByteCid>>,
     /// A scrub is walking the tree. Marks and removals that land meanwhile are kept
     /// here so the scrub's (older) verdicts do not overwrite them.
     scanning: bool,
@@ -230,10 +236,50 @@ struct ServableIndex {
     removed_during_scan: std::collections::HashSet<ByteCid>,
 }
 
+impl ServableIndex {
+    fn mark(&mut self, cid: &ByteCid) {
+        self.set.insert(*cid);
+        if self.scanning {
+            self.removed_during_scan.remove(cid);
+            self.marked_during_scan.insert(*cid);
+        }
+    }
+
+    fn mark_layout(&mut self, cid: &ByteCid, chunks: &[ChunkRef]) {
+        if chunks.len() > 1 {
+            self.layouts.entry(*cid).or_insert_with(|| {
+                for chunk in chunks {
+                    self.dependents.entry(chunk.cid).or_default().insert(*cid);
+                }
+                chunks.iter().map(|chunk| chunk.cid).collect()
+            });
+        }
+        self.mark(cid);
+    }
+
+    fn remove(&mut self, cid: &ByteCid) {
+        if let Some(units) = self.layouts.remove(cid) {
+            for unit in units.iter() {
+                if let Some(parents) = self.dependents.get_mut(unit) {
+                    parents.remove(cid);
+                    if parents.is_empty() {
+                        self.dependents.remove(unit);
+                    }
+                }
+            }
+        }
+        self.set.remove(cid);
+        if self.scanning {
+            self.marked_during_scan.remove(cid);
+            self.removed_during_scan.insert(*cid);
+        }
+    }
+}
+
 /// What the hashing presence check concluded about a payload. Reaching it moves nothing.
 enum Verdict {
-    /// Every byte hashed to its CID.
-    Whole,
+    /// Every byte hashed to its CID. Inline bytes have no dependencies.
+    Whole(Vec<ChunkRef>),
     /// No `blobs/` entry.
     Absent,
     /// A definitive defect (missing part, wrong length, hash mismatch).
@@ -858,6 +904,11 @@ impl BlobStore {
         for gone in index.removed_during_scan.drain() {
             verified.remove(&gone);
         }
+        index.layouts.retain(|cid, _| verified.contains(cid));
+        index.dependents.retain(|_, parents| {
+            parents.retain(|parent| verified.contains(parent));
+            !parents.is_empty()
+        });
         index.set = verified;
         index.scanning = false;
         Ok(())
@@ -1291,31 +1342,36 @@ impl Inner {
         guard(&self.servable)
     }
 
-    /// `cid` was just hashed good (written from hashed bytes, or read back verified).
     fn mark_servable(&self, cid: &ByteCid) {
-        let mut index = self.index();
-        index.set.insert(*cid);
-        if index.scanning {
-            index.removed_during_scan.remove(cid);
-            index.marked_during_scan.insert(*cid);
-        }
+        self.index().mark(cid);
     }
 
-    /// `cid` was deleted, quarantined or found bad: it is no longer servable.
     fn unmark_servable(&self, cid: &ByteCid) {
+        self.index().remove(cid);
+    }
+
+    /// Only a bad unit invalidates its dependents. Retiring a standalone
+    /// marker while its chunk is retained must leave other offers intact.
+    fn withdraw_unit(&self, cid: &ByteCid) {
         let mut index = self.index();
-        index.set.remove(cid);
-        if index.scanning {
-            index.marked_during_scan.remove(cid);
-            index.removed_during_scan.insert(*cid);
+        // Ordinary misses must not grow the scrub's set of tombstones.
+        if !index.set.contains(cid) && !index.dependents.contains_key(cid) {
+            return;
+        }
+        index.remove(cid);
+        if let Some(parents) = index.dependents.remove(cid) {
+            for parent in parents {
+                index.remove(&parent);
+            }
         }
     }
 
     /// Mark a payload and each of its chunks servable.
     fn mark_payload(&self, cid: &ByteCid, chunks: &[ChunkRef]) {
-        self.mark_servable(cid);
+        let mut index = self.index();
+        index.mark_layout(cid, chunks);
         for chunk in chunks {
-            self.mark_servable(&chunk.cid);
+            index.mark(&chunk.cid);
         }
     }
 
@@ -1397,13 +1453,20 @@ impl Inner {
     fn settle_existing_chunk(&self, chunk: &ChunkRef) -> Result<ChunkPut> {
         match fs::read(self.chunk_path(&chunk.cid)) {
             Ok(held) if compute_bytes_cid(&held) == chunk.cid => Ok(ChunkPut::Held),
-            Ok(_) if self.shared() => Err(BlobStoreError::HashMismatch {
-                expected: chunk.cid.to_string(),
-                actual: "held chunk fails its cid; left for the store's owner".into(),
-            }),
-            Ok(_) => Ok(ChunkPut::Damaged),
+            Ok(_) => self.damaged_chunk(&chunk.cid),
             Err(error) => Err(error.into()),
         }
+    }
+
+    fn damaged_chunk(&self, cid: &ByteCid) -> Result<ChunkPut> {
+        self.withdraw_unit(cid);
+        if self.shared() {
+            return Err(BlobStoreError::HashMismatch {
+                expected: cid.to_string(),
+                actual: "held chunk fails its cid; left for the store's owner".into(),
+            });
+        }
+        Ok(ChunkPut::Damaged)
     }
 
     /// The canonical publication of one byte CID at `chunks/<cid>` (module docs): link a
@@ -1602,7 +1665,7 @@ impl Inner {
     /// lock ([`Inner::repair_payload`]); a shared instance overwrites nothing and refuses.
     fn held(&self, cid: &ByteCid) -> Result<Held> {
         match self.verdict_locked(cid) {
-            Verdict::Whole => Ok(Held::Whole),
+            Verdict::Whole(_) => Ok(Held::Whole),
             Verdict::Absent => Ok(Held::Absent),
             Verdict::Unknown(reason) => {
                 if self.shared() {
@@ -1676,15 +1739,7 @@ impl Inner {
         let path = self.chunk_path(&chunk.cid);
         match fs::read(&path) {
             Ok(held) if compute_bytes_cid(&held) == chunk.cid => return Ok(ChunkPut::Held),
-            Ok(_) => {
-                if self.shared() {
-                    return Err(BlobStoreError::HashMismatch {
-                        expected: chunk.cid.to_string(),
-                        actual: "held chunk fails its cid; left for the store's owner".into(),
-                    });
-                }
-                return Ok(ChunkPut::Damaged);
-            }
+            Ok(_) => return self.damaged_chunk(&chunk.cid),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
@@ -1794,6 +1849,7 @@ impl Inner {
                 }
             } else if paused && chunks.len() > 1 {
                 if let Some(lost) = chunks.iter().find(|chunk| !self.chunk_holds(&chunk.cid)) {
+                    self.withdraw_unit(&lost.cid);
                     return Err(BlobStoreError::PublicationLost {
                         cid: cid.to_string(),
                         reason: format!(
@@ -1930,8 +1986,8 @@ impl Inner {
         let Some(entry) = self.read_entry(cid)? else {
             return Err(BlobStoreError::BlobNotFound(cid.to_string()).into());
         };
-        let data = match entry {
-            Entry::Inline(data) => data,
+        let (data, chunks) = match entry {
+            Entry::Inline(data) => (data, Vec::new()),
             Entry::Damaged { reason, .. } => return Err(ReadFailure::Structural(reason)),
             Entry::Marker(bound) => {
                 let chunks = match self.read_layout(cid, &bound) {
@@ -1960,7 +2016,7 @@ impl Inner {
                         }
                     }
                 }
-                data
+                (data, chunks)
             }
         };
         let actual = compute_bytes_cid(&data);
@@ -1972,7 +2028,7 @@ impl Inner {
             }
             .into());
         }
-        self.mark_servable(cid);
+        self.index().mark_layout(cid, &chunks);
         Ok(Bytes::from(data))
     }
 
@@ -2018,7 +2074,11 @@ impl Inner {
     fn payload_failed(&self, cid: &ByteCid, reason: &str) {
         if self.shared() {
             warn!(cid = %cid, %reason, "held blob failed verification — left for the owner");
-            self.unmark_servable(cid);
+            // Recheck each unit even without the right to quarantine. A whole
+            // digest mismatch alone cannot tell us which sibling offers to drop.
+            if self.exists(cid) != Exists::Verified {
+                self.unmark_servable(cid);
+            }
             return;
         }
         let _ = self.condemn_payload(cid, reason);
@@ -2039,8 +2099,8 @@ impl Inner {
         };
         let _stripe = self.stripe(cid);
         match self.verdict_locked(cid) {
-            Verdict::Whole => {
-                self.mark_servable(cid);
+            Verdict::Whole(chunks) => {
+                self.index().mark_layout(cid, &chunks);
                 Condemned::Healthy
             }
             Verdict::Absent => Condemned::Gone,
@@ -2096,6 +2156,7 @@ impl Inner {
             let path = self.chunk_path(&chunk.cid);
             if let Ok(bytes) = fs::read(&path) {
                 if compute_bytes_cid(&bytes) != chunk.cid {
+                    self.withdraw_unit(&chunk.cid);
                     let _ = self.quarantine_files(&chunk.cid, &[path], "chunk fails its own cid");
                 }
             }
@@ -2107,8 +2168,16 @@ impl Inner {
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                // An inline payload is its own single chunk.
-                return match self.read_entry(cid)? {
+                let entry = self.read_entry(cid)?;
+                // A probe for a multi-unit payload is an ordinary chunk miss.
+                // A legacy inline copy can still serve the unit, but cannot
+                // substitute for the missing file when reading a parent.
+                if !matches!(entry, Some(Entry::Marker(_)))
+                    || !self.index().layouts.contains_key(cid)
+                {
+                    self.withdraw_unit(cid);
+                }
+                return match entry {
                     Some(Entry::Inline(data)) => self.verified(cid, data, Area::Blob),
                     _ => Err(BlobStoreError::BlobNotFound(cid.to_string())),
                 };
@@ -2127,7 +2196,10 @@ impl Inner {
         }
         let reason = format!("bytes hash to {actual}");
         match area {
-            Area::Chunk => self.condemn_chunk(cid, &reason),
+            Area::Chunk => {
+                self.withdraw_unit(cid);
+                self.condemn_chunk(cid, &reason);
+            }
             _ => self.payload_failed(cid, &reason),
         }
         Err(BlobStoreError::HashMismatch {
@@ -2156,8 +2228,8 @@ impl Inner {
             self.verdict_locked(cid)
         };
         match verdict {
-            Verdict::Whole => {
-                self.mark_servable(cid);
+            Verdict::Whole(chunks) => {
+                self.index().mark_layout(cid, &chunks);
                 Exists::Verified
             }
             Verdict::Absent => self.absent_or_quarantined(cid),
@@ -2196,7 +2268,7 @@ impl Inner {
             Entry::Inline(data) => {
                 let actual = compute_bytes_cid(&data);
                 if &actual == cid {
-                    Verdict::Whole
+                    Verdict::Whole(Vec::new())
                 } else {
                     Verdict::Defect(format!("inline bytes hash to {actual}"))
                 }
@@ -2213,7 +2285,7 @@ impl Inner {
                 Err(error) => Verdict::Unknown(format!("layout record: {error}")),
                 Ok(bytes) => match Self::layout_from(cid, &bound, &bytes) {
                     Err(reason) => Verdict::Defect(reason),
-                    Ok(chunks) => self.chunked_verdict(cid, &chunks),
+                    Ok(chunks) => self.chunked_verdict(cid, chunks),
                 },
             },
         }
@@ -2222,16 +2294,22 @@ impl Inner {
     /// Hash every chunk of a chunked payload against its own CID and the whole against
     /// `cid`. Only a definitive defect — a missing chunk, a wrong length, a hash
     /// mismatch — condemns the payload. Any other read error is [`Verdict::Unknown`].
-    fn chunked_verdict(&self, cid: &ByteCid, chunks: &[ChunkRef]) -> Verdict {
+    fn chunked_verdict(&self, cid: &ByteCid, chunks: Vec<ChunkRef>) -> Verdict {
         let mut whole = blake3::Hasher::new();
-        for chunk in chunks {
+        for chunk in &chunks {
             let bytes = match self.read_unit(&chunk.cid) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    return Verdict::Defect(format!("chunk {}: missing", chunk.cid))
+                    self.withdraw_unit(&chunk.cid);
+                    return Verdict::Defect(format!("chunk {}: missing", chunk.cid));
                 }
                 Err(error) => return Verdict::Unknown(format!("chunk {}: {error}", chunk.cid)),
             };
+            let actual = compute_bytes_cid(&bytes);
+            if actual != chunk.cid {
+                self.withdraw_unit(&chunk.cid);
+                return Verdict::Defect(format!("chunk {} hashes to {actual}", chunk.cid));
+            }
             if bytes.len() as u64 != u64::from(chunk.len) {
                 return Verdict::Defect(format!(
                     "chunk {} is {} bytes, not {}",
@@ -2240,16 +2318,12 @@ impl Inner {
                     chunk.len
                 ));
             }
-            let actual = compute_bytes_cid(&bytes);
-            if actual != chunk.cid {
-                return Verdict::Defect(format!("chunk {} hashes to {actual}", chunk.cid));
-            }
             self.mark_servable(&chunk.cid);
             whole.update(&bytes);
         }
         let actual = ByteCid::from_digest(*whole.finalize().as_bytes());
         if &actual == cid {
-            Verdict::Whole
+            Verdict::Whole(chunks)
         } else {
             Verdict::Defect(format!("whole payload hashes to {actual}"))
         }
@@ -2297,7 +2371,7 @@ impl Inner {
         let _stripe = self.stripe(cid);
         if self.canonical() {
             match self.verdict_locked(cid) {
-                Verdict::Whole if self.referenced_chunks_except(cid).contains(cid) => {
+                Verdict::Whole(_) if self.referenced_chunks_except(cid).contains(cid) => {
                     self.quarantine_payload(cid, reason)?;
                     // Its bytes stay, verified just now, and a layout still names them.
                     self.mark_servable(cid);
