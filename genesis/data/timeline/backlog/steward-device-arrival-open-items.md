@@ -3361,9 +3361,15 @@ The agentic-tools gate project declares `buildProcess: []`, so an edit to its ju
 
 Fifteen test files under `.claude/hooks/__tests__/` (bootstrap_projection_test.py among them) are selected by no gate project, and the agentic-tools orphan test does not scan that directory. bootstrap_projection_test.py already fails on dev (3 failures, 3 errors, 2026-11-26), unnoticed for the same reason the carry stub was. Cure: give the directory an owner, after deciding what to do with the files that fail today.
 
+**Outcome (2026-12-29): answered.** The `memory-ceremony` gate owns the directory and runs every `*_test.py` in it (`genesis/orchestrator/gate-memory-ceremony.sh`).
+
 ## Row 121 — the agentic Python orphan test can no longer fail for the directories it checks
 
 Since agentic-tools owns its test files by glob, every `*_test.py` / `test_*.py` under genesis/agentic, genesis/agentic/bin and .claude/hooks/tests has an owner by construction, so the orphan test in gate-input-audit.test.mjs cannot fail there. It protects only if it points at the directories NOT yet covered (for example `.claude/hooks/__tests__/`, row 120, and any other directory holding Python tests). Cure: scan every directory that holds Python tests, and require an owner for each file found.
+
+**Outcome (2026-12-29): the check is cured; six files still need an owner.** The test now reads every tracked Python test in the repository. The push hook runs `.claude/scripts/_lib/__tests__` itself, and the test holds it to that. Nothing runs these six, which the test names: the four under `.claude/scripts/__tests__/`, `.claude/scripts/lint/tests/test_pii_public_entry_lint.py` and `.epr-meta/elohim/lenses/__tests__/lens_declaration_test.py`. Run by hand on 2026-12-29 all six pass; the lint test needs `.claude/scripts/lint` on `PYTHONPATH`. An owner is a `build-manifest.json` edit, so it lands apart.
+
+**Done when** the list in the test is empty.
 
 ## Row 122 — brit-first does not see a git call it only receives as text
 
@@ -6289,6 +6295,8 @@ code under `peer` changes it. `maximal_disclosure` in `src/flow/presence.rs` is 
 Read in the source, not compiled.
 
 **Done when** clippy with warnings denied passes for the library and its tests without `peer`.
+
+**Change made (2026-12-29), not yet compiled without `peer`.** `heads` is mutable only under `peer`, and `maximal_disclosure` is compiled only for tests with `peer`. The row stays open until the clippy run above passes.
 
 ## Row 354 — a worktree installed without setup scripts fails the tree suite with a message that names no cause (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 
