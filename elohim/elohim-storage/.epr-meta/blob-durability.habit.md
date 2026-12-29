@@ -266,3 +266,5 @@ DELTA 2026-12-28 (planning, status unchanged). The Quilt delivery master links w
 DELTA 2026-12-28 (local checks, status unchanged). The blob-store gate passed the interrupted stream, source removal, reopen and corrupt shelf test with both feature sets. The A2O gate and four stripe fixture tests passed. All 18 steps matched in dry run. Household source loss remains open because mesh preflight refused pending state migration and stale storage and Doorway binaries.
 
 DELTA 2026-12-28 (local storage, status unchanged). Seven targeted Rust tests passed for ordered chunks, whole and shard evidence, tail quorum, deposited units, inactive pledges and preserving sibling roles. No coordinator activation guard or distributed durability verdict.
+
+DELTA 2026-12-29 (local gate, status unchanged). At 0930a4e69b, just gate elohim-storage passed both lint configurations and 20 test summaries with 6029 passed, 0 failed and 58 ignored. The local gate recorded evidence bafyreigiselvnoy… and took 42 minutes. Household and independent recovery remain unmeasured.

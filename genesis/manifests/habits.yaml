@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-28 (local storage, status unchanged). Seven targeted Rust tests passed for ordered chunks, whole and shard evidence, tail quorum, deposited units, inactive pledges and preserving sibling roles. No coordinator activation guard or distributed durability verdict.
-    evidence-fingerprint: sha256:ae1ed88ad683280b
-    evidence-bytes: 38343
-    evidence-entries: 31
+      DELTA 2026-12-29 (local gate, status unchanged). At 0930a4e69b, just gate elohim-storage passed both lint configurations and 20 test summaries with 6029 passed, 0 failed and 58 ignored. The local gate recorded evidence bafyreigiselvnoy… and took 42 minutes. Household and independent recovery remain unmeasured.
+    evidence-fingerprint: sha256:f43d9fac0049357a
+    evidence-bytes: 38658
+    evidence-entries: 32
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
