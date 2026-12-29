@@ -224,8 +224,7 @@ fn gc_continues_after_one_dead_owner_record_cannot_close() {
     std::fs::remove_dir_all(fixture.path().join("proc/4102")).unwrap();
 
     let root = fixture.path().join("repo");
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_epr"));
-    command
+    let output = Command::new(env!("CARGO_BIN_EXE_epr"))
         .args(["session", "gc", "--json"])
         .current_dir(&root)
         .env("EPR_UNDER_TEST", "1")
@@ -240,12 +239,16 @@ fn gc_continues_after_one_dead_owner_record_cannot_close() {
         .env("XDG_CACHE_HOME", fixture.path().join("cache-home"))
         .env("CLAUDE_PROJECT_DIR", &root)
         .env("CLAUDE_CONFIG_DIR", fixture.path().join("config"))
+        // GC must release the fixture's leases even when this test runs inside a shift.
+        .env_remove("ELOHIM_SHIFT_BERTH_ADDRESS")
+        .env_remove("ELOHIM_SHIFT_BERTH_TOKEN")
         .env("BERTH_DIR", fixture.path().join("berth"))
         .env("BERTH_UNDER_TEST", "1")
         .env("BRIT_BUILD_REF_BIN", fixture.path().join("brit-stub"))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
-    let output = command.output().unwrap();
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .unwrap();
 
     assert!(!output.status.success());
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

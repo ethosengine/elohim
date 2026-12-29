@@ -25,10 +25,14 @@ fn pack_is_relocation_metadata_and_creation_order_independent() {
         .unwrap()
         .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(42))
         .unwrap();
-    // Root can supply two actual owners. Other callers still exercise mtime/mode; the format
-    // has no ownership fields and pack never reads uid/gid.
+    // A single-ID Linux namespace maps only root. It still exercises mode and mtime.
     if fs::metadata(&file).unwrap().uid() == 0 {
-        std::os::unix::fs::chown(&file, Some(1234), Some(1234)).unwrap();
+        if let Err(error) = std::os::unix::fs::chown(&file, Some(1234), Some(1234)) {
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+            let map = fs::read_to_string("/proc/self/uid_map").unwrap();
+            let fields: Vec<_> = map.split_whitespace().collect();
+            assert!(matches!(fields.as_slice(), ["0", _, "1"]), "{error}: {map}");
+        }
     }
     fs::write(a.path().join("z"), b"last").unwrap();
     fs::write(a.path().join("a"), b"first").unwrap();

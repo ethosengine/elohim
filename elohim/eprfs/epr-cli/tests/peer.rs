@@ -4015,14 +4015,9 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
         none.missing_shapes(),
         vec![
             ("feedback-claim@1".into(), "feedback-claim@1".into()),
-            (
-                "station-record@1".to_string(),
-                "station-record@1".to_string()
-            ),
-            (
-                "station-record@2".to_string(),
-                "station-record@2".to_string()
-            )
+            ("meaning@1".into(), "meaning@1".into()),
+            ("station-record@1".into(), "station-record@1".into()),
+            ("station-record@2".into(), "station-record@2".into()),
         ]
     );
 }
