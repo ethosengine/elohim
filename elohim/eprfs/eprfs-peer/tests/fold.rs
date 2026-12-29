@@ -1356,6 +1356,60 @@ async fn deadline_drops_completed_answers_behind_a_slow_head() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_quarantined_head_leaves_the_floor_wait_for_the_next_in_flight_read() {
+    let h = household();
+    let good = berth_event("note", "-", "floor", "2.0");
+    let cid = atom_cid(&good).unwrap();
+    let large = (0..)
+        .map(|i| {
+            let mut event = berth_event("note", "-", "floor", &i.to_string());
+            event
+                .classified_as
+                .push(format!("env:text={}", "x".repeat(4096)));
+            event
+        })
+        .find(|event| atom_cid(event).unwrap().to_string() < cid.to_string())
+        .unwrap();
+    let tree = test_channel(vec![large, good], vec![]);
+    let second = format!("{CHANNEL_EVENTS}/{cid}");
+    let (tier, _, _) = scripted_stub(
+        tree.clone(),
+        Arc::new(move |request| match request {
+            TierRequest::Read { path, .. } if path.to_string() == second => {
+                Duration::from_millis(1500)
+            }
+            _ => Duration::ZERO,
+        }),
+        0,
+    );
+    let mounted = mount_scripted_stub(&h.key_b, tier).await;
+    let (endpoint, connection) = connect_stub(&h, &mounted).await;
+    let fetched = fetch_channel(
+        &connection,
+        None,
+        &tree.root,
+        &HashSet::new(),
+        &TreeLimits::default(),
+        &FoldLimits {
+            read_window: 2,
+            max_event_bytes: 2048,
+            read_deadline: Some(Instant::now() + Duration::from_secs(1)),
+            floor_read: WITHIN,
+            ..FoldLimits::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.oversized, 1);
+    assert!(fetched.deadline_reached && !fetched.complete);
+    assert_eq!(fetched.events.len(), 1);
+    assert_eq!(fetched.events[0].cid, cid);
+    drop(connection);
+    endpoint.close().await;
+    mounted.router.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn busy_event_streams_are_reissued_in_order_and_counted() {
     let h = household();
     let events: Vec<_> = (0..16)

@@ -455,7 +455,9 @@ async fn fetch_channel_for(
         let late = deadline.is_some_and(|end| end <= Instant::now());
         let window = event_read_window(late, next_issue, read_window);
         let mut floor_read = late && window == 1;
-        deadline_expired |= window == 0;
+        // A quarantined head made no progress. Its already-issued successor
+        // can still use the bounded floor wait, without starting another read.
+        deadline_expired |= window == 0 && reads.is_empty();
         if !deadline_expired {
             while next_issue < fresh.len() && next_issue.saturating_sub(next_consume) < window {
                 spawn_event_read(
@@ -567,6 +569,12 @@ async fn fetch_channel_for(
                     }
                     Err(error) => break 'events Err(error),
                 }
+            }
+            // Waiting for room after BUSY may itself have crossed the deadline.
+            if deadline.is_some_and(|end| end <= Instant::now()) {
+                fetched.complete = false;
+                fetched.deadline_reached = true;
+                break Ok(());
             }
             spawn_event_read(
                 &mut reads,
