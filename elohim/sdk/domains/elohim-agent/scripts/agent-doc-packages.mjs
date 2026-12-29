@@ -233,7 +233,7 @@ These run outside any harness and WILL fail your push or CI:
 
 - **\`.husky/pre-push\`** — project-detected quality gates (lint / format:check /
   typecheck / tests), plus \`sweettest-check\` when the push targets \`dev\`/\`main\`.
-  Do not bypass with \`--no-verify\` unless the gates already ran green.
+  Do not bypass with \`--no-verify\`, even after green gates: the hook also runs the preflight checks and, for a push to dev or main, claims the landing lane.
 - **\`pnpm run elohim-agent:packages:verify\`** — projection/governance drift. If
   you touched any agentic surface or its package, this must be GREEN before commit.
 - **\`epr flow cites\`** owns \`cites:\` frontmatter. NEVER hand-write a slug, path,
@@ -244,7 +244,7 @@ These run outside any harness and WILL fail your push or CI:
 
 - **Never \`git add -A\` / \`git commit -a\`** — the worktree is shared across
   concurrent sessions. Stage path-scoped: \`git add <explicit paths>\`.
-- **Never push without green gates**, and never amend or force-push shared history.
+- **Never push without green gates**, except a hand-over push whose every destination is \`refs/heads/self/<name>\` (it runs only the quick checks, and landing that commit still needs every gate), and never amend or force-push shared history.
 - **Native (non-WASM) cargo needs \`CARGO_TARGET_DIR\`** at the pool slot per the
   disk policy; WASM/DNA workspaces stay plain cargo.
 - **\`RUSTFLAGS\` gotcha:** the environment sets

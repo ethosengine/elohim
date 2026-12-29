@@ -48,8 +48,9 @@ orchestrator Jenkinsfile" is `genesis/orchestrator/Jenkinsfile`.
    changeset.
 2. **Order.** `dependsOn` ranks only the selected pipelines. It never selects
    an absent prerequisite.
-3. **Dispatch.** Each dependency level runs in parallel. A failed level stops
-   later levels. A selected long-running producer is awaited through a detached
+3. **Dispatch.** Each dependency level runs in parallel. A failed pipeline stops
+   only the selected pipelines that depend on it, directly or through others. The
+   rest still run, and the run ends `FAILURE`. A selected long-running producer is awaited through a detached
    completion barrier when a selected consumer depends on it; otherwise it stays
    fire-and-forget.
    Each pipeline declares its timeout in its Jenkinsfile. The check in
@@ -59,18 +60,20 @@ orchestrator Jenkinsfile" is `genesis/orchestrator/Jenkinsfile`.
    in successive levels can belong to different chains. Check the sum of those
    waits too when estimating elapsed time. Look for ways to shorten a slow job
    before increasing a timeout.
-4. **Run Genesis.** On eligible dev branches, a selected pipeline with
+4. **Run Genesis.** On `dev`, a selected pipeline that is to build or deploy (not only verify, measure or profile) and has
    `triggersGenesis: true` adds Genesis unless `SKIP_GENESIS` is set. Genesis runs
-   after every selected non-Genesis level returns a successful dispatch result.
+   last, unless a pipeline it depends on, directly or through others, returned an
+   unsuccessful dispatch result (anything but `SUCCESS` or `UNSTABLE`).
    For a dependency-barrier producer that reflects completion; a standalone
    long-running producer retains its optimistic dispatch result.
 5. **Record and reconcile.** Predicted and actual graph artifacts retain the
    plan, downstream results, timings, and stage annotations.
 
 For example, an app-only selection selects only `elohim` before automatic
-Genesis inclusion on eligible branches; its absent edge and
+Genesis inclusion on `dev`; its absent edge and
 Sophia prerequisites are not added. A change that selects DNA, edge, and app is
-ordered DNA → edge → app → Genesis. Step dependencies can make downstream steps
+ordered [DNA + edge] → app → Genesis: DNA and edge start together, and edge waits for
+the DNA result and refuses its deploy unless that is `SUCCESS`. Step dependencies can make downstream steps
 stale in Jenkins; the pipeline-level `cascades` field is retained as registry
 metadata and does not itself expand the selected set.
 
@@ -481,16 +484,17 @@ Each downstream Jenkinsfile in this repository sets
 conductor job does neither. Most run for the orchestrator (`UpstreamCause`) or a
 person (`UserIdCause`). The app (`elohim`), `elohim-epr`, and `elohim-eprfs`
 also accept `BranchIndexingCause`, and `elohim-steward` runs only for a person.
-A build started any other way skips itself and ends `NOT_BUILT`, as does an
-orchestrator run that a newer run supersedes.
+A build started any other way skips itself and ends `NOT_BUILT`. Orchestrator runs
+of one branch queue; a newer run does not abort the active one.
 
 `pipeline-results.mjs` holds the shared classification: `SUCCESS` and
 `UNSTABLE` count as success, `FAILURE` is a failure, `ABORTED` is waste, and
 `NOT_BUILT` is skipped. A `NOT_BUILT` build did not run and an `ABORTED` build
 never reached a verdict, so neither is a pass. A downstream build ends
 `ABORTED` when a person stops it or when the orchestrator run waiting on it is
-aborted, which is what superseding that run does; a long-running pipeline keeps
-running even then. A downstream readiness or measure step must not read
+aborted; a long-running pipeline keeps running even then. A newer Edge, DNA or Sophia
+build also interrupts an older one of the same job and branch, for Edge even in the
+middle of a deploy. A downstream readiness or measure step must not read
 `NOT_BUILT`, `ABORTED`, or `UNSTABLE` as green or as zero failures. Before
 trusting an authoritative pass, require `lastBuild.commit == HEAD` and a
 terminal `SUCCESS` result. Advisory classifications do not establish readiness.
@@ -504,7 +508,9 @@ checks up to ten completed builds of that branch, newest first. If a checkpoint
 is missing, incomplete or contains an unverified global from a failed run, it
 retains newer pipeline commits and looks for an earlier verified dispatch base.
 Build #1 can bootstrap. When a later run finds no usable checkpoint in that
-window, it stops with an error and dispatches nothing.
+window, a pull-request run compares its whole range from the target branch instead, when
+Git can name where it left that branch. Any other run without `FORCE_COMMIT` stops with an
+error and dispatches nothing.
 
 To recover from that:
 
@@ -539,7 +545,11 @@ owed work without `[owed:let-go]` (see "Owed work" under
 loaded, so the next run diffs the same range again, plus any new commits, and
 re-selects what failed. A per-pipeline baseline moves to the commit only when
 the orchestrator waited for that pipeline and it returned `SUCCESS` or
-`UNSTABLE`. It holds on every other result: `FAILURE`, `ABORTED`, `NOT_BUILT`,
+`UNSTABLE` without refusing its deploy (for Edge, the DNA build beside it must also have
+ended `SUCCESS`). An app deploy refused because the fleet was not ready for writes is sent
+again by a later ordinary `auto` run that finds the fleet ready and dispatches nothing the
+app depends on, even a run started by the timer or by an unrelated push. The baseline holds
+on every other result: `FAILURE`, `ABORTED`, `NOT_BUILT`,
 `ERROR` (a dispatch call that threw), or a job that is not provisioned. A
 long-running pipeline that no selected pipeline depends on is dispatched
 without waiting, so its baseline advances at dispatch. If it later fails, the
@@ -548,14 +558,15 @@ not re-dispatch it unless its files change again or a `[build:*]` tag names it.
 Per-pipeline baselines never add a pipeline to the selection; every run reads
 them, through the already-built filter described below, to drop pipelines already built.
 
-For example, the orchestrator waits for a DNA build, which succeeds, then
-dispatches edge, which fails. The DNA baseline moves to this commit and edge's
+For example, a run builds DNA and edge together; DNA succeeds and edge fails. The DNA baseline moves to this commit and edge's
 stays where it was. The run ends `FAILURE`, so the global baseline goes back,
 and the next push re-dispatches both DNA and edge.
 
 **The already-built filter.** The global baseline can stay behind while single
-pipelines move on, so the global comparison alone selects too much. On every
-trigger, `applyAlreadyBuiltFilter` therefore looks at the selected pipelines again:
+pipelines move on, so the global comparison alone selects too much. A run with
+`FORCE_COMMIT` skips the filter, so it can rebuild what is already built and, on `dev`, roll
+alpha. On every other `auto` run, whatever its trigger, `applyAlreadyBuiltFilter` looks at
+the selected pipelines again:
 
 1. It groups them by their own baseline in `pipeline-baselines.json`.
 2. For each group it repeats the plan stage's manifest walk from that baseline.
@@ -570,11 +581,11 @@ gives the reason and the incidents behind it.
 ### Genesis
 
 Its own changed inputs or `[build:genesis]` select Genesis, as does step 4 of
-[How it works](#how-it-works) on the eligible dev branches: `dev`, `dev-*`,
-`feat-*`, and `claude/*`. It runs outside the dependency-level loop, after all
-selected non-Genesis levels report success, so its `dependsOn` does not order
-it. `SUCCESS` and `UNSTABLE` let it proceed; `FAILURE`, `ERROR`, `ABORTED`, and
-a missing or `NOT_BUILT` result stop it. A failed Genesis run marks the
+[How it works](#how-it-works), which applies only on `dev`. It runs outside the
+dependency-level loop, after the other selected pipelines. Its `dependsOn` decides which
+failures skip it: when a pipeline it needs, directly or through others, was waited for and
+ended in anything but `SUCCESS` or `UNSTABLE`, Genesis is skipped. A failure elsewhere,
+such as in `elohim-eprfs`, does not stop it, and neither does a Jenkins job that does not exist. A failed Genesis run marks the
 orchestrator `UNSTABLE`. Genesis detects its target environment from the
 branch (see [The wrong environment was targeted](#the-wrong-environment-was-targeted)).
 
@@ -600,7 +611,10 @@ under its result's `stageAnnotations`.
 
 A push reaches the orchestrator through its Multibranch job, which starts the
 branch job with the cause `Push event to branch <name>`: a webhook run. That job
-indexes `dev` and pull-request branches; other branch names never reach it. The
+indexes `dev` and pull-request branches; other branch names never reach it.
+A run off `dev` and `main`, a pull request included, dispatches only `elohim-edge`, for its
+quality gates and local builds. Changed files and tags add no other pipeline there, and
+nothing is published or deployed. The
 only trigger the orchestrator Jenkinsfile declares is a daily cron at 09:00 UTC,
 which exists for the iroh parity soak (a nightly stage that runs
 `elohim-storage`'s `iroh_*` tests with the iroh features). The branch job serializes
@@ -658,13 +672,16 @@ or trigger logic:
   selected set; `triggerPipeline` owns dispatch and result classification.
 - `timer-dispatch.mjs` owns the `groups`/`decide` phases of the already-built
   filter — git and manifest reads only, no glob matcher of its own.
-- `commit-tag-parser.mjs` is the single home for commit-message tag grammar
-  (`[build:…]`, `[conductor:…]`, skip/deploy-only/reseed/validate-only).
+- `commit-tag-parser.mjs` holds the `[conductor:…]` grammar that Jenkins calls, and copies of
+  the `[build:…]` and skip rules for local tools. The orchestrator Jenkinsfile parses the other
+  tags that decide what is dispatched (Checkout stage and its helpers). A few tags are read only
+  downstream, such as `[conductor-roll]` in the Edge pipeline and `[dna:migrate]` in the DNA hash check.
 - `reconcile-build-graph.mjs` compares `predicted-build-graph.json` against
   `actual-build-graph.json`, archives the result as `build-graph-reconciliation.json`
   and marks the orchestrator UNSTABLE on drift.
 
-Key invariants that naive edits break: `levelFailed` must stop later levels;
+Key invariants that naive edits break: a failed pipeline in a dependency level must doom only its transitive dependents
+(`doomDependents`) and still end the run `FAILURE`, while a failed Genesis only makes it `UNSTABLE`;
 waited baselines advance only after confirmed success; standalone long-running
 pipelines retain their deliberate optimistic baseline; and Genesis stays outside
 the levels loop. Algorithm changes must keep the Groovy walker, local preview,
@@ -686,11 +703,10 @@ registry or result classifier.
 Before calling a red build a regression, or before changing a measure or the
 baseline, read the
 [recurring CI and orchestrator anti-patterns museum](../docs/content/elohim-protocol/history/2026-06-02-ci-orchestrator-recurring-anti-patterns-museum.md).
-Each entry gives the symptom and the fix. Two of its entries are commonly
-misread. `process apparently never started` / `exit code -2` is not a launch
-flake until you have ruled out an env value over 128 KiB (museum #20). A
-NOT_BUILT run that your own push or the 09:00 timer superseded is not a
-measurement (museum #21). A red alpha surface right after a push is
+Each entry gives the symptom and the fix. Two further traps:
+`process apparently never started` / `exit code -2` is not a launch flake until you
+have ruled out an env value over 128 KiB, and a `NOT_BUILT` or `ABORTED` run is not
+a measurement. A red alpha surface right after a push is
 usually deploy lag or stale seed state, not a code bug: compare the running
 image with `dev` before you change code
 ([eve cold-install shakeout](../docs/content/elohim-protocol/history/2026-06-24-eve-cold-install-timeout-overnight-shakeout.md)).
@@ -709,8 +725,7 @@ you pass plus uncommitted files; Jenkins diffs against its global baseline,
 which spans several pushes after a failed run. Jenkins also marks a step stale
 when a build-process file's hash changed and propagates staleness through step
 dependencies, while the local walker matches build-process files only when they
-appear in the diff and does not propagate. Jenkins adds Genesis on eligible
-branches, never dispatches the orchestrator itself, cannot see the Sophia
+appear in the diff and does not propagate. Jenkins adds Genesis on `dev`, never dispatches the orchestrator itself, cannot see the Sophia
 manifest, and on every run drops pipelines already built at the commit unless
 force-dispatched. To
 compare Jenkins's own plan with what it dispatched, read the
@@ -720,8 +735,9 @@ the orchestrator build.
 ### A pipeline shows `NOT_BUILT`
 
 Nothing ran, so it has not passed. Something other than the orchestrator or a
-person started the build and it skipped itself, or, for the orchestrator's own
-job, a newer run superseded it. Check the orchestrator build for the same
+person started the build and it skipped itself. Two other cases did run in part: an
+Edge or DNA build that a newer one interrupted can end so, even after it began to deploy,
+and so does a validate-only Edge run that could not measure the fleet. Check the orchestrator build for the same
 commit to see whether the pipeline was selected and what it returned.
 
 ### The orchestrator run is `UNSTABLE`
@@ -738,8 +754,8 @@ To run a pipeline again at the same commit, push an empty commit with its
 
 ### Genesis is not running
 
-Check that Genesis was selected and that every earlier selected level returned
-`SUCCESS` or `UNSTABLE`. `[edge:validate-only]` suppresses Genesis, and
+Check that Genesis was selected (it is added by itself only on `dev`) and that the
+log does not show it as `SKIPPED-BY-UPSTREAM-FAILURE`; that line names the failed pipeline. `[edge:validate-only]` suppresses Genesis, and
 `SKIP_GENESIS` suppresses the automatic include. On a timer run, the
 already-built filter can leave no pipeline that adds Genesis. See
 [Genesis](#genesis).
@@ -763,16 +779,18 @@ each downstream job on the pushed branch (the cross-repository conductor job
 runs on its pinned branch), and each pipeline chooses its environment from the
 branch name.
 
-- dev/feat-*/claude/* → alpha, staging* → staging, main → prod (paused)
+- dev → alpha, main → prod (paused); from any other branch the orchestrator deploys nothing
 
 Genesis, for example, sends `main` to `elohim.host`, `staging` and `staging-*`
 to `staging.elohim.host`, and every other branch to `alpha.elohim.host`. Only
 `dev` and pull-request branches reach the orchestrator (see
-[Triggers](#triggers)); a pull-request run passes the pull request's source
-branch downstream. The `elohim-edge` alpha deploy stage runs on every
-orchestrator dispatch except an `[edge:validate-only]` run, because the
-orchestrator sends `FORCE_BUILD`, so a push that selects edge rolls alpha's
-peer pods. The comment above `VERSION_ENDPOINTS` in the orchestrator
+[Triggers](#triggers)); a pull-request run starts the `PR-<n>` Edge job,
+which never deploys. On `dev`, the `elohim-edge` alpha deploy stage runs on every
+orchestrator dispatch that is not below deploy. Below deploy are, for example,
+`[edge:validate-only]`, a `[run:…]` tag, and a change that makes only the
+`dataplane-validation` step stale while no `[build:edge]` forces a full run. So any other
+push to `dev` that selects edge can roll alpha's peer pods, unless the DNA build beside it
+does not end `SUCCESS`. The comment above `VERSION_ENDPOINTS` in the orchestrator
 Jenkinsfile records production as paused.
 
 ## Forecast a distributed build
