@@ -767,10 +767,15 @@ fn an_expired_grant_fails_without_a_void_or_a_breach_notice() {
                 let grant: Value = serde_json::from_slice(&out.stdout).expect("one JSON object");
                 return Some((ends, grant));
             }
+            let refusal = String::from_utf8_lossy(&out.stderr);
+            let ended = [
+                "expired: grantsCarry validUntil is not in the future",
+                "too long: grantsCarry validUntil must be at most 24 hours after validFrom",
+            ];
             assert!(
-                Utc::now() >= ends,
-                "{}",
-                String::from_utf8_lossy(&out.stderr)
+                Utc::now() >= ends && ended.iter().any(|text| refusal.contains(text)),
+                "{}: {refusal}",
+                out.status
             );
             None
         })

@@ -205,6 +205,12 @@ pub struct Local {
     pub did: String,
 }
 
+/// What recording says of a grant that ended before it was recorded; nothing else is tried again.
+const GRANT_ENDED: [&str; 2] = [
+    "expired: grantsCarry validUntil is not in the future",
+    "too long: grantsCarry validUntil must be at most 24 hours after validFrom",
+];
+
 impl Local {
     pub fn new() -> Self {
         let repo = TempDir::new().unwrap();
@@ -327,7 +333,10 @@ impl Local {
                     self.stand(MATTHEW);
                     return (until, clause, grant);
                 }
-                Err(refusal) => assert!(Utc::now() >= until, "{refusal}"),
+                Err(refusal) => assert!(
+                    Utc::now() >= until && GRANT_ENDED.iter().any(|text| refusal.contains(text)),
+                    "{refusal}"
+                ),
             }
         }
         panic!("no grant was recorded before its own end");
