@@ -34,10 +34,11 @@ use elohim_device_runtime::layout::DeviceLayout;
 use elohim_epr_rea::participants::{read_signers, SignerReading};
 use elohim_epr_rea::{FlowEvent, FlowRecord, FlowStore, ParticipantRow};
 use eprfs_peer::{
-    lease_events, other_devices, peer_from_arg, relay_from_env, roster_rows_from_file, slots,
-    Admission, CrossingAllowList, FoldCoverageState, HeadTable, LeaseVerdict, NodeAddr, PeerConfig,
-    PeerDaemon, PeerError, PeerKey, Rules, RulesState, StewardScope, WithheldCrossing,
-    ARTIFACT_PRODUCE_KIND, ARTIFACT_PRODUCE_MEASURE, KIND_SLOT, MEASURE_SLOT,
+    lease_events, other_devices, peer_from_arg, rebuild_lease_events, relay_from_env,
+    roster_rows_from_file, slots, Admission, CrossingAllowList, FoldCoverageState, HeadTable,
+    LeaseRebuild, LeaseVerdict, NodeAddr, PeerConfig, PeerDaemon, PeerError, PeerKey, Rules,
+    RulesState, StewardScope, WithheldCrossing, ARTIFACT_PRODUCE_KIND, ARTIFACT_PRODUCE_MEASURE,
+    KIND_SLOT, MEASURE_SLOT,
 };
 use serde::Serialize;
 
@@ -231,10 +232,12 @@ pub fn usage() -> String {
      is none. Exits 5 when another process holds this device's serve lock)\n  \
      | status [--root DIR] [--handle H] [--json] \
      (one line per admitted device: its last folded head, its age and the events folded)\n  \
-     | leases [--root DIR] [--handle H] [--policy PATH] [--json] \
+     | leases [--root DIR] [--handle H] [--policy PATH] [--rebuild] [--json] \
      (the steward lease view: per steward-scoped resource, effective | pending | unconfirmed | \
      held_by, read from the flow store and the head table; exits non-zero only when it cannot \
-     be computed)\n  \
+     be computed. --rebuild reads the whole store again, compares what was kept from earlier calls \
+     with it and keeps the result: agree | differ | no kept file | kept file not usable, and \
+     exits 6 on differ)\n  \
      | verdicts --project P --closure K [--root DIR] [--handle H] [--json] \
      (completed gate verdicts folded from admitted sibling devices only)\n  \
      | artifacts --key CID [--root DIR] [--handle H] [--json] \
@@ -326,6 +329,8 @@ pub struct Options {
     pub misses: bool,
     /// Validate the serve start floor without taking the lock, binding, or writing.
     pub check: bool,
+    /// `leases` reads the whole store again and says whether the kept one agreed.
+    pub rebuild: bool,
     /// Whether `--root` was given: a serve of another checkout than the one the command runs in
     /// is refused before the daemon starts (station-records-cross design §7; final review of
     /// 92d865561d). A `--check` reads only and still answers for any root.
@@ -341,13 +346,18 @@ impl Options {
         let mut i = 0;
         while i < args.len() {
             let flag = args[i].as_str();
-            if matches!(flag, "--json" | "--check" | "--all" | "--misses") {
+            if matches!(
+                flag,
+                "--json" | "--check" | "--all" | "--misses" | "--rebuild"
+            ) {
                 if flag == "--json" {
                     options.json = true;
                 } else if flag == "--all" {
                     options.all = true;
                 } else if flag == "--misses" {
                     options.misses = true;
+                } else if flag == "--rebuild" {
+                    options.rebuild = true;
                 } else {
                     options.check = true;
                 }
@@ -2375,7 +2385,19 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
     }
     let store = crate::flow::ledger_view::open_raw_for_crossing(&root)
         .map_err(|e| PeerCliError::Peer(PeerError::FlowStore(e)))?;
-    let events = lease_events(&store)?;
+    let mut code = ExitCode::SUCCESS;
+    let events = if options.rebuild {
+        let (events, found) = rebuild_lease_events(&store)?;
+        if found == LeaseRebuild::Differ {
+            code = ExitCode::from(LEASE_REBUILD_DIFFERS);
+        }
+        let found = rebuild_line(&found);
+        eprintln!("kept lease store: {found}");
+        out.insert("rebuild".into(), found.into());
+        events
+    } else {
+        lease_events(&store)?
+    };
     let policy = lane::policy(&root, &device, &admission, now, settlement)?;
     let mut view = eprfs_peer::lease_view_with_presence(
         &did,
@@ -2432,7 +2454,7 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
             out.insert(resource, serde_json::to_value(verdict)?);
         }
         println!("{}", serde_json::to_string_pretty(&out)?);
-        return Ok(ExitCode::SUCCESS);
+        return Ok(code);
     }
     if view.is_empty() {
         println!("no live lease on a steward-scoped resource");
@@ -2440,7 +2462,23 @@ fn leases(options: &Options) -> PeerResult<ExitCode> {
     for (resource, verdict) in &view {
         println!("{resource:<18} {}", lease_line(verdict, now));
     }
-    Ok(ExitCode::SUCCESS)
+    Ok(code)
+}
+
+/// `epr peer leases --rebuild`: what was kept did not match the store.
+const LEASE_REBUILD_DIFFERS: u8 = 6;
+
+fn rebuild_line(found: &LeaseRebuild) -> String {
+    match found {
+        LeaseRebuild::Agree => "agree".to_string(),
+        LeaseRebuild::Differ => {
+            "differ: the kept file did not match the flow store and was replaced; the answer below \
+             is read from the flow store. This is a defect, or somebody changed the kept file"
+                .to_string()
+        }
+        LeaseRebuild::NoKeptFile => "no kept file".to_string(),
+        LeaseRebuild::NotUsable(why) => format!("kept file not usable: {why}"),
+    }
 }
 
 fn wait_detail(
