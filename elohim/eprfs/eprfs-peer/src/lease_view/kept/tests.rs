@@ -98,11 +98,11 @@ fn append_to(log: &Path, bytes: &[u8]) {
         .expect("append");
 }
 
-/// The store as `lease_events` built it before anything was kept.
+/// The store as `lease_events` built it before anything was kept. The records and their offsets come
+/// from the older reader, so a fault in the new one shows as a difference.
 fn whole(flows: &SidecarFlowStore) -> LeaseStore {
-    let mut log = CapturedFlowLog::open(flows.log_path()).expect("capture");
-    let records = log.decode_rest(|_| ()).expect("records");
-    LeaseStore::from_records_with_offsets(log.length(), records)
+    let prefix = flows.records_with_offsets().expect("records");
+    LeaseStore::from_records_with_offsets(prefix.end_offset, prefix.records)
 }
 
 fn line(record: &FlowRecord) -> Vec<u8> {
@@ -647,27 +647,6 @@ fn old_files_and_leftovers_go_but_not_one_in_use_or_of_another_log() {
 }
 
 #[test]
-fn the_files_of_a_log_that_is_gone_go_too() {
-    let bench = Bench::with(&log(0, 4));
-    let program = File::open(bench.root.path().join("epr")).expect("program");
-    let mut directories = Vec::new();
-    for lost in [true, false] {
-        let other = Bench::with(&log(0, 4));
-        let place = Place::of(bench.cache.path(), other.flows.log_path(), &program);
-        let place = place.expect("place");
-        read(&other.flows, Ok(&place), NEVER).expect("read");
-        directories.push((place.directory, if lost { None } else { Some(other) }));
-    }
-    let unnamed = directories[0].0.with_file_name("unnamed");
-    fs::create_dir(&unnamed).expect("directory");
-    bench.read();
-    for (directory, log) in &directories {
-        assert_eq!(directory.exists(), log.is_some());
-    }
-    assert!(unnamed.exists() && bench.kept().exists());
-}
-
-#[test]
 fn a_rebuild_says_what_it_found() {
     let bench = Bench::with(&log(0, 14));
     let check = || {
@@ -695,7 +674,7 @@ fn a_rebuild_says_what_it_found() {
 }
 
 #[test]
-fn a_build_does_not_believe_the_older_checkpoint() {
+fn a_build_checks_every_line_against_its_cid() {
     let good = log(0, 6);
     let text = String::from_utf8(good).expect("text");
     let changed = text.replacen("env:dseq=2", "env:dseq=7", 1);

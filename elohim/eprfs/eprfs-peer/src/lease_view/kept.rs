@@ -10,7 +10,6 @@
 //! between two calls is not the one the file speaks of.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -49,8 +48,6 @@ const LEFTOVER_AFTER: Duration = Duration::from_secs(60 * 60);
 const KEPT: &str = "kept";
 const LOCK: &str = "lock";
 const TEMPORARY: &str = "tmp";
-/// Beside the kept files of one log: the path of that log.
-const LOG_NAME: &str = "log";
 
 type Digest = [u8; DIGEST_BYTES];
 
@@ -278,10 +275,6 @@ impl Place {
         file.write_all(&body)?;
         file.persist(self.file(KEPT)).map_err(|error| error.error)?;
         self.tidy();
-        if read.is_none() {
-            fs::write(self.directory.join(LOG_NAME), &self.reader.log)?;
-            self.forget_lost_logs();
-        }
         Ok(Saved::Written)
     }
 
@@ -320,30 +313,6 @@ impl Place {
         for (_, path) in others.into_iter().take(surplus) {
             if let Ok(Some(_lock)) = lock(&path.with_extension(LOCK), Duration::ZERO) {
                 let _ = fs::remove_file(&path);
-            }
-        }
-    }
-}
-
-impl Place {
-    /// Delete the directories of logs that are gone, such as those of scratch checkouts. Nobody can
-    /// be reading or writing for a log that does not exist, so its lock file goes too. A directory
-    /// that does not say which log it is for stays.
-    fn forget_lost_logs(&self) {
-        let Some(entries) = self
-            .directory
-            .parent()
-            .and_then(|all| fs::read_dir(all).ok())
-        else {
-            return;
-        };
-        for directory in entries.flatten().map(|entry| entry.path()) {
-            let Ok(log) = fs::read(directory.join(LOG_NAME)) else {
-                continue;
-            };
-            let log = Path::new(OsStr::from_bytes(&log));
-            if log.is_absolute() && log.try_exists().is_ok_and(|exists| !exists) {
-                let _ = fs::remove_dir_all(&directory);
             }
         }
     }
