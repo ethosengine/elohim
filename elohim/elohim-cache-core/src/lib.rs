@@ -30,7 +30,7 @@ pub use write_buffer::{
     WritePriority,
 };
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use wasm_bindgen::prelude::*;
 
 // ============================================================================
@@ -76,6 +76,32 @@ struct CacheEntryInternal {
     domain: String,
     epic: String,
     priority: i32,
+}
+
+/// Evict in timestamp order and insertion order within a millisecond.
+/// A partial eviction must leave the remaining keys indexed for later
+/// pressure, explicit deletion and TTL cleanup.
+fn evict_to_size(
+    index: &mut BTreeMap<u64, VecDeque<String>>,
+    entries: &mut HashMap<String, CacheEntryInternal>,
+    total_size: &mut u64,
+    target: u64,
+) -> u32 {
+    let mut evicted = 0;
+    while *total_size > target {
+        let Some(mut bucket) = index.first_entry() else {
+            break;
+        };
+        let hash = bucket.get_mut().pop_front();
+        if bucket.get().is_empty() {
+            bucket.remove();
+        }
+        if let Some(entry) = hash.and_then(|key| entries.remove(&key)) {
+            *total_size -= entry.size_bytes;
+            evicted += 1;
+        }
+    }
+    evicted
 }
 
 // ============================================================================
@@ -155,7 +181,7 @@ impl CacheStats {
 #[wasm_bindgen]
 pub struct BlobCache {
     entries: HashMap<String, CacheEntryInternal>,
-    time_index: BTreeMap<u64, Vec<String>>,
+    time_index: BTreeMap<u64, VecDeque<String>>,
     total_size: u64,
     max_size: u64,
     hit_count: u64,
@@ -180,6 +206,7 @@ impl BlobCache {
     }
 
     /// Add or update an entry. Returns number of items evicted.
+    /// Oversized entries leave the cache unchanged and return zero.
     ///
     /// # Arguments
     /// * `hash` - Content hash (unique identifier)
@@ -198,6 +225,11 @@ impl BlobCache {
         epic: String,
         priority: i32,
     ) -> u32 {
+        // Refuse an oversized replacement before removing the previous copy.
+        if size_bytes > self.max_size {
+            return 0;
+        }
+
         let now = current_time_ms();
 
         // Remove existing entry if present
@@ -206,7 +238,13 @@ impl BlobCache {
         }
 
         // Evict LRU items if necessary
-        let evicted = self.evict_lru(size_bytes);
+        let evicted = evict_to_size(
+            &mut self.time_index,
+            &mut self.entries,
+            &mut self.total_size,
+            self.max_size - size_bytes,
+        );
+        self.eviction_count += u64::from(evicted);
 
         // Create entry
         let entry = CacheEntryInternal {
@@ -226,10 +264,7 @@ impl BlobCache {
         self.total_size += size_bytes;
 
         // Update time index
-        self.time_index
-            .entry(now)
-            .or_insert_with(Vec::new)
-            .push(hash);
+        self.time_index.entry(now).or_default().push_back(hash);
 
         evicted
     }
@@ -260,8 +295,8 @@ impl BlobCache {
             }
             self.time_index
                 .entry(new_time)
-                .or_insert_with(Vec::new)
-                .push(hash.to_string());
+                .or_default()
+                .push_back(hash.to_string());
 
             true
         } else {
@@ -311,37 +346,6 @@ impl BlobCache {
         } else {
             false
         }
-    }
-
-    /// Evict least recently used items until space is available.
-    /// Returns number of items evicted. O(k log n) where k = evictions.
-    fn evict_lru(&mut self, required_bytes: u64) -> u32 {
-        let mut evicted = 0;
-
-        while self.total_size + required_bytes > self.max_size && !self.entries.is_empty() {
-            // Get oldest timestamp
-            let oldest_time = match self.time_index.keys().next().copied() {
-                Some(t) => t,
-                None => break,
-            };
-
-            // Get hashes at that time
-            if let Some(hashes) = self.time_index.remove(&oldest_time) {
-                for hash in hashes {
-                    if let Some(entry) = self.entries.remove(&hash) {
-                        self.total_size -= entry.size_bytes;
-                        self.eviction_count += 1;
-                        evicted += 1;
-
-                        if self.total_size + required_bytes <= self.max_size {
-                            return evicted;
-                        }
-                    }
-                }
-            }
-        }
-
-        evicted
     }
 
     /// Get current cache size in bytes.
@@ -400,7 +404,7 @@ impl BlobCache {
 #[wasm_bindgen]
 pub struct ChunkCache {
     entries: HashMap<String, CacheEntryInternal>,
-    expiry_index: BTreeMap<u64, Vec<String>>,
+    expiry_index: BTreeMap<u64, VecDeque<String>>,
     total_size: u64,
     max_size: u64,
     ttl_millis: u64,
@@ -431,8 +435,14 @@ impl ChunkCache {
     }
 
     /// Add a chunk. Returns number of items evicted.
+    /// Oversized chunks leave the cache unchanged and return zero.
     #[wasm_bindgen]
     pub fn put(&mut self, hash: String, size_bytes: u64) -> u32 {
+        // Refuse an oversized replacement before removing the previous copy.
+        if size_bytes > self.max_size {
+            return 0;
+        }
+
         let now = current_time_ms();
 
         // Remove existing
@@ -444,7 +454,13 @@ impl ChunkCache {
         self.cleanup_internal(now);
 
         // Evict if over capacity
-        let evicted = self.evict_oldest(size_bytes);
+        let evicted = evict_to_size(
+            &mut self.expiry_index,
+            &mut self.entries,
+            &mut self.total_size,
+            self.max_size - size_bytes,
+        );
+        self.eviction_count += u64::from(evicted);
 
         // Create entry
         let entry = CacheEntryInternal {
@@ -463,10 +479,7 @@ impl ChunkCache {
         self.total_size += size_bytes;
 
         // Index by creation time for expiry
-        self.expiry_index
-            .entry(now)
-            .or_insert_with(Vec::new)
-            .push(hash);
+        self.expiry_index.entry(now).or_default().push_back(hash);
 
         evicted
     }
@@ -535,12 +548,8 @@ impl ChunkCache {
         let cutoff = now.saturating_sub(self.ttl_millis);
         let mut cleaned = 0;
 
-        // Get all expired time buckets
-        let expired_times: Vec<u64> = self
-            .expiry_index
-            .range(0..=cutoff)
-            .map(|(&t, _)| t)
-            .collect();
+        // Match has() and touch(): age == ttl_millis is still valid.
+        let expired_times: Vec<u64> = self.expiry_index.range(..cutoff).map(|(&t, _)| t).collect();
 
         for time in expired_times {
             if let Some(hashes) = self.expiry_index.remove(&time) {
@@ -555,34 +564,6 @@ impl ChunkCache {
         }
 
         cleaned
-    }
-
-    /// Evict oldest items if over capacity.
-    fn evict_oldest(&mut self, required_bytes: u64) -> u32 {
-        let mut evicted = 0;
-
-        while self.total_size + required_bytes > self.max_size && !self.entries.is_empty() {
-            let oldest_time = match self.expiry_index.keys().next().copied() {
-                Some(t) => t,
-                None => break,
-            };
-
-            if let Some(hashes) = self.expiry_index.remove(&oldest_time) {
-                for hash in hashes {
-                    if let Some(entry) = self.entries.remove(&hash) {
-                        self.total_size -= entry.size_bytes;
-                        self.eviction_count += 1;
-                        evicted += 1;
-
-                        if self.total_size + required_bytes <= self.max_size {
-                            return evicted;
-                        }
-                    }
-                }
-            }
-        }
-
-        evicted
     }
 
     /// Get cache size in bytes.
@@ -637,7 +618,6 @@ impl ChunkCache {
 #[wasm_bindgen]
 pub struct ReachAwareCache {
     reach_caches: Vec<BlobCache>,
-    domain_index: HashMap<String, Vec<(String, u8)>>, // domain -> [(hash, reach)]
 }
 
 #[wasm_bindgen]
@@ -650,10 +630,7 @@ impl ReachAwareCache {
             reach_caches.push(BlobCache::new(max_size_per_reach));
         }
 
-        ReachAwareCache {
-            reach_caches,
-            domain_index: HashMap::new(),
-        }
+        ReachAwareCache { reach_caches }
     }
 
     /// Add entry to appropriate reach cache.
@@ -668,13 +645,6 @@ impl ReachAwareCache {
         priority: i32,
     ) -> u32 {
         let reach = (reach_level as usize).min(7);
-
-        // Update domain index
-        let key = domain.clone();
-        self.domain_index
-            .entry(key)
-            .or_insert_with(Vec::new)
-            .push((hash.clone(), reach_level));
 
         self.reach_caches[reach].put(hash, size_bytes, reach_level, domain, epic, priority)
     }
@@ -697,16 +667,7 @@ impl ReachAwareCache {
     #[wasm_bindgen]
     pub fn delete(&mut self, hash: &str, reach_level: u8) -> bool {
         let reach = (reach_level as usize).min(7);
-        let deleted = self.reach_caches[reach].delete(hash);
-
-        if deleted {
-            // Clean domain index
-            for entries in self.domain_index.values_mut() {
-                entries.retain(|(h, _)| h != hash);
-            }
-        }
-
-        deleted
+        self.reach_caches[reach].delete(hash)
     }
 
     /// Get statistics for a specific reach level.
@@ -734,7 +695,6 @@ impl ReachAwareCache {
         for cache in &mut self.reach_caches {
             cache.clear();
         }
-        self.domain_index.clear();
     }
 }
 
@@ -879,6 +839,94 @@ mod tests {
         // Should have evicted to stay under 500 bytes
         assert!(cache.size() <= 500);
         assert!(cache.count() < 10);
+    }
+
+    #[test]
+    fn partial_lru_eviction_keeps_the_rest_of_a_burst_in_order() {
+        let mut cache = BlobCache::new(3);
+        for key in ["a", "b", "c"] {
+            cache.put(key.into(), 1, 7, String::new(), String::new(), 0);
+            cache.entries.get_mut(key).unwrap().last_accessed_at = 1;
+        }
+        // Coalesce the timestamps explicitly, independent of clock resolution.
+        cache.time_index.clear();
+        cache
+            .time_index
+            .insert(1, ["a".into(), "b".into(), "c".into()].into());
+        assert_eq!(
+            cache.put("d".into(), 1, 7, String::new(), String::new(), 0),
+            1
+        );
+        assert!(!cache.has("a"));
+        assert!(cache.touch("b"));
+        assert_eq!(
+            cache.put("e".into(), 1, 7, String::new(), String::new(), 0),
+            1
+        );
+        assert!(!cache.has("c"));
+        assert!(cache.has("b"));
+        assert_eq!(cache.stats().eviction_count(), 2);
+        assert_eq!(cache.size(), 3);
+    }
+
+    #[test]
+    fn remaining_chunks_expire_after_partial_eviction_and_refill() {
+        let mut cache = ChunkCache::new(2, u64::MAX);
+        for key in ["a", "b"] {
+            cache.put(key.into(), 1);
+            cache.entries.get_mut(key).unwrap().created_at = 100;
+        }
+        cache.expiry_index.clear();
+        cache
+            .expiry_index
+            .insert(100, ["a".into(), "b".into()].into());
+        assert_eq!(cache.put("c".into(), 1), 1);
+        assert!(!cache.has("a"));
+        assert!(cache.has("b"));
+        cache.ttl_millis = 10;
+        assert_eq!(cache.cleanup_internal(110), 0);
+        assert_eq!(cache.cleanup_internal(111), 1);
+        assert_eq!(cache.size(), 1);
+        assert_eq!(cache.stats().eviction_count(), 2);
+        assert!(!cache.delete("b"));
+        assert!(cache.delete("c"));
+        assert!(cache.expiry_index.is_empty());
+    }
+
+    #[test]
+    fn oversized_and_duplicate_writes_preserve_budget_and_existing_data() {
+        let mut blobs = BlobCache::new(2);
+        let mut chunks = ChunkCache::new(2, u64::MAX);
+        for (key, bytes) in [("a", 2), ("a", 1), ("b", 1), ("c", u64::MAX), ("a", 3)] {
+            assert_eq!(
+                blobs.put(key.into(), bytes, 7, String::new(), String::new(), 0),
+                0
+            );
+            assert_eq!(chunks.put(key.into(), bytes), 0);
+        }
+        for key in ["a", "b"] {
+            assert!(blobs.has(key));
+            assert!(chunks.has(key));
+        }
+        assert!(!blobs.has("c"));
+        assert!(!chunks.has("c"));
+        assert_eq!(blobs.size(), 2);
+        assert_eq!(chunks.size(), 2);
+        blobs.clear();
+        chunks.clear();
+        assert_eq!(chunks.cleanup(), 0);
+        assert_eq!(blobs.size(), 0);
+        assert_eq!(chunks.size(), 0);
+    }
+
+    #[test]
+    fn zero_budget_refuses_nonempty_content() {
+        let mut cache = ReachAwareCache::new(0);
+        let mut chunks = ChunkCache::new(0, 0);
+        cache.put("a".into(), 1, 7, String::new(), String::new(), 0);
+        chunks.put("a".into(), 1);
+        assert_eq!(cache.total_count(), 0);
+        assert_eq!(chunks.count(), 0);
     }
 
     #[test]

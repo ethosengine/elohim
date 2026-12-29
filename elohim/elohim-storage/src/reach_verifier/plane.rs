@@ -126,7 +126,9 @@ pub fn shard_request(request: &crate::p2p::ShardRequest) -> RequestPlane {
         | ShardRequest::ListContent { .. }
         | ShardRequest::GetContent { .. }
         | ShardRequest::GetManifest { .. } => RequestPlane::Egress(EgressPlane::P2pShard),
-        ShardRequest::Push { .. } => RequestPlane::NotEgress(NotEgress::IngressAcknowledgement),
+        ShardRequest::Push { .. } | ShardRequest::Place { .. } => {
+            RequestPlane::NotEgress(NotEgress::IngressAcknowledgement)
+        }
     }
 }
 

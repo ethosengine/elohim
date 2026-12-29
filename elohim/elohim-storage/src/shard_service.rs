@@ -112,7 +112,51 @@ impl ShardService {
                 cid,
                 data,
                 h_app_id,
-            } => self.handle_push(requester, cid, data, h_app_id).await,
+            } => self.handle_push(requester, cid, data, h_app_id, None).await,
+            ShardRequest::Place {
+                data,
+                h_app_id,
+                manifest,
+                stripe_index,
+                unit_index,
+            } => {
+                use crate::p2p::blob_fetch::FetchBudget;
+                let budget = FetchBudget::for_stall(std::time::Duration::ZERO);
+                if !budget.admits_manifest(&manifest)
+                    || !crate::db::content_diesel::is_distribution_safe_reach(&manifest.reach)
+                    || h_app_id.is_empty()
+                    || self.db_pool.is_none()
+                {
+                    return ShardResponse::Error(
+                        "placement layout unavailable or outside scope".into(),
+                    );
+                }
+                // A position is meaningful only within this layout. The eventual
+                // reader still checks the reconstructed bytes against its own CID.
+                let cid = if manifest.stripes.is_empty() {
+                    let Some(chunk) = manifest.chunks.get(unit_index as usize) else {
+                        return ShardResponse::Error("unknown chunk".into());
+                    };
+                    if stripe_index != 0
+                        || manifest.validate().is_err()
+                        || data.len() != chunk.len as usize
+                    {
+                        return ShardResponse::Error("invalid chunk placement".into());
+                    }
+                    chunk.cid
+                } else {
+                    let Some((_, unit)) = u8::try_from(unit_index).ok().and_then(|i| {
+                        manifest
+                            .verify_shard(&manifest.blob_cid, stripe_index, i, &data)
+                            .ok()
+                    }) else {
+                        return ShardResponse::Error("invalid stripe placement".into());
+                    };
+                    unit.cid
+                };
+                self.handle_push(requester, cid, data, Some(h_app_id), Some(*manifest))
+                    .await
+            }
             ShardRequest::ListContent {
                 reach_filter,
                 offset,
@@ -393,6 +437,7 @@ impl ShardService {
         cid: ByteCid,
         data: Vec<u8>,
         h_app_id: Option<String>,
+        layout: Option<crate::sharding::ShardManifest>,
     ) -> ShardResponse {
         let hash = cid.to_string();
         debug!(cid = %hash, size = data.len(), "Handling shard Push request");
@@ -416,6 +461,11 @@ impl ShardService {
         }
         match self.blob_store.store(&data).await {
             Ok(_) => {
+                if let (Some(layout), Some(scope)) = (layout, h_app_id.as_deref()) {
+                    if let Err(error) = self.retain_layout(scope, layout).await {
+                        return ShardResponse::Error(format!("placement layout: {error}"));
+                    }
+                }
                 info!(hash = %hash, "Shard stored via P2P push");
                 // The holder claims its own custody; the placer cannot (C1).
                 if let (Some(h_app_id), Some(sink)) = (h_app_id, self.held_shard_sink.get()) {
@@ -428,6 +478,53 @@ impl ShardService {
                 ShardResponse::Error(format!("Storage error: {}", e))
             }
         }
+    }
+
+    /// Keep only a recovery hint. A placement cannot author an application
+    /// record, certify whole bytes, or replace a known layout for this CID.
+    async fn retain_layout(
+        &self,
+        scope: &str,
+        mut layout: crate::sharding::ShardManifest,
+    ) -> Result<(), StorageError> {
+        use crate::db::shard_manifests::{
+            get_manifest_by_blob_cid, hydrate_manifest, record_generated_manifest,
+        };
+        let pool = self
+            .db_pool
+            .clone()
+            .ok_or_else(|| StorageError::Database("no layout store".into()))?;
+        let scope = scope.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Database(e.to_string()))?;
+            conn.immediate_transaction(|conn| {
+                if let Some(row) = get_manifest_by_blob_cid(conn, &layout.blob_cid)? {
+                    let known = hydrate_manifest(&row)?;
+                    if known.byte_len != layout.byte_len
+                        || known.chunker != layout.chunker
+                        || known.erasure != layout.erasure
+                        || known.chunks != layout.chunks
+                        || known.stripes != layout.stripes
+                    {
+                        return Err(StorageError::Validation(
+                            "conflicting recovery layout".into(),
+                        ));
+                    }
+                    return Ok(());
+                }
+                layout.author_id = None;
+                layout.verified_at = None;
+                layout.created_at = chrono::Utc::now().to_rfc3339();
+                layout.mime_type = "application/octet-stream".into();
+                let id = format!("blob:{}", layout.blob_cid);
+                record_generated_manifest(conn, &id, &scope, &layout)?;
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|e| StorageError::Internal(e.to_string()))?
     }
 
     /// Record that `requester` placed `hash` here. The placer is its agent
@@ -1192,6 +1289,74 @@ mod tests {
             .unwrap()
             .remove(hash)
             .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn placement_preserves_a_recovery_hint_without_claiming_the_whole() {
+        use crate::sharding::{ShardConfig, ShardEncoder};
+        let (svc, _) = gated_service(Arc::new(FakeCustodyStanding::new())).await;
+        let requester = Requester::libp2p("placer");
+        let (mut manifest, shards) = ShardEncoder::new(ShardConfig {
+            rs_threshold: 0,
+            ..Default::default()
+        })
+        .encode(
+            b"recover a layout after the publisher leaves",
+            "text/plain",
+            "commons",
+        )
+        .unwrap();
+        let cid = manifest.blob_cid;
+        let unit = manifest.stripes[0].shards[1].cid;
+        manifest.verified_at = Some("claimed elsewhere".into());
+        let place = |m: &crate::sharding::ShardManifest, index| ShardRequest::Place {
+            manifest: Box::new(m.clone()),
+            stripe_index: 0,
+            unit_index: index,
+            data: shards[0][1].clone(),
+            h_app_id: "lamad".into(),
+        };
+        let mut scoped = manifest.clone();
+        scoped.reach = "private".into();
+        for invalid in [
+            place(&manifest, 0),
+            place(&manifest, 257),
+            place(&scoped, 1),
+        ] {
+            assert!(matches!(
+                svc.handle(&requester, invalid).await,
+                ShardResponse::Error(_)
+            ));
+        }
+        assert!(!svc.blob_store.present(&unit).await);
+        assert!(matches!(
+            svc.handle_get_manifest(cid),
+            ShardResponse::NotFound
+        ));
+        let request = place(&manifest, 1);
+        for bytes in [
+            rmp_serde::to_vec(&request).unwrap(),
+            rmp_serde::to_vec_named(&request).unwrap(),
+        ] {
+            let decoded = rmp_serde::from_slice(&bytes).unwrap();
+            assert!(matches!(
+                svc.handle(&requester, decoded).await,
+                ShardResponse::PushAck
+            ));
+        }
+        let mut conflict = manifest.clone();
+        conflict.stripes[0].shards[2].cid = compute_bytes_cid(b"conflicting index");
+        assert!(matches!(
+            svc.handle(&requester, place(&conflict, 1)).await,
+            ShardResponse::Error(_)
+        ));
+        let ShardResponse::Manifest(held) = svc.handle_get_manifest(cid) else {
+            panic!("no recovery layout")
+        };
+        assert_eq!(held.stripes, manifest.stripes);
+        assert!(held.verified_at.is_none());
+        assert!(svc.blob_store.present(&unit).await);
+        assert!(!svc.blob_store.present(&cid).await);
     }
 
     #[tokio::test]

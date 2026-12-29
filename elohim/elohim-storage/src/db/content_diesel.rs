@@ -1881,6 +1881,22 @@ pub fn declared_head_for(
     Ok(found.flatten().filter(|h| !h.trim().is_empty()))
 }
 
+/// Read the reference and its reach in one snapshot. A queued shard placement
+/// can outlive the content version that requested it.
+pub(crate) fn placement_target(
+    conn: &mut SqliteConnection,
+    ctx: &AppContext,
+    id: &str,
+) -> Result<Option<(Option<String>, String)>, StorageError> {
+    content::table
+        .filter(content::h_app_id.eq(&ctx.h_app_id))
+        .filter(content::id.eq(id))
+        .select((content::blob_cid, content::reach))
+        .first(conn)
+        .optional()
+        .map_err(|e| StorageError::Internal(format!("placement lookup failed: {e}")))
+}
+
 /// Read the content row's CURRENT blob pointer (`blob_cid`), if the row exists.
 ///
 /// The T7 pointer-heal's one read (`head_adoption::pointer_heal_patch`). Kept as

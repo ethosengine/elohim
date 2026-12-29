@@ -384,14 +384,27 @@ observed independent holders for each leaf. Test Shard-cold-restore for erasure-
 content and Blind-restore before extending the public recovery result to private content.
 A working copy on a second device cannot satisfy either test alone.
 
+For the first household drill, check the current content version and provider
+scope before placement. Wait for remote heartbeat projections after a restart.
+A connected peer can still have an expired availability record. Count verified
+indices within each stripe, including the short tail. Five on one stripe and
+three on another leave a 4+3 object unreadable. Try another index on the
+deficient stripe within the same concurrency limit. The household drill needs
+acknowledgements for its own upload. The separate two-run placement study
+remains a prerequisite for independent storage.
+
 - [ ] **Object-floor** — A steward can tell which custody target governs each object (serves blob-durability)
 - [ ] **Holder-independence** — A reader can distinguish independent custody from devices sharing one failure domain (serves blob-durability)
 - [ ] **Collection-health** — A collection names the exact leaves below their custody targets (serves blob-durability)
 - [ ] **Stripe-fixture** — The source loss drill measures every stripe of a real artifact (serves blob-durability)
+- [ ] **Stripe-quorum** — A reader fetches enough verified indices for each stripe within a shared limit (serves blob-durability)
+- [ ] **Scoped-placement** — A peer limits raw shard placement to the current payload and its allowed reach (serves blob-durability)
+- [ ] **Uploader-shards** — The uploader can serve the shard indices it assigned itself (serves blob-durability)
 - [ ] **Shard-eligibility** — An ingest peer can identify other consenting providers before placement (serves blob-durability)
 - [ ] **Shard-placement** — Two consecutive placements show independent providers receiving real shards (serves blob-durability)
 - [ ] **Shard-cold-restore** — A cold peer restores exact bytes after the ingest peer disappears (serves blob-durability)
 - [ ] **Shard-membership** — A receiver can attribute a verified shard to its manifest, stripe and index (serves blob-durability)
+- [ ] **Survivor-layout** — Survivors keep the recovery layout when the publisher disappears (serves blob-durability)
 - [ ] **Shard-inventory** — A peer can discover which stripe indices a holder can serve (serves blob-durability)
 - [ ] **Shard-locations** — An obsolete location cannot inflate the reported coverage of a replacement (serves blob-durability)
 - [ ] **Local-recovery** — A peer can distinguish stored chunks, recoverable shards and a verified whole object (serves blob-durability)

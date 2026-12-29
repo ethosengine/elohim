@@ -46,7 +46,7 @@ pub enum ShardError {
         need: usize,
         have: usize,
     },
-    #[error("shard {stripe}/{index} does not hash to its declared cid")]
+    #[error("shard {stripe}/{index} does not match its declared length or cid")]
     ShardMismatch { stripe: u32, index: u8 },
     #[error("reassembled payload hashes to {actual}, manifest declares {expected}")]
     PayloadMismatch { expected: String, actual: String },
@@ -173,6 +173,22 @@ pub struct Stripe {
     pub shards: Vec<ShardRef>,
 }
 
+impl Stripe {
+    // Both callers validate the enclosing manifest once before looking up a slot.
+    fn verify_shard(&self, index: usize, bytes: &[u8]) -> Result<&ShardRef, ShardError> {
+        let shard = self.shards.get(index).ok_or_else(|| {
+            ShardError::Inconsistent(format!("stripe {} has no shard {index}", self.index))
+        })?;
+        if bytes.len() != shard.len as usize || compute_bytes_cid(bytes) != shard.cid {
+            return Err(ShardError::ShardMismatch {
+                stripe: self.index,
+                index: shard.index,
+            });
+        }
+        Ok(shard)
+    }
+}
+
 /// The shard manifest (DNA `ShardManifest`, `elohim` DNA `content_store` integrity).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShardManifest {
@@ -256,6 +272,29 @@ impl ShardManifest {
             )));
         }
         Ok(())
+    }
+
+    /// Check one received unit against the caller's chosen manifest and payload.
+    /// A byte CID may recur at different positions. Count each verified position
+    /// once within this manifest, regardless of how many times it arrives.
+    pub fn verify_shard(
+        &self,
+        expected_blob: &ByteCid,
+        stripe_index: u32,
+        shard_index: u8,
+        bytes: &[u8],
+    ) -> Result<(u32, &ShardRef), ShardError> {
+        if self.blob_cid != *expected_blob {
+            return Err(ShardError::Inconsistent(
+                "shard manifest names a different payload".into(),
+            ));
+        }
+        self.validate()?;
+        let stripe = self.stripes.get(stripe_index as usize).ok_or_else(|| {
+            ShardError::Inconsistent(format!("manifest has no stripe {stripe_index}"))
+        })?;
+        let shard = stripe.verify_shard(usize::from(shard_index), bytes)?;
+        Ok((stripe.index, shard))
     }
 
     /// Every shard in stripe order: `(stripe index, shard)`.
@@ -531,20 +570,11 @@ fn reconstruct_stripe(
     supplied: &[Option<Vec<u8>>],
     data: u8,
 ) -> Result<Vec<u8>, ShardError> {
-    let mut shards: Vec<Option<Vec<u8>>> = Vec::with_capacity(declared.shards.len());
-    for (i, shard_ref) in declared.shards.iter().enumerate() {
-        let shard = supplied.get(i).cloned().flatten();
-        match shard {
-            Some(bytes)
-                if bytes.len() != shard_ref.len as usize
-                    || compute_bytes_cid(&bytes) != shard_ref.cid =>
-            {
-                return Err(ShardError::ShardMismatch {
-                    stripe: declared.index,
-                    index: shard_ref.index,
-                })
-            }
-            other => shards.push(other),
+    let mut shards = vec![None; declared.shards.len()];
+    for (index, slot) in supplied.iter().enumerate() {
+        if let Some(bytes) = slot {
+            let verified = declared.verify_shard(index, bytes)?;
+            shards[usize::from(verified.index)] = Some(bytes.clone());
         }
     }
     let have = shards.iter().filter(|s| s.is_some()).count();
@@ -789,6 +819,60 @@ mod tests {
                 index: 5
             })
         );
+    }
+
+    #[test]
+    fn shard_membership_checks_payload_position_length_and_bytes() {
+        let (manifest, shards) = small_stripes()
+            .encode(&xorshift_bytes(2_503), "x", "commons")
+            .unwrap();
+        let blob = &manifest.blob_cid;
+        let unit = &shards[1][4];
+        assert_eq!(
+            manifest.verify_shard(blob, 1, 4, unit).unwrap(),
+            (1, &manifest.stripes[1].shards[4])
+        );
+        let other = compute_bytes_cid(b"other payload");
+        assert!(manifest.verify_shard(&other, 1, 4, unit).is_err());
+        assert!(manifest.verify_shard(blob, 3, 4, unit).is_err());
+        assert!(manifest.verify_shard(blob, 1, 7, unit).is_err());
+        for bytes in [
+            &unit[..unit.len() - 1],
+            &shards[0][4][..],
+            &shards[1][5][..],
+        ] {
+            assert_eq!(
+                manifest.verify_shard(blob, 1, 4, bytes),
+                Err(ShardError::ShardMismatch {
+                    stripe: 1,
+                    index: 4
+                })
+            );
+        }
+        let mut malformed = manifest.clone();
+        malformed.stripes[1].shards[4].index = 3;
+        assert!(malformed.verify_shard(blob, 1, 4, unit).is_err());
+
+        // Even a complete set must not silently accept an undeclared extra unit.
+        let mut supplied = all_present(&shards);
+        supplied[1].push(Some(unit.clone()));
+        assert!(ShardEncoder::reconstruct(&manifest, &supplied).is_err());
+    }
+
+    #[test]
+    fn shard_membership_distinguishes_repeated_stripes_from_replay() {
+        let data = xorshift_bytes(1001).repeat(2);
+        let (manifest, shards) = small_stripes().encode(&data, "x", "commons").unwrap();
+        let mut positions = std::collections::HashSet::new();
+        let verify = |stripe| {
+            manifest
+                .verify_shard(&manifest.blob_cid, stripe, 2, &shards[0][2])
+                .unwrap()
+        };
+        assert!(positions.insert(verify(0)));
+        assert!(!positions.insert(verify(0)));
+        assert!(positions.insert(verify(1)));
+        assert_eq!(positions.len(), 2);
     }
 
     #[test]

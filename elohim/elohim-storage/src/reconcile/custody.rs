@@ -555,8 +555,10 @@ pub fn salvage_pass(
         //
         // Inventory rows are keyed by the author's TRANSPORT id while a provider is
         // an `agent_cid` (or, for legacy rows, a transport id), so a provider's
-        // evidence is read under every spelling `peer_transport_manifest` binds to it.
-        let mut honored = 0usize;
+        // evidence is read under its authenticated transport identities. A
+        // legacy pledge and an agent pledge can describe the very same holder.
+        // Deduplicate only after checking each promise against its own evidence.
+        let mut honored = BTreeSet::new();
         for provider in &want.providers {
             let identities = holder_identities(conn, provider)?;
             if crate::db::peer_blob_inventory::holds_bound_fresh(
@@ -565,11 +567,21 @@ pub fn salvage_pass(
                 &blob,
                 &fresh_before,
             )? {
-                honored += 1;
+                let holder = if provider == self_read_cid || provider == self_write_cid {
+                    self_write_cid.to_string()
+                } else if crate::identity_namespace::is_agent_cid(provider) {
+                    provider.clone()
+                } else {
+                    crate::p2p::transport_authority::authenticated_agent_for_transport(
+                        conn, provider,
+                    )
+                    .unwrap_or_else(|| provider.clone())
+                };
+                honored.insert(holder);
             }
         }
 
-        if honored >= cfg.target_replicas {
+        if honored.len() >= cfg.target_replicas {
             continue; // already resilient
         }
         outcome.under_replicated += 1;
@@ -1985,6 +1997,28 @@ mod tests {
             "B holds no floor: the hijacked transports speak for the forger, not for B"
         );
         assert_eq!(author.authored.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn one_bound_inventory_row_cannot_satisfy_two_provider_spellings() {
+        let p = test_pool();
+        let mut conn = p.get().unwrap();
+        let now = chrono::Utc::now();
+        let blob = cid_of('a');
+        let (agent, transport) = bind_transport(&mut conn, "holder", [42u8; 32]);
+        insert_custody_commitment(&mut conn, "legacy", &transport, "owner", &blob);
+        insert_custody_commitment(&mut conn, "current", &agent, "owner", &blob);
+        mark_hosting(&mut conn, &transport, &blob, now);
+        let (outcome, _) = run_salvage(&mut conn, now);
+        assert_eq!(outcome.under_replicated, 1);
+        assert_eq!(outcome.commitments_authored, 1);
+
+        let (other, peer) = bind_transport(&mut conn, "other", [43u8; 32]);
+        insert_custody_commitment(&mut conn, "other", &other, "owner", &blob);
+        mark_hosting(&mut conn, &peer, &blob, now);
+        let (repaired, _) = run_salvage(&mut conn, now);
+        assert_eq!(repaired.under_replicated, 0);
+        assert_eq!(repaired.commitments_authored, 0);
     }
 
     #[test]

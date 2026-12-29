@@ -6,7 +6,6 @@
 //! - Hash-based invalidation (stale extractions auto-evict)
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Mutex;
 use tokio::sync::{broadcast, RwLock};
 
@@ -38,6 +37,10 @@ pub struct AppCacheEntry {
 pub struct ExtractionCache {
     backend: Box<dyn CacheBackend>,
     index: RwLock<HashMap<String, AppCacheEntry>>,
+    /// One writer from budget check through publication. The per-app flight
+    /// coalesces downloads but different apps share the same byte budget.
+    /// Readers of other apps can proceed during backend writes.
+    publication: tokio::sync::Mutex<()>,
     config: ExtractionCacheConfig,
     /// In-flight extractions: app_id → broadcast sender.
     /// First request extracts, concurrent requests wait on the broadcast.
@@ -51,6 +54,7 @@ impl ExtractionCache {
         Self {
             backend,
             index: RwLock::new(HashMap::new()),
+            publication: tokio::sync::Mutex::new(()),
             config,
             in_flight: Mutex::new(HashMap::new()),
         }
@@ -106,23 +110,24 @@ impl ExtractionCache {
     /// Returns the file bytes, or None on cache miss.
     /// Touches the app's last_accessed timestamp on hit.
     pub async fn get_file(&self, app_id: &str, file_path: &str) -> Option<Vec<u8>> {
-        // Check index first (fast path, read lock)
-        {
+        // A concurrent replacement may publish a different bundle under
+        // the same path during the backend read. Recheck before serving it.
+        let expected = {
             let index = self.index.read().await;
-            match index.get(app_id) {
-                Some(entry) if !self.is_expired(entry) => {}
-                _ => return None,
-            }
-        }
+            let entry = index.get(app_id).filter(|entry| !self.is_expired(entry))?;
+            entry.blob_hash.clone()
+        };
 
         let key = format!("{}/{}", app_id, file_path);
         match self.backend.get(&key).await {
             Ok(Some(data)) => {
                 // Touch last_accessed
                 let mut index = self.index.write().await;
-                if let Some(entry) = index.get_mut(app_id) {
-                    entry.last_accessed = now_secs();
+                let entry = index.get_mut(app_id)?;
+                if entry.blob_hash != expected || self.is_expired(entry) {
+                    return None;
                 }
+                entry.last_accessed = now_secs();
                 Some(data)
             }
             _ => None,
@@ -149,11 +154,11 @@ impl ExtractionCache {
             });
         }
 
-        // Evict to make room if needed
+        let _publication = self.publication.lock().await;
+        // Reclaim the previous version first so it cannot push a still-live
+        // neighboring app out of the cache during an equal-sized replacement.
+        self.remove_app(app_id).await?;
         self.enforce_budget(total_size).await?;
-
-        // Evict any stale extraction for this app
-        self.evict_app(app_id).await?;
 
         // Write all files
         for (path, data) in files {
@@ -189,8 +194,13 @@ impl ExtractionCache {
     /// the new blob hash. `delete_prefix` is a no-op on a missing path
     /// (`disk.rs` returns `Ok(0)`), so this costs nothing in the common case.
     pub async fn evict_app(&self, app_id: &str) -> Result<(), CacheError> {
-        let mut index = self.index.write().await;
-        index.remove(app_id);
+        let _publication = self.publication.lock().await;
+        self.remove_app(app_id).await
+    }
+
+    /// Caller holds the publication lock.
+    async fn remove_app(&self, app_id: &str) -> Result<(), CacheError> {
+        self.index.write().await.remove(app_id);
         // delete_prefix expects the app directory prefix
         let prefix = format!("{}/", app_id);
         self.backend.delete_prefix(&prefix).await?;
@@ -200,6 +210,7 @@ impl ExtractionCache {
     /// Evict every extraction made from `blob_hash`, whatever key it was
     /// cached under. Returns how many were evicted.
     pub async fn evict_blob(&self, blob_hash: &str) -> Result<usize, CacheError> {
+        let _publication = self.publication.lock().await;
         let app_ids: Vec<String> = {
             let index = self.index.read().await;
             index
@@ -209,7 +220,7 @@ impl ExtractionCache {
                 .collect()
         };
         for app_id in &app_ids {
-            self.evict_app(app_id).await?;
+            self.remove_app(app_id).await?;
         }
         Ok(app_ids.len())
     }
@@ -251,7 +262,8 @@ impl ExtractionCache {
         let mut index = self.index.write().await;
         let current_size: u64 = index.values().map(|e| e.total_size).sum();
 
-        if current_size + needed_bytes <= self.config.budget_bytes {
+        let target = current_size.saturating_sub(self.config.budget_bytes - needed_bytes);
+        if target == 0 {
             return Ok(());
         }
 
@@ -263,7 +275,6 @@ impl ExtractionCache {
         apps.sort_by_key(|(_, accessed, _)| *accessed);
 
         let mut freed = 0u64;
-        let target = (current_size + needed_bytes).saturating_sub(self.config.budget_bytes);
 
         for (app_id, _, size) in &apps {
             if freed >= target {
@@ -487,6 +498,52 @@ mod tests {
         assert_eq!(cache.get_file("app1", "data.bin").await, None);
         // App2 should exist
         assert!(cache.get_file("app2", "data.bin").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn updating_a_bundle_does_not_charge_for_both_versions() {
+        let (cache, _tmp) = test_cache(3600, 100).await;
+        for id in ["neighbor", "app"] {
+            cache
+                .put_app(id, "v1", vec![("index".into(), vec![1; 50])])
+                .await
+                .unwrap();
+        }
+        // Make the neighboring app the first eviction candidate.
+        cache
+            .index
+            .write()
+            .await
+            .get_mut("neighbor")
+            .unwrap()
+            .last_accessed -= 10;
+        cache
+            .put_app("app", "v2", vec![("index".into(), vec![2; 50])])
+            .await
+            .unwrap();
+        assert!(cache.is_current("neighbor", "v1").await);
+        assert!(cache.is_current("app", "v2").await);
+        assert_eq!(cache.stats().await.total_cached_bytes, 100);
+        assert_eq!(cache.backend.total_size().await.unwrap(), 100);
+    }
+
+    #[tokio::test]
+    async fn concurrent_refills_share_one_byte_budget() {
+        let (cache, _tmp) = test_cache(3600, 100).await;
+        let (a, b) = tokio::join!(
+            cache.put_app("a", "v1", vec![("index".into(), vec![1; 60])]),
+            cache.put_app("b", "v2", vec![("index".into(), vec![2; 60])]),
+        );
+        a.unwrap();
+        b.unwrap();
+        let stats = cache.stats().await;
+        assert_eq!(stats.cached_apps, 1);
+        assert_eq!(stats.total_cached_bytes, 60);
+        assert_eq!(cache.backend.total_size().await.unwrap(), 60);
+        assert_ne!(
+            cache.is_current("a", "v1").await,
+            cache.is_current("b", "v2").await
+        );
     }
 
     #[tokio::test]

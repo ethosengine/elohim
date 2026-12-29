@@ -7983,18 +7983,13 @@ impl HttpServer {
                     Some(Err(e)) => return Ok(invalid_byte_cid_response(&e)),
                 };
 
-                // Capture manifest-relevant data before consuming input_view
-                let manifest_data = (
-                    input_view.id.clone(),
-                    declared_cid,
-                    input_view.content_format.clone().unwrap_or_default(),
-                    input_view
-                        .reach
-                        .clone()
-                        .unwrap_or_else(|| "commons".to_string()),
-                );
-
                 let mut input: db::content_diesel::CreateContentInput = input_view.into();
+                let manifest_data = (
+                    input.id.clone(),
+                    declared_cid,
+                    input.content_format.clone(),
+                    input.reach.clone(),
+                );
                 if input.created_by.is_none() {
                     input.created_by = writer_id;
                 }
@@ -8128,24 +8123,18 @@ impl HttpServer {
 
         // Every declared payload address is a byte CID (full decode), or the whole
         // batch is refused with the typed 400 before anything is written.
+        let items: Vec<db::content_diesel::CreateContentInput> =
+            input_views.into_iter().map(Into::into).collect();
         let mut manifest_inputs: Vec<(String, Option<ByteCid>, String, String)> =
-            Vec::with_capacity(input_views.len());
-        for v in &input_views {
+            Vec::with_capacity(items.len());
+        for v in &items {
             let cid = match v.blob_cid.as_deref().map(ByteCid::parse) {
                 None => None,
                 Some(Ok(cid)) => Some(cid),
                 Some(Err(e)) => return Ok(invalid_byte_cid_response(&e)),
             };
-            manifest_inputs.push((
-                v.id.clone(),
-                cid,
-                v.content_format.clone().unwrap_or_default(),
-                v.reach.clone().unwrap_or_else(|| "commons".to_string()),
-            ));
+            manifest_inputs.push((v.id.clone(), cid, v.content_format.clone(), v.reach.clone()));
         }
-
-        let items: Vec<db::content_diesel::CreateContentInput> =
-            input_views.into_iter().map(|v| v.into()).collect();
 
         let count = items.len();
 

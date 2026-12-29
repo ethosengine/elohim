@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 56
+version: 63
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -130,13 +130,13 @@ version: 56
 
 - **Shard-placement** — Two consecutive placements show independent providers receiving real shards
 
-  After: Shard-eligibility
+  After: Shard-eligibility, Scoped-placement
 
   Verify: Run observable-distribution and grandma-photos-survive-node-loss twice. Show receiver kick deltas, measured coverage, at least two stewarding collectives and positive diversity and region occupancy. Report process-only evidence separately.
 
 - **Shard-cold-restore** — A cold peer restores exact bytes after the ingest peer disappears
 
-  After: Stripe-fixture, Shard-eligibility, Shard-placement, Shard-inventory
+  After: Stripe-quorum, Uploader-shards, Shard-eligibility, Shard-inventory, Survivor-layout
 
   Verify: On real acknowledged placement verify that each stripe has four distinct surviving indices across peers, fewer than four per peer and no complete local copy. Stop ingest, exclude Doorway and caches, reconstruct and compare the byte CID. Refuse one stripe with only three.
 
@@ -291,3 +291,25 @@ version: 56
   After: Household-storage
 
   Verify: Publish and replace a named head over immutable byte CIDs. Read metadata, ranges and full bytes by authorized scope from a cold peer. Refuse a stale conditional write, distinguish absence from denial, expire a disposable binding and retain the pledged bytes. Replay with no HTTP gateway or registry.
+
+- **Stripe-quorum** — A reader fetches enough verified indices for each stripe within a shared limit
+
+  After: Stripe-fixture
+
+  Verify: Place five indices on one stripe and three on the short tail of a 4+3 object. With a single network slot, fail the first missing unit and recover from tail parity. Exhaust the tail spares and refuse the read. A chunk already held under another payload needs no network slot.
+
+- **Scoped-placement** — A peer limits raw shard placement to the current payload and its allowed reach
+
+  Verify: Exercise single create, bulk create and backfill. Refuse private, missing, rotated or unknown targets before any send or location credit. Require a matching active provider scope and preserve reach in the generated manifest. Demonstrate encrypted private recovery separately.
+
+- **Uploader-shards** — The uploader can serve the shard indices it assigned itself
+
+  After: Scoped-placement, Stripe-fixture
+
+  Verify: On the 68 MiB household fixture, record the two sets of remote acknowledgements and verify the remaining assigned indices locally by CID for each stripe. Remove the local source before a fresh placement and refuse unverified credit. Preserve full-copy and chunk evidence separately.
+
+- **Survivor-layout** — Survivors keep the recovery layout when the publisher disappears
+
+  After: Shard-membership
+
+  Verify: Pair each verified composite placement with the layout needed for a cold read. Test both transports, a rejected index, replay, conflict and a disconnected publisher. A layout proves neither whole possession nor independent custody.

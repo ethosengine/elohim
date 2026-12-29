@@ -46,7 +46,7 @@ use crate::current_time_ms;
 ///
 /// Lower numeric value = higher priority (tried first).
 #[wasm_bindgen]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum SourceTier {
     /// Local storage (IndexedDB, in-memory) - fastest, offline-capable
@@ -54,15 +54,10 @@ pub enum SourceTier {
     /// Projection cache (Doorway's MongoDB) - fast, eventually consistent
     Projection = 1,
     /// Authoritative source (Conductor → Edgenode → DHT) - slow, source of truth
+    #[default]
     Authoritative = 2,
     /// External fallback (URLs outside the network) - last resort
     External = 3,
-}
-
-impl Default for SourceTier {
-    fn default() -> Self {
-        SourceTier::Authoritative
-    }
 }
 
 // =============================================================================
@@ -310,7 +305,7 @@ impl ContentResolver {
         if let Some(known_locations) = self.content_index.get(content_id) {
             // Sort by recency (most recent first)
             let mut sorted_locs = known_locations.clone();
-            sorted_locs.sort_by(|a, b| b.1.cmp(&a.1));
+            sorted_locs.sort_by_key(|a| std::cmp::Reverse(a.1));
 
             for (source_id, _last_seen) in sorted_locs {
                 if let Some(source) = self

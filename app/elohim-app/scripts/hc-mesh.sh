@@ -3410,7 +3410,7 @@ holochain_bin_export() {
   export PATH="$(dirname "$HOLOCHAIN_BIN"):$PATH"
 }
 
-hc_version()        { hc --version 2>&1 | head -1 | awk '{print $NF}'; }
+hc_version()        { env -u RUST_LOG hc --version 2>&1 | head -1 | awk '{print $NF}'; }
 conductor_version() {
   if [ -n "$HOLOCHAIN_BIN" ]; then "$HOLOCHAIN_BIN" --version 2>&1 | head -1 | awk '{print $NF}'
   else holochain --version 2>&1 | head -1 | awk '{print $NF}'; fi
@@ -4082,7 +4082,7 @@ status_all() {
   echo "conductor NEXT LAUNCH: $_hc_desc"
   # The CLI is half the boot: it writes the config the conductor must parse, so
   # a version skew here is a start failure waiting to happen, not a detail.
-  echo "hc CLI:            $(command -v hc) ($(hc --version 2>&1 | head -1))$([ "$(hc_version)" = "$(conductor_version)" ] && printf ' [matches the conductor]' || printf ' [MISMATCH — `start` will refuse; see HOLOCHAIN_BIN]')"
+  echo "hc CLI:            $(command -v hc) ($(hc_version))$([ "$(hc_version)" = "$(conductor_version)" ] && printf ' [matches the conductor]' || printf ' [MISMATCH — `start` will refuse; see HOLOCHAIN_BIN]')"
   echo "probe env:  PEER_STORAGE_URLS=\"$(peer_csv)\" CONDUCTOR_URLS=\"$(conductor_csv)\" INTERNAL_DOORWAY_URL=\"localhost:$DOORWAY_PORT\" E2E_DOORWAY_B=\"http://localhost:${DOORWAY_B_PORT:-8889}\" API_KEY_ADMIN=\"${MESH_API_KEY_ADMIN:-mesh-admin-dev-key}\""
   return "$data_root_status"
 }

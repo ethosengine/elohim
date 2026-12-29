@@ -43,21 +43,18 @@ use crate::current_time_ms;
 ///
 /// Higher priority = flushed sooner, smaller batches.
 #[wasm_bindgen]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Default, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[repr(u8)]
 pub enum WritePriority {
     /// Critical writes: identity, auth, consent - flush immediately
     High = 0,
     /// Normal content updates - batch moderately
+    #[default]
     Normal = 1,
     /// Bulk operations: seeding, sync, recovery - batch aggressively
     Bulk = 2,
-}
-
-impl Default for WritePriority {
-    fn default() -> Self {
-        WritePriority::Normal
-    }
 }
 
 // =============================================================================

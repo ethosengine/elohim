@@ -6,6 +6,89 @@
 use elohim_storage::db::placement_gaps;
 use elohim_storage::test_util::{spawn_p2p_with_peers, test_pool};
 
+fn content(pool: &elohim_storage::db::DbPool, id: &str, blob: &[u8], reach: &str) {
+    let input = serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "reach": reach,
+        "blob_cid": elohim_epr::address::compute_bytes_cid(blob).to_string()
+    }))
+    .unwrap();
+    elohim_storage::db::content_diesel::create_content(
+        &mut pool.get().unwrap(),
+        &elohim_storage::db::AppContext::default_lamad(),
+        input,
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn raw_placement_requires_the_current_blob_and_a_matching_scope() {
+    use elohim_storage::db::shard_manifests::get_manifest;
+    let pool = test_pool();
+    let harness = spawn_p2p_with_peers(
+        pool.clone(),
+        &[("agent-alpha-1", "home-alpha", "accepting")],
+    )
+    .await;
+    let blob = b"scope matters";
+    for (id, reach) in [
+        ("private-doc", "private"),
+        ("unknown-doc", "unknown"),
+        ("rotated", "commons"),
+    ] {
+        content(
+            &pool,
+            id,
+            if id == "rotated" {
+                b"replacement"
+            } else {
+                blob
+            },
+            reach,
+        );
+        let err = harness
+            .p2p
+            .distribute_shards(id, blob, &pool, "lamad")
+            .await
+            .unwrap_err();
+        assert!(err.contains(if id == "rotated" {
+            "no longer references"
+        } else {
+            "reach excludes"
+        }));
+        assert!(get_manifest(&mut pool.get().unwrap(), "lamad", id)
+            .unwrap()
+            .is_none());
+    }
+    content(&pool, "public-doc", blob, "public");
+    assert_eq!(
+        harness
+            .p2p
+            .distribute_shards("public-doc", blob, &pool, "lamad")
+            .await
+            .unwrap(),
+        0
+    );
+    let mut conn = pool.get().unwrap();
+    assert_eq!(
+        get_manifest(&mut conn, "lamad", "public-doc")
+            .unwrap()
+            .unwrap()
+            .reach,
+        "public"
+    );
+    let gaps = placement_gaps::list_gaps(
+        &mut conn,
+        "lamad",
+        placement_gaps::GapQuery {
+            content_id: Some("public-doc".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(gaps.len(), 1);
+    assert_eq!(gaps[0].gap_kind, "contracts-short");
+}
+
 /// Regression: selection SUCCESS must not fabricate a green placement.
 ///
 /// A small blob → single "none"-encoded shard → `desired_count == 1`. One
@@ -27,6 +110,7 @@ async fn distribute_records_gap_when_selection_ok_but_zero_pushed() {
 
     // …but the peer has no transport binding, so the push is skipped.
     let blob = vec![7u8; 4096]; // <= single_shard_max → 1 shard, desired_count == 1
+    content(&pool, "content-zero-push", &blob, "commons");
     let distributed = harness
         .p2p
         .distribute_shards("content-zero-push", &blob, &pool, "lamad")
@@ -100,6 +184,7 @@ async fn distribute_picks_diverse_households() {
     .await;
 
     let blob = vec![42u8; 4096];
+    content(&pool, "content-x", &blob, "commons");
     let distributed = harness
         .p2p
         .distribute_shards("content-x", &blob, &pool, "lamad")
@@ -151,6 +236,7 @@ async fn distribute_records_gap_when_households_are_short() {
     .await;
 
     let blob = vec![42u8; 4096];
+    content(&pool, "content-short", &blob, "commons");
     // distribute_shards returns Ok even on short placement (gaps recorded separately)
     let _ = harness
         .p2p
@@ -221,6 +307,7 @@ async fn self_selection_records_self_held_location_and_never_pushes() {
     // blob's. Stocking the blob locally is therefore exactly "this node holds
     // the unit's bytes" — the claim the self-held row makes.
     let blob = vec![7u8; 4096];
+    content(&pool, "content-self-held", &blob, "commons");
     let stored = store.store(&blob).await.expect("stock blob");
 
     let (handle, mut cmd_rx) = elohim_storage::p2p::P2PHandle::for_testing_capturing_commands(
@@ -309,6 +396,7 @@ async fn self_selection_records_nothing_when_bytes_are_absent() {
     );
 
     let blob = vec![9u8; 4096];
+    content(&pool, "content-self-dark", &blob, "commons");
     let expected_shard_cid = elohim_epr::address::compute_bytes_cid(&blob).to_string();
 
     let (handle, mut cmd_rx) = elohim_storage::p2p::P2PHandle::for_testing_capturing_commands(
@@ -369,6 +457,7 @@ async fn uploader_not_selected_still_records_self_held_and_announces() {
     );
     // One chunk, unstriped: the single custody unit's CID is the blob's.
     let blob = vec![5u8; 4096];
+    content(&pool, "content-uploader-unselected", &blob, "commons");
     let stored = store.store(&blob).await.expect("stock blob");
 
     let (handle, mut cmd_rx) = elohim_storage::p2p::P2PHandle::for_testing_capturing_commands(
@@ -439,6 +528,7 @@ async fn uploader_not_selected_without_a_verified_copy_records_nothing() {
             .expect("blob store"),
     );
     let blob = vec![6u8; 4096];
+    content(&pool, "content-uploader-dark", &blob, "commons");
     let shard_cid = elohim_epr::address::compute_bytes_cid(&blob).to_string();
 
     let (handle, mut cmd_rx) = elohim_storage::p2p::P2PHandle::for_testing_capturing_commands(
@@ -533,6 +623,7 @@ async fn selected_path_refuses_corrupt_payload() {
     );
     // One chunk, unstriped: the single custody unit is the payload itself.
     let blob = vec![3u8; 4096];
+    content(&pool, "content-self-corrupt", &blob, "commons");
     let stored = store.store(&blob).await.expect("stock blob");
     let path = find_file(&tmp.path().join("blobs"), &stored.cid.to_string())
         .expect("the stored payload's file");
@@ -591,6 +682,7 @@ async fn selected_path_refuses_missing_chunk_payload() {
     );
     // Several chunks, under the striping threshold: the units are the chunks.
     let blob = varied_bytes(6 * 1024 * 1024);
+    content(&pool, "content-self-missing-chunk", &blob, "commons");
     let stored = store.store(&blob).await.expect("stock blob");
     assert!(stored.chunks.len() > 1, "fixture must be chunked");
     let missing = stored.chunks[1].cid;
@@ -659,6 +751,7 @@ async fn redistribution_emits_no_unchanged_announcement() {
             .expect("blob store"),
     );
     let blob = varied_bytes(6 * 1024 * 1024);
+    content(&pool, "content-redistributed", &blob, "commons");
     let stored = store.store(&blob).await.expect("stock blob");
     assert!(stored.chunks.len() > 1, "fixture must be chunked");
 
@@ -700,5 +793,49 @@ async fn redistribution_emits_no_unchanged_announcement() {
         .unwrap();
         assert_eq!(rows.len(), 1, "one row per unit, got {rows:?}");
         assert_eq!(rows[0].status, "self-held");
+    }
+}
+
+#[tokio::test]
+async fn selected_uploader_deposits_real_rs_units_before_taking_credit() {
+    use elohim_storage::db::shard_manifests::{get_manifest, hydrate_manifest};
+    use std::sync::Arc;
+
+    let pool = test_pool();
+    let agent = "uhCAkSelfAgent";
+    let _seed = spawn_p2p_with_peers(pool.clone(), &[(agent, "home-self", "accepting")]).await;
+    let store = Arc::new(elohim_storage::BlobStore::new_memory());
+    let blob = varied_bytes(elohim_storage::sharding::RS_THRESHOLD + 4096);
+    content(&pool, "striped", &blob, "commons");
+    let (handle, rx) = elohim_storage::p2p::P2PHandle::for_testing_capturing_commands(agent.into());
+    drop(rx);
+    let handle = handle.with_blob_store_for_testing(Arc::clone(&store));
+
+    // The bytes passed by a caller alone do not establish local possession.
+    assert_eq!(
+        handle
+            .distribute_shards("striped", &blob, &pool, "lamad")
+            .await
+            .unwrap(),
+        0
+    );
+    let row = get_manifest(&mut pool.get().unwrap(), "lamad", "striped")
+        .unwrap()
+        .unwrap();
+    let manifest = hydrate_manifest(&row).unwrap();
+    assert_eq!(manifest.stripes.len(), 5);
+    store.store(&blob).await.unwrap();
+    assert!(!store.present(&manifest.stripes[0].shards[0].cid).await);
+
+    let count = handle
+        .distribute_shards("striped", &blob, &pool, "lamad")
+        .await
+        .unwrap();
+    assert_eq!(count, manifest.shards().count());
+    for (stripe, unit) in manifest.shards() {
+        let held = store.get(&unit.cid).await.unwrap();
+        manifest
+            .verify_shard(&manifest.blob_cid, stripe, unit.index, &held)
+            .unwrap();
     }
 }
