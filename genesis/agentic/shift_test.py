@@ -202,6 +202,24 @@ class ContractFixture(unittest.TestCase):
             log.write_text('{"type":"turn.started"}\n')
             self.assertFalse(runtime.completed(name, log))
 
+    def test_permission_notice_is_neither_a_tool_result_nor_a_terminal_event(self):
+        log = self.directory / 'denial.jsonl'
+        notice = {'type': 'system', 'subtype': 'permission_denied', 'message': 'SHIFT_CANARY_OK'}
+        result = {'type': 'result', 'is_error': False, 'result': 'SHIFT_CANARY_OK'}
+        call = {'type': 'tool_use', 'name': 'Bash', 'id': 'pwd-1', 'input': {'command': 'pwd'}}
+        reply = {'type': 'tool_result', 'tool_use_id': 'pwd-1', 'content': str(self.root)}
+        def record(*events):
+            log.write_text(''.join(json.dumps(event) + '\n' for event in events))
+        record(notice)
+        self.assertFalse(runtime.completed('claude', log))
+        record(notice, result)
+        self.assertTrue(runtime.completed('claude', log))
+        self.assertFalse(runtime.completed('claude', log, canary_root=self.root))
+        record(notice, dict(result, is_error=True))
+        self.assertFalse(runtime.completed('claude', log))
+        record({'message': {'content': [call]}}, notice, {'message': {'content': [reply]}}, result)
+        self.assertTrue(runtime.completed('claude', log, canary_root=self.root))
+
     def test_saved_session_recovers_before_checkpoint_for_both_adapters(self):
         session = '11111111-1111-4111-8111-111111111111'
         for name in ['codex', 'claude']:
