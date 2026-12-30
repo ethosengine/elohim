@@ -849,14 +849,17 @@ function reviewedTextsMarkHonoured(env) {
 /**
  * The audited-pins rows of each pushed ref, by that ref's own range: what one ref changed asks nothing of
  * another. A dev or main that is new at the destination has no range there, so all its pins are compared.
+ * The selected projects are those of the whole push, so with several refs they decide nothing here.
  */
 export function pushedPinRows({ root = ROOT, env = process.env, changed = null, projects = [], spawn = spawnSync } = {}) {
   const refs = String(env.GATE_PUSH_REFS ?? '').split('\n').filter(ref => ref.trim());
   if (!refs.length) return auditedPinRows({ root, env, changed, projects, spawn });
+  // The range is read without replacement objects, as the pins are: one must not hide a changed path.
+  const plain = (cmd, args, options) => spawn(cmd, args, { ...options, env: { ...process.env, ...options?.env, GIT_NO_REPLACE_OBJECTS: '1' } });
   const rows = refs.flatMap(ref => {
     const own = { ...env, GATE_PUSH_REFS: ref };
-    const range = /^refs\/heads\/(dev|main) \S+ 0+$/.test(ref) ? null : decisionChanges([], { env: own, root, spawn, newRefs: true });
-    return auditedPinRows({ root, env: own, changed: range, projects, spawn }) ?? [];
+    const range = /^refs\/heads\/(dev|main) \S+ 0+$/.test(ref) ? null : decisionChanges([], { env: own, root, spawn: plain, newRefs: true });
+    return auditedPinRows({ root, env: own, changed: range, projects: refs.length === 1 ? projects : [], spawn }) ?? [];
   });
   return rows.filter((r, i) => rows.findIndex(other => formatRow(other) === formatRow(r)) === i);
 }
