@@ -154,6 +154,7 @@ export const NOT_ASKED = Object.freeze({
   'station-tick': 'advisory: it never refuses a push',
   'reviewed-texts': 'advisory: it never refuses a push, and here a text that nobody read refuses by itself',
   'brit-advisory': 'advisory: it never refuses a push',
+  'audited-pins': 'only a change of a pinned program or of one of its two pin files selects it, and no document a landing may change is one',
   'input-policy': 'a reading for the gates; it decides nothing',
   'ci-ignore': 'a filter that lets a push skip checks; here nothing is skipped by it',
   'project-selection': 'which gates a candidate needs is asked once, by the admission (rule 7)',
@@ -177,7 +178,7 @@ export const NOT_ASKED = Object.freeze({
  */
 export const REVIEWED = Object.freeze({
   '.husky/pre-push.bash': '6287f72190b071140d1673dc63c92bbae7d801c646223cb83c3defadcbe6e78a',
-  [`${DIR}/gate-preflight.mjs`]: 'd5844fb3f9a6c09a290551bbe2fa48d0347e50fcf2568ad91a4b3cb6cf2c5c91',
+  [`${DIR}/gate-preflight.mjs`]: '7309e3b4929871e8af1a0617d952e457e240440a5314805d67a08e6828ca9084',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 

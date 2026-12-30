@@ -2,6 +2,7 @@
 // stays silent when the selected gates cannot be affected. Habit `careless-reds-cost-seconds`.
 import { resolveArk } from './gate-ark.mjs';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -11,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkMeasureView, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts, pushedReviewedTexts,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts, pushedReviewedTexts, auditedPinRows,
 } from './gate-preflight.mjs';
+import { checkAuditedPins, heldPins } from './gate-audited-pins.mjs';
 import { REVIEWED, reviewedDigest } from './landing-checks.mjs';
 import { orderByCost } from './gate-runner.mjs';
 import { appendEvent, closeRun, formatEvent, formatHarvest, harvest, openRun, outlook } from './gate-live.mjs';
@@ -728,6 +730,138 @@ test('reviewed-texts: the hook asks early on a push to dev or main, and no answe
   assert.equal(run(push(tip), `${loud}// '--reviewed-texts'\n`), 'started\ngoes on\n');
   assert.equal(run(push(tip), loud), 'goes on\n', 'an older program would run its whole preflight');
   assert.equal(run(push(tip, undefined, 'refs/heads/self/x'), `${loud}// '--reviewed-texts'\n`), 'goes on\n');
+});
+
+const PIN_FILES = { inventory: 'genesis/orchestrator/gate-bootstrap-inventory.json', key: 'genesis/orchestrator/gate-recipe-key.mjs' };
+const hex = text => createHash('sha256').update(text).digest('hex');
+const BODY = [['just body']];
+
+/** A repository whose two pin files hold one pin of each kind, all in order, and a `just` that dumps it. */
+function pinnedRepo(t) {
+  const { dir, git, spawn: real } = fleetRepo(t);
+  const texts = {
+    'bin/tool.py': 'tool\n', 'gates/a.sh': 'a\n', 'gates/a.fixture': 'fixture\n', 'crate/justfile': 'crate gate:\n',
+    'crate/.cargo/config.toml': '[build]\n', justfile: '_gate-body:\n    just body\n', 'scripts/check-reach.mjs': 'reach\n',
+    'genesis/orchestrator/suite-run.mjs': 'run\n', 'genesis/orchestrator/suite-reads.json': '{}\n', 'genesis/orchestrator/justfile': 'gate:\n',
+  };
+  for (const [path, text] of Object.entries(texts)) put(dir, path, text);
+  const key = [
+    "export const ADMITTED_JUST = Object.freeze(['just 1.58.0']);",
+    "const REACH_PROGRAM = 'scripts/check-reach.mjs';", `const REACH_SHA256 = '${hex('reach\n')}';`,
+    'const NAMED_SUITE = {', "  path: 'genesis/orchestrator/suite-run.mjs',", "  list: 'genesis/orchestrator/suite-reads.json',",
+    '  binding: {', "    file: 'genesis/orchestrator/justfile', recipe: 'gate',", '  },', '};',
+    `  dispatch = sha(sources.get(runner) ?? '') === '${hex('run\n')}' &&`, `    sha(sources.get(list) ?? '') === '${hex('{}\n')}';`,
+    `  if (sha(sources.get(file) ?? '') !== '${hex('gate:\n')}') {`, '',
+  ].join('\n');
+  put(dir, PIN_FILES.key, key);
+  const pin = text => ({ mode: '100644', sha256: hex(text) });
+  const inventory = {
+    programs: { 'bin/tool.py': pin('tool\n'), [PIN_FILES.key]: pin(key) },
+    recipes: { 'gates/a.sh': { ...pin('a\n'), fixtureInputs: { 'gates/a.fixture': pin('fixture\n') } } },
+    cargoSteps: { body: { dir: 'crate', bodySha256: hex(JSON.stringify(BODY)) }, file: { dir: 'crate', fileSha256: hex('crate gate:\n') } },
+    lookup: { cargo: { workspaceConfigs: { 'crate/sub': { directory: 'crate', ...pin('[build]\n') } } }, node: { authenticatedPackageClosure: 'a'.repeat(64) } },
+  };
+  const write = edit => { const next = structuredClone(inventory); edit?.(next); put(dir, PIN_FILES.inventory, JSON.stringify(next, null, 2)); };
+  write();
+  const just = { version: 'just 1.58.0', body: BODY };
+  const spawn = (cmd, args, options) => (cmd !== 'just' ? real(cmd, args, options) : args[0] === '--version'
+    ? { status: 0, stdout: `${just.version}\n` } : { status: 0, stdout: JSON.stringify({ recipes: { '_gate-body': { body: just.body } } }) });
+  const commit = () => { git('add', '-A'); git('commit', '--quiet', '--allow-empty', '-m', 'x'); return git('rev-parse', 'HEAD'); };
+  const base = commit();
+  const push = (tip, ref = 'refs/heads/dev') => ({ GATE_PUSH_REFS: `${ref} ${tip} ${base}` });
+  const ask = (env = {}, changed = null) => checkAuditedPins({ root: dir, env, changed, spawn });
+  return { dir, spawn, just, write, commit, base, push, ask, key, texts };
+}
+
+test('audited-pins: one stale pin of any kind, in either file, refuses a dev push and is named with its file', t => {
+  const { dir, commit, push, ask, just, texts, write, key } = pinnedRepo(t);
+  assert.deepEqual(ask(push(commit())).map(r => r.level), ['ok']);
+  for (const [path, named] of [
+    ['bin/tool.py', `${PIN_FILES.inventory} programs["bin/tool.py"].sha256`],
+    ['gates/a.sh', `${PIN_FILES.inventory} recipes["gates/a.sh"].sha256`],
+    ['gates/a.fixture', `${PIN_FILES.inventory} recipes["gates/a.sh"].fixtureInputs["gates/a.fixture"].sha256`],
+    ['crate/justfile', `${PIN_FILES.inventory} cargoSteps["file"].fileSha256`],
+    ['crate/.cargo/config.toml', `${PIN_FILES.inventory} lookup.cargo.workspaceConfigs["crate/sub"].sha256`],
+    ['scripts/check-reach.mjs', `${PIN_FILES.key} REACH_SHA256`],
+    ['genesis/orchestrator/suite-run.mjs', `${PIN_FILES.key} NAMED_SUITE runner`],
+    ['genesis/orchestrator/suite-reads.json', `${PIN_FILES.key} NAMED_SUITE list`],
+    ['genesis/orchestrator/justfile', `${PIN_FILES.key} NAMED_SUITE file`],
+  ]) {
+    put(dir, path, 'edited\n');
+    const rows = ask(push(commit()), [path]);
+    assert.deepEqual(rows.map(r => r.level), ['REFUSED'], path);
+    assert.match(rows[0].why, /^1 stale pin: /, `${path}: ${rows[0].why}`);
+    assert.ok(rows[0].why.includes(named), rows[0].why);
+    assert.ok(rows[0].cure.includes(hex('edited\n')), rows[0].cure);
+    put(dir, path, texts[path]);
+  }
+  just.body = [['another body']];
+  const [body] = ask(push(commit()), ['justfile']);
+  assert.equal(body.level, 'REFUSED');
+  assert.ok(body.why.includes(`${PIN_FILES.inventory} cargoSteps["body"].bodySha256`), body.why);
+  just.body = BODY;
+  // A change of the key file moves its own pin in the inventory.
+  put(dir, PIN_FILES.key, `${key}// more\n`);
+  assert.ok(ask(push(commit()), [PIN_FILES.key])[0].why.includes(`programs["${PIN_FILES.key}"]`));
+  put(dir, PIN_FILES.key, key);
+  // A file that is gone, and one whose mode moved.
+  write(d => { d.programs['bin/gone.py'] = { mode: '100644', sha256: hex('x') }; });
+  assert.match(ask(push(commit()))[0].why, /bin\/gone\.py"\]\.sha256 \(pinned [0-9a-f]{12}, the file is gone\)/);
+  write(d => { d.programs['bin/tool.py'].mode = '100755'; });
+  assert.match(ask(push(commit()))[0].why, /tool\.py"\]\.mode \(pinned 100755, now 100644\)/);
+});
+
+test('audited-pins: the pushed commit is judged, not the working files, and only a push of dev or main refuses', t => {
+  const { dir, commit, push, ask, base, spawn } = pinnedRepo(t);
+  put(dir, 'bin/tool.py', 'edited\n');
+  assert.deepEqual(ask(push(base)).map(r => r.level), ['ok'], 'an edit that is not pushed');
+  assert.deepEqual(ask().map(r => r.level), ['WARN'], 'by hand the working files are read');
+  const tip = commit();
+  put(dir, 'bin/tool.py', 'tool\n');
+  assert.deepEqual(ask(push(tip)).map(r => r.level), ['REFUSED']);
+  assert.deepEqual(ask(push(tip, 'refs/heads/main')).map(r => r.level), ['REFUSED']);
+  assert.deepEqual(ask(push(tip, 'refs/heads/self/x')).map(r => r.level), ['WARN']);
+  const both = `${push(tip, 'refs/heads/self/x').GATE_PUSH_REFS}\n${push(tip).GATE_PUSH_REFS}`;
+  assert.deepEqual(ask({ GATE_PUSH_REFS: both }).map(r => r.level), ['REFUSED'], 'one commit is judged once, at its strictest');
+  assert.equal(ask({ GATE_PUSH_REFS: `refs/heads/dev ${'0'.repeat(40)} ${base}` }), null, 'a deletion pushes no commit');
+  // A push that touches no pinned file and neither pin file is not asked; an unknown range is.
+  assert.equal(ask(push(tip), ['docs/a.md']), null);
+  assert.deepEqual(ask(push(tip), null).map(r => r.level), ['REFUSED']);
+  // And it is a row of the preflight, before any gate.
+  const rows = runPreflight({ root: dir, projects: [], env: push(tip), spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } });
+  assert.equal(rows.find(r => r.check === 'audited-pins')?.level, 'REFUSED', JSON.stringify(rows));
+});
+
+test('audited-pins: what could not be compared is said, never passed over', t => {
+  const { dir, commit, push, ask, just, key, write } = pinnedRepo(t);
+  just.version = 'just 9.9.9';
+  const [other] = ask(push(commit()));
+  assert.equal(other.level, 'WARN');
+  assert.match(other.why, /cargoSteps\["body"\]\.bodySha256 not compared: just 9\.9\.9 is not an admitted version/);
+  just.version = 'just 1.58.0';
+  const odd = `${key}const ODD = '${'b'.repeat(64)}';\n`;
+  put(dir, PIN_FILES.key, odd);
+  write(d => { d.programs[PIN_FILES.key].sha256 = hex(odd); d.lookup.odd = 'c'.repeat(64); });
+  const [strange] = ask(push(commit()));
+  assert.equal(strange.level, 'WARN');
+  assert.match(strange.why, /gate-recipe-key\.mjs line \d+ holds a digest in a form this check does not know/);
+  assert.match(strange.why, /gate-bootstrap-inventory\.json lookup\["odd"\] holds a digest in a form this check does not know/);
+  put(dir, PIN_FILES.inventory, '{');
+  const [broken] = ask(push(commit()));
+  assert.equal(broken.level, 'REFUSED');
+  assert.match(broken.why, /gate-bootstrap-inventory\.json could not be read/);
+  assert.equal(checkAuditedPins({ root: scratch(t), env: {} }), null, 'a tree without the inventory');
+  const red = auditedPinRows({ env: push('a'.repeat(40)) }, null, new Error('no module'));
+  assert.deepEqual([red.level, /could not load: no module/.test(red.why)], ['REFUSED', true]);
+});
+
+test("audited-pins: every digest in this repository's two pin files is in a known form", () => {
+  const live = path => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
+  const { pins, unknown } = heldPins(live(PIN_FILES.inventory), live(PIN_FILES.key));
+  assert.deepEqual(unknown, []);
+  assert.deepEqual(pins.filter(pin => pin.file === PIN_FILES.key).map(pin => pin.pin),
+    ['REACH_SHA256', 'DNA_SHA256', 'NAMED_SUITE runner', 'NAMED_SUITE list', 'NAMED_SUITE file']);
+  assert.ok(pins.filter(pin => pin.file === PIN_FILES.inventory).length > 100);
 });
 
 test('station-tick: an unfulfilled tick on a dev push is a WARN preflight row, never a red, and the mark skips it', (t) => {
