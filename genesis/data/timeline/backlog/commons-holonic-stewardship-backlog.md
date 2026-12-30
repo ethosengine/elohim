@@ -111,6 +111,7 @@ elohim negotiate an olive-oil purchase in milliseconds.
 | 52 | **A Steward affiliation is admitted on its sponsor's word, and an approval does not pin the standing its approver held when acting** | [ngit survey](epr:ngit-nostr-git-forge-cross-pollination-2026-10-29) T2: ngit v3 learned that a listing grants nothing until the listed person accepts, and that an act is judged by the role its signer held when they performed it. Our collective-memory fold admits an affiliation line on its sponsor's word, unsigned (`elohim/eprfs/epr-cli/src/flow/memory/validation.rs`, `Fold::admit`), and a Steward approval does not record which affiliation its approver stood on, so a later withdrawal cannot be told apart from a past valid approval. (qahal's invite-then-affirm half is row 4 of [arch-authority-in-integrity-backlog](epr:arch-authority-in-integrity-backlog).) Cure: an approving verdict pins the approver's Steward affiliation CID and is admitted only if that affiliation was admitted, under the same collective, before the verdict; leaving ends future standing and never voids a past approval; regression scenario: accepting a role cannot join two lineages whose genesis differs (ngit's non-forceable identity-conflict guard). | Final by witness (claim-backed credentials spec §12.10): acceptance records a change of standing, which displaces nothing until a named body witnesses it; that witness design is open | eprfs (epr-cli flow memory) |
 | 53 | **An artifact verifies against the standing recorded at publication; a release election is named, with channel-scoped admission; the revoke matrix is the standing body's call** | [Radicle survey](epr:radicle-heartwood-cross-pollination-2026-11-05) lessons 11–13 (ngit L1, L2, T2 sharpened). Heartwood 1.10.3 could not clone repositories whose founder had left the delegate set, because verifying the identity root needed the founder's namespace (`CHANGELOG.md:27-30`; fix fetches the founder forever), and an Unreleased fix had to switch patch admission from the identity document's threshold to the rule matching the target branch (`:12-16`): authority from the wrong scope admitted merges. Ours: `ChannelHead.seq` is per-device sequencing on a steward topic, not release arbitration (`eprfs-peer/src/head.rs`); no release-election component or threshold-of-signers primitive exists; brit's per-clone `AgentKey` has no roster binding until the S2 `binds-signer` row. Three takes: (1) verifying an old artifact never depends on the current presence of whoever signed it — an act is judged by the standing its signer held at publication (row 52, §12.10); (2) two qualifying non-linear candidates for a channel head are a typed divergence routed to the channel's standing body, never a clock comparison, and admission uses the target channel's rule, not an unrelated quorum; (3) **ruled 2026-11-05 (R4, plan §7.4):** lifecycle, eligibility, serving authorization and custody retention are separate decisions under the constitutional floor — supersede, withdraw, standing revocation, and the existing quarantine (expiring) / refuse (terminal) pair plus subject consent withdrawal, which override every channel default; heads move only through the election among presently qualifying candidates (`no-eligible-head` explicit); a withdrawn release grants no serving authority and elects no replacement; retention follows bounded obligations; cells live under a policy epoch (D7) and general enforcement waits on the standing design (spec §13). | Blocked on the standing redraft (native-dev-plane spec §13) and F6; the a2o scenarios are written `@wip` in the artifact-store sprint | Claude-ruled integrity design; release-plane owner |
 | 54 | **Evidence about a machine never stands in for a judgment about a person: the direction test, and platform evidence as a declared dimension only** | [Unified Attestation survey](epr:unified-attestation-remote-attestation-cross-pollination-2026-11-18) takes 1–3. Play Integrity and Volla's Unified Attestation have a hardware key testify about a device's boot state to a verifier whose policy the owner did not write, for a relying party who can then refuse the owner; changing the verifier changes nothing about that direction. Ours is already the other shape (D4: device, hardware and toolchain lineage are declared dimensions and never counted, `2026-11-04-native-dev-plane-one-derivation-earned-reach-design.md:330-340`; `device_key.rs:12`: a device key never makes a claim a credential), but no rule says what a future device-health, continuity or host-compatibility surface may do with machine-state evidence. Three takes: (1) the direction test for any such evidence — who verifies, who chose the policy, what the relying party can do to the device's human on a negative answer; admissible when the owner or household verifies its own devices, or a provider volunteers evidence to win a placement; refused when a machine verdict would gate a person's identity, standing, reach or access to their own data; (2) acceptable-set registries (release channels, artifact store, compatibility) publish signed records and the policy that reads them, verified by the reader from plural sources, and no component answers "is this trusted?" on another's behalf; (3) vocabulary: *attestation* is a principal's testimony about a content-addressed subject, machine state is *platform evidence*, which may inform placement (`Provides`/`Requires`) and is never counted toward independence or standing. | Rule only; nothing to build until a surface proposes to consume platform evidence. Natural home when it does: the `.epr-meta` of the consuming crate, and the host-compatibility spec's `Provides` clauses | governance rule (qahal/imagodei standing; ark placement) **Disposition (2026-11-26):** the principle is exercised as a judge's question at the close of every flight of sprint `2026-11-26-research-disciplines` (does any evidence stand in for a decision). The row's own subject, machine evidence against a judgment about a person, goes to the gathered read at that sprint's close. |
+| 55 | **Openly licensed web fonts as a proposed first public-asset pool: free to read, shared to carry, licence and source always attached** | Operator direction, 2026-12-30. Fonts already reach peers, but only packed inside an app's bundle zip, so each app that uses a font carries its own copy and an app change republishes it. Held once under their own content address, they make a small pool of the kind row 31 describes. The files are non-rival and public; what runs out is disk, bandwidth and upkeep, so the pool's rules govern carrying. A font says nothing about the member who holds it and can be fetched again if lost, which makes proportional carrying (row 34) cheap to try. Two rules from the start: (1) **falling behind on carrying never costs anyone readable text** (limits touch carrying and priority, never reading, and each app keeps a fallback); (2) **licence and source travel with the file.** Detail and the open conditions: section "2026-12-30 — Fonts as a first public-asset pool" below. | After npm packages can be drawn from peers by pinned hash ([artifact supply](epr:harbor-registry-spof)). Then row 31's coordinator change and rows 34–37. Run `p2p-design-gate` before any build | qahal + rust-architect for the pool; app owner for the licence text |
 
 ## P2P design gate — credential-as-lens (recorded 2026-08-05, pre-implementation)
 
@@ -164,6 +165,67 @@ working versions outside today's public pool membership/draw machinery unless an
 private carrier exists. A member's elohim senses, drafts and carries evidence for that person;
 there is no pool-elohim, and admission, rule changes, votes, sanctions beyond notice, settlement
 and recognition remain human acts. No charter thresholds are selected by this addition.
+
+## 2026-12-30 — Fonts as a first public-asset pool
+
+A proposal for row 55, read through the `elohim-commons-design` questions. Nothing is built and no
+charter exists. It complements row 31's first proof, a storage-only pool among the household's three
+peers: fonts could be what that pool holds.
+
+**Holdings to start with.** The fonts the web app ships: Noto Sans, Source Sans 3, Material Icons and
+Font Awesome 6.4.0. On branch `nexus-and-fonts` (not landed) they are 24 files, 21 fonts and 3
+stylesheets, about 1.9 MB together. Icons, language packs and other openly licensed packages could
+follow under the same charter.
+
+**Two parts, governed apart.**
+
+- *The files* are not used up by reading. Members may access, contribute, remove and manage them as
+  the charter says. Nobody may sell that right. A reader who is not a member is not a free rider.
+- *The facility* is members' disk, bandwidth and the labour of bringing in new versions. Every
+  proportionality rule is about this part.
+
+**Rule 1: falling behind on carrying never costs anyone readable text.** A limit may change who
+carries what and in which order requests are served. It never refuses a public font to a reader. An
+app keeps a fallback font for text. An icon font has no such fallback, because a missing glyph shows
+its raw name or an empty box, so an icon needs a label of its own.
+Probes, one per case:
+
+1. A member who is over their limit and still running loads a page, and the font is served.
+2. A reader with no membership loads the same page, and the font is served.
+3. With every pool holder stopped, the page text is still readable in the fallback font.
+4. With the icon font missing, every icon that acts as a control still has a readable name.
+
+**Rule 2: licence and source travel with the file.** The npm packages declare OFL-1.1 for Noto Sans,
+Source Sans 3 and Material Icons, and CC-BY-4.0, OFL-1.1 and MIT for Font Awesome. The pool holds
+copies of other people's work, so each holding names its licence text, its authors and the package
+and version it came from. Before the pool holds Material Icons, confirm its licence with Google's own
+source: the npm package declares OFL-1.1, but the font file itself says only "Copyright 2018 Google,
+Inc. All Rights Reserved."
+Probe: from a font's content address alone, a peer can resolve the licence text and the source.
+
+- *Missing node, and it exists in the app today:* chain `font credit` / between `the font package,
+  which carries a LICENSE file` → `the app bundle a reader receives` / missing node: the licence text
+  ships beside the fonts / current state: `app/elohim-app/scripts/fetch-fonts.sh` copies no licence
+  file, on dev or on `nexus-and-fonts`. Read on that branch: Font Awesome's stylesheet carries its own
+  notice; the Noto Sans and Source Sans 3 font files name their authors and link the licence inside
+  the file; Material Icons names a copyright holder and no licence. This can be cured without a pool.
+
+**What the pool would still have to declare.** The eleven conditions are the checklist in the
+[Ostrom pass](epr:ostrom-design-principles-commons-governance-2026-10-10) §7. None is met for this
+pool, because it has no charter. The absences that most often go with failure come first.
+
+| Condition | State | Where it rides |
+|---|---|---|
+| Rules that fit this pool (2A) | The two rules above are proposed; no lens is authored | row 21, row 36 |
+| Carrying in proportion to use (2B) | Absent: carrying is not recorded by the holder | row 34 |
+| A health measure members can see (4B) | Absent. Proposed: copies held, independence of holders, unreadable files, versions behind source | row 37 |
+| Agreed steps when someone falls short (5) | Absent. The first step is a notice, and no step touches reading | row 36 |
+| Members can change the rules (3) | Absent: `Collective`, the record a pool is built on, has no charter update | row 35 |
+| Members, holdings, who may see draws, disputes, recognition, size | To be declared in the charter | rows 31, 32, 36, 37 |
+
+**Order.** Drawing npm packages from peers comes first, because it removes an outside supplier for
+the whole build and not only for fonts. Sharing one copy between apps saves little until several apps
+use the same fonts.
 
 ## Standing capacity and automatic admission
 
