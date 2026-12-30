@@ -6351,9 +6351,8 @@ refusal, others only say that the argument is unknown. The entries that end in `
 
 **Done when** each of them prints its usage on stdout and exits 0, and `tests/help_is_a_question.rs` asks every command the list names.
 
-2026-12-30: `flow claim`, `flow fulfill`, `ready`, `doctor` and `check` answer now, and that test asks them. `check` was not in the eight:
-it took `--help` for a path and exited 0. Open: `device arrive`, `device updates`, `peer status`, `covenant show`. Taken by ThinkPad in
-small parts.
+2026-12-30: seven of the eight answer now, and that test asks them. So do `check`, which took `--help` for a path and exited 0, and
+`device status`, which refused it. Open: `peer status`, in a landing of its own because it is peer code.
 
 ## Row 357 — two devices with different tools never share an orchestrator-tree result (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 

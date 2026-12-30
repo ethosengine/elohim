@@ -267,7 +267,45 @@ fn unknown_command(word: &str) -> String {
     format!("unknown device command `{word}`{hint}\n{}", usage())
 }
 
+/// The usage of a verb about this device's own state, when `args` asks for it. `arrive` changes the
+/// device, so the question is answered before the verb is entered.
+fn own_usage(args: &[String]) -> Option<&'static str> {
+    let (verb, rest) = args.split_first()?;
+    if !rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return None;
+    }
+    match verb.as_str() {
+        "status" => Some(
+            "usage: epr device status [--json] [--limits] [--root <path>] \
+             [--would <commit> [--target <ref>]]\n\n  \
+             Reads this device's conditions and changes none of them. It exits 1 when one is \
+             refused. --would adds what one commit would run here, and does not go with --json.",
+        ),
+        "arrive" => Some(
+            "usage: epr device arrive [--strict] [--json] [--limits] [--root <path>]\n\n  \
+             Applies this device's declared manifest, moves its tools to the versions it already \
+             holds, starts the longer work in the background, then prints what \
+             `epr device status` prints. It exits 0 when a condition is refused, unless --strict.",
+        ),
+        #[cfg(feature = "peer")]
+        "updates" => Some(
+            "usage: epr device updates status [--json] | run [--root <path>]\n\n  \
+             status says whether a newer release is offered, and whether it is on this device. \
+             run looks once and fetches it. Neither installs anything.",
+        ),
+        #[cfg(not(feature = "peer"))]
+        "updates" => Some(
+            "usage: epr device updates (absent: this epr was built without the `peer` feature)",
+        ),
+        _ => None,
+    }
+}
+
 pub fn run(args: &[String]) -> Outcome<ExitCode> {
+    if let Some(usage) = own_usage(args) {
+        println!("{usage}");
+        return Ok(ExitCode::SUCCESS);
+    }
     match args.first().map(String::as_str) {
         Some("follow" | "run" | "show" | "apply") => declaration::run(args),
         Some("build-role") => capacity::run_build_role(&args[1..]),
