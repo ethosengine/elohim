@@ -3369,6 +3369,11 @@ Since agentic-tools owns its test files by glob, every `*_test.py` / `test_*.py`
 
 **Outcome (2026-12-29): the check is cured; six files still need an owner.** The test now reads every tracked Python test in the repository. The push hook runs `.claude/scripts/_lib/__tests__` itself, and the test holds it to that. Nothing runs these six, which the test names: the four under `.claude/scripts/__tests__/`, `.claude/scripts/lint/tests/test_pii_public_entry_lint.py` and `.epr-meta/elohim/lenses/__tests__/lens_declaration_test.py`. Run by hand on 2026-12-29 all six pass; the lint test needs `.claude/scripts/lint` on `PYTHONPATH`. An owner is a `build-manifest.json` edit, so it lands apart.
 
+**Tightened (2026-12-30), after a review by Astra.** The first version took a wide source such as `genesis/docs/**` for an owner, and did not
+see names such as `brit-first.test.py`. A source now owns a test only when it names Python files or the test's own directory. Nine more files
+came out, and the test names them: `brit-first.test.py`, the five F3 tests (by hand only, `pnpm test:f3`), two under `genesis/docs/superpowers/sprints/` and
+`genesis/research/commons-flow-sim/test_flow.py`. The nine were not run for this row. The test reads what a gate declares, not whether its recipe runs the file.
+
 **Done when** the list in the test is empty.
 
 ## Row 122 — brit-first does not see a git call it only receives as text

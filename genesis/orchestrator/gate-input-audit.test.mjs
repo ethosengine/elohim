@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
-import { dirname, matchesGlob, resolve } from 'path';
+import { basename, dirname, matchesGlob, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import picomatch from 'picomatch';
 import { SUITE_READ_LISTS, UNAUDITED_RECIPE_PROJECTS, auditProject, DEVICE_EPR_MARKER, deviceEprReaders, declarationScopes, declarationsIn, exhaustInputs, globCovers, isReadPattern, readCovers, readSet, repositoryFiles, suiteReadSet } from './gate-input-audit.mjs';
@@ -885,15 +885,16 @@ test('REAL every gate keeps declared sources, recipes and audited reads disjoint
   assert.deepEqual(failures, [], 'remove a real input from GATE_EXHAUST; never silently ignore it');
 });
 
-const isPythonTest = path => /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/.test(path);
+const isPythonTest = path => /(?:^|\/)(?:test_[^/]*|[^/]*[._]test)\.py$/.test(path);
 
 test('Python test names include prefix and suffix conventions', () => {
-  for (const name of ['test_future.py', 'future_test.py', 'a/b/test_future.py']) assert.equal(isPythonTest(name), true, name);
-  for (const name of ['future.py', 'future.test.py', 'test_future.mjs', 'test_dir/helper.py']) assert.equal(isPythonTest(name), false, name);
+  for (const name of ['test_future.py', 'future_test.py', 'future.test.py', 'a/b/test_future.py']) assert.equal(isPythonTest(name), true, name);
+  for (const name of ['future.py', 'futuretest.py', 'test_future.mjs', 'test_dir/helper.py']) assert.equal(isPythonTest(name), false, name);
 });
 
 // The push hook runs these itself, with no gate project: any push that changes .claude/scripts/.
 const HOOK_RUN_PYTHON_TESTS = '.claude/scripts/_lib/__tests__';
+const HOOK_RUN_GLOBS = ['*_test.py', 'test_*.py'].map(name => `${HOOK_RUN_PYTHON_TESTS}/${name}`);
 
 // No gate selects these and nothing runs them (backlog steward-device-arrival-open-items row 121).
 // Take a file off this list when a gate project owns it. Never add one: give a new test an owner.
@@ -904,15 +905,47 @@ const PYTHON_TESTS_NOTHING_RUNS = [
   '.claude/scripts/__tests__/valueflow_observer_test.py',
   '.claude/scripts/lint/tests/test_pii_public_entry_lint.py',
   '.epr-meta/elohim/lenses/__tests__/lens_declaration_test.py',
+  'elohim/sdk/domains/elohim-agent/scripts/brit-first.test.py',
+  // `pnpm test:f3` runs these by hand, with a built F3_BIN.
+  'genesis/a2o/scripts/f3/test_authority.py',
+  'genesis/a2o/scripts/f3/test_pack_trial.py',
+  'genesis/a2o/scripts/f3/test_private_pack.py',
+  'genesis/a2o/scripts/f3/test_receive.py',
+  'genesis/a2o/scripts/f3/test_request.py',
+  'genesis/docs/superpowers/sprints/2026-11-05-regenesis-1/tools/test_codemod.py',
+  'genesis/docs/superpowers/sprints/2026-11-07-artifact-store/test_f2r_preflight.py',
+  'genesis/research/commons-flow-sim/test_flow.py',
 ];
 
+// A wide source such as genesis/docs/** selects a gate for a file; it is no sign that the gate runs
+// it. A source owns a test when it names Python files, or the test's own directory (or its parent,
+// for tests/ and __tests__/). Whether the recipe really runs the file is not checked here.
+const ownsPythonTest = (source, file) => {
+  if (!matchesGlob(file, source)) return false;
+  if (source.endsWith('.py') && !source.includes('**')) return true;
+  const named = source.split('/').slice(0, source.split('/').findIndex(part => part.includes('*'))).join('/');
+  const home = dirname(file);
+  return named === home || (/^(?:tests|__tests__)$/.test(basename(home)) && named === dirname(home));
+};
+
 const pythonTestsWithoutOwner = (files, sources) => files.filter(isPythonTest)
-  .filter(file => dirname(file) !== HOOK_RUN_PYTHON_TESTS)
-  .filter(file => !sources.some(source => matchesGlob(file, source))).sort();
+  .filter(file => !HOOK_RUN_GLOBS.some(glob => matchesGlob(file, glob)))
+  .filter(file => !sources.some(source => ownsPythonTest(source, file))).sort();
 
 test('a Python test in any directory needs an owner', () => {
   const files = ['new/place/test_a.py', 'owned/b_test.py', `${HOOK_RUN_PYTHON_TESTS}/c_test.py`, 'new/place/helper.py'];
   assert.deepEqual(pythonTestsWithoutOwner(files, ['owned/**']), ['new/place/test_a.py']);
+});
+
+test('the push hook owns only the names it runs', () => {
+  const names = ['a_test.py', 'test_a.py', 'a.test.py', 'deeper/a_test.py'].map(name => `${HOOK_RUN_PYTHON_TESTS}/${name}`);
+  assert.deepEqual(pythonTestsWithoutOwner(names, []), names.slice(2));
+});
+
+test('a wide source does not own a Python test', () => {
+  const file = 'a/b/tests/test_c.py';
+  for (const wide of ['**', '**/*.py', '**/tests/**', 'a/**']) assert.deepEqual(pythonTestsWithoutOwner([file], [wide]), [file], wide);
+  for (const named of [file, 'a/b/tests/*.py', 'a/b/tests/**', 'a/b/**']) assert.deepEqual(pythonTestsWithoutOwner([file], [named]), [], named);
 });
 
 test('every tracked Python test has a gate-project source owner', () => {
@@ -931,9 +964,7 @@ test('every tracked Python test has a gate-project source owner', () => {
     'add a new Python test to one gate project inputs.sources and run it in that gate recipe');
   assert.ok(files.some(file => isPythonTest(file) && dirname(file) === HOOK_RUN_PYTHON_TESTS));
   const hook = readFileSync(resolve(repo, '.husky/pre-push.bash'), 'utf8');
-  for (const name of ['*_test.py', 'test_*.py']) {
-    assert.ok(hook.includes(`${HOOK_RUN_PYTHON_TESTS}/${name}`), `the push hook no longer runs ${name}`);
-  }
+  for (const glob of HOOK_RUN_GLOBS) assert.ok(hook.includes(glob), `the push hook no longer runs ${glob}`);
 });
 
 // One list with the preflight that runs this same assertion before the gates (gate-preflight.mjs).
