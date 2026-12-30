@@ -152,8 +152,8 @@ gate_step_reading
   assert.equal(new Set(steps).size, 32);
   assert.equal(steps.filter(step => step === 'leg:submodules').length, 1);
   assert.equal(outcomes.filter(outcome => outcome === 'ran').length, 1);
-  assert.equal(outcomes.filter(outcome => outcome === 'skipped').length, 30);
-  assert.equal(rows.filter(row => row.synthesized).length, 30);
+  assert.equal(outcomes.filter(outcome => outcome === 'skipped').length, 31);
+  assert.equal(rows.filter(row => row.synthesized).length, 31);
   assert.equal(rows.find(row => row.step === 'leg:submodules').synthesized, false);
 });
 
