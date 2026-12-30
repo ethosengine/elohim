@@ -6351,6 +6351,9 @@ refusal, others only say that the argument is unknown. The entries that end in `
 
 **Done when** each of them prints its usage on stdout and exits 0, and `tests/help_is_a_question.rs` asks every command the list names.
 
+2026-12-30: `flow claim` and `flow fulfill` answer now, and that test asks both. Open: `device arrive`, `device updates`, `peer status`,
+`covenant show`, `ready`, `doctor`. Taken by ThinkPad in small parts.
+
 ## Row 357 — two devices with different tools never share an orchestrator-tree result (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 
 For commit 29c013f8, under the same Node 24.18.1, Shem and Ethosengine computed the same closure for `orchestrator` (b3d0623c4599) and

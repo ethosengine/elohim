@@ -116,6 +116,34 @@ fn the_landing_verbs_of_the_root_help_answer_help_on_stdout() {
     }
 }
 
+/// The root help writes `epr flow claim ...`, which sends the reader here for the rest. Each option
+/// the verb takes is named.
+#[test]
+fn the_verbs_that_take_and_finish_work_answer_help_on_stdout() {
+    let options = [
+        ("claim", &["--on", "--brief", "--serves", "--supersede"][..]),
+        (
+            "fulfill",
+            &[
+                "--on",
+                "--report",
+                "--status",
+                "--commit",
+                "--defer-planning-tick",
+                "--dry-run",
+                "--surface-prefix",
+            ][..],
+        ),
+    ];
+    for (verb, own) in options {
+        let out = answer(&["flow", verb, "--help"]);
+        for option in own.iter().chain(&["--session", "--as", "--json", "--root"]) {
+            assert!(out.contains(option), "{verb} does not name {option}: {out}");
+        }
+        assert_eq!(answer(&["flow", verb, "-h"]), out);
+    }
+}
+
 #[test]
 fn the_flow_family_answers_help_on_stdout() {
     let out = answer(&["flow", "--help"]);
