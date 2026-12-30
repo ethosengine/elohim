@@ -936,12 +936,13 @@ test('a silent device that is back while the lane waits for it ends the wait', a
 
 test('a renewal that the other devices did not hear of ends no wait for them', async t => {
   const { C, go, set, read, tips } = world(t);
+  // The wait below is a whole lease. A renewal has a third of it, 5 seconds, to be late in on a busy machine.
   set({ silent: true });
-  const w = await go({ env: { BERTH_OVERRIDE_POLL_S: '0.05', BERTH_PREPUSH_TTL_S: '3' }, during: async () => {
+  const w = await go({ env: { BERTH_OVERRIDE_POLL_S: '0.05', BERTH_PREPUSH_TTL_S: '15' }, during: async () => {
     await until(() => read().lease);
     set({ failing: 1, failingAs: [1, 'dev-integration: renewed here, but the other devices were not told'] });
     await until(() => !read().failing);
-    await pause(3000);
+    await pause(15_000);
     set({ silent: false });
   } });
   assert.deepEqual([w.code, w.state, w.lane, tips()], [0, 'landed', 'released', [C, C]], w.err);

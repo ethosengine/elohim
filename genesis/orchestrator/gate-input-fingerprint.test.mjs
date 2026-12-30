@@ -167,7 +167,10 @@ test('a file a killed run left is removed after an hour; a fresh one and any oth
 });
 
 test('real registry: every inputs-no-steps gate gets a fingerprint; nothing is left behind', () => {
-  const rows = report({ root: REPO, commit: 'HEAD' });
+  // What is asked here is the answer, not its speed: brit reads the whole tree, and needs more than the
+  // program's own 60 s on a machine that builds at the same time.
+  const patient = (bin, args, options) => spawnSync(bin, args, { ...options, timeout: 300_000 });
+  const rows = report({ root: REPO, commit: 'HEAD', spawn: patient });
   const gated = rows.filter(r => r.cause === 'inputs-no-steps');
   assert.ok(gated.length > 0, 'registry has no inputs-no-steps gate to measure');
   for (const r of gated) {
