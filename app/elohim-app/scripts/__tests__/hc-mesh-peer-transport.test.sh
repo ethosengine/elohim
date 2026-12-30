@@ -55,4 +55,30 @@ t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo 
   t "unreadable binary is refused" '! storage_has_iroh_feature "$fixture/missing"'
   exit $fail ) || hc_test_block_failed "storage capability under pipefail"
 
+# 7. Current iroh-only storage repeats its NodeId in both fields. A dual
+# peer instead reports its libp2p identity in peerId.
+( set +e; MESH_PEERS=matthew,jessica source "$here/../hc-mesh.sh" >/dev/null 2>&1
+  node_id="$(printf '%064d' 1)"
+  pure="$(jq -nc --arg id "$node_id" '{peerId:$id,irohNodeId:$id}')"
+  both="$(jq -nc --arg id "$node_id" '{peerId:"12D3KooWPCH8",irohNodeId:$id}')"
+  fixture_first="$pure"
+  second="$pure"
+  curl() {
+    if [[ "$*" == *":$(http_port 0)/"* ]]; then echo "$fixture_first"; else echo "$second"; fi
+  }
+  t "iroh-only is distinct from dual" '[ "$(mesh_transport_backend_from_status)" = iroh ]'
+  second="$both"
+  t "mixed stamp uses the same live identities" '[ "$(mesh_transport_backend_from_status)" = matthew=iroh,jessica=dual ]'
+  fixture_first="$both"
+  t "dual reports two distinct identities" '[ "$(mesh_transport_backend_from_status)" = dual ]'
+  fixture_first="$(jq -c 'del(.irohNodeId)' <<<"$pure")"
+  second="$pure"
+  t "older iroh peers may omit irohNodeId" '[ "$(mesh_transport_backend_from_status)" = iroh ]'
+  fixture_first='{"peerId":"12D3KooWPCH8"}'
+  second="$fixture_first"
+  t "libp2p has no NodeId" '[ "$(mesh_transport_backend_from_status)" = libp2p ]'
+  second='{}'
+  t "missing identity leaves the stamp unknown" '[ "$(mesh_transport_backend_from_status)" = unknown ]'
+  exit $fail ) || hc_test_block_failed "observed peer transport"
+
 exit $fail

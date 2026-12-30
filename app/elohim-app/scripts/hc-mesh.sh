@@ -3034,46 +3034,29 @@ storage_replication_interval_for() { # <peer-name> <http-port>
 
 # Transport stamp for evidence produced by `just test mesh`. The launcher knob
 # says what a future start/restart requests; it is not proof of what the running
-# peers mounted. `/p2p/status.irohNodeId` is emitted only by a peer whose iroh
-# plane is actually co-resident with libp2p; an iroh-only peer instead reports
-# its 64-hex NodeId as `peerId`. Read EVERY peer so mixed or partially restarted
-# meshes are named peer-by-peer; unreadable peers still make the stamp unknown.
+# peers mounted. A 64-hex peerId identifies the iroh-only status shape,
+# including peers that repeat it as irohNodeId. Dual peers report a libp2p
+# peerId alongside their NodeId. Use one snapshot even for mixed meshes.
 mesh_transport_backend_from_status() {
-  local i=0 status dual=0 iroh=0 libp2p=0 unreadable=0
-  for _name in "${PEERS[@]}"; do
-    if status="$(curl -fsS -m 3 "http://localhost:$(http_port "$i")/p2p/status" 2>/dev/null)"; then
-      if jq -e '.irohNodeId | type == "string" and length > 0' >/dev/null 2>&1 <<<"$status"; then
-        dual=$((dual + 1))
-      elif jq -e '.peerId | type == "string" and test("^[0-9a-fA-F]{64}$")' >/dev/null 2>&1 <<<"$status"; then
-        iroh=$((iroh + 1))
-      else
-        libp2p=$((libp2p + 1))
-      fi
-    else
-      unreadable=$((unreadable + 1))
+  local i=0 status mode first="" out="" mixed=0 name
+  for name in "${PEERS[@]}"; do
+    if ! status="$(curl -fsS -m 3 "http://localhost:$(http_port "$i")/p2p/status" 2>/dev/null)" ||
+       ! mode="$(jq -er '
+         select(.peerId | type == "string" and length > 0)
+         | if (.peerId | test("^[0-9a-fA-F]{64}$")) then
+             select(.irohNodeId == null or .irohNodeId == .peerId) | "iroh"
+           elif (.irohNodeId | type == "string" and length > 0) then "dual"
+           else "libp2p" end
+       ' 2>/dev/null <<<"$status")"; then
+      echo unknown
+      return
     fi
+    first="${first:-$mode}"
+    if [ "$mode" != "$first" ]; then mixed=1; fi
+    out+="${out:+,}$name=$mode"
     i=$((i + 1))
   done
-  if [ "$unreadable" -gt 0 ]; then
-    echo unknown
-  elif [ "$dual" -eq "${#PEERS[@]}" ]; then
-    echo dual
-  elif [ "$iroh" -eq "${#PEERS[@]}" ]; then
-    echo iroh
-  elif [ "$libp2p" -eq "${#PEERS[@]}" ]; then
-    echo libp2p
-  else
-    # Mixed by design (MESH_PEER_TRANSPORTS): name each peer's live plane.
-    local j=0 out="" st
-    for _name in "${PEERS[@]}"; do
-      st="$(curl -fsS -m 3 "http://localhost:$(http_port "$j")/p2p/status" 2>/dev/null)"
-      if jq -e '.irohNodeId | type == "string" and length > 0' >/dev/null 2>&1 <<<"$st"; then out+="${out:+,}$_name=dual"
-      elif jq -e '.peerId | type == "string" and test("^[0-9a-fA-F]{64}$")' >/dev/null 2>&1 <<<"$st"; then out+="${out:+,}$_name=iroh"
-      else out+="${out:+,}$_name=libp2p"; fi
-      j=$((j + 1))
-    done
-    echo "$out"
-  fi
+  if [ "$mixed" -eq 1 ]; then echo "$out"; else echo "${first:-unknown}"; fi
 }
 
 # ---------------------------------------------------------------------------
