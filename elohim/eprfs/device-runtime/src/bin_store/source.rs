@@ -303,10 +303,13 @@ fn running_deadline(
     let mut usage = Usage::read(pid);
     let mut status = None;
     loop {
-        let now = Instant::now();
-        let interval = now - last;
+        let mut now = Instant::now();
         let (mut seen, mut ran, mut others) = (None, None, Some(Duration::ZERO));
         if status.is_none() {
+            #[cfg(test)]
+            if let Some(before_poll) = BEFORE_POLL.take() {
+                before_poll(pid);
+            }
             #[cfg(test)]
             if REAP_UNDER_RUNNER.with(|reap| reap.replace(false)) {
                 let mut reaped = 0;
@@ -326,6 +329,10 @@ fn running_deadline(
             }
             let observed = child_exited(pid);
             if observed == Ok(true) {
+                // The runner can freeze between the clock read and this observation.
+                // Close the interval here: after reaping there is no exit evidence for
+                // another tick, and with drained pipes there may be no next tick at all.
+                now = Instant::now();
                 seen = Some(Seen::Exited);
             }
             if observed.is_err() {
@@ -352,7 +359,7 @@ fn running_deadline(
                 .map(|(before, after)| after.ran_since(before));
             usage = next;
             // A gap's charge also covers every other member of the group, over its lifetime.
-            if interval > RUNNER_GAP && seen.is_some() {
+            if now - last > RUNNER_GAP && seen.is_some() {
                 others = group_others_ran(pid);
             }
             // Reap only an exit already found above: an exit that lands between that check
@@ -361,7 +368,7 @@ fn running_deadline(
                 status = child.try_wait()?;
             }
         }
-        charge.tick(interval, seen, ran, others);
+        charge.tick(now - last, seen, ran, others);
         last = now;
         #[cfg(test)]
         if let Some(mark) = TICK_MARK.get() {
@@ -494,6 +501,8 @@ fn kill_group(pid: u32) {
 
 #[cfg(test)]
 thread_local! {
+    /// One shot between reading the clock and observing the child.
+    pub(super) static BEFORE_POLL: std::cell::Cell<Option<fn(u32)>> = const { std::cell::Cell::new(None) };
     /// Test seam: when set, the next running-clock tick on this thread reaps the command
     /// itself first (a blocking `waitpid`), as a wait elsewhere in the process would, so the
     /// tick's `waitid` answers `ECHILD`.

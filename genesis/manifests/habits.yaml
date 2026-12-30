@@ -1882,10 +1882,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-17 UTC (isolated pilot, still unwired). On 8b4ce38e8 the gate and a four-thread repeat each counted two releases for one sender. The roster exclusion fixture reused the relay fixture’s host DID and shared its device budget. With distinct fixture DIDs the six live_room tests passed three consecutive four-thread runs, including the exact single release and reader withdrawal assertions. The sizing experiment stayed ignored. No live host terms changed.
-    evidence-fingerprint: sha256:69c3d3fb86c07b47
-    evidence-bytes: 27619
-    evidence-entries: 29
+      DELTA 2026-12-30 (row 159, still unwired). A 1.5 s pause between the clock read and the exit check left no gap in the identity runner’s report. Closing the tick when exit is observed preserves the gap without raising either limit. The forced pause failed before the change and passed after it, with 353 device-runtime library tests passing on Ethosengine.
+    evidence-fingerprint: sha256:ed99ec0c6a14eb76
+    evidence-bytes: 27977
+    evidence-entries: 30
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

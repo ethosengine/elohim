@@ -4157,6 +4157,15 @@ fn row159_runner_process() {
     let ms = |key: &str| Duration::from_millis(config[key].as_u64().unwrap());
     let (budget, ceiling) = (ms("budget_ms"), ms("ceiling_ms"));
     super::source::TICK_MARK.set(dir.join("tick")).unwrap();
+    if config["pause_before_poll"] == true {
+        super::source::BEFORE_POLL.set(Some(|pid| {
+            fs::write(super::source::TICK_MARK.get().unwrap(), pid.to_string()).unwrap();
+            // Stop this thread before it polls. A process-directed signal may reach a
+            // different test harness thread first, leaving this one time to complete a tick.
+            // SAFETY: raise targets this disposable runner's calling thread.
+            assert_eq!(unsafe { libc::raise(libc::SIGSTOP) }, 0);
+        }));
+    }
     if config["ignore_sigchld"] == true {
         // SAFETY: sets this re-executed runner process's SIGCHLD to ignored before any run, as
         // a parent that ignores it would hand it down across exec.
@@ -4204,6 +4213,8 @@ enum Resume {
     /// io-guard's order: the candidate is continued first and exits while the runner is
     /// still stopped, so the runner finds its exit and no stop or continue (elohim-58's race).
     CandidateExitsFirst,
+    /// The runner stops itself between its first timestamp and the child poll.
+    PauseBeforePoll,
     /// Both are continued at once and the candidate is still running when the runner ticks,
     /// so the runner collects its continue.
     Together,
@@ -4300,6 +4311,7 @@ fn freeze_runner_with_candidate_and_child(
     let config = json!({
         "dir": dir.path(),
         "land": land,
+        "pause_before_poll": matches!(resume, Resume::PauseBeforePoll),
         "budget_ms": u64::try_from(ROW159_BUDGET.as_millis()).unwrap(),
         "ceiling_ms": 60_000,
     });
@@ -4368,7 +4380,9 @@ fn freeze_runner_with_candidate_and_child(
         "the runner's clock never ticked for run {hold_from}"
     );
     // io-guard's order: the runner (the root of this tree), then the candidate.
-    signal(runner_pid, libc::SIGSTOP);
+    if !matches!(resume, Resume::PauseBeforePoll) {
+        signal(runner_pid, libc::SIGSTOP);
+    }
     wait_for_state(runner_pid, 'T');
     signal(candidate, libc::SIGSTOP);
     wait_for_state(candidate, 'T');
@@ -4381,7 +4395,7 @@ fn freeze_runner_with_candidate_and_child(
         signal(child, libc::SIGCONT);
     }
     match resume {
-        Resume::CandidateExitsFirst => {
+        Resume::CandidateExitsFirst | Resume::PauseBeforePoll => {
             fs::write(&go, "").unwrap();
             signal(candidate, libc::SIGCONT);
             // It exits and stays a zombie: its parent, the runner, is still stopped.
@@ -4439,6 +4453,14 @@ fn identity_leaves_a_freeze_of_its_runner_uncharged_when_the_candidate_exits_fir
     // exits, and the runner's first tick finds its exit with no stop or continue to collect.
     let report = freeze_runner_with_candidate(false, 1, Resume::CandidateExitsFirst);
 
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_freeze_uncharged(&report, "Some(Exited)");
+}
+
+#[test]
+fn identity_accounts_for_a_freeze_between_clock_read_and_exit_observation() {
+    let report = freeze_runner_with_candidate(false, 1, Resume::PauseBeforePoll);
     assert_eq!(report["refusal"], Value::Null, "{report}");
     assert_eq!(report["version"], "brit fixture", "{report}");
     assert_freeze_uncharged(&report, "Some(Exited)");
