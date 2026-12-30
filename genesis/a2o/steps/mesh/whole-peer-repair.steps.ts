@@ -32,7 +32,7 @@ type Peer = Parameters<typeof peerUrl>[0];
 interface Trial {
   first: Artifact;
   second: Artifact;
-  source: string;
+  source: { peerId: string; irohNodeId?: string };
   damaged?: Buffer;
   read?: { bytes: Uint8Array; log: string; elapsed: number };
   miss?: { status: number; body: string; elapsed: number };
@@ -94,9 +94,9 @@ Given(
       signal: AbortSignal.timeout(5000),
     });
     assert.ok(response.ok);
-    const { peerId } = (await response.json()) as { peerId: string };
-    assert.ok(peerId);
-    trials.set(this, { first, second, source: peerId });
+    const source = (await response.json()) as Trial['source'];
+    assert.ok(source.peerId);
+    trials.set(this, { first, second, source });
   }
 );
 
@@ -136,8 +136,10 @@ async function verifyRead(world: E2EWorld) {
     row =>
       row['message'] === 'share-blob received' &&
       row['blob_cid'] === first.cid &&
-      row['source_peer'] === source &&
-      ['libp2p', 'iroh'].includes(String(row['transport']))
+      ((row['transport'] === 'libp2p' && row['source_peer'] === source.peerId) ||
+        (row['transport'] === 'iroh' &&
+          !!source.irohNodeId &&
+          row['source_node'] === source.irohNodeId))
   );
   assert.ok(receipt, 'No verified whole transfer from James during this request');
   world.attach(
@@ -146,7 +148,9 @@ async function verifyRead(world: E2EWorld) {
       cid: first.cid,
       bytes: read.bytes.length,
       source: 'james',
-      peerId: source,
+      peerId: source.peerId,
+      sourceLabel: receipt['source_peer'],
+      sourceNode: receipt['source_node'],
       transport: receipt['transport'],
       elapsedMs: read.elapsed,
     }),

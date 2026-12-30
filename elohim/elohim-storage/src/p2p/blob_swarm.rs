@@ -836,7 +836,10 @@ async fn race_both_planes(
                             tracing::debug!(
                                 target: "recovery::transport",
                                 blob_cid = %wire,
+                                // The book label can be a libp2p ID or agent CID even
+                                // on an iroh-only reader. Also name the endpoint dialed.
                                 source_peer = %peer_id,
+                                source_node = %addr.id,
                                 transport = "iroh",
                                 "share-blob received"
                             );
