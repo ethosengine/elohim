@@ -54,6 +54,17 @@ with patch.dict(os.environ, CLAUDE_CONFIG_DIR=_NO_DEVICE.name, CLAUDE_PROJECT_DI
     Berth = runpy.run_path(str(BERTH), run_name='berth_fixture')['Berth']
 
 
+def install_local_berth(root):
+    agentic = root / 'genesis/agentic'
+    (agentic / 'bin').mkdir(parents=True)
+    shutil.copy2(BERTH, agentic / 'bin/berth')
+    scripts_lib = root / '.claude/scripts/_lib'
+    scripts_lib.mkdir(parents=True, exist_ok=True)
+    for name in ('__init__.py', 'session.py', 'deadline.py'):
+        shutil.copy2(ROOT / '.claude/scripts/_lib' / name, scripts_lib / name)
+    return agentic
+
+
 class ShiftLease(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='shift-lease-test-')
@@ -544,9 +555,10 @@ class ShiftLease(unittest.TestCase):
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
         fixture.env['BERTH_DIR'] = str(self.store / 'guardian-expiry-berth')
-        (fixture.root / 'genesis').mkdir()
-        (fixture.root / 'genesis/agentic').symlink_to(ROOT / 'genesis/agentic', target_is_directory=True)
-        fixture.env['CLAUDE_PROJECT_DIR'] = str(self.store / 'no-policy')
+        # Berth resolves policy from its real executable. A symlink would read
+        # the developer's enrolled policy before this local lease can expire.
+        install_local_berth(fixture.root)
+        fixture.env['CLAUDE_PROJECT_DIR'] = str(fixture.root)
         # Accelerate the declared TTL only in the retained disposable test driver.
         driver = fixture.driver/'shift_lease.py'
         driver.write_text(driver.read_text().replace('STEWARD_LEASE_SECONDS = 600', 'STEWARD_LEASE_SECONDS = 1'))
@@ -583,14 +595,7 @@ class ReadinessCapacity(unittest.TestCase):
         (git_dir / 'config').touch()
         (self.root / '.git').write_text(f'gitdir: {git_dir}\n')
         (self.root / 'ark').touch()
-        agentic = self.root / 'genesis/agentic'
-        (agentic / 'bin').mkdir(parents=True)
-        shutil.copy2(BERTH, agentic / 'bin/berth')
-        # berth imports _lib.session at startup (resolved from the repo root it runs in).
-        scripts_lib = self.root / '.claude/scripts/_lib'
-        scripts_lib.mkdir(parents=True)
-        for name in ('__init__.py', 'session.py', 'deadline.py'):
-            shutil.copy2(ROOT / '.claude/scripts/_lib' / name, scripts_lib / name)
+        agentic = install_local_berth(self.root)
         policy = agentic / 'pool-policy.json'
         state.atomic(policy, {'berth': {'resources': {'cargo': 2, 'mesh': 1, 'disk-heavy': 1}}})
         self.store = self.root / 'berth'

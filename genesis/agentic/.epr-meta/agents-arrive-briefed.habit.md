@@ -117,3 +117,5 @@ DELTA 2026-12-28b (RED preserved). An independent app-port reader cloned a synth
 DELTA 2026-12-29 (RED preserved): An agent finished its Resiliency comparison but the launcher retried because a permission notice carried plain text. The regression test reproduced the crash. Both original logs now parse, and a notice alone cannot prove a command ran. Branch locking failed separately in the isolated host, so the next shift must verify the independently inspected local commit.
 
 DELTA 2026-12-29b (RED preserved) — The Resiliency worker timed out reading four leases in sequence. The status reply now shares one 30-second window across chunks. Other replies have five seconds. Ownership and expiry checks still apply. On Shem, just gate agentic-shift passed the 246 shift tests, 446 Berth tests and 73 remaining cases with one skip.
+
+DELTA 2026-12-30 (status unchanged). The guardian expiry test now runs a copy of Berth inside its disposable checkout. A symlink loaded the host policy and refused the claim before expiry. All 152 shift reconciliation, lease, contract and attribution tests passed on Ethosengine.
