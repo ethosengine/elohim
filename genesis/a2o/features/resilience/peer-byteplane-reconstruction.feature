@@ -39,10 +39,16 @@ Feature: A household artifact remains readable after its storing peer stops
   Both clients ask Jessica at once before she has a complete copy. Each can retry
   once if Jessica names the requested artifact as syncing and says how long
   to wait. Both clients must verify their bytes within the same 60 seconds.
-  That limit belongs only to this trial. Jessica logs when a search for a
+  That limit belongs only to the two household trials with two readers. Jessica logs when a search for a
   shard ends, even if she finds no peer to ask. Count background searches
-  that finish during the reads. To prove that background repair competed
-  with the clients, we still need evidence of overlapping transfers.
+  that finish during the reads. A separate trial requires two verified
+  transfers to overlap on Jessica. James publishes another description
+  after Matthew stops. Jessica starts recovering its missing bytes while
+  adopting that description. Both clients ask before any shard arrives.
+  Jessica must log both transfers starting before either verifies, then
+  verify both and finish the repair for the new description. Her household
+  profile allows two concurrent transfers and 8 MiB in flight. James can
+  supply 4 MiB per second. The same retry and shared deadline apply.
 
   If James also goes offline before the first read, Jessica lacks the
   fourth index needed to reconstruct a stripe. She must report the
@@ -94,6 +100,31 @@ Feature: A household artifact remains readable after its storing peer stops
     When with Matthew stopped the harness repeats both survivors' local-only checks immediately before two clients request the artifact together from Jessica
     Then both clients verify the original hash within 60 seconds total with at most one delayed retry each
     And the harness records how many background searches for these shards Jessica logged as finished during the reads
+    And Matthew has no running storage process and does not answer direct storage requests
+    And local-only checks show Jessica now holds at least four distinct indices in every stripe
+    And Jessica logs a verified transfer from James during this read for every stripe, naming the transport and a shard CID absent from her pre-read inventory
+    When the harness restores Matthew after the recovery drill
+    Then all three storage peers respond successfully to their storage health checks
+
+  @wip @requires:owned-substrate @rs-adoption
+  Scenario: Jessica serves two readers while adopting a new description of the same artifact
+    Given the harness holds the exclusive drill lock on its owned household mesh
+    And Jessica and James have active commons consent commitments and are eligible for public-artifact placement
+    And an artifact of 68 MiB, above the erasure-coding threshold
+    And the artifact is unique to this run and its original content hash is recorded
+    When the harness sends the artifact to Matthew by PUT under its recorded content hash
+    Then Matthew returns HTTP 200 or 201 for the artifact
+    When the harness publishes a content record to Matthew naming this artifact to request peer custody
+    Then Matthew logs each survivor's shard acknowledgements and local-only checks find all seven indices of every stripe across the household
+    And local-only checks show Jessica and James hold at least four distinct indices together in every stripe, fewer than four each and no complete copy
+    When the harness stops Matthew after placement is proven
+    Then Matthew has no running storage process and does not answer direct storage requests
+    When James publishes a second description naming the artifact and Jessica starts fetching its missing shards in the background
+    And the harness rechecks both local inventories and starts both clients before Jessica receives any new shard
+    Then both clients verify the original hash within 60 seconds total with at most one delayed retry each
+    And the harness records how many background searches for these shards Jessica logged as finished during the reads
+    And Jessica starts a reader transfer and a background transfer before either verifies and checks both distinct shards from James within her device limits
+    And Jessica finishes repairing the bytes for the second description
     And Matthew has no running storage process and does not answer direct storage requests
     And local-only checks show Jessica now holds at least four distinct indices in every stripe
     And Jessica logs a verified transfer from James during this read for every stripe, naming the transport and a shard CID absent from her pre-read inventory

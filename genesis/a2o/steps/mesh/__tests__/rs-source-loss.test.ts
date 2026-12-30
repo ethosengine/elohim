@@ -10,6 +10,8 @@ import {
   requirePlacement,
   receivedFrom,
   transferEvidence,
+  verifiedOverlap,
+  recoveryPeaks,
   type ManifestWire,
 } from '../rs-source-loss.helpers.js';
 
@@ -237,4 +239,39 @@ void test('placement checks heartbeat age in microseconds independently of conne
   ]) {
     assert.deepEqual(missingPlacementPeers([{ ...row, ...override }], required, 5, 6000), required);
   }
+});
+
+void test('overlap needs two distinct admitted, verified transfers from the surviving peer', () => {
+  const units = new Set(['a', 'b']);
+  const peer = { peerId: 'james' };
+  const leg = (cid: string, background: boolean) => [
+    { message: 'admitted unit race', shard_cid: cid, background },
+    { message: 'share-blob received', blob_cid: cid, transport: 'libp2p', source_peer: 'james' },
+    { message: 'unit race completed', shard_cid: cid, background },
+  ];
+  const a = leg('a', true);
+  const b = leg('b', false);
+  const both = [a[0], ...b, a[1], a[2]];
+  assert.ok(verifiedOverlap(both, units, peer));
+  assert.equal(verifiedOverlap([...a, ...b], units, peer), undefined);
+  assert.equal(verifiedOverlap([a[0], a[1], ...b, a[2]], units, peer), undefined);
+  assert.equal(verifiedOverlap([a[0], ...b, a[2]], units, peer), undefined);
+  assert.equal(verifiedOverlap(both, units, { peerId: 'other' }), undefined);
+  assert.equal(verifiedOverlap(both, new Set(['a']), peer), undefined);
+});
+
+void test('count admissions for unrelated and failed races against the device limits', () => {
+  const admitted = (cid: string, bytes: number) => ({
+    message: 'admitted unit race',
+    shard_cid: cid,
+    active_bytes: bytes,
+  });
+  const a = admitted('a', 4);
+  const done = { message: 'unit race completed', shard_cid: 'a' };
+  assert.deepEqual(recoveryPeaks([a, admitted('b', 8), done, admitted('c', 9)]), {
+    races: 2,
+    bytes: 9,
+  });
+  assert.throws(() => recoveryPeaks([a, a]), /duplicate/);
+  assert.throws(() => recoveryPeaks([admitted('a', Number.NaN)]), /missing/);
 });

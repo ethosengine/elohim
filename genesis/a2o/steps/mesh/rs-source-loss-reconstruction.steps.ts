@@ -25,8 +25,9 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { stripVTControlCharacters } from 'node:util';
 
-import { After, Given, Then, When } from '@cucumber/cucumber';
+import { After, Before, Given, Then, When } from '@cucumber/cucumber';
 
+import { authorDeclare, servedHead } from '../../src/framework/dataplane/carried-election.js';
 import {
   householdMeshDir,
   loadHouseholdMeshFixture,
@@ -51,6 +52,8 @@ import {
   missingPlacementPeers,
   requirePlacement,
   transferEvidence,
+  verifiedOverlap,
+  recoveryPeaks,
   type ManifestWire,
   type Placement,
   type TransferSource,
@@ -77,6 +80,9 @@ interface DrillState {
   sourceDown: boolean;
   jamesDown?: boolean;
   contentId?: string;
+  mixedProfile?: boolean;
+  adoptionId?: string;
+  beforeAdoption?: string;
   transferLog?: string;
   reconstructedBy?: HouseholdPeerName;
   reconstructedHash?: string;
@@ -88,7 +94,7 @@ const states = new WeakMap<E2EWorld, DrillState>();
 
 After(
   {
-    tags: '@rs-source-loss or @rs-concurrent or @rs-insufficient or @whole-peer-repair',
+    tags: '@rs-adoption or @rs-source-loss or @rs-concurrent or @rs-insufficient or @whole-peer-repair',
     timeout: 360_000,
   },
   async function (this: E2EWorld) {
@@ -272,10 +278,43 @@ async function lockOwnedMesh(world: E2EWorld): Promise<void> {
   };
 }
 
+Before({ tags: '@rs-adoption' }, function (this: E2EWorld) {
+  stateFor(this).mixedProfile = true;
+});
+
+// This is a named fixture, not a policy parser. Start from the household's
+// peer-policy.toml and append the stanza below to separate copies. Select
+// each with ELOHIM_STORAGE_PEER_POLICY_PATH via the storage-restart overlay.
+// Enable RUST_LOG=info,recovery::transport=debug on Jessica for race evidence.
+async function requireMixedProfile(world: E2EWorld) {
+  const base = await readFile(`${householdMeshDir()}/peer-policy.toml`, 'utf8');
+  for (const name of ['james', 'jessica'] as const) {
+    const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(name)).port));
+    assert.ok(pid && processAlive(pid), `no unique ${name} storage process`);
+    const env = (await readFile(`/proc/${pid}/environ`, 'utf8')).split('\0');
+    const key = 'ELOHIM_STORAGE_PEER_POLICY_PATH=';
+    const path = env.find(entry => entry.startsWith(key))?.slice(key.length);
+    const rate = (name === 'james' ? 4 : 32) * 1024 * 1024;
+    const reservoir = `[reservoir]
+recovery_slots = 2
+inflight_bytes = 8388608
+upload_bytes_per_second = ${rate}`;
+    assert.ok(
+      path && (await readFile(path, 'utf8')).trim() === `${base.trim()}\n\n${reservoir}`,
+      `Expected the household policy for ${name} with a blank line followed by\n${reservoir}`
+    );
+    if (name === 'jessica') {
+      assert.ok(env.includes('HEAL_ON_READ_BUDGET_MS=15000'), 'set the household 15s read budget');
+    }
+    world.attach(JSON.stringify({ name, reservoir }), 'application/json');
+  }
+}
+
 Given(
   'the harness holds the exclusive drill lock on its owned household mesh',
   async function (this: E2EWorld) {
     await lockOwnedMesh(this);
+    if (stateFor(this).mixedProfile) await requireMixedProfile(this);
   }
 );
 
@@ -366,6 +405,8 @@ When(
     );
     const art = artifact(this);
     makeRunSpecific(art);
+    const state = stateFor(this);
+    if (state.mixedProfile) state.adoptionId = await prepareDescription();
     const response = await fetch(`${peerUrl(INGEST_PEER)}/blob/${art.hash}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/octet-stream' },
@@ -541,7 +582,19 @@ async function readAfterLoss(this: E2EWorld, concurrent: boolean): Promise<void>
     localHead('james')
   );
   assert.deepEqual(cold, state.placement.survivors, 'survivor inventory changed after placement');
-  const before = await readFile(peerLogPath(target), 'utf8');
+  const before = state.beforeAdoption ?? (await readFile(peerLogPath(target), 'utf8'));
+  if (state.beforeAdoption !== undefined) {
+    const current = await readFile(peerLogPath(target), 'utf8');
+    const units = new Set(
+      state.placement.stripes.flatMap(stripe => stripe.shards.map(shard => shard.cid))
+    );
+    assert.ok(
+      !logFields(current.slice(before.length)).some(
+        row => row.message === 'share-blob received' && units.has(String(row.blob_cid))
+      ),
+      'a shard arrived before the clients started'
+    );
+  }
   if (concurrent) {
     state.clients = await concurrentHouseholdRead(art.hash, async signal =>
       fetch(`${peerUrl(target)}/blob/${encodeURIComponent(art.hash)}`, {
@@ -582,6 +635,128 @@ When(
   { timeout: 300_000 },
   async function (this: E2EWorld): Promise<void> {
     await readAfterLoss.call(this, true);
+  }
+);
+
+// Establish an empty description before placement. A first publication can
+// arrive via projection reconciliation alone. Updating this known head
+// exercises the same notarized blob pointer change as a release.
+async function prepareDescription() {
+  const id = `e2e-rs-adopt-${randomUUID()}`;
+  const anchor = await authorDeclare({
+    storageUrl: peerUrl('james'),
+    agent: holderIdentity('james'),
+    id,
+    body: 'Waiting for the household artifact',
+    ensureLocalRoot: true,
+  });
+  const deadline = Date.now() + 150_000;
+  while (Date.now() < deadline) {
+    if ((await servedHead(peerUrl('jessica'), id)) === anchor) return id;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  assert.fail('Jessica did not receive the initial description');
+}
+
+When(
+  'James publishes a second description naming the artifact and Jessica starts fetching its missing shards in the background',
+  { timeout: 260_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(state.placement && state.sourceDown);
+    const units = new Set(
+      state.placement.stripes.flatMap(stripe => stripe.shards.map(shard => shard.cid))
+    );
+    const path = peerLogPath('jessica');
+    const before = await readFile(path, 'utf8');
+    state.beforeAdoption = before;
+    assert.ok(state.adoptionId);
+    const blobCid = artifact(this).hash;
+    const revision = await fetch(`${peerUrl('james')}/db/content/${state.adoptionId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contentBody: 'Household artifact', reach: 'commons', blobCid }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    assert.ok(revision.ok, `James could not publish the artifact: ${revision.status}`);
+    const row = (await revision.json()) as { blobCid?: string; dhtAnchorHash?: string };
+    assert.ok(row.dhtAnchorHash && row.blobCid === blobCid);
+    const deadline = Date.now() + 150_000;
+    while (Date.now() < deadline) {
+      const log = await readFile(path, 'utf8');
+      assert.ok(log.startsWith(before), 'receiver log rotated during adoption');
+      if (
+        logFields(log.slice(before.length)).some(
+          row =>
+            row.message === 'admitted unit race' &&
+            row.background === true &&
+            units.has(String(row.shard_cid))
+        )
+      )
+        return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail('Jessica did not admit a background repair for this artifact');
+  }
+);
+
+When(
+  'the harness rechecks both local inventories and starts both clients before Jessica receives any new shard',
+  { timeout: 120_000 },
+  async function (this: E2EWorld) {
+    await readAfterLoss.call(this, true);
+  }
+);
+
+Then(
+  'Jessica starts a reader transfer and a background transfer before either verifies and checks both distinct shards from James within her device limits',
+  { timeout: 45_000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(
+      state.placement && state.transferLog && state.adoptionId && state.beforeAdoption !== undefined
+    );
+    const fields = logFields(state.transferLog);
+    const units = new Set(
+      state.placement.stripes.flatMap(stripe => stripe.shards.map(shard => shard.cid))
+    );
+    const james = await jsonAt<TransferSource>(peerUrl('james'), '/p2p/status');
+    const overlap = verifiedOverlap(fields, units, james);
+    assert.ok(overlap, 'no overlapping verified transfers');
+    const peaks = recoveryPeaks(fields);
+    assert.ok(
+      peaks.races === 2 && peaks.bytes <= 8 * 1024 * 1024,
+      'expected two concurrent recovery slots within 8 MiB'
+    );
+    this.attach(JSON.stringify({ overlap, peaks }), 'application/json');
+  }
+);
+
+Then(
+  'Jessica finishes repairing the bytes for the second description',
+  { timeout: 45000 },
+  async function (this: E2EWorld) {
+    const state = stateFor(this);
+    assert.ok(state.adoptionId && state.beforeAdoption !== undefined);
+    const hash = artifact(this).hash;
+    const end = Date.now() + 30_000;
+    while (Date.now() < end) {
+      const log = await readFile(peerLogPath('jessica'), 'utf8');
+      assert.ok(log.startsWith(state.beforeAdoption), 'receiver log rotated');
+      const proof = logFields(log.slice(state.beforeAdoption.length)).find(
+        row =>
+          row.doc_id === 'head-adoption:' + state.adoptionId &&
+          row.hash === hash &&
+          String(row.message).startsWith('bytes-heal/Q4:') &&
+          String(row.message).includes('serve path warm')
+      );
+      if (proof) {
+        this.attach(JSON.stringify({ proof }), 'application/json');
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    assert.fail('no completed adoption repair for the second description');
   }
 );
 

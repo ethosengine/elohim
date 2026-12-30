@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 79
+version: 81
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -318,7 +318,7 @@ version: 79
 
 - **Repair-contention** — A reader can finish a cold draw while background repair pursues the same bytes
 
-  After: Shard-cold-restore, Path-delivery, Pool-contribution
+  After: Shard-cold-restore, Path-delivery, Pool-contribution, Path-contention
 
   Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry per client within a shared 60 seconds. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass. Queue several repairs together. Record database pool occupancy, queue time charged to the pull deadline and whether a reader can still acquire a connection. Check that cancellation releases the connections and slots.
 
@@ -379,3 +379,9 @@ version: 79
   After: Device-capacity
 
   Verify: Pace a whole object and a shard on the same device. Keep custody checks on both transports. Bound waiting replies and bytes before reading, signal busy at capacity, answer presence probes and release permits on cancellation. Pause extra service on invalid policy while retaining local reads.
+
+- **Path-contention** — A slow holder can serve distinct shards without duplicate requests consuming every slot
+
+  After: Responsive-serving, Path-delivery
+
+  Verify: Run @rs-adoption with James limited to 4 MiB/s and two 4 MiB replies. Compare libp2p alone with both transports active. Track admissions per holder and shard across transports. Verify two distinct overlapping transfers, no duplicate charge for the same shard, bounded retries on busy without treating the unit as absent, and fallback after a path fails. Keep the same limits on both runs.

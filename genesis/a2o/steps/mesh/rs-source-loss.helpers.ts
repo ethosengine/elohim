@@ -232,3 +232,69 @@ export async function concurrentHouseholdRead(
     return result.value;
   });
 }
+
+// One receiver log is ordered. A completion alone can be a miss, and two
+// successful transfers in one read window can still be strictly sequential.
+function verifiedRaces(fields: LogRow[], units: Set<string>, source: TransferSource) {
+  const active = new Map<string, { background: boolean; start: number; verified?: number }>();
+  const finished: {
+    cid: string;
+    background: boolean;
+    start: number;
+    verified: number;
+    end: number;
+  }[] = [];
+  for (const [index, row] of fields.entries()) {
+    const cid = String(row.shard_cid ?? row.blob_cid);
+    if (!units.has(cid)) continue;
+    if (row.message === 'admitted unit race' && typeof row.background === 'boolean') {
+      assert.ok(!active.has(cid), 'ambiguous concurrent admission for one unit');
+      active.set(cid, { background: row.background, start: index });
+      continue;
+    }
+    const race = active.get(cid);
+    if (!race) continue;
+    if (receivedFrom(row, source)) race.verified ??= index;
+    if (row.message !== 'unit race completed' || row.background !== race.background) continue;
+    active.delete(cid);
+    if (race.verified !== undefined) {
+      finished.push({ cid, ...race, verified: race.verified, end: index });
+    }
+  }
+  return finished;
+}
+
+export function verifiedOverlap(fields: LogRow[], units: Set<string>, source: TransferSource) {
+  const finished = verifiedRaces(fields, units, source);
+  for (const repair of finished.filter(r => r.background)) {
+    const read = finished.find(
+      r =>
+        !r.background &&
+        r.cid !== repair.cid &&
+        r.start < repair.verified &&
+        repair.start < r.verified
+    );
+    if (read) return { repair, read };
+  }
+  return undefined;
+}
+
+/** Local device samples include unrelated active bytes. Count every unit
+ * admitted during the observed window, including failed races. */
+export function recoveryPeaks(fields: LogRow[]) {
+  const open = new Set<string>();
+  let bytes = 0;
+  let races = 0;
+  for (const row of fields) {
+    if (typeof row.shard_cid !== 'string') continue;
+    if (row.message === 'unit race completed') open.delete(row.shard_cid);
+    if (row.message !== 'admitted unit race') continue;
+    assert.ok(!open.has(row.shard_cid), 'duplicate outstanding unit');
+    open.add(row.shard_cid);
+    races = Math.max(races, open.size);
+    const sample = Number(row.active_bytes);
+    assert.ok(Number.isSafeInteger(sample) && sample > 0, 'missing device byte sample');
+    bytes = Math.max(bytes, sample);
+  }
+  return { races, bytes };
+}

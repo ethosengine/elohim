@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Responsive-serving, Pool-pressure, status unchanged). On 6bf3402fe1 the storage gate recorded bafyreibi7kyv75q… with 6,058 passes and 58 ignored. The loopback swarm answered Have and returned busy for a shard while a whole reply was paced. Shared byte permits, private refusal, foreground recovery with zero background slots, an invalid policy and renewed loss during cooldown passed. The household passed 135 delivery steps at 220354Z and 50 readiness steps at 220743Z. The launcher initially missed Matthew. All three live DNA maps matched the installed cells on recheck. Feedback capture was incomplete. Reports remain in pantry-serving-1230.
-    evidence-fingerprint: sha256:74042b64743b7874
-    evidence-bytes: 47247
-    evidence-entries: 45
+      DELTA 2026-12-30 (Repair-contention, Path-contention, status unchanged). With Matthew stopped, Jessica and James each had two slots and 8 MiB, upload limits of 32 and 4 MiB/s respectively and a 15 s read budget on Jessica. In @rs-adoption household 224109Z on libp2p both readers verified 68 MiB at the first attempt in 20.72 and 27.32 s. Five distinct shards, zero repeats, two background completions and an overlapping verified reader and repair peaked at two slots and 8 MiB. The repair receipt named James’s revised description. On dual 224347Z James served the same shard twice within 10 ms, Jessica logged 11 busy responses by 22:44:46 and a retry still returned 503. Keep the dual path open. The idle and two-reader control passed on dual 222210Z. Reports and policy copies remain in pantry-serving-1230 despite incomplete feedback capture. Story review in correctness, interpretability and preference order was 3/0/0 then 0/2/0. Fixed the cold check, distinct transfers and repair receipt, and deadline scope. Measured all observed admissions. The 30 s repair receipt wait remains a harness limit outside the story.
+    evidence-fingerprint: sha256:188e9bb4ee97f5c0
+    evidence-bytes: 48374
+    evidence-entries: 46
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
