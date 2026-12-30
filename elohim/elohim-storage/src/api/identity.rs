@@ -24,6 +24,7 @@ use http_body_util::Full;
 use hyper::{body::Incoming, Method, Request, Response};
 
 use crate::db::humans::{CreateHumanInput, UpdateHumanInput};
+use crate::db::models::Human;
 use crate::db::{humans, session_human_view, upgrade_prompt_view, AppContext, DbPool};
 use crate::error::StorageError;
 use crate::services::response;
@@ -120,8 +121,18 @@ async fn register_human(
     };
 
     let mut conn = get_conn(pool)?;
-    let human = humans::create_human(&mut conn, input)?;
-    Ok(response::created(&HumanView::from(human)))
+    registration_response(humans::create_human(&mut conn, input))
+}
+
+/// A row that exists is answered here with 409: an error that leaves the handler goes out as 500.
+fn registration_response(
+    created: Result<Human, StorageError>,
+) -> Result<Response<Full<Bytes>>, StorageError> {
+    match created {
+        Ok(human) => Ok(response::created(&HumanView::from(human))),
+        Err(taken @ StorageError::AlreadyExists(_)) => Ok(response::error_response(taken)),
+        Err(other) => Err(other),
+    }
 }
 
 /// Request body for `POST /api/v1/identity/heal`.
@@ -370,4 +381,17 @@ fn extract_agent_key(
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registering_a_human_that_exists_answers_409_and_other_errors_still_escape() {
+        let taken = registration_response(Err(StorageError::AlreadyExists("human".into())));
+        assert_eq!(taken.unwrap().status(), hyper::StatusCode::CONFLICT);
+        let fault = registration_response(Err(StorageError::Internal("disk".into())));
+        assert!(matches!(fault, Err(StorageError::Internal(_))));
+    }
 }
