@@ -323,7 +323,12 @@ fn running_deadline(
             // both, the exit counts.
             for _ in 0..4 {
                 match child_event(pid) {
-                    Some(event) => seen = Some(event),
+                    Some(event) => {
+                        // Collection consumes the event. Include a freeze during that poll
+                        // in this tick, but leave the boundary alone on an empty poll.
+                        now = Instant::now();
+                        seen = Some(event);
+                    }
                     None => break,
                 }
             }

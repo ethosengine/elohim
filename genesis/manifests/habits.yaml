@@ -1882,10 +1882,10 @@ habits:
     status: unwired
     active: false
     evidence: >
-      DELTA 2026-12-30 (row 159, still unwired). A 1.5 s pause between the clock read and the exit check left no gap in the identity runner’s report. Closing the tick when exit is observed preserves the gap without raising either limit. The forced pause failed before the change and passed after it, with 353 device-runtime library tests passing on Ethosengine.
-    evidence-fingerprint: sha256:ed99ec0c6a14eb76
-    evidence-bytes: 27977
-    evidence-entries: 30
+      DELTA 2026-12-30 (row 159 follow-up, still unwired). Both reviewers identified the same window on a continue. The forced pause charged 1,508 ms against a 1,000 ms budget and timed out before the fix. The runner now closes the interval when it collects a stop or continue. Empty polls leave the boundary unchanged. All 354 device-runtime library tests passed on Ethosengine.
+    evidence-fingerprint: sha256:86df0ac5cce3aa07
+    evidence-bytes: 28351
+    evidence-entries: 31
     first_move: >
       Slice S1 of the envelope-station sprint: the pure limit chain in elohim/ark/core/src/limits.rs
       and its one reader in elohim/eprfs/device-runtime, tested over fixture cgroup trees. Only then

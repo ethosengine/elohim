@@ -4215,6 +4215,8 @@ enum Resume {
     CandidateExitsFirst,
     /// The runner stops itself between its first timestamp and the child poll.
     PauseBeforePoll,
+    /// The same pause, with the candidate still running when the runner resumes.
+    PauseBeforeContinue,
     /// Both are continued at once and the candidate is still running when the runner ticks,
     /// so the runner collects its continue.
     Together,
@@ -4308,10 +4310,14 @@ fn freeze_runner_with_candidate_and_child(
     } else {
         settled_script(&dir.path().join("candidate/brit"), &body);
     }
+    let pause_before_poll = matches!(
+        resume,
+        Resume::PauseBeforePoll | Resume::PauseBeforeContinue
+    );
     let config = json!({
         "dir": dir.path(),
         "land": land,
-        "pause_before_poll": matches!(resume, Resume::PauseBeforePoll),
+        "pause_before_poll": pause_before_poll,
         "budget_ms": u64::try_from(ROW159_BUDGET.as_millis()).unwrap(),
         "ceiling_ms": 60_000,
     });
@@ -4380,7 +4386,7 @@ fn freeze_runner_with_candidate_and_child(
         "the runner's clock never ticked for run {hold_from}"
     );
     // io-guard's order: the runner (the root of this tree), then the candidate.
-    if !matches!(resume, Resume::PauseBeforePoll) {
+    if !pause_before_poll {
         signal(runner_pid, libc::SIGSTOP);
     }
     wait_for_state(runner_pid, 'T');
@@ -4402,7 +4408,7 @@ fn freeze_runner_with_candidate_and_child(
             wait_for_state(candidate, 'Z');
             signal(runner_pid, libc::SIGCONT);
         }
-        Resume::Together => {
+        Resume::Together | Resume::PauseBeforeContinue => {
             signal(candidate, libc::SIGCONT);
             signal(runner_pid, libc::SIGCONT);
             std::thread::sleep(Duration::from_millis(200));
@@ -4464,6 +4470,14 @@ fn identity_accounts_for_a_freeze_between_clock_read_and_exit_observation() {
     assert_eq!(report["refusal"], Value::Null, "{report}");
     assert_eq!(report["version"], "brit fixture", "{report}");
     assert_freeze_uncharged(&report, "Some(Exited)");
+}
+
+#[test]
+fn identity_accounts_for_a_freeze_between_clock_read_and_continue_observation() {
+    let report = freeze_runner_with_candidate(false, 1, Resume::PauseBeforeContinue);
+    assert_eq!(report["refusal"], Value::Null, "{report}");
+    assert_eq!(report["version"], "brit fixture", "{report}");
+    assert_freeze_uncharged(&report, "Some(Continued)");
 }
 
 #[test]
