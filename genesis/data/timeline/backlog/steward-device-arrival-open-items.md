@@ -6307,7 +6307,20 @@ During genesis 1864 the alpha doorway answered 503 for app files from 12:25:29Z 
 recovered alone. elohim.host answered 200 throughout. Genesis 1859 to 1863 logged similar 503s while registering people. A stall of
 storage after seeding is suspected and not proven.
 
-**Done when** the stall is found in storage's own readings, and a seeding run leaves app files reachable.
+**Cause found (2026-12-30).** It is no stall of storage. A visitor met it during genesis 1869: at 23:09:23Z every script, style and font of
+the landing page answered 503 on alpha.elohim.host and doorway-alpha.elohim.host, `circuit: open`, `errorStreak: 7`, and at 23:09:43Z they
+answered 200. `seed-humans` creates the storage row of each housed person again on every run. `create_human` in
+`elohim-storage/src/db/humans.rs` turns the refusal of an existing row into `Internal`, which is a 500, and the doorway counts a 500 as a
+failure of storage. Three within 20 s close the doorway's way to storage for 30 s, for every route. The first three people passed, and each
+of the next four was refused twice and then failed the one trial call, which began another 30 s. That is seven failures and about two
+minutes. Read in the source and in the logs; not replayed on a test network.
+
+**Changed (2026-12-30).** `seed-humans` asks `GET /api/v1/identity/{id}/profile` first and creates only a missing row.
+
+**Still open.** (1) `create_human` must answer 409 for a row that exists; that changes storage and so waits for the next alpha update.
+(2) One route that keeps answering 500 still takes the landing page's files with it, because the doorway keeps one circuit per storage peer.
+
+**Done when** a seeding run logs no `503 shed on POST /api/v1/identity/register` and app files stay reachable throughout it.
 
 ## Row 353 — `epr-cli` has clippy errors when it is built without `peer` (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-28)
 

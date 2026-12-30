@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { registerHuman, selectActiveHumans } from "../seed-humans.js";
+import { registerHuman, seedProjectionRow, selectActiveHumans } from "../seed-humans.js";
 
 const DOORWAY = "http://fake-doorway.test";
 const matthew = {
@@ -113,5 +113,38 @@ describe("seed-humans binding verification", () => {
     expect(active).toEqual([]);
     expect(fn).not.toHaveBeenCalled();
     expect(selectActiveHumans([matthew], new Set())).toEqual([matthew]);
+  });
+});
+
+describe("seed-humans projection row", () => {
+  const housed = { ...matthew, householdId: "household-dowell" };
+  function fakeStorage(profile: number, register: number): string[] {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        asked.push(`${init?.method ?? "GET"} ${url.slice(DOORWAY.length)}`);
+        return new Response("{}", { status: url.endsWith("/profile") ? profile : register });
+      }),
+    );
+    return asked;
+  }
+
+  it("never sends a create for a row that exists (it answers 500 and closes the doorway's circuit)", async () => {
+    const asked = fakeStorage(200, 500);
+    expect(await seedProjectionRow(DOORWAY, housed)).toEqual({ result: "exists" });
+    expect(asked).toEqual(["GET /api/v1/identity/human-matthew-manager/profile"]);
+  });
+
+  it("creates a row that is missing", async () => {
+    const asked = fakeStorage(404, 201);
+    expect(await seedProjectionRow(DOORWAY, housed)).toEqual({ result: "created" });
+    expect(asked.at(-1)).toBe("POST /api/v1/identity/register");
+  });
+
+  it("still tries the create when the lookup gives no answer", async () => {
+    const asked = fakeStorage(500, 409);
+    expect(await seedProjectionRow(DOORWAY, housed)).toEqual({ result: "exists" });
+    expect(asked).toHaveLength(2);
   });
 });

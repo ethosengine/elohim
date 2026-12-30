@@ -517,8 +517,13 @@ type BridgeResult = 'created' | 'exists' | 'skipped' | 'failed';
  * a re-run against a non-wiped projection DB) is reported as 'exists' and
  * left untouched; its household_id is NOT healed here (that is the
  * household_backfill / replayer's job). A fresh seed pass gets the value.
+ *
+ * It asks first whether the row exists, and creates only a missing one. Storage
+ * answers a create of an existing row with 500, and a doorway that counts three
+ * such failures within 20 s closes its circuit to storage. On 2026-12-30 that
+ * refused every script and style of the landing page while people were seeded.
  */
-async function seedProjectionRow(
+export async function seedProjectionRow(
   doorwayUrl: string,
   human: HumansJsonHuman,
   agentPubKey?: string
@@ -545,6 +550,16 @@ async function seedProjectionRow(
   }
 
   try {
+    // 200 = the row is there; 404 = it is not. Any other answer decides nothing.
+    const existing = await sendRetryingShed(
+      () => fetch(`${doorwayUrl}/api/v1/identity/${encodeURIComponent(human.id)}/profile`),
+      'GET /api/v1/identity/{id}/profile'
+    );
+    await existing.body?.cancel();
+    if (existing.status === 200) {
+      return { result: 'exists' };
+    }
+
     const res = await sendRetryingShed(() => fetch(`${doorwayUrl}/api/v1/identity/register`, {
       method: 'POST',
       headers,
