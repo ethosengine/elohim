@@ -23,6 +23,10 @@ use tracing::{debug, error, info, warn};
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
 
 use crate::blob_store::BlobStore;
+use crate::p2p::blob_protocol::BlobFetchResponse;
+use crate::services::pool_reservoir::ReplyPermit;
+
+pub(crate) const BUSY: &str = "busy: retry later";
 use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::p2p::shard_protocol::{self, ShardRequest, ShardResponse};
@@ -105,8 +109,41 @@ impl ShardService {
     /// unchanged this station: `Have` and `GetManifest` answer about bytes the
     /// requester must already name, and `Push` is inbound.
     pub async fn handle(&self, requester: &Requester, request: ShardRequest) -> ShardResponse {
+        self.prepare(requester, request).await.0
+    }
+
+    pub(crate) fn admit(&self, payload: bool) -> Option<ReplyPermit> {
+        self.blob_store.exchange.admit_reply(payload)
+    }
+
+    pub(crate) async fn prepare(
+        &self,
+        requester: &Requester,
+        request: ShardRequest,
+    ) -> (ShardResponse, Option<ReplyPermit>) {
+        if matches!(
+            requester.transport,
+            crate::services::custody_standing::TransportId::Local
+        ) {
+            return (self.handle_admitted(requester, request, None).await, None);
+        }
+        let Some(mut permit) = self.admit(matches!(request, ShardRequest::Get { .. })) else {
+            return (ShardResponse::Error(BUSY.into()), None);
+        };
+        let reply = self
+            .handle_admitted(requester, request, Some(&mut permit))
+            .await;
+        (reply, Some(permit))
+    }
+
+    pub(crate) async fn handle_admitted(
+        &self,
+        requester: &Requester,
+        request: ShardRequest,
+        permit: Option<&mut ReplyPermit>,
+    ) -> ShardResponse {
         match request {
-            ShardRequest::Get { cid } => self.handle_get(requester, cid).await,
+            ShardRequest::Get { cid } => self.handle_get(requester, cid, permit).await,
             ShardRequest::Have { cid } => self.handle_have(cid).await,
             ShardRequest::Push {
                 cid,
@@ -327,7 +364,33 @@ impl ShardService {
         Err(first.unwrap_or(WithholdReason::AuthorityUnavailable))
     }
 
-    async fn handle_get(&self, requester: &Requester, cid: ByteCid) -> ShardResponse {
+    pub(crate) async fn whole_reply(
+        &self,
+        requester: &Requester,
+        cid: ByteCid,
+        permit: &mut ReplyPermit,
+    ) -> BlobFetchResponse {
+        let mut answer = self.handle_get(requester, cid, Some(permit)).await;
+        if matches!(answer, ShardResponse::NotFound) {
+            answer = self.handle_get_manifest(cid);
+        }
+        match answer {
+            ShardResponse::Data(bytes) => BlobFetchResponse::found(bytes),
+            ShardResponse::Error(e) => BlobFetchResponse::error(e),
+            ShardResponse::Manifest(m) if !m.stripes.is_empty() => {
+                BlobFetchResponse::manifest_only(*m)
+            }
+            ShardResponse::Manifest(_) | ShardResponse::NotFound => BlobFetchResponse::not_found(),
+            _ => BlobFetchResponse::error("unexpected payload response"),
+        }
+    }
+
+    async fn handle_get(
+        &self,
+        requester: &Requester,
+        cid: ByteCid,
+        permit: Option<&mut ReplyPermit>,
+    ) -> ShardResponse {
         let hash = cid.to_string();
         debug!(cid = %hash, "Handling shard Get request");
         // Station 3b: the bytes of a blob referenced ONLY by private rows leave
@@ -355,7 +418,11 @@ impl ShardService {
         // Size BEFORE bytes. A payload larger than one frame can never be served
         // under this name, so reading and hashing it only buys a refusal. An
         // oversize whole-bytes ask is exactly the question `GetManifest` answers.
-        if let Some(len) = self.declared_len(&cid).await {
+        let length = match self.declared_len(&cid).await {
+            Ok(len) => len,
+            Err(e) => return ShardResponse::Error(e.to_string()),
+        };
+        if let Some(len) = length {
             if !crate::p2p::shard_protocol::payload_fits_frame(len) {
                 let pivot = self.handle_get_manifest(cid);
                 info!(
@@ -368,6 +435,11 @@ impl ShardService {
                 );
                 return pivot;
             }
+            if permit.is_some_and(|p| !p.reserve(len)) {
+                return ShardResponse::Error(BUSY.into());
+            }
+        } else {
+            return ShardResponse::NotFound;
         }
 
         // The store verifies the whole payload against its CID before returning a
@@ -377,7 +449,11 @@ impl ShardService {
                 info!(cid = %hash, size = data.len(), "Serving shard");
                 ShardResponse::Data(data.to_vec())
             }
-            Err(_) => {
+            Err(
+                StorageError::BlobNotFound(_)
+                | StorageError::NotFound(_)
+                | StorageError::HashMismatch { .. },
+            ) => {
                 // An unexpired compute attachment answers from its own store, which
                 // verifies it against the CID and its lease (C10: the payload store
                 // never falls back to it, so every serve site asks it explicitly).
@@ -392,6 +468,7 @@ impl ShardService {
                     }
                 }
             }
+            Err(e) => ShardResponse::Error(e.to_string()),
         };
         if let ShardResponse::Data(ref data) = response {
             if !matches!(
@@ -405,16 +482,37 @@ impl ShardService {
         response
     }
 
-    /// The payload size for `cid` without materialising the payload: the store's
-    /// own length, else the durable manifest's `byte_len`. `None` means this node
-    /// cannot say, and the frame budget is enforced at serialization.
-    async fn declared_len(&self, cid: &ByteCid) -> Option<u64> {
-        if let Ok(len) = self.blob_store.size(cid).await {
-            return Some(len);
+    /// Check both byte stores before allocating. A manifest alone can
+    /// pivot a whole-object request without charging for absent bytes.
+    async fn declared_len(&self, cid: &ByteCid) -> Result<Option<u64>, StorageError> {
+        match self.blob_store.size(cid).await {
+            Ok(len) => return Ok(Some(len)),
+            Err(
+                StorageError::NotFound(_)
+                | StorageError::BlobNotFound(_)
+                | StorageError::HashMismatch { .. },
+            ) => (),
+            Err(e) => return Err(e),
         }
-        let pool = self.db_pool.as_ref()?;
-        let mut conn = pool.get().ok()?;
-        crate::db::shard_manifests::resolve_manifest_by_cid(&mut conn, cid).map(|m| m.byte_len)
+        if let Some(len) = crate::compute_payload_store::attachment_len(
+            self.blob_store.root_dir(),
+            &cid.to_string(),
+        )
+        .await
+        {
+            return Ok(Some(len));
+        }
+        let Some(pool) = &self.db_pool else {
+            return Ok(None);
+        };
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        Ok(
+            crate::db::shard_manifests::resolve_manifest_by_cid(&mut conn, cid)
+                .map(|m| m.byte_len)
+                .filter(|len| !shard_protocol::payload_fits_frame(*len)),
+        )
     }
 
     /// The composite pivot: a peer that holds a blob only as RS shards (its
@@ -1152,6 +1250,9 @@ mod tests {
             .ward_of_content("witness-private", WARD);
         let (svc, hash) = gated_service(fake).await;
         let digest = hash.to_string();
+        let mut permit = svc.admit(true).unwrap();
+        assert!(matches!(svc.whole_reply(&stranger,hash,&mut permit).await,
+            crate::p2p::BlobFetchResponse::Error(e) if e.starts_with("reach-withheld: ")));
         // The fake keys the ward by digest as well, mirroring production.
         match svc.handle(&stranger, ShardRequest::Get { cid: hash }).await {
             ShardResponse::Error(msg) => {

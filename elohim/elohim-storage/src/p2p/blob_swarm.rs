@@ -417,12 +417,6 @@ async fn fetch_units(
                 return (index, shard_cid, Ok(bytes.to_vec()), permit);
             }
             let fanout = per_shard_parallelism.min(candidates.len());
-            let policy = &params.blob_store.exchange.policy;
-            if policy.recovery_slots == Some(0)
-                || (background && policy.quota.cpu_millis == Some(0))
-            {
-                return (index, shard_cid, Err(FetchOutcome::BudgetExhausted), permit);
-            }
             let Some(per_shard_parallelism) = admission.reserve(&mut permit, size, fanout).await
             else {
                 return (index, shard_cid, Err(FetchOutcome::BudgetExhausted), permit);
@@ -636,6 +630,11 @@ pub(crate) async fn background_fetch(
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
+    // Apply the discretionary limit before even the initial whole-object race.
+    let policy = &params.blob_store.exchange.policy;
+    if policy.recovery_slots == Some(0) || policy.quota.cpu_millis == Some(0) {
+        return SwarmRaceOutcome::NoCandidates;
+    }
     fetch_composite(blob_cid, candidates, db, fresh_after, params, true).await
 }
 

@@ -211,6 +211,7 @@ pub(crate) struct Exchange {
     pub(crate) policy: Policy,
     reservation: Mutex<()>,
     upload: Mutex<()>,
+    inbound: std::sync::OnceLock<Inbound>,
 }
 
 impl BlobStore {
@@ -275,5 +276,58 @@ impl BlobStore {
         ))
         .await;
         true
+    }
+}
+
+use std::sync::Arc;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// Separate from recovery draws so reciprocal requests cannot deadlock.
+struct Inbound {
+    payloads: Arc<Semaphore>,
+    control: Arc<Semaphore>,
+    bytes: Arc<Semaphore>,
+}
+
+/// Held until transport completion, including queued, paced replies.
+pub struct ReplyPermit {
+    _slot: OwnedSemaphorePermit,
+    budget: Arc<Semaphore>,
+    bytes: Option<OwnedSemaphorePermit>,
+}
+
+impl ReplyPermit {
+    pub(crate) fn reserve(&mut self, len: u64) -> bool {
+        let Ok(n) = u32::try_from(len) else {
+            return false;
+        };
+        self.bytes = self.budget.clone().try_acquire_many_owned(n).ok();
+        self.bytes.is_some()
+    }
+}
+
+impl Exchange {
+    pub(crate) fn admit_reply(&self, payload: bool) -> Option<ReplyPermit> {
+        let limits = self.inbound.get_or_init(|| {
+            // Cap unconfigured peers at eight concurrent payloads. Metadata
+            // has its own small lane, independent of upload pacing.
+            let slots = self.policy.recovery_slots.unwrap_or(8).clamp(1, 8);
+            let bytes = self.policy.byte_limit().unwrap_or(u32::MAX) as usize;
+            Inbound {
+                payloads: Arc::new(Semaphore::new(slots)),
+                control: Arc::new(Semaphore::new(2)),
+                bytes: Arc::new(Semaphore::new(bytes.min(Semaphore::MAX_PERMITS))),
+            }
+        });
+        let lane = if payload {
+            &limits.payloads
+        } else {
+            &limits.control
+        };
+        Some(ReplyPermit {
+            _slot: lane.clone().try_acquire_owned().ok()?,
+            budget: limits.bytes.clone(),
+            bytes: None,
+        })
     }
 }

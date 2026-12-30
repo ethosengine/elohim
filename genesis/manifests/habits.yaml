@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Pool-recovery, Whole-restore, Repair-contention, status unchanged). The native blob tests in shard_frame_budget restored a 32 KiB public copy across two fixture collectives with 64 KiB left in reserve. One byte less headroom moved zero bytes and left the deficit open. The controlled 68 MiB test queued two repairs and two readers with an 8 MiB peak and all ten database connections free at the stalled transfer. In household 20261230T190444Z-97f633c1 both readers verified 68 MiB on the first request in 3.82 and 6.08 seconds with five distinct transfers and zero repeats. No background race finished in that window. On 3dcb694733 the timed restart, steady read, corruption repair and two-source outage passed on dual, iroh and libp2p (191636Z, 192434Z, 192530Z, last transport verified by receipts). Storage passed 6,054 tests with 58 ignored. Live adoption overlap, verified collective recipient bindings and independent steward and site loss remain open.
-    evidence-fingerprint: sha256:1b35a8deb6122165
-    evidence-bytes: 46212
-    evidence-entries: 43
+      DELTA 2026-12-30 (Parent-recheck, status unchanged). A truncated sibling escaped the early length check when a different gap was filled. The blob-store gate passed the two-parent regression in one_copy. On a size mismatch the owner checks that unit against its own CID before withdrawing dependent offers. A transient stat failure still gives no verdict on the unit.
+    evidence-fingerprint: sha256:811ee049c1650d55
+    evidence-bytes: 46580
+    evidence-entries: 44
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

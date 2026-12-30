@@ -45,6 +45,17 @@ pub trait ShardBackend: Send + Sync + 'static {
     /// transport: before it, [`IrohShardProtocol::accept`] held the
     /// [`Connection`] — and therefore the remote `NodeId` — and discarded it.
     async fn handle(&self, requester: &Requester, req: ShardRequest) -> ShardResponse;
+
+    async fn prepare(
+        &self,
+        requester: &Requester,
+        req: ShardRequest,
+    ) -> (
+        ShardResponse,
+        Option<crate::services::pool_reservoir::ReplyPermit>,
+    ) {
+        (self.handle(requester, req).await, None)
+    }
 }
 
 #[derive(Clone)]
@@ -76,7 +87,7 @@ impl ProtocolHandler for IrohShardProtocol {
             let req: ShardRequest = read_frame(&mut recv, SHARD_TRANSFER_MAX_FRAME_SIZE)
                 .await
                 .map_err(io_to_accept)?;
-            let res = self.backend.handle(&requester, req).await;
+            let (res, _permit) = self.backend.prepare(&requester, req).await;
             write_frame_bounded(&mut send, &res, SHARD_TRANSFER_MAX_FRAME_SIZE)
                 .await
                 .map_err(io_to_accept)?;

@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 77
+version: 79
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -164,7 +164,7 @@ version: 77
 
 - **Archive-yield** — An interactive draw stays responsive while archive replication runs
 
-  After: Path-delivery, Repair-contention
+  After: Path-delivery, Repair-contention, Responsive-serving
 
   Verify: Measure idle and saturated interactive reads under each declared peer budget. Account queued, throttled and failed transfers separately and show archive progress after the foreground load ends.
 
@@ -360,7 +360,7 @@ version: 77
 
   After: Pool-stock
 
-  Verify: Compare stock and replenishment with declared bounds. Check one transient, sustained depletion, immediate loss, recovery margin, cooldown and stale inputs. Show a demand only within authorized scope.
+  Verify: Compare stock and replenishment with declared bounds. Check transient and sustained depletion. During cooldown require a new or worsening loss to interrupt it once. Repeat the shortage and replay stale evidence, then recover and lose a copy again. Show a demand only within authorized scope.
 
 - **Pool-balance** — A collective can ask another to restore a deficit within existing authority
 
@@ -373,3 +373,9 @@ version: 77
   After: Pool-balance
 
   Verify: Use two fixture collectives and an active scoped commitment. Lose a peer, transfer fresh verified bytes, remeasure both pools, replay and partition. The recipient recovers coverage and the supplier retains its reserve. One host proves no site diversity.
+
+- **Responsive-serving** — A peer can answer control requests while a slow upload waits
+
+  After: Device-capacity
+
+  Verify: Pace a whole object and a shard on the same device. Keep custody checks on both transports. Bound waiting replies and bytes before reading, signal busy at capacity, answer presence probes and release permits on cancellation. Pause extra service on invalid policy while retaining local reads.

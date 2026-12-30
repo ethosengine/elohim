@@ -47,6 +47,17 @@ impl std::fmt::Debug for ShardServiceBackend {
 
 #[async_trait::async_trait]
 impl ShardBackend for ShardServiceBackend {
+    async fn prepare(
+        &self,
+        requester: &Requester,
+        req: ShardRequest,
+    ) -> (
+        ShardResponse,
+        Option<crate::services::pool_reservoir::ReplyPermit>,
+    ) {
+        self.service.prepare(requester, req).await
+    }
+
     async fn handle(&self, requester: &Requester, request: ShardRequest) -> ShardResponse {
         self.service.handle(requester, request).await
     }

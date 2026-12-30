@@ -37,6 +37,9 @@ conductor_admin_internal_port = 4444
 # [reservoir]
 # storage_level = 3  # 0–2 retain capacity for local use only
 # runtime_reserve_bytes = 1073741824
+# Zero recovery slots pause background pulls. One foreground lane remains.
+# Zero upload rate pauses remote payloads. Local reads remain available.
+# Invalid policy pauses uploads, background pulls and new reserves. Restart after correction.
 # recovery_slots = 2
 # inflight_bytes = 16777216
 # upload_bytes_per_second = 1048576

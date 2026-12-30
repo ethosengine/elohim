@@ -138,6 +138,11 @@ pub async fn owner_expiry(root: &Path, address: &str, owner: &str) -> Option<u64
     leases(&meta).await.ok()?.owners.get(owner).copied()
 }
 
+pub(crate) async fn attachment_len(root: &Path, address: &str) -> Option<u64> {
+    let (data, _) = paths(root, address).ok()?;
+    fs::metadata(data).await.ok().map(|m| m.len())
+}
+
 pub async fn get(root: &Path, address: &str) -> Result<Vec<u8>, StorageError> {
     if !contains(root, address).await {
         return Err(StorageError::NotFound(address.into()));

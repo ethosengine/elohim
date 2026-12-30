@@ -197,9 +197,17 @@ fn scope_aliases_expiry_pressure_and_recovery_margin() {
     assert_eq!(ctl.sample(Some(&low), None, at(8)), Pressure::Request);
     let edge = stock(&[read("a", "disk", 52)], 1);
     assert_eq!(ctl.sample(Some(&edge), None, at(9)), Pressure::Cooling);
-    assert_eq!(ctl.sample(Some(&healthy), None, at(10)), Pressure::Stable);
-    assert_eq!(ctl.sample(Some(&under), None, at(11)), Pressure::Request);
+    // A loss interrupts the cooldown of a capacity request. A replay cannot.
+    assert_eq!(ctl.sample(Some(&under), None, at(10)), Pressure::Request);
+    assert_eq!(ctl.sample(Some(&healthy), None, at(9)), Pressure::Unknown);
+    assert_eq!(ctl.sample(Some(&under), None, at(11)), Pressure::Cooling);
     assert_eq!(ctl.sample(Some(&under), None, at(12)), Pressure::Cooling);
+    let worse = stock(&rows, 3);
+    assert_eq!(ctl.sample(Some(&worse), None, at(13)), Pressure::Request);
+    assert_eq!(ctl.sample(None, None, at(14)), Pressure::Unknown);
+    assert_eq!(ctl.sample(Some(&worse), None, at(15)), Pressure::Cooling);
+    assert_eq!(ctl.sample(Some(&healthy), None, at(16)), Pressure::Stable);
+    assert_eq!(ctl.sample(Some(&under), None, at(17)), Pressure::Request);
     assert_eq!(ctl.sample(Some(&under), None, at(90)), Pressure::Unknown);
     assert!(PoolStock::observe("a", cid, 1, &rows, at(90)).is_none());
     assert!(PoolStock::observe("unseen", cid, 1, &rows, now).is_none());

@@ -158,6 +158,7 @@ pub struct Controller {
     cooldown: TimeDelta,
     since: Option<DateTime<Utc>>,
     last: Option<DateTime<Utc>>,
+    deficit: u64,
     requested: Option<DateTime<Utc>>,
     key: Option<(String, ByteCid)>,
 }
@@ -180,6 +181,7 @@ impl Controller {
             cooldown,
             since: None,
             last: None,
+            deficit: 0,
             requested: None,
             key: None,
         })
@@ -200,7 +202,10 @@ impl Controller {
             return Pressure::Unknown;
         }
         self.last = Some(now);
-        let loss = s.coverage.deficit.measure() > 0;
+        let deficit = s.coverage.deficit.measure();
+        let new_loss = deficit > self.deficit;
+        self.deficit = deficit;
+        let loss = deficit > 0;
         let level = s.headroom as f64;
         let draining = flows
             .and_then(|f| f.net_change().ok())
@@ -214,7 +219,7 @@ impl Controller {
             return Pressure::Stable;
         }
         let started = *self.since.get_or_insert(now);
-        if self.requested.is_some_and(|at| now - at < self.cooldown) {
+        if !new_loss && self.requested.is_some_and(|at| now - at < self.cooldown) {
             return Pressure::Cooling;
         }
         if !loss && now - started < self.dwell {

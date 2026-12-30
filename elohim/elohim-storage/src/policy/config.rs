@@ -137,8 +137,22 @@ impl PolicyConfig {
                     tracing::error!(
                         policy_path = %path.display(),
                         error = %e,
-                        "peer policy file did not load — the operator's policy is NOT in force; running under the built-in policy"
+                        "invalid peer policy — uploads, background recovery and new reserves paused until corrected"
                     );
+                    // Keep valid limits outside a mistyped reservoir section.
+                    let mut safe = std::fs::read_to_string(path)
+                        .ok()
+                        .and_then(|s| s.parse::<toml::Table>().ok())
+                        .and_then(|mut table| {
+                            table.remove("reservoir");
+                            table.try_into::<Self>().ok()
+                        })
+                        .unwrap_or_else(Self::builtin);
+                    safe.reservoir.upload_bytes_per_second = Some(0);
+                    safe.reservoir.recovery_slots = Some(0);
+                    safe.pool.accept_general_traffic = AutoOrBool::Bool(false);
+                    safe.stewardship.accept_new_reserves = AutoOrBool::Bool(false);
+                    return safe;
                 }
                 Self::builtin()
             }
@@ -159,6 +173,22 @@ mod tests {
         std::fs::write(&bad, "[pool]\nmin_free_storage_pct = \"not a number\"").unwrap();
         let malformed = PolicyConfig::load_or_builtin(&bad);
         assert_eq!(malformed.pool.min_free_storage_pct, 20);
+    }
+
+    #[test]
+    fn reservoir_typo_pauses_service_and_preserves_other_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peer.toml");
+        let mut cfg = PolicyConfig::builtin();
+        cfg.pool.min_free_storage_pct = 37;
+        let body = toml::to_string(&cfg)
+            .unwrap()
+            .replace("[reservoir]", "[reservoir]\nrecovery_slotz = 7");
+        std::fs::write(&path, body).unwrap();
+        let loaded = PolicyConfig::load_or_builtin(&path);
+        assert_eq!(loaded.pool.min_free_storage_pct, 37);
+        assert_eq!(loaded.reservoir.recovery_slots, Some(0));
+        assert_eq!(loaded.reservoir.upload_bytes_per_second, Some(0));
     }
 
     #[test]

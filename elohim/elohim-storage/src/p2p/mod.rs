@@ -79,6 +79,7 @@ pub mod replication;
 pub mod replication_schedule;
 pub mod revocation_attestation_message;
 pub mod salvage_gossip;
+mod serving;
 pub mod shamir_transport;
 pub mod shard_protocol;
 pub mod sync_gate;
@@ -901,6 +902,7 @@ pub struct P2PNode {
     swarm: Arc<RwLock<Swarm<ElohimStorageBehaviour>>>,
     /// Blob store for serving shard requests
     blob_store: Arc<BlobStore>,
+    replies: serving::Pending,
     /// Process-lifetime shard service shared with the iroh ALPN backend. Its
     /// custody resolver owns the TTL cache and conductor single-flight.
     shard_service: Arc<crate::shard_service::ShardService>,
@@ -1502,6 +1504,7 @@ fn device_carry_answer(peer: &PeerId, bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Commands sent from HTTP handlers to the P2P event loop.
 pub enum P2PCommand {
+    Serve(Box<serving::Reply>),
     /// One device-consent carrier message to a peer found by local discovery
     /// (`services::device_carrier`).
     DeviceCarry {
@@ -1520,7 +1523,10 @@ pub enum P2PCommand {
         dead_code,
         reason = "retained imperative-publish variant; drain_publish_queue is the sole EPR Head publisher today"
     )]
-    PublishEprHead { id: String, head_bytes: Vec<u8> },
+    PublishEprHead {
+        id: String,
+        head_bytes: Vec<u8>,
+    },
     /// Resolve an EPR Head via Kademlia DHT lookup
     ResolveEpr {
         id: String,
@@ -1549,7 +1555,10 @@ pub enum P2PCommand {
     /// Fire-and-forget: there is no reply channel because the 60s round remains
     /// the reconciliation backstop — a dropped or failed announce costs latency,
     /// never correctness.
-    AnnounceLocalChange { doc_id: String, change_hash: String },
+    AnnounceLocalChange {
+        doc_id: String,
+        change_hash: String,
+    },
     /// Publish a RecoveryInvitation to the `recovery.invitation` gossipsub topic.
     /// Sent by the projection layer after a successful `RecoveryRequestCreated`
     /// upsert. The swarm event loop calls `gossipsub.publish(topic, bytes)`.
@@ -1596,7 +1605,9 @@ pub enum P2PCommand {
     ///
     /// Key prefix `epr-atom:{cid}` — distinct from `epr:{id}` used for EPR Head
     /// put_record to clearly demarcate the atom federation track.
-    KadStartProviding { cid: String },
+    KadStartProviding {
+        cid: String,
+    },
     /// D.7: query Kademlia DHT for peers providing the given CID.
     ///
     /// The reply channel receives the accumulated list of PeerIds once the query
@@ -1615,7 +1626,10 @@ pub enum P2PCommand {
     /// if they want the payload).
     ///
     /// Best-effort: failure is logged but does NOT block the local put.
-    PublishEprAnnounce { topic: String, payload: Vec<u8> },
+    PublishEprAnnounce {
+        topic: String,
+        payload: Vec<u8>,
+    },
     /// P3.4: send `EprAtomRequest::Fetch { cid }` to a specific peer and reply
     /// with the raw envelope bytes on success, or None if the peer responds
     /// NotFound / Error or the request fails at the transport level.
@@ -1648,13 +1662,19 @@ pub enum P2PCommand {
     /// "feedback-signal", .. }` on the existing `/elohim/epr-atom/1.0.0`
     /// request-response protocol — best-effort, fire-and-forget at the command
     /// level.
-    SendDirect { peer: PeerId, payload: Vec<u8> },
+    SendDirect {
+        peer: PeerId,
+        payload: Vec<u8>,
+    },
     /// Phase 3.5 — Light Up the Graph: publish raw bytes to a gossipsub topic.
     ///
     /// Used by [`crate::p2p::adapters::LibP2PGossipPublisher`] (gossip-flood)
     /// for content-reach broadcasts. Best-effort — publish failure (e.g. no
     /// peers subscribed) is logged and does not block the caller.
-    GossipPublish { topic: String, payload: Vec<u8> },
+    GossipPublish {
+        topic: String,
+        payload: Vec<u8>,
+    },
     /// Sign a custody claim about THIS node's own holding with the transport key and
     /// publish it on `elohim/storage/custody/2` through the configured gossip
     /// publisher (both planes in dual mode). `GossipPublish` stays the libp2p leaf
@@ -1662,12 +1682,17 @@ pub enum P2PCommand {
     AnnounceCustody(crate::p2p::custody_announce::CustodyAnnouncement),
     /// The shard service stored pushed bytes under the placer's app scope: record
     /// this node's `self-held` row and announce the holder-signed claim.
-    ClaimHeldShard { cid: ByteCid, h_app_id: String },
+    ClaimHeldShard {
+        cid: ByteCid,
+        h_app_id: String,
+    },
     /// Reconcile this node's projection of `peer_id`'s blob inventory with the
     /// peer over `/elohim/inventory-recon/1.0.0`: issued for a gap the reorder
     /// window could not close, and by the periodic recon tick. Spawns one bounded
     /// session; a completed session re-bases the peer's cursor.
-    ReconcileInventory { peer_id: libp2p::PeerId },
+    ReconcileInventory {
+        peer_id: libp2p::PeerId,
+    },
     /// One recon round trip: send `request` to `peer`, resolve `respond` with the
     /// response or the transport failure.
     InventoryRecon {
@@ -1980,7 +2005,7 @@ impl P2PHandle {
                     // F-A(ii) stub: no swarm in test. Dropping the channel is the
                     // same honest degradation the live path takes when signing
                     // fails — the requester sees an OutboundFailure.
-                    P2PCommand::SendViewFederationResponse { .. } => {}
+                    P2PCommand::Serve(_) | P2PCommand::SendViewFederationResponse { .. } => {}
                 }
             }
         });
@@ -3534,6 +3559,7 @@ impl P2PNode {
                 reason = "the swarm is only touched under this RwLock on the node's own runtime; it is shared, never sent"
             )]
             swarm: Arc::new(RwLock::new(swarm)),
+            replies: Default::default(),
             shard_service: Arc::new(crate::shard_service::ShardService::new(
                 blob_store.clone(),
                 None,
@@ -5895,6 +5921,7 @@ impl P2PNode {
             // is synchronous, so this arm never awaits — the whole point of the
             // detour is that the SLOW half (the slice-build, which may call the
             // conductor) already happened in a spawned task.
+            P2PCommand::Serve(reply) => reply.send(swarm),
             P2PCommand::SendViewFederationResponse {
                 peer,
                 channel,
@@ -6392,25 +6419,12 @@ impl P2PNode {
             ) => {
                 match message {
                     request_response::Message::Request {
-                        request, channel, ..
+                        request,
+                        channel,
+                        request_id,
                     } => {
-                        debug!(peer = %peer, request = ?request, "Received shard request");
-                        // Station 3b (M9): the requesting PeerId was already
-                        // known here and discarded. It is the input the custody
-                        // gate needs to tell a ward or a standing custodian
-                        // apart from a stranger.
-                        let response = self.handle_shard_request(peer, request).await;
-
-                        // Send response
-                        let mut swarm = self.swarm.write().await;
-                        if let Err(e) = swarm
-                            .behaviour_mut()
-                            .shard_protocol
-                            .send_response(channel, response)
-                        {
-                            // Err payload is the whole unsent response — summarize, never Debug-dump it.
-                            warn!(peer = %peer, response = %e.summary(), "Failed to send shard response");
-                        }
+                        self.serve(peer, request_id, serving::Job::Shard(request, channel))
+                            .await;
                     }
                     request_response::Message::Response {
                         request_id,
@@ -6939,6 +6953,7 @@ impl P2PNode {
                     ..
                 },
             ) => {
+                self.replies.finish(serving::Key::Shard(request_id));
                 warn!(peer = %peer, request_id = ?request_id, error = ?error, "Inbound shard request failed");
             }
             behaviour::ElohimStorageBehaviourEvent::ShardProtocol(
@@ -6946,6 +6961,7 @@ impl P2PNode {
                     peer, request_id, ..
                 },
             ) => {
+                self.replies.finish(serving::Key::Shard(request_id));
                 debug!(peer = %peer, request_id = ?request_id, "Shard response sent");
             }
             // T21: /elohim/blob/1.0.0 — explicit-peer blob fetch protocol.
@@ -6955,92 +6971,12 @@ impl P2PNode {
                 request_response::Event::Message { peer, message, .. },
             ) => match message {
                 request_response::Message::Request {
-                    request, channel, ..
+                    request,
+                    channel,
+                    request_id,
                 } => {
-                    // The request's CID was admitted by full decode in the codec; the
-                    // store verifies the whole payload before returning a byte (C5).
-                    let cid = request.cid;
-                    let response = match self.blob_store.get(&cid).await {
-                        Ok(bytes) => {
-                            debug!(
-                                target: "elohim_storage::blob_fetch",
-                                peer = %peer,
-                                cid = %cid,
-                                size = bytes.len(),
-                                "T21: serving blob to peer"
-                            );
-                            BlobFetchResponse::found(bytes.to_vec())
-                        }
-                        Err(StorageError::NotFound(_))
-                        | Err(StorageError::BlobNotFound(_))
-                        | Err(StorageError::HashMismatch { .. }) => {
-                            // An unexpired compute attachment answers from its own
-                            // store (C10: the payload store never falls back to it).
-                            let attachment = crate::compute_payload_store::get(
-                                self.blob_store.root_dir(),
-                                &cid.to_string(),
-                            )
-                            .await
-                            .ok();
-                            // A striped payload held only as shards answers with its
-                            // durable manifest so the requester can shard-fetch.
-                            let manifest = match self.db_pool.as_ref() {
-                                Some(pool) => pool.get().ok().and_then(|mut conn| {
-                                    crate::db::shard_manifests::resolve_manifest_by_cid(
-                                        &mut conn, &cid,
-                                    )
-                                }),
-                                None => None,
-                            };
-                            match (attachment, manifest) {
-                                (Some(bytes), _) => BlobFetchResponse::found(bytes),
-                                (None, Some(m)) if !m.stripes.is_empty() => {
-                                    debug!(
-                                        target: "elohim_storage::blob_swarm",
-                                        peer = %peer,
-                                        cid = %cid,
-                                        units = m.custody_units().len(),
-                                        "Q3: no direct bytes; replying with shard manifest"
-                                    );
-                                    BlobFetchResponse::manifest_only(m)
-                                }
-                                _ => {
-                                    debug!(
-                                        target: "elohim_storage::blob_fetch",
-                                        peer = %peer,
-                                        cid = %cid,
-                                        "T21: blob not found locally; replying NotFound"
-                                    );
-                                    BlobFetchResponse::not_found()
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            warn!(
-                                target: "elohim_storage::blob_fetch",
-                                peer = %peer,
-                                cid = %cid,
-                                error = %e,
-                                "T21: blob fetch error; replying Error"
-                            );
-                            BlobFetchResponse::error(e.to_string())
-                        }
-                    };
-                    let mut swarm = self.swarm.write().await;
-                    if let Err(e) = swarm
-                        .behaviour_mut()
-                        .blob_protocol
-                        .send_response(channel, response)
-                    {
-                        // Err payload is the whole unsent response (Found carries blob bytes) —
-                        // summarize, never Debug-dump it.
-                        warn!(
-                            target: "elohim_storage::blob_fetch",
-                            peer = %peer,
-                            response = %e.summary(),
-                            "T21: failed to send blob response"
-                        );
-                    }
+                    self.serve(peer, request_id, serving::Job::Blob(request, channel))
+                        .await;
                 }
                 request_response::Message::Response {
                     request_id,
@@ -7144,6 +7080,7 @@ impl P2PNode {
                     ..
                 },
             ) => {
+                self.replies.finish(serving::Key::Blob(request_id));
                 debug!(
                     target: "elohim_storage::blob_fetch",
                     peer = %peer,
@@ -7157,6 +7094,7 @@ impl P2PNode {
                     peer, request_id, ..
                 },
             ) => {
+                self.replies.finish(serving::Key::Blob(request_id));
                 debug!(
                     target: "elohim_storage::blob_fetch",
                     peer = %peer,
@@ -8640,21 +8578,6 @@ impl P2PNode {
     /// transports.
     pub(crate) fn shard_service(&self) -> Arc<crate::shard_service::ShardService> {
         self.shard_service.clone()
-    }
-
-    /// Handle an incoming shard request from a peer.
-    ///
-    /// Delegates to the transport-neutral
-    /// [`crate::shard_service::ShardService`] so the iroh-side
-    /// [`crate::p2p_iroh::ShardBackend`] can produce wire-byte-identical
-    /// responses.
-    async fn handle_shard_request(
-        &self,
-        peer: libp2p::PeerId,
-        request: ShardRequest,
-    ) -> ShardResponse {
-        let requester = crate::services::custody_standing::Requester::libp2p(peer.to_base58());
-        self.shard_service().handle(&requester, request).await
     }
 
     /// Verify that peers still hold their announced shards.

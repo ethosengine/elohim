@@ -406,10 +406,23 @@ mod restore {
 
     #[tokio::test]
     async fn ordered_resume_shares_only_verified_progress_with_background_repair() {
+        ordered_resume(None).await;
+    }
+
+    #[tokio::test]
+    async fn zero_recovery_slots_preserve_a_persons_own_cold_read() {
+        ordered_resume(Some(0)).await;
+    }
+
+    async fn ordered_resume(slots: Option<usize>) {
         let publisher = BlobStore::new_memory();
         let left = BlobStore::new_memory();
         let right = BlobStore::new_memory();
-        let reader = BlobStore::new_memory();
+        let reader =
+            BlobStore::new_memory().with_reservoir(crate::services::pool_reservoir::Policy {
+                recovery_slots: slots,
+                ..Default::default()
+            });
         let a = b"first unit";
         let b = b"missing middle";
         let tail = b"x";
@@ -498,7 +511,13 @@ mod restore {
             background_fetch(cid, peers.clone(), &pool, fresh, &params),
             race_fetch_with_swarm(cid, peers, &pool, fresh, &params)
         );
-        for outcome in [repair, read] {
+        let mut outcomes = vec![read];
+        if slots == Some(0) {
+            assert!(matches!(repair, SwarmRaceOutcome::NoCandidates));
+        } else {
+            outcomes.push(repair);
+        }
+        for outcome in outcomes {
             let SwarmRaceOutcome::Hit { bytes, .. } = outcome else {
                 panic!("missing recovery")
             };
