@@ -1524,7 +1524,13 @@ async fn async_main(
     }
 
     // Initialize blob store
-    let blob_store = Arc::new(BlobStore::new(config.blobs_dir()).await?);
+    let device_policy =
+        elohim_storage::policy::PolicyConfig::load_or_builtin(&config.peer_policy_path);
+    let blob_store = Arc::new(
+        BlobStore::new(config.blobs_dir())
+            .await?
+            .with_reservoir(device_policy.reservoir.clone()),
+    );
     // The device payload store as this process's tier (artifact-store E4): composed, shared,
     // only when EPR_PAYLOAD_STORE names a root whose marker is `blob-store-v1` and that does not
     // overlap the `/blob` root above; unset composes nothing. Held for the process's life;
@@ -1652,8 +1658,7 @@ async fn async_main(
         // and said only "PeerStatus heartbeat disabled" (mesh 2026-08-16, Che
         // 2026-10-05). The built-in policy exposes nothing externally.
         {
-            let policy_cfg =
-                elohim_storage::policy::PolicyConfig::load_or_builtin(&peer_policy_path);
+            let policy_cfg = device_policy.clone();
             {
                 // Peer-Stewarded Availability — conditionally spawn the
                 // conductor forwarder so remote peers can reach this node's
@@ -1973,7 +1978,11 @@ async fn async_main(
                                 info!("capacity_reporter disabled (CAPACITY_REPORT_SECS=0)");
                             } else {
                                 let capacity_hc = hc.clone();
-                                let capacity_blob_path = blob_store.root_dir().to_path_buf();
+                                let reporting_device =
+                                    elohim_storage::services::capacity_reporter::ReportingDevice {
+                                        blob_path: blob_store.root_dir().to_path_buf(),
+                                        policy: device_policy.clone(),
+                                    };
                                 let capacity_h_app_id =
                                     elohim_storage::db::AppContext::default_lamad().h_app_id;
                                 let capacity_shutdown = shutdown_tx.subscribe();
@@ -1981,7 +1990,7 @@ async fn async_main(
                                     elohim_storage::services::capacity_reporter::run_report_loop(
                                         capacity_pool,
                                         capacity_hc,
-                                        capacity_blob_path,
+                                        reporting_device,
                                         capacity_h_app_id,
                                         report_secs,
                                         elohim_storage::services::capacity_reporter::DEFAULT_SETTLE_SECS,

@@ -84,6 +84,9 @@ pub(super) fn include_announced_holders(
 
 pub(crate) struct Recovery {
     draws: AtomicU32,
+    bytes: Semaphore,
+    byte_limit: u32,
+    peak: AtomicU32,
     slots: Semaphore,
     background: Semaphore,
     active: Mutex<HashMap<ByteCid, Weak<AsyncMutex<()>>>>,
@@ -91,20 +94,51 @@ pub(crate) struct Recovery {
 
 pub(super) struct Admission<'a> {
     _unit: OwnedMutexGuard<()>,
+    _bytes: Option<SemaphorePermit<'a>>,
     _slot: SemaphorePermit<'a>,
     _background: Option<SemaphorePermit<'a>>,
 }
 
 impl Recovery {
-    pub(crate) fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize, byte_limit: Option<u32>) -> Self {
+        let byte_limit = byte_limit
+            .unwrap_or(u32::MAX)
+            .min(Semaphore::MAX_PERMITS as u32);
         let limit = limit.clamp(1, Semaphore::MAX_PERMITS);
         Self {
             draws: AtomicU32::new(0),
+            byte_limit,
+            bytes: Semaphore::new(byte_limit as usize),
+            peak: AtomicU32::new(0),
             slots: Semaphore::new(limit),
             // Leave one lane for a draw where the device supports parallelism.
             background: Semaphore::new(limit.saturating_sub(1).max(1)),
             active: Mutex::default(),
         }
+    }
+
+    /// Account for every concurrent candidate in a race. Avoid queuing
+    /// forever behind a unit larger than this device can accept.
+    pub(super) async fn reserve<'a>(
+        &'a self,
+        permit: &mut Admission<'a>,
+        size: u64,
+        fanout: usize,
+    ) -> Option<usize> {
+        let size = u32::try_from(size).ok()?.max(1);
+        let width = fanout.max(1).min((self.byte_limit / size) as usize);
+        if width == 0 {
+            return None;
+        }
+        permit._bytes = Some(self.bytes.acquire_many(size * width as u32).await.ok()?);
+        let active_bytes = self.active_bytes();
+        self.peak.fetch_max(active_bytes, Ordering::Relaxed);
+
+        Some(width)
+    }
+
+    pub(super) fn active_bytes(&self) -> u32 {
+        self.byte_limit - self.bytes.available_permits() as u32
     }
 
     pub(super) fn explore(&self) -> bool {
@@ -147,6 +181,7 @@ impl Recovery {
         };
         Admission {
             _unit: guard,
+            _bytes: None,
             _slot: slot,
             _background: background,
         }
@@ -227,10 +262,22 @@ mod tests {
 
     #[tokio::test]
     async fn reserves_capacity_for_draws_and_releases_cancelled_waiters() {
-        let admission = Recovery::new(2);
+        let admission = Recovery::new(2, Some(10));
         let a = compute_bytes_cid(b"a");
         let b = compute_bytes_cid(b"b");
-        let first = admission.admit(a, true).await;
+        let mut first = admission.admit(a, true).await;
+        assert_eq!(admission.reserve(&mut first, 11, 1).await, None);
+        assert_eq!(admission.reserve(&mut first, 6, 2).await, Some(1));
+        {
+            let mut second = admission.admit(b, false).await;
+            assert!(admission
+                .reserve(&mut second, 5, 1)
+                .now_or_never()
+                .is_none());
+            assert_eq!(admission.reserve(&mut second, 4, 1).await, Some(1));
+            assert_eq!(admission.peak.load(Ordering::Relaxed), 10);
+        }
+        assert_eq!(admission.bytes.available_permits(), 4);
         assert!(admission.admit(b, true).now_or_never().is_none());
         {
             let mut waiter = std::pin::pin!(admission.admit(a, false));
@@ -239,7 +286,7 @@ mod tests {
         }
         drop(first);
         assert!(admission.admit(a, true).now_or_never().is_some());
-        let one = Recovery::new(1);
+        let one = Recovery::new(1, None);
         let active = one.admit(a, false).await;
         assert!(one.admit(b, true).now_or_never().is_none());
         drop(active);
@@ -257,6 +304,105 @@ mod restore {
     use elohim_epr::address::compute_bytes_cid;
     use std::{collections::HashSet, time::Duration};
     use tokio::sync::mpsc;
+
+    /// Controlled scheduling probe. The network command is held at the
+    /// responder until the deployment pull owns a real transfer. It cannot
+    /// finish early and accidentally turn this into a warm-cache benchmark.
+    #[tokio::test]
+    async fn cold_68_mib_draw_during_queued_repairs() {
+        use crate::services::pool_reservoir::Policy;
+        use crate::sharding::{ShardConfig, ShardEncoder};
+        use futures::FutureExt;
+        use std::sync::atomic::Ordering;
+        const MIB: usize = 1024 * 1024;
+        const LIMIT: u32 = 8 * 1024 * 1024;
+        let payload = crate::blob_store::tests::xorshift_bytes(68 * MIB);
+        let (manifest, stripes) = ShardEncoder::new(ShardConfig::default())
+            .encode(&payload, "application/octet-stream", "commons")
+            .unwrap();
+        let cid = manifest.blob_cid;
+        let mut units: std::collections::HashMap<_, _> = stripes
+            .into_iter()
+            .flatten()
+            .map(|data| (compute_bytes_cid(&data), data))
+            .collect();
+        let pool = crate::test_util::test_pool();
+        crate::db::shard_manifests::record_generated_manifest(
+            &mut pool.get().unwrap(),
+            "cold",
+            "lamad",
+            &manifest,
+        )
+        .unwrap();
+        let reader = BlobStore::new_memory().with_reservoir(Policy {
+            recovery_slots: Some(2),
+            inflight_bytes: Some(LIMIT),
+            ..Default::default()
+        });
+        let peer = libp2p::PeerId::from(libp2p::identity::Keypair::generate_ed25519().public());
+        let peers = vec![peer.to_string()];
+        let (tx, mut rx) = mpsc::channel(8);
+        let params = SwarmFetchParams {
+            cmd_tx: &tx,
+            connected: &peers.iter().cloned().collect::<HashSet<_>>(),
+            per_shard_parallelism: 1,
+            total_inflight: 4,
+            per_peer_timeout: Duration::from_secs(60),
+            self_cid: "reader",
+            blob_store: &reader,
+        };
+        let fresh = "2020-01-01T00:00:00Z";
+        let pull = || background_fetch(&cid, peers.clone(), &pool, fresh, &params);
+        let read = || race_fetch_with_swarm(&cid, peers.clone(), &pool, fresh, &params);
+        let mut repair = Box::pin(pull());
+        // Poll until the first background command reaches the remote end.
+        let first = tokio::select! {
+            response = rx.recv() => response.unwrap(),
+            _ = &mut repair => panic!("repair completed without a transfer"),
+        };
+        let mut queued = Box::pin(pull());
+        assert!(queued.as_mut().now_or_never().is_none());
+        let state = pool.state();
+        assert_eq!(state.connections, state.idle_connections);
+        assert!(pool.try_get().is_some());
+        let mut foreground = Box::pin(read());
+        assert!(foreground.as_mut().now_or_never().is_none());
+        // The test joins two repairs and two foreground readers below.
+        let responder = tokio::spawn(async move {
+            let mut next = Some(first);
+            let mut hits = 0;
+            while let Some(P2PCommand::FetchBlob { cid, reply, .. }) = next {
+                let bytes = units
+                    .remove(&cid)
+                    .expect("a verified unit is never fetched twice");
+                hits += 1;
+                let _ = reply.send(Ok(BlobFetchReply::Bytes(bytes)));
+                next = rx.recv().await;
+            }
+            hits
+        });
+        let start = std::time::Instant::now();
+        let (bg, a, b, second) = tokio::join!(repair, foreground, read(), queued);
+        for result in [bg, a, b, second] {
+            let (SwarmRaceOutcome::Hit { bytes, .. }
+            | SwarmRaceOutcome::Reconstructible { bytes, .. }) = result
+            else {
+                panic!("missing bytes")
+            };
+            assert_eq!(bytes.len(), payload.len());
+            assert_eq!(compute_bytes_cid(&bytes), cid);
+        }
+        let elapsed = start.elapsed();
+        let guard = reader.recovery.get().unwrap();
+        let peak = guard.peak.load(Ordering::Relaxed);
+        assert!(peak > 0 && peak <= LIMIT);
+        assert_eq!(guard.bytes.available_permits(), LIMIT as usize);
+        assert_eq!(guard.slots.available_permits(), 2);
+        drop(tx);
+        let hits = responder.await.unwrap();
+        assert!(hits >= manifest.stripes.len() * usize::from(manifest.erasure.data));
+        eprintln!("controlled repair: bytes={} elapsed_ms={} transfers={hits} peak_bytes={peak} idle_db={}/{}",payload.len(),elapsed.as_millis(),state.idle_connections,state.connections);
+    }
 
     #[tokio::test]
     async fn ordered_resume_shares_only_verified_progress_with_background_repair() {
@@ -292,6 +438,8 @@ mod restore {
         let (tx, mut rx) = mpsc::channel(8);
         let right = std::sync::Arc::new(right);
         let source = right.clone();
+        drop(conn);
+        let observed = pool.clone();
         let responder = tokio::spawn(async move {
             let mut hits = Vec::new();
             while let Some(P2PCommand::FetchBlob {
@@ -300,6 +448,11 @@ mod restore {
                 reply,
             }) = rx.recv().await
             {
+                let state = observed.state();
+                assert_eq!(
+                    state.idle_connections, state.connections,
+                    "network wait retained a database connection"
+                );
                 let holder = if peer_id == one {
                     &left
                 } else {
@@ -329,7 +482,7 @@ mod restore {
         };
         let fresh = "2020-01-01T00:00:00Z";
         let cid = &manifest.blob_cid;
-        let partial = race_fetch_with_swarm(cid, peers.clone(), &mut conn, fresh, &params).await;
+        let partial = race_fetch_with_swarm(cid, peers.clone(), &pool, fresh, &params).await;
         assert!(matches!(
             partial,
             SwarmRaceOutcome::ManifestPersistedIncomplete {
@@ -340,10 +493,10 @@ mod restore {
         assert!(reader.get(cid).await.is_err());
         assert!(reader.get_range(cid, 0, 2).await.is_err());
         right.store(b).await.unwrap();
-        let mut repair_conn = pool.get().unwrap();
+
         let (repair, read) = tokio::join!(
-            background_fetch(cid, peers.clone(), &mut repair_conn, fresh, &params),
-            race_fetch_with_swarm(cid, peers, &mut conn, fresh, &params)
+            background_fetch(cid, peers.clone(), &pool, fresh, &params),
+            race_fetch_with_swarm(cid, peers, &pool, fresh, &params)
         );
         for outcome in [repair, read] {
             let SwarmRaceOutcome::Hit { bytes, .. } = outcome else {

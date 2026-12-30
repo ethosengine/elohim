@@ -608,7 +608,14 @@ Then(
     const received = fields.filter(
       row => row.message === 'share-blob received' && units.has(String(row.blob_cid))
     );
+    const admissions = fields.filter(
+      row => row.message === 'admitted unit race' && units.has(String(row.shard_cid))
+    );
     assert.ok(races.length > 0, 'missing recovery timing evidence');
+    assert.ok(admissions.length > 0, 'missing recovery admission evidence');
+    const peakBytes = Math.max(...admissions.map(row => Number(row.active_bytes)));
+    assert.ok(Number.isSafeInteger(peakBytes) && peakBytes > 0);
+    const distinctUnits = new Set(received.map(row => row.blob_cid)).size;
     this.attach(
       JSON.stringify({
         artifactHash: art.hash,
@@ -616,7 +623,10 @@ Then(
         backgroundRacesCompletedInWindow: races.filter(row => row.background === true).length,
         races,
         transfers: received.length,
-        distinctUnits: new Set(received.map(row => row.blob_cid)).size,
+        distinctUnits,
+        repeatedTransfers: received.length - distinctUnits,
+        peakBytes,
+        admissions,
       }),
       'application/json'
     );

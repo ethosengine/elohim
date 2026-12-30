@@ -11,14 +11,32 @@ Feature: Jessica recovers a whole artifact when its publisher goes offline
   Only the first object's disposable copy on Jessica can be damaged. A cleanup
   hook restores stopped processes and checks their health even on failure.
 
-  @wip
+  At startup Jessica has two announcement cycles (60 seconds here) from
+  her first request to get the artifact. She may retry only when the peer reports that exact
+  CID as syncing and tells her how long to wait. After discovery both the
+  cold read and the repair must succeed on the first request.
+
+  @wip @whole-startup
+  Scenario: A reader asks for a release immediately after restarting
+    Given the harness holds the exclusive drill lock on its owned household mesh
+    And Matthew and James hold two fresh whole artifacts and Jessica holds neither
+    When the harness stops Matthew after verifying both artifacts on each source
+    Then Matthew has no running storage process and does not answer direct storage requests
+    When Jessica restarts and requests the first artifact during discovery
+    Then the startup read finishes within 60 seconds and retries only after the stated delay for that syncing CID
+    And Jessica receives the original bytes from James and persists them under their byte CID
+    When the harness restores Matthew after the recovery drill
+    Then all three storage peers respond successfully to their storage health checks
+
+  @wip @whole-steady
   Scenario: A cold read and a repair both need a verified source
     Given the harness holds the exclusive drill lock on its owned household mesh
     And Matthew and James hold two fresh whole artifacts and Jessica holds neither
     When the harness stops Matthew after verifying both artifacts on each source
     Then Matthew has no running storage process and does not answer direct storage requests
+    And Jessica has discovered James on a peer transport
     When Jessica requests the first artifact with an empty local store for that CID
-    Then Jessica receives the original bytes from James and persists them under their byte CID
+    Then Jessica receives the original bytes from James on the first request and persists them under their byte CID
     When the harness flips one bit in Jessica's disposable copy and requests that artifact again
     Then Jessica receives the original bytes on that same request, quarantines the damaged copy and persists the replacement from James
     When the harness stops James after the verified repair

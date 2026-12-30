@@ -91,6 +91,9 @@ pub struct WriteThroughEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PolicyConfig {
     pub pool: PoolConfig,
+    /// Additional device limits. Absence preserves the existing runtime ceilings.
+    #[serde(default)]
+    pub reservoir: crate::services::pool_reservoir::Policy,
     pub stewardship: StewardshipConfig,
     pub network: NetworkConfig,
     /// Layer-2 (policy.toml) write-through overrides keyed by pillar name.

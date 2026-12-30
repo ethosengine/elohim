@@ -45,7 +45,9 @@ pub fn compute_peer_capacity(
     let unique_shard_bytes = compute_unique_shard_bytes(conn, peer_cid)?;
     let provenance = constitutional_ratio_registry::effective_ratios();
     let effective = provenance.ratios;
-    let total_pledged = pledged_dwelling + pledged_collective + pledged_commons;
+    let total_pledged = pledged_dwelling
+        .saturating_add(pledged_collective)
+        .saturating_add(pledged_commons);
 
     let pledges = PledgesView {
         dwelling_bytes: pledged_dwelling,
@@ -57,7 +59,8 @@ pub fn compute_peer_capacity(
 
     let actually_held = ActuallyHeldView {
         unique_shard_bytes,
-        free_bytes_remaining: total_raw_bytes as i64 - unique_shard_bytes as i64,
+        free_bytes_remaining: (i128::from(total_raw_bytes) - i128::from(unique_shard_bytes))
+            .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64,
         fragmentation_estimate: 0.0,
     };
 
@@ -66,8 +69,9 @@ pub fn compute_peer_capacity(
     // worst possible over-pledge into a garbage pct that could read compliant
     // (storage-tier review 2026-06-04, finding #1). 255 means "≥255% saturated".
     let total_for_pct = total_raw_bytes.max(1);
-    let pct_of_total =
-        |pledged: u64| -> u8 { (pledged.saturating_mul(100) / total_for_pct).min(255) as u8 };
+    let pct_of_total = |pledged: u64| -> u8 {
+        (u128::from(pledged) * 100 / u128::from(total_for_pct)).min(255) as u8
+    };
     let current_dwelling_pct = pct_of_total(pledged_dwelling);
     let current_collective_pct = pct_of_total(pledged_collective);
     let current_commons_pct = pct_of_total(pledged_commons);
@@ -190,8 +194,8 @@ fn latest_system_sample_disk_total(
 /// `metadata_json` (`ReplicatesDwellingPayload`), not in columns — `capacity_bytes`
 /// is a `u64` there (exact), whereas `resource_quantity_value` is `f32` and would
 /// silently lose precision above ~16 MB. Tier is derived from `provider_role`
-/// (`steward_mutual` → Dwelling, `collective_steward` → Collective); no commons-tier
-/// replication action is materialized yet. "Active" = state not `cancelled`/
+/// (`steward_mutual` → Dwelling, `collective_steward` → Collective). Commons uses the active, anchored
+/// Mishpat projection once per provider. For dwelling, "active" = state not `cancelled`/
 /// `terminated`, mirroring the project-epr resolver precedent (rows are born
 /// `proposed` and graduate to `active`).
 fn aggregate_pledges_by_tier(
@@ -209,9 +213,31 @@ fn aggregate_pledges_by_tier(
 
     let mut pledged_dwelling = 0u64;
     let mut pledged_collective = 0u64;
-    let pledged_commons = 0u64; // no commons-tier replication action materialized yet
+    // A provider promise is never multiplied by its transport bindings.
+    // The recipient breakdown is not a grant to draw on the pledge.
+    let now = chrono::Utc::now();
+    let mut anchors = std::collections::HashSet::new();
+    let mut pledged_commons = 0u64;
     let mut by_recipient = Vec::with_capacity(rows.len());
 
+    for row in crate::db::mishpat_commitments::live_commons_provides_for_provider(conn, peer_cid)
+        .map_err(|e| StorageError::Database(e.to_string()))?
+    {
+        let Some(bytes) = super::pool_reservoir::current_bytes(&row, now) else {
+            continue;
+        };
+        if !anchors.insert(row.dht_anchor_hash) {
+            continue;
+        }
+        pledged_commons = pledged_commons.saturating_add(bytes);
+        by_recipient.push(PledgeByRecipientView {
+            tier: Tier::Commons,
+            recipient_hub_id: row.recipient,
+            commitment_cid: row.cid,
+            capacity_bytes: bytes,
+            provider_role: None,
+        });
+    }
     for row in rows {
         let Some(meta) = row.metadata_json.as_deref() else {
             continue;

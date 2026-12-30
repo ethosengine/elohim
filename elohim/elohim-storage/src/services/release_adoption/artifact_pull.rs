@@ -406,7 +406,7 @@ fn merge_candidates(inventory: Vec<String>, connected: &[String], cap: usize) ->
 #[async_trait::async_trait]
 impl BlobPuller for RaceFetchPuller {
     async fn pull(&self, blob_cid: &str, declared_bytes: u64) -> PullOutcome {
-        use crate::p2p::blob_fetch::finalize_fetch_success;
+        use crate::p2p::blob_fetch::finalize_with_db;
         use crate::p2p::blob_swarm::{background_fetch, SwarmFetchParams, SwarmRaceOutcome};
 
         // The manifest's byte CID is what goes on the wire, admitted by full decode.
@@ -457,10 +457,6 @@ impl BlobPuller for RaceFetchPuller {
         );
         let connected_set: std::collections::HashSet<String> = connected.into_iter().collect();
 
-        let mut conn = match self.pool.get() {
-            Ok(c) => c,
-            Err(e) => return PullOutcome::Failed(format!("db pool exhausted: {e}")),
-        };
         let fresh_after = self.fresh_after();
         let params = SwarmFetchParams {
             cmd_tx: &self.command_tx,
@@ -485,7 +481,7 @@ impl BlobPuller for RaceFetchPuller {
         let deadline = per_peer * (Self::MAX_BATCHES as u32 + 1);
         let outcome = match tokio::time::timeout(
             deadline,
-            background_fetch(blob_cid, candidates, &mut conn, &fresh_after, &params),
+            background_fetch(blob_cid, candidates, &self.pool, &fresh_after, &params),
         )
         .await
         {
@@ -532,8 +528,8 @@ impl BlobPuller for RaceFetchPuller {
             // exactly as before.
             SwarmRaceOutcome::Hit { bytes, source_peer } => {
                 let len = bytes.len() as u64;
-                match finalize_fetch_success(
-                    &mut conn,
+                match finalize_with_db(
+                    &mut &self.pool,
                     blob_cid,
                     &source_peer,
                     &bytes,

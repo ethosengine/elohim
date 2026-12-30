@@ -9669,16 +9669,6 @@ impl P2PNode {
             // as shards on connected peers with no minted composite manifest
             // cache; `race_fetch_with_swarm` accepts a manifest-only reply
             // and completes the pull by racing shards across the holder set.
-            let mut conn = match pool.get() {
-                Ok(c) => c,
-                Err(e) => {
-                    warn!(
-                        doc_id = %doc_id_owned, hash = %hash, error = %e,
-                        "bytes-heal/Q3: pool exhausted, cannot race-fetch"
-                    );
-                    return;
-                }
-            };
             let swarm_params = SwarmFetchParams {
                 cmd_tx: &cmd_tx,
                 connected: &connected_set,
@@ -9692,8 +9682,7 @@ impl P2PNode {
                 blob_store: &blob_store,
             };
             let outcome =
-                background_fetch(&cid, candidates, &mut conn, &fresh_after, &swarm_params).await;
-            drop(conn);
+                background_fetch(&cid, candidates, &pool, &fresh_after, &swarm_params).await;
 
             match outcome {
                 SwarmRaceOutcome::Hit { bytes, source_peer } => {

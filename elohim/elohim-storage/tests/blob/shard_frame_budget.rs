@@ -183,11 +183,9 @@ fn encoded_rs_shard() -> (ByteCid, Vec<u8>) {
     (cid, shard)
 }
 
-#[tokio::test]
-async fn rs_68_mib_artifact_shard_pushes_and_fetches_over_real_libp2p_codecs() -> Result<()> {
-    let (hash, shard) = encoded_rs_shard();
-    let provider_dir = tempdir()?;
-    let store = Arc::new(BlobStore::new(provider_dir.path().to_path_buf()).await?);
+async fn connected_pair(
+    store: Arc<BlobStore>,
+) -> Result<(Swarm<TestBehaviour>, PeerId, tokio::task::JoinHandle<()>)> {
     let service = Arc::new(ShardService::new(store.clone(), None));
 
     let mut provider = build_swarm();
@@ -246,6 +244,15 @@ async fn rs_68_mib_artifact_shard_pushes_and_fetches_over_real_libp2p_codecs() -
     fetcher.dial(provider_addr)?;
     await_connection(&mut fetcher, provider_id).await;
 
+    Ok((fetcher, provider_id, provider_task))
+}
+
+#[tokio::test]
+async fn rs_68_mib_artifact_shard_pushes_and_fetches_over_real_libp2p_codecs() -> Result<()> {
+    let (hash, shard) = encoded_rs_shard();
+    let provider_dir = tempdir()?;
+    let store = Arc::new(BlobStore::new(provider_dir.path().to_path_buf()).await?);
+    let (mut fetcher, provider_id, provider_task) = connected_pair(store.clone()).await?;
     let push_id = fetcher.behaviour_mut().shard.send_request(
         &provider_id,
         ShardRequest::Push {
@@ -274,5 +281,188 @@ async fn rs_68_mib_artifact_shard_pushes_and_fetches_over_real_libp2p_codecs() -
     }
 
     provider_task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn pool_restores_lost_copy() -> Result<()> {
+    workshop_trial(false).await
+}
+
+#[tokio::test]
+async fn pool_preserves_supplier_floor() -> Result<()> {
+    workshop_trial(true).await
+}
+
+async fn workshop_trial(constrained: bool) -> Result<()> {
+    use chrono::{TimeDelta, Utc};
+    use elohim_storage::db::{self, mishpat_commitments, models::NewMishpatCommitment};
+    use elohim_storage::services::{
+        capacity_reporter::CapacityMeasurement,
+        pool_reservoir::{
+            Allocation, Authority, Controller, Outcome, Policy, PoolStock, Pressure, Reading,
+        },
+    };
+    let now = Utc::now();
+    let expires = now + TimeDelta::minutes(5);
+    let payload = vec![27u8; 32 * 1024];
+    let size = payload.len() as u64;
+    let layout = ShardEncoder::new(ShardConfig::default()).create_manifest(
+        &payload,
+        "application/octet-stream",
+        "commons",
+    )?;
+    let cid = layout.blob_cid;
+    let root = tempdir()?;
+    let survivor = Arc::new(BlobStore::new(root.path().join("survivor")).await?);
+    let lost = BlobStore::new(root.path().join("lost")).await?;
+    for store in [&*survivor, &lost] {
+        store.store(&payload).await?;
+    }
+    let source = Reading::audit("library", "survivor", &survivor, &layout, 0, expires)
+        .await
+        .unwrap();
+    let gone = Reading::audit("library", "lost", &lost, &layout, 0, expires)
+        .await
+        .unwrap();
+    assert_eq!(
+        PoolStock::observe("library", cid, 2, &[source, gone], now)
+            .unwrap()
+            .coverage
+            .deficit
+            .measure(),
+        0
+    );
+    drop(lost);
+    std::fs::remove_dir_all(root.path().join("lost"))?;
+    let source = Reading::audit("library", "survivor", &survivor, &layout, 0, expires)
+        .await
+        .unwrap();
+    let before = PoolStock::observe("library", cid, 2, std::slice::from_ref(&source), now).unwrap();
+    assert_eq!(before.coverage.deficit.measure(), 1);
+    let mut controller =
+        Controller::new(size, 85.0, TimeDelta::seconds(10), TimeDelta::minutes(1)).unwrap();
+    assert_eq!(
+        controller.sample(Some(&before), None, now),
+        Pressure::Request
+    );
+    let request = before.demand(size, now).unwrap();
+
+    // Fixture identities and assent. The active grant is read back from
+    // the same projection a node uses, including after the network wait.
+    let pool = db::init_pool_from_dir(root.path())?;
+    mishpat_commitments::upsert_with_anchor(&mut *pool.get()?,NewMishpatCommitment {
+        cid:"fixture-grant".into(), action:"replicates-commons".into(), scope:"replicates-commons".into(),
+        provider:"steward".into(),recipient:"library".into(),
+        bounds_json:serde_json::json!({"commons_bytes":size,"reach_ceiling":"commons","rate_per_minute":1}).to_string(),
+        valid_from:now.to_rfc3339(),valid_until:expires.to_rfc3339(),revoked_at:None,state:"active".into(),dht_anchor_hash:Some("fixture-anchor".into())
+    })?;
+    let (mut fetcher, provider_id, task) = connected_pair(survivor).await?;
+    let device = fetcher.local_peer_id().to_string();
+    let policy = Policy {
+        storage_level: 3,
+        allocations: vec![Allocation {
+            device: device.clone(),
+            supplier: "workshop".into(),
+            recipient: "library".into(),
+            commitment: "fixture-grant".into(),
+            object: cid.to_string(),
+            bytes: size,
+        }],
+        ..Default::default()
+    };
+    let workshop = BlobStore::new(root.path().join("workshop"))
+        .await?
+        .with_reservoir(policy.clone());
+    let reserve = size * 2;
+    let free = reserve + size - u64::from(constrained);
+    let measure = |used| {
+        policy.bands(
+            &CapacityMeasurement {
+                free_bytes: free - used,
+                total_bytes: size * 16,
+                used_bytes: used,
+                stewarded_bytes: used,
+            },
+            3,
+            0,
+        )
+    };
+    let resolve = |used| {
+        Some(Authority {
+            device: device.clone(),
+            provider: "steward".into(),
+            supplier: "workshop".into(),
+            recipient: "library".into(),
+            pledge: mishpat_commitments::get_by_cid(&mut *pool.get().ok()?, "fixture-grant")
+                .ok()??,
+            bands: measure(used),
+            reserve,
+            expires,
+        })
+    };
+    let mut received = 0;
+    let outcome = workshop
+        .restore_public(
+            &request,
+            || resolve(0),
+            || async {
+                assert!(!constrained, "refusal must precede network I/O");
+                let id = fetcher
+                    .behaviour_mut()
+                    .blob
+                    .send_request(&provider_id, BlobFetchRequest { cid });
+                let BlobFetchResponse::Found(bytes) = await_blob_response(&mut fetcher, id).await
+                else {
+                    return None;
+                };
+                received = bytes.len() as u64;
+                Some(bytes)
+            },
+        )
+        .await;
+    task.abort();
+    let verified = workshop
+        .get(&cid)
+        .await
+        .is_ok_and(|b| compute_bytes_cid(&b) == cid && b[..] == payload);
+    let used = workshop.size(&cid).await.unwrap_or(0);
+    let remaining = measure(used).headroom;
+    let copy = Reading::audit("library", "workshop", &workshop, &layout, 0, expires)
+        .await
+        .unwrap();
+    let after = PoolStock::observe("library", cid, 2, &[source, copy], Utc::now()).unwrap();
+    let missing = after.coverage.deficit.measure();
+    assert!(remaining >= reserve);
+    assert!(
+        after.demand(size, expires).is_none(),
+        "partitioned evidence must expire"
+    );
+    if constrained {
+        assert_eq!(outcome, Outcome::Intent);
+        assert_eq!((received, used, missing, verified), (0, 0, 1, false));
+    } else {
+        assert_eq!(outcome, Outcome::Restored);
+        assert_eq!((received, used, missing, verified), (size, size, 0, true));
+        assert_eq!(
+            workshop
+                .restore_public(
+                    &request,
+                    || resolve(used),
+                    || async { panic!("replayed network transfer") }
+                )
+                .await,
+            Outcome::AlreadyHeld
+        );
+        assert_eq!(workshop.size(&cid).await?, size);
+    }
+    println!(
+        "pool-evidence {}",
+        serde_json::json!({
+            "beforeMissing":before.coverage.deficit.measure(),"missing":missing,"receivedBytes":received,
+            "storedBytes":used,"verified":verified,"remainingBytes":remaining,"reserveBytes":reserve,
+            "outcome":format!("{outcome:?}")
+        })
+    );
     Ok(())
 }

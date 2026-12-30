@@ -6,12 +6,14 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { Given, Then, When } from '@cucumber/cucumber';
 
 import { householdMeshDir } from '../../src/framework/fixtures/household-mesh.js';
 import { destructiveAllowed } from '../../src/framework/fixtures/substrate-scope.js';
 import { E2EWorld } from '../../src/framework/world.js';
+import { meshControl } from '../dataplane/epr-app-deliverability.helpers.js';
 
 import { byteAddress } from './oversized-blob-ingest.steps.js';
 import {
@@ -35,7 +37,7 @@ interface Trial {
   second: Artifact;
   source: TransferSource;
   damaged?: Buffer;
-  read?: { bytes: Uint8Array; log: string; elapsed: number };
+  read?: { bytes: Uint8Array; log: string; elapsed: number; retries: number; startup: boolean };
   miss?: { status: number; body: string; retryAfter: string | null; elapsed: number };
 }
 
@@ -110,22 +112,65 @@ When(
   }
 );
 
-async function retrieve(state: Trial) {
+When(
+  'Jessica restarts and requests the first artifact during discovery',
+  { timeout: 400_000 },
+  async function (this: E2EWorld) {
+    assert.ok(destructiveAllowed(), 'Requires an owned household');
+    const state = trial(this);
+    await assertStopped('matthew');
+    await meshControl('storage-restart', 'jessica');
+    await empty(state.first);
+    await retrieve(state, true);
+  }
+);
+
+Then(
+  'the startup read finishes within 60 seconds and retries only after the stated delay for that syncing CID',
+  function (this: E2EWorld) {
+    const { read } = trial(this);
+    assert.ok(read?.startup);
+    assert.ok(read.elapsed <= 60_000);
+  }
+);
+
+async function retrieve(state: Trial, startup = false) {
   await assertStopped('matthew');
   const log = peerLogPath('jessica');
   const before = await readFile(log, 'utf8');
   const start = performance.now();
-  const res = await fetch(`${peerUrl('jessica')}/blob/${state.first.cid}`, {
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  });
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  // The fixture allows two default announcements at boot. Steady
+  // cold reads and corruption repairs still have exactly one request.
+  const budget = startup ? 60_000 : 15_000;
+  const signal = AbortSignal.timeout(budget);
+  let retries = 0;
+  let bytes: Uint8Array;
+  for (;;) {
+    const response = await fetch(peerUrl('jessica') + '/blob/' + state.first.cid, {
+      redirect: 'error',
+      signal,
+    });
+    if (startup && response.status === 503) {
+      const body = (await response.json()) as { status: string; blobCid: string };
+      assert.equal(body.status, 'syncing');
+      assert.equal(body.blobCid, state.first.cid);
+      const seconds = Number(response.headers.get('retry-after'));
+      assert.ok(Number.isSafeInteger(seconds) && seconds > 0);
+      assert.ok(performance.now() - start + seconds * 1000 < budget);
+      await delay(seconds * 1000, undefined, { signal });
+      retries++;
+      continue;
+    }
+    assert.equal(response.status, 200, 'Unexpected whole read status');
+    bytes = new Uint8Array(await response.arrayBuffer());
+    break;
+  }
   const elapsed = Math.round(performance.now() - start);
-  assert.equal(res.status, 200, `Jessica returned ${res.status} in ${elapsed} ms`);
+  assert.ok(elapsed <= budget);
   const after = await readFile(log, 'utf8');
   assert.ok(after.startsWith(before), 'Reader log rotated during recovery');
   await assertStopped('matthew');
-  state.read = { bytes, log: after.slice(before.length), elapsed };
+  state.read = { bytes, log: after.slice(before.length), elapsed, retries, startup };
 }
 
 async function verifyRead(world: E2EWorld) {
@@ -140,6 +185,8 @@ async function verifyRead(world: E2EWorld) {
   world.attach(
     JSON.stringify({
       phase: damaged ? 'repair' : 'cold',
+      startup: read.startup,
+      retries: read.retries,
       cid: first.cid,
       bytes: read.bytes.length,
       source: 'james',
@@ -152,6 +199,36 @@ async function verifyRead(world: E2EWorld) {
     'application/json'
   );
 }
+
+Then(
+  'Jessica has discovered James on a peer transport',
+  { timeout: 65_000 },
+  async function (this: E2EWorld) {
+    const { source } = trial(this);
+    const signal = AbortSignal.timeout(60_000);
+    for (;;) {
+      const peers = await fetch(peerUrl('jessica') + '/p2p/peers', { signal });
+      assert.ok(peers.ok);
+      const { peers: connected } = (await peers.json()) as { peers: { peerId: string }[] };
+      if (connected.some(peer => peer.peerId === source.peerId)) return;
+      if (source.irohNodeId) {
+        const response = await fetch(peerUrl('jessica') + '/p2p/status', { signal });
+        assert.ok(response.ok);
+        const status = (await response.json()) as { irohPeers?: { nodeId: string }[] };
+        if (status.irohPeers?.some(peer => peer.nodeId === source.irohNodeId)) return;
+      }
+      await delay(500, undefined, { signal });
+    }
+  }
+);
+
+Then(
+  'Jessica receives the original bytes from James on the first request and persists them under their byte CID',
+  async function (this: E2EWorld) {
+    assert.equal(trial(this).read?.retries, 0);
+    await verifyRead(this);
+  }
+);
 
 When(
   'Jessica requests the first artifact with an empty local store for that CID',

@@ -402,7 +402,53 @@ async fn race_batches(
 /// 1. `blob_store.store(bytes).await` — write bytes to local filesystem.
 /// 2. `conn.transaction(|txn| { record_fetch_success(txn, ...); insert serve-blob event })`.
 pub async fn finalize_fetch_success(
-    conn: &mut SqliteConnection,
+    mut conn: &mut SqliteConnection,
+    cid: &ByteCid,
+    source_peer: &str,
+    bytes: &[u8],
+    self_cid: &str,
+    blob_store: &BlobStore,
+) -> Result<(), StorageError> {
+    finalize_with_db(&mut conn, cid, source_peer, bytes, self_cid, blob_store).await
+}
+
+/// Production callers pass the pool. Only a synchronous query can borrow
+/// a connection. Keep borrowed connections for single-connection callers.
+pub trait FetchDb: Send {
+    fn pool(&self) -> Option<&crate::db::DbPool> {
+        None
+    }
+
+    fn query<T>(&mut self, f: impl FnOnce(&mut SqliteConnection) -> T) -> Result<T, StorageError>;
+}
+
+impl FetchDb for &crate::db::DbPool {
+    fn pool(&self) -> Option<&crate::db::DbPool> {
+        Some(self)
+    }
+
+    fn query<T>(&mut self, f: impl FnOnce(&mut SqliteConnection) -> T) -> Result<T, StorageError> {
+        let mut conn = self
+            .get()
+            .map_err(|e| StorageError::Database(e.to_string()))?;
+        Ok(f(&mut conn))
+    }
+}
+
+impl FetchDb for &mut SqliteConnection {
+    fn query<T>(&mut self, f: impl FnOnce(&mut SqliteConnection) -> T) -> Result<T, StorageError> {
+        Ok(f(self))
+    }
+}
+
+impl FetchDb for &mut crate::db::PooledConn {
+    fn query<T>(&mut self, f: impl FnOnce(&mut SqliteConnection) -> T) -> Result<T, StorageError> {
+        Ok(f(self))
+    }
+}
+
+pub(crate) async fn finalize_with_db(
+    db: &mut impl FetchDb,
     cid: &ByteCid,
     source_peer: &str,
     bytes: &[u8],
@@ -441,65 +487,67 @@ pub async fn finalize_fetch_success(
     // Note: T16's custody-blob events use the opposite convention (custodian
     // is provider, content steward is receiver). Cross-event analytics joining
     // on these fields must be aware of the per-action semantics.
-    conn.transaction::<(), StorageError, _>(|txn| {
-        record_fetch_success(txn, source_peer, &blob_cid, &now_iso)?;
-        // How these bytes got here: this peer fetched them.
-        crate::db::blob_arrivals::record_arrival(
-            txn,
-            &blob_cid,
-            crate::db::blob_arrivals::ArrivalVia::SelfFetch,
-            None,
-            None,
-        )?;
+    db.query(|conn| {
+        conn.transaction::<(), StorageError, _>(|txn| {
+            record_fetch_success(txn, source_peer, &blob_cid, &now_iso)?;
+            // How these bytes got here: this peer fetched them.
+            crate::db::blob_arrivals::record_arrival(
+                txn,
+                &blob_cid,
+                crate::db::blob_arrivals::ArrivalVia::SelfFetch,
+                None,
+                None,
+            )?;
 
-        let new_event = NewEconomicEvent {
-            id: &event_id,
-            // "lamad" = the DEFAULT read scope of /api/v1/economic-events
-            // (X-App-Id header default) and the scope custody-blob rows (the
-            // sibling REA plane) live under. This event was born under
-            // "elohim" — a leak of the SYNC-plane DocStore namespace
-            // (PROJECTION_NAMESPACE) into REA scoping — which made every
-            // serve-blob event structurally invisible to the scoped read
-            // surface (genesis delivery.serve-blob-events read 0 across
-            // #1224-#1230 while the atomic pair worked; the dormant-scope
-            // class: written under one h_app_id, read under another).
-            h_app_id: "lamad",
-            action: "serve-blob",
-            provider: source_peer,
-            receiver: self_cid,
-            resource_conforms_to: None,
-            resource_inventoried_as: Some(&blob_cid),
-            resource_classified_as_json: None,
-            resource_quantity_value: Some(qty_value),
-            resource_quantity_unit: Some("bytes"),
-            effort_quantity_value: None,
-            effort_quantity_unit: None,
-            has_point_in_time: &now_iso,
-            has_duration: None,
-            input_of: None,
-            // The matching custody-blob commitment hash is not always known at this layer.
-            output_of: None,
-            lamad_event_type: None,
-            content_id: None,
-            contributor_presence_id: None,
-            path_id: None,
-            triggered_by: None,
-            state: "completed",
-            note: None,
-            metadata_json: None,
-            dht_anchor_hash: None,
-            at_location: None,
-            verified_at: None,
-            scope_collab_cid: None,
-            bounded_by: None,
-            substrate_signal: None,
-        };
-        diesel::insert_into(economic_events::table)
-            .values(&new_event)
-            .execute(txn)
-            .map_err(|e| StorageError::Database(format!("insert serve-blob event: {e}")))?;
-        Ok(())
-    })
+            let new_event = NewEconomicEvent {
+                id: &event_id,
+                // "lamad" = the DEFAULT read scope of /api/v1/economic-events
+                // (X-App-Id header default) and the scope custody-blob rows (the
+                // sibling REA plane) live under. This event was born under
+                // "elohim" — a leak of the SYNC-plane DocStore namespace
+                // (PROJECTION_NAMESPACE) into REA scoping — which made every
+                // serve-blob event structurally invisible to the scoped read
+                // surface (genesis delivery.serve-blob-events read 0 across
+                // #1224-#1230 while the atomic pair worked; the dormant-scope
+                // class: written under one h_app_id, read under another).
+                h_app_id: "lamad",
+                action: "serve-blob",
+                provider: source_peer,
+                receiver: self_cid,
+                resource_conforms_to: None,
+                resource_inventoried_as: Some(&blob_cid),
+                resource_classified_as_json: None,
+                resource_quantity_value: Some(qty_value),
+                resource_quantity_unit: Some("bytes"),
+                effort_quantity_value: None,
+                effort_quantity_unit: None,
+                has_point_in_time: &now_iso,
+                has_duration: None,
+                input_of: None,
+                // The matching custody-blob commitment hash is not always known at this layer.
+                output_of: None,
+                lamad_event_type: None,
+                content_id: None,
+                contributor_presence_id: None,
+                path_id: None,
+                triggered_by: None,
+                state: "completed",
+                note: None,
+                metadata_json: None,
+                dht_anchor_hash: None,
+                at_location: None,
+                verified_at: None,
+                scope_collab_cid: None,
+                bounded_by: None,
+                substrate_signal: None,
+            };
+            diesel::insert_into(economic_events::table)
+                .values(&new_event)
+                .execute(txn)
+                .map_err(|e| StorageError::Database(format!("insert serve-blob event: {e}")))?;
+            Ok(())
+        })
+    })?
 }
 
 /// Finalize a **proactive quilt-draw** (replication pull): a remote peer served

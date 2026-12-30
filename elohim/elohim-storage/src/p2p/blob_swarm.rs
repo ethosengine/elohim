@@ -31,9 +31,9 @@ pub(crate) mod recovery;
 use super::transport_paths::DeliveryWindow;
 use crate::blob_store::BlobStore;
 use crate::db::peer_blob_inventory::lookup_hosts;
-use crate::p2p::blob_fetch::{finalize_fetch_success, race_planned, FetchBudget, FetchOutcome};
+use crate::p2p::blob_fetch::FetchDb;
+use crate::p2p::blob_fetch::{finalize_with_db, race_planned, FetchBudget, FetchOutcome};
 use crate::sharding::{ShardEncoder, ShardManifest};
-use diesel::SqliteConnection;
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
 use futures::stream::{FuturesUnordered, StreamExt};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -249,14 +249,14 @@ fn reassemble(manifest: &ShardManifest, fetched: &mut HashMap<usize, Vec<u8>>) -
 pub async fn fetch_shards_via_swarm(
     manifest: &ShardManifest,
     composite_holders: &[String],
-    conn: &mut SqliteConnection,
+    mut db: impl FetchDb,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmFetchOutcome {
     fetch_units(
         manifest,
         composite_holders,
-        conn,
+        &mut db,
         fresh_after,
         params,
         false,
@@ -267,7 +267,7 @@ pub async fn fetch_shards_via_swarm(
 async fn fetch_units(
     manifest: &ShardManifest,
     composite_holders: &[String],
-    conn: &mut SqliteConnection,
+    db: &mut impl FetchDb,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
     background: bool,
@@ -292,12 +292,24 @@ async fn fetch_units(
     // manifest; no retry, no growth, one DB read per shard, once.
     let units = manifest.custody_units();
     let mut per_shard_hosts: HashMap<ByteCid, Vec<String>> = HashMap::new();
-    for shard_cid in &units {
-        if let Ok(rows) = lookup_hosts(conn, &shard_cid.to_string(), fresh_after) {
-            if !rows.is_empty() {
-                per_shard_hosts.insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+    if let Err(error) = db.query(|conn| {
+        for shard_cid in &units {
+            if let Ok(rows) = lookup_hosts(conn, &shard_cid.to_string(), fresh_after) {
+                if !rows.is_empty() {
+                    per_shard_hosts
+                        .insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+                }
             }
         }
+    }) {
+        warn!(%error, "cannot read inventory for this repair");
+        return SwarmFetchOutcome {
+            bytes: None,
+            shards_fetched: 0,
+            shards_failed: units.len(),
+            distinct_source_peers: 0,
+            elapsed: started.elapsed(),
+        };
     }
 
     // Local-first: a shard already on disk needs no race at all. Splitting
@@ -322,39 +334,46 @@ async fn fetch_units(
     }
 
     let network_race_count = units.len() - fetched.len();
-    let admission = params
-        .blob_store
-        .recovery
-        .get_or_init(|| recovery::Recovery::new(params.total_inflight));
+    let admission = params.blob_store.recovery.get_or_init(|| {
+        let policy = &params.blob_store.exchange.policy;
+        recovery::Recovery::new(
+            params
+                .total_inflight
+                .min(policy.recovery_slots.unwrap_or(usize::MAX)),
+            policy.byte_limit(),
+        )
+    });
     let mut plan = plan_shard_holders(&units, composite_holders, &per_shard_hosts);
     if !manifest.stripes.is_empty() && !params.connected.is_empty() {
-        if let Some(scope) = recovery::public_scope(conn, &manifest.blob_cid) {
-            let mut hints = HashMap::new();
-            recovery::include_announced_holders(
-                conn,
-                &scope,
-                fresh_after,
-                &units,
-                &fetched,
-                params.connected,
-                &mut hints,
-            );
-            // A hint cannot displace inventory, including the rotated
-            // composite fallback which iroh truncates to one batch.
-            for (cid, candidates) in &mut plan {
-                if let Some(peers) = hints.get(cid) {
-                    for peer in peers {
-                        if !candidates.contains(peer) {
-                            candidates.push(peer.clone());
+        let _ = db.query(|conn| {
+            if let Some(scope) = recovery::public_scope(conn, &manifest.blob_cid) {
+                let mut hints = HashMap::new();
+                recovery::include_announced_holders(
+                    conn,
+                    &scope,
+                    fresh_after,
+                    &units,
+                    &fetched,
+                    params.connected,
+                    &mut hints,
+                );
+                // A hint cannot displace inventory, including the rotated
+                // composite fallback which iroh truncates to one batch.
+                for (cid, candidates) in &mut plan {
+                    if let Some(peers) = hints.get(cid) {
+                        for peer in peers {
+                            if !candidates.contains(peer) {
+                                candidates.push(peer.clone());
+                            }
                         }
+                        per_shard_hosts
+                            .entry(*cid)
+                            .or_default()
+                            .extend(peers.iter().cloned());
                     }
-                    per_shard_hosts
-                        .entry(*cid)
-                        .or_default()
-                        .extend(peers.iter().cloned());
                 }
             }
-        }
+        });
     }
     let mut races = ShardRaces::new(manifest, &fetched, |index| {
         per_shard_hosts
@@ -378,12 +397,14 @@ async fn fetch_units(
     } else {
         manifest.shards().map(|(_, s)| u64::from(s.len)).collect()
     };
+    let pool = db.pool().cloned();
     let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
         let size = sizes[index];
+        let pool = pool.as_ref();
         async move {
             let queued = Instant::now();
-            let permit = admission.admit(shard_cid, background).await;
-            let queue_ms = queued.elapsed().as_millis() as u64;
+            let mut permit = admission.admit(shard_cid, background).await;
+            let slot_ms = queued.elapsed().as_millis() as u64;
             // A concurrent repair may have published while we were queued.
             // Only verified local storage can discharge our own request.
             let held = match params.blob_store.get(&shard_cid).await {
@@ -395,6 +416,17 @@ async fn fetch_units(
             if let Ok(bytes) = held {
                 return (index, shard_cid, Ok(bytes.to_vec()), permit);
             }
+            let fanout = per_shard_parallelism.min(candidates.len());
+            let policy = &params.blob_store.exchange.policy;
+            if policy.recovery_slots == Some(0)
+                || (background && policy.quota.cpu_millis == Some(0))
+            {
+                return (index, shard_cid, Err(FetchOutcome::BudgetExhausted), permit);
+            }
+            let Some(per_shard_parallelism) = admission.reserve(&mut permit, size, fanout).await
+            else {
+                return (index, shard_cid, Err(FetchOutcome::BudgetExhausted), permit);
+            };
             let floor = crate::p2p::blob_fetch::size_aware_timeout(
                 size,
                 params.per_peer_timeout,
@@ -409,6 +441,16 @@ async fn fetch_units(
             );
             // Q11 atomic timing budget: ONE shard's race, not the surrounding
             // swarm fan-out.
+            let queue_ms = queued.elapsed().as_millis() as u64;
+            if tracing::enabled!(target: "recovery::transport", tracing::Level::DEBUG) {
+                let db_state = pool.map(|pool| pool.state());
+                tracing::debug!(target: "recovery::transport", %shard_cid, background,
+                    queue_ms, slot_ms, active_bytes = admission.active_bytes(),
+                    width = per_shard_parallelism, unit_bytes = size,
+                    db_connections = db_state.as_ref().map(|s| s.connections),
+                    db_idle = db_state.as_ref().map(|s| s.idle_connections),
+                    "admitted unit race");
+            }
             let shard_fetch_started = Instant::now();
             let outcome = race_unit(
                 &shard_cid,
@@ -453,8 +495,12 @@ async fn fetch_units(
         };
         match outcome {
             FetchOutcome::Hit { bytes, source_peer } => {
-                if let Err(e) = finalize_fetch_success(
-                    conn,
+                if bytes.len() as u64 != sizes[index] {
+                    races.finish(index, false);
+                    continue;
+                }
+                if let Err(e) = finalize_with_db(
+                    db,
                     &shard_cid,
                     &source_peer,
                     &bytes,
@@ -576,27 +622,27 @@ pub enum SwarmRaceOutcome {
 pub async fn race_fetch_with_swarm(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
-    conn: &mut SqliteConnection,
+    db: impl FetchDb,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
-    fetch_composite(blob_cid, candidates, conn, fresh_after, params, false).await
+    fetch_composite(blob_cid, candidates, db, fresh_after, params, false).await
 }
 
 pub(crate) async fn background_fetch(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
-    conn: &mut SqliteConnection,
+    db: impl FetchDb,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
-    fetch_composite(blob_cid, candidates, conn, fresh_after, params, true).await
+    fetch_composite(blob_cid, candidates, db, fresh_after, params, true).await
 }
 
 async fn fetch_composite(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
-    conn: &mut SqliteConnection,
+    mut db: impl FetchDb,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
     background: bool,
@@ -604,8 +650,13 @@ async fn fetch_composite(
     // The publisher can disappear immediately after placement. A survivor
     // with a composite layout can go straight to the missing unit races.
     let budget = crate::p2p::blob_fetch::FetchBudget::for_stall(params.per_peer_timeout);
-    let mut local =
-        crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid).filter(|m| {
+    let mut local = db
+        .query(|conn| crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid))
+        .unwrap_or_else(|e| {
+            warn!(error = %e, "local layout unavailable, asking peers");
+            None
+        })
+        .filter(|m| {
             (!m.stripes.is_empty() || m.chunks.len() > 1)
                 && m.blob_cid == *blob_cid
                 && budget.admits_manifest(m)
@@ -636,12 +687,17 @@ async fn fetch_composite(
                     return SwarmRaceOutcome::Miss;
                 }
                 let content_id = format!("blob:{}", manifest.blob_cid);
-                if let Err(e) = crate::db::shard_manifests::record_generated_manifest(
-                    conn,
-                    &content_id,
-                    "lamad",
-                    &manifest,
-                ) {
+                if let Err(e) = db
+                    .query(|conn| {
+                        crate::db::shard_manifests::record_generated_manifest(
+                            conn,
+                            &content_id,
+                            "lamad",
+                            &manifest,
+                        )
+                    })
+                    .and_then(|result| result)
+                {
                     warn!(
                         target: "elohim_storage::blob_swarm",
                         blob_cid = %manifest.blob_cid,
@@ -662,7 +718,7 @@ async fn fetch_composite(
     let swarm_outcome = fetch_units(
         &manifest,
         &candidates,
-        conn,
+        &mut db,
         fresh_after,
         params,
         background,

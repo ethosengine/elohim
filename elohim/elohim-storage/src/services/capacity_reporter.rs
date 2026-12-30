@@ -305,16 +305,6 @@ pub async fn run_report_once(
     h_app_id: &str,
     self_cell_key: &str,
 ) -> Result<CapacityReportOutcome, StorageError> {
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Internal(format!("capacity_reporter: pool: {e}")))?;
-
-    let custodian_id = with_operation(
-        Operation::CapacityReport,
-        StatementSite::CapacityResolveCustodian,
-        || resolve_custodian_id(&mut conn, self_cell_key),
-    );
-
     let path_for_probe = blob_path.to_path_buf();
     let (used_bytes, total_bytes, free_bytes) = tokio::task::spawn_blocking(move || {
         let used = system_metrics::directory_size(&path_for_probe).unwrap_or(0);
@@ -324,6 +314,16 @@ pub async fn run_report_once(
     })
     .await
     .unwrap_or((0, 0, 0)); // blocking-task join error — degrade to zeros, non-fatal
+
+    let mut conn = pool
+        .get()
+        .map_err(|e| StorageError::Internal(format!("capacity_reporter: pool: {e}")))?;
+
+    let custodian_id = with_operation(
+        Operation::CapacityReport,
+        StatementSite::CapacityResolveCustodian,
+        || resolve_custodian_id(&mut conn, self_cell_key),
+    );
 
     let measurement = with_operation(
         Operation::CapacityReport,
@@ -377,6 +377,11 @@ pub async fn run_report_once(
     }
 }
 
+pub struct ReportingDevice {
+    pub blob_path: PathBuf,
+    pub policy: crate::policy::PolicyConfig,
+}
+
 /// The periodic report loop. Mirrors `peer_status_fanout::run_fanout_loop`:
 /// `interval` + `MissedTickBehavior::Skip` + a shutdown branch, with a
 /// one-time settle delay before the first sweep. `report_secs == 0` is
@@ -384,7 +389,7 @@ pub async fn run_report_once(
 pub async fn run_report_loop(
     pool: DbPool,
     hc: Arc<HcClient>,
-    blob_path: PathBuf,
+    device: ReportingDevice,
     h_app_id: String,
     report_secs: u64,
     settle_secs: u64,
@@ -405,7 +410,9 @@ pub async fn run_report_loop(
             _ = ticker.tick() => {
                 // Synchronous, no zome call — reads the already-connected cell id.
                 let self_cell_key = hc.agent_key_uhcak();
-                match run_report_once(&pool, &blob_path, &h_app_id, &self_cell_key).await {
+                let report = run_report_once(&pool, &device.blob_path, &h_app_id, &self_cell_key).await;
+                super::device_capacity::record_local(&device.policy, report.as_ref().ok(), Duration::from_secs(report_secs.saturating_mul(2)));
+                match report {
                     Ok(outcome) if outcome.upserted => {
                         tracing::debug!(
                             used_bytes = outcome.measurement.used_bytes,

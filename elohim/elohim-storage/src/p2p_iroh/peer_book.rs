@@ -51,12 +51,67 @@ struct Inner {
     peers: RwLock<BTreeMap<NodeId, IrohPeerEntry>>,
     /// Bumped on every mutation; consumers `subscribe()` and `changed().await`.
     version_tx: watch::Sender<u64>,
+    started: tokio::time::Instant,
+    healing: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// Cloneable handle to the shared book.
 #[derive(Debug, Clone)]
 pub struct IrohPeerBook {
     inner: Arc<Inner>,
+}
+
+/// One bounded discovery pass per missing CID during boot. Changes
+/// to an existing endpoint never buy additional attempts.
+pub(crate) struct StartupSearch {
+    book: IrohPeerBook,
+    me: NodeId,
+    cid: String,
+    seen: std::collections::HashSet<NodeId>,
+    changes: watch::Receiver<u64>,
+    pub(crate) deadline: tokio::time::Instant,
+}
+
+impl Drop for StartupSearch {
+    fn drop(&mut self) {
+        self.book
+            .inner
+            .healing
+            .lock()
+            .expect("startup searches")
+            .remove(&self.cid);
+    }
+}
+
+impl StartupSearch {
+    pub(crate) fn take_new(&mut self, cap: usize) -> Vec<String> {
+        let remaining = cap.saturating_sub(self.seen.len());
+        self.book
+            .snapshot(Some(&self.me))
+            .into_iter()
+            .filter(|entry| self.seen.insert(entry.addr.id))
+            .take(remaining)
+            .map(|e| {
+                e.libp2p_peer_id
+                    .or(e.agent_cid)
+                    .unwrap_or_else(|| e.addr.id.to_string())
+            })
+            .collect()
+    }
+
+    pub(crate) async fn next(&mut self, cap: usize) -> Option<Vec<String>> {
+        while self.seen.len() < cap && tokio::time::Instant::now() < self.deadline {
+            tokio::time::timeout_at(self.deadline, self.changes.changed())
+                .await
+                .ok()?
+                .ok()?;
+            let fresh = self.take_new(cap);
+            if !fresh.is_empty() {
+                return Some(fresh);
+            }
+        }
+        None
+    }
 }
 
 impl Default for IrohPeerBook {
@@ -72,8 +127,40 @@ impl IrohPeerBook {
             inner: Arc::new(Inner {
                 peers: RwLock::new(BTreeMap::new()),
                 version_tx,
+                started: tokio::time::Instant::now(),
+                healing: Default::default(),
             }),
         }
+    }
+
+    /// Two configured announcement cycles, measured from book creation.
+    /// A retry never starts a fresh budget. Err means another request owns
+    /// the search, or all bounded discovery slots are occupied.
+    pub(crate) fn startup_search(
+        &self,
+        me: NodeId,
+        cid: &str,
+        slots: usize,
+    ) -> Result<Option<StartupSearch>, ()> {
+        let budget = super::announcer::announce_interval().saturating_mul(2);
+        let Some(deadline) = self.inner.started.checked_add(budget) else {
+            return Ok(None);
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        let mut active = self.inner.healing.lock().expect("startup searches");
+        if active.len() >= slots || !active.insert(cid.to_owned()) {
+            return Err(());
+        }
+        Ok(Some(StartupSearch {
+            book: self.clone(),
+            me,
+            cid: cid.to_owned(),
+            changes: self.subscribe(),
+            seen: Default::default(),
+            deadline,
+        }))
     }
 
     /// Insert or refresh a peer. Returns `true` when the book changed
@@ -245,6 +332,38 @@ mod tests {
             user_agent: None,
             announced_at_ms: at,
         }
+    }
+
+    #[tokio::test]
+    async fn startup_follows_new_endpoints_once_with_one_owner_and_one_deadline() {
+        let book = IrohPeerBook::new();
+        let me = SecretKey::generate();
+        let stale = SecretKey::generate();
+        book.upsert(entry(&me, 1, 100));
+        book.upsert(entry(&stale, 1, 200));
+        let mut search = book
+            .startup_search(me.public(), "object", 1)
+            .unwrap()
+            .unwrap();
+        assert!(book.startup_search(me.public(), "object", 1).is_err());
+        assert_eq!(search.take_new(8).len(), 1);
+        book.upsert(entry(&stale, 2, 201));
+        let mut next = entry(&SecretKey::generate(), 1, 300);
+        next.agent_cid = Some("survivor".into());
+        book.upsert(next);
+        assert_eq!(search.next(8).await.unwrap(), ["survivor"]);
+        assert!(search.next(2).await.is_none());
+        let deadline = search.deadline;
+        search.deadline = tokio::time::Instant::now();
+        assert!(search.next(8).await.is_none());
+        drop(search);
+        assert_eq!(
+            book.startup_search(me.public(), "object", 1)
+                .unwrap()
+                .unwrap()
+                .deadline,
+            deadline
+        );
     }
 
     #[test]

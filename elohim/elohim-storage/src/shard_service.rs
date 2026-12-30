@@ -372,7 +372,7 @@ impl ShardService {
 
         // The store verifies the whole payload against its CID before returning a
         // byte (C5); a failure is quarantined, never served.
-        match self.blob_store.get(&cid).await {
+        let response = match self.blob_store.get(&cid).await {
             Ok(data) => {
                 info!(cid = %hash, size = data.len(), "Serving shard");
                 ShardResponse::Data(data.to_vec())
@@ -392,7 +392,17 @@ impl ShardService {
                     }
                 }
             }
+        };
+        if let ShardResponse::Data(ref data) = response {
+            if !matches!(
+                requester.transport,
+                crate::services::custody_standing::TransportId::Local
+            ) && !self.blob_store.pace_upload(data.len()).await
+            {
+                return ShardResponse::Error("upload paused by steward".into());
+            }
         }
+        response
     }
 
     /// The payload size for `cid` without materialising the payload: the store's

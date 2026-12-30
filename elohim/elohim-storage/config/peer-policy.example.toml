@@ -31,3 +31,26 @@ conductor_internal_port = 4445
 # Corresponds to HOLOCHAIN_ADMIN_URL in elohim-node.
 conductor_admin_external_bind = "0.0.0.0:8444"
 conductor_admin_internal_port = 4444
+
+# Optional device limits, loaded at startup. Each setting only tightens
+# runtime admission. Omission preserves the existing peer defaults.
+# [reservoir]
+# storage_level = 3  # 0–2 retain capacity for local use only
+# runtime_reserve_bytes = 1073741824
+# recovery_slots = 2
+# inflight_bytes = 16777216
+# upload_bytes_per_second = 1048576
+# [reservoir.quota]
+# disk_bytes = 107374182400
+# memory_bytes = 268435456
+# cpu_millis = 500
+#
+# An allocation alone confers no rights. A scoped, active commitment
+# and verified membership are required for each public repair.
+# [[reservoir.allocations]]
+# device = "<device-id>"
+# supplier = "<supplying-collective>"
+# recipient = "<recipient-action>"
+# commitment = "<commitment-cid>"
+# object = "<byte-cid>"
+# bytes = 32768

@@ -4929,10 +4929,36 @@ impl HttpServer {
                 None => Vec::new(),
             };
 
+            // Subscribe before the snapshot so a new endpoint cannot
+            // disappear in the gap between a miss and the next observation.
+            const CONNECTED_FALLBACK_CAP: usize = 8;
+            #[cfg(feature = "p2p-iroh")]
+            let mut startup = if handle.is_none() && inventory_candidates.is_empty() {
+                if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
+                    match leg.book().startup_search(
+                        leg.endpoint().id(),
+                        hash,
+                        self.fetch_blob_parallelism.max(1) * 4,
+                    ) {
+                        Ok(search) => search,
+                        Err(()) => return BlobHealOutcome::Syncing { started: true },
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            #[cfg(feature = "p2p-iroh")]
+            let discovering = startup.is_some();
+            #[cfg(not(feature = "p2p-iroh"))]
+            let discovering = false;
             // Pure-iroh fallback: the book's dialable peers, by the label
             // `enrich_candidates` can join (libp2p id, agent cid, or node id).
             #[cfg(feature = "p2p-iroh")]
-            let iroh_book_peers: Vec<String> = if handle.is_none() {
+            let iroh_book_peers: Vec<String> = if let Some(search) = startup.as_mut() {
+                search.take_new(CONNECTED_FALLBACK_CAP)
+            } else if handle.is_none() {
                 crate::p2p_iroh::iroh_fetch_leg()
                     .map(|leg| {
                         let me = leg.endpoint().id();
@@ -4961,7 +4987,6 @@ impl HttpServer {
             // preferred; this fallback fires ONLY when inventory is empty.
             // Bounded to 8 peers so a large mesh can't fan out unboundedly;
             // the per-peer timeout still bounds total time for a genuine miss.
-            const CONNECTED_FALLBACK_CAP: usize = 8;
             let (candidates, candidate_source) = if !inventory_candidates.is_empty() {
                 (inventory_candidates, "inventory")
             } else if !connected_peers.is_empty() {
@@ -4978,7 +5003,7 @@ impl HttpServer {
                 (Vec::new(), "no-peers")
             };
 
-            if !candidates.is_empty() {
+            if !candidates.is_empty() || discovering {
                 let cmd_tx = match handle {
                     Some(h) => h.command_sender(),
                     None => {
@@ -5033,17 +5058,6 @@ impl HttpServer {
                     // that case; `race_fetch_with_swarm` accepts a
                     // manifest-only reply, persists it, and spreads the shard
                     // fetch across the known holder set instead of dead-ending.
-                    let mut conn = match pool_bg.get() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            error!(
-                                hash = %hash_owned,
-                                error = %e,
-                                "T20/Q3: pool exhausted, cannot race-fetch"
-                            );
-                            return BlobHealOutcome::FinalizeFailed(FinalizeFailure::PoolExhausted);
-                        }
-                    };
                     let swarm_params = crate::p2p::blob_swarm::SwarmFetchParams {
                         cmd_tx: &cmd_tx,
                         connected: &connected_set,
@@ -5062,12 +5076,44 @@ impl HttpServer {
                     let outcome = crate::p2p::blob_swarm::race_fetch_with_swarm(
                         &cid_owned,
                         candidates,
-                        &mut conn,
+                        &pool_bg,
                         &fresh_after_task,
                         &swarm_params,
                     )
                     .await;
-                    drop(conn);
+                    #[cfg(feature = "p2p-iroh")]
+                    let outcome = if let Some(mut search) = startup {
+                        use crate::p2p::blob_swarm::{race_fetch_with_swarm, SwarmRaceOutcome};
+                        let mut result = outcome;
+                        // At most eight distinct endpoints across all rounds.
+                        while matches!(
+                            result,
+                            SwarmRaceOutcome::Miss | SwarmRaceOutcome::NoCandidates
+                        ) {
+                            let Some(new) = search.next(CONNECTED_FALLBACK_CAP).await else {
+                                break;
+                            };
+                            info!(candidate_count = new.len(), hash_prefix = %hash_prefix_task, "blob heal: startup discovered new endpoints");
+                            let Ok(next) = tokio::time::timeout_at(
+                                search.deadline,
+                                race_fetch_with_swarm(
+                                    &cid_owned,
+                                    new,
+                                    &pool_bg,
+                                    &fresh_after_task,
+                                    &swarm_params,
+                                ),
+                            )
+                            .await
+                            else {
+                                break;
+                            };
+                            result = next;
+                        }
+                        result
+                    } else {
+                        outcome
+                    };
 
                     match outcome {
                         crate::p2p::blob_swarm::SwarmRaceOutcome::Hit { bytes, source_peer } => {
