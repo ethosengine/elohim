@@ -1,0 +1,38 @@
+---
+epr-habit-version: 1
+id: planning-converges
+invariant: >
+  A participant can follow a feature from its purpose and outstanding needs to the
+  stations that serve it. The first read is bounded. It distinguishes local evidence
+  from household reports and leaves related flows available to follow separately.
+  Reconciling the plan never establishes delivery of the feature.
+status: red
+active: false
+checks:
+  - "a2o @concern:planning-converges (genesis/a2o/features/devflow/planning-convergence.feature)"
+  - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
+  - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
+guard: >
+  Keep evidence and authority separate. A declaration, a historical tick and a peer report
+  each tell a reader something different. Publishing a planning repair grants no product acceptance.
+refs:
+  - "genesis/docs/superpowers/plans/2026-12-26-planning-convergence-plan.md"
+retire-when: >
+  The normal planning and arrival checks enforce the same bounded reads, historical
+  reconciliation and prevention of false delivery without a separate campaign.
+---
+DELTA 2026-12-26: the doorway naming pilot resolves six stations with five dependencies and no scope issues in the scoped sprint read. Independent acceptance and broader convergence remain open.
+DELTA 2026-12-26b: the local CLI read 547 documents, 543 captured and 37 with declared stations. The doorway page passed all six A2O steps. Blind reading took two rounds (correctness, interpretability, preference counts 0/1/0 then 0/0/0). The page now promises exactly two stations in the example. The shift suite passed 82 tests. A full historical pass and appointed acceptance remain open.
+DELTA 2026-12-26c: EPR recorded Doorway-naming as fulfilled with concerns. One of two peer heads disclosed fresh complete evidence on this read. All six product stations remain open. The scoped scenario, 191 CLI integration tests and two planning unit tests passed.
+DELTA 2026-12-26d: the two-way doorway review recovered A3, a shared deployment and operator-only discovery. Two A2O scenarios passed (12 steps). Two empty-ledger reads returned nine stations and ten edges. Removing the resolver prerequisite changed only the cutover dependencies. Authoring replay and independent acceptance remain open.
+DELTA 2026-12-26e: the first-page test failed when alphabetical order hid Naming-design. With declaration order retained within the open and accepted groups, both scenarios passed all 13 steps. A3 remains an external check.
+DELTA 2026-12-26f: isolated resilience-card composition preserved 12 scenario commitments, added three intents and replayed unchanged. Six check references survived projection. A synthetic chapter 10 pass, regression and recovery reached two consumers through an explicit test join. Local station states did not change. Native cross-flow impact display remains open.
+DELTA 2026-12-27: Two registered implementers claimed Resiliency and Lenses. The isolated saga test preserved 12 commitment CIDs on replay and found both chapter 10 consumers through pass, regression and recovery. All 18 planning A2O steps and 24 station lineage tests passed. Each focus read put its selected planning station first among four in 45–47 seconds. Both launchers refused uncommitted source at readiness. The local fitness notes recommend revision. Independent acceptance and full shift replay remain open for each pilot.
+DELTA 2026-12-27b: Three advisory judges found evidence, handoff and replay gaps. Fresh readers passed both revised plans after earlier requests for changes. The scoped reads found four Resiliency stations and five Lenses stations. All 18 planning A2O steps and 36 focused Rust tests passed, including recovery from unlabelled proof and independent concerns on one feature. Revise before scale. Both pilots still need native review, appointed acceptance and unchanged authoring replay.
+DELTA 2026-12-27c: Four story readings (correctness/interpretability/preference item counts 1/6/2, 1/10/1, 0/10/2, 0/8/1) corrected the title and connected both examples to the same planning question. The final reader returned READY. All 19 steps passed. The short page now shows prerequisites first and context names pending work beside the suggestion. Peer warnings stay separate from scope issues. An unavailable environment holds the selected task. Both implementer owners exited before fulfilment. Keep both acceptances, replays and wider adoption open.
+DELTA 2026-12-27d: On 08513c4f71 the two advisory comparisons covered all nine stations and returned UNCHANGED. Both scoped record digests and file sets matched across the reads. Neither comparison grants acceptance. The shift gate passed after isolating the lease test layout and observation emitter. The checkout count of lease fixture observations stayed at 4,328 through the run.
+DELTA 2026-12-27e: The binary input check caught both embedded planning files missing from the build view. Both build-view tests passed after listing the method and pilot policy in the binary and CI inputs. The workspace CLI found four Resiliency and five Lenses stations twice each, with both prior scoped digests unchanged.
+DELTA 2026-12-28: New shifts pin the historical plan separately from the starting commit. The handoff test refused a different owner and a changed report, then observed one fulfilment. Two fresh readers passed the corrected plans. All 24 scope and 24 lineage tests passed. The repository affiliation check still lacks planning-steward. Acceptance, replay and wider adoption remain open.
+DELTA 2026-12-28b: A fresh reader distinguished adopted records from private drafts and release from deletion. The 547 active plans and specs omit the doorway architecture reference found among 916 placement rows. Both earlier pilot claims have successor notes for Maintenance review. The 19 story steps passed. Independent checks of capacity at each collective boundary remain open.
+DELTA 2026-12-28c: An isolated reader passed the revised procedure with a full sender, a full receiver and unknown capacity. This was a paper exercise. Two expiry tests now observe live work before the frozen deadline and passed under load. Runtime limits and pilot acceptance are unchanged.
+DELTA 2026-12-28d: Resiliency measured four stations, then exhausted controller restarts before dispatch because the scoped read blocked heartbeats. Three real supervisor tests passed with a delayed read, a changed scope and a replacement controller. The replacement had to read again. These tests grant no pilot acceptance.

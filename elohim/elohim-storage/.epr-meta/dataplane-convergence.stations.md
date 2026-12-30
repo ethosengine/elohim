@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: dataplane-convergence
-version: 11
+version: 14
 ---
 
 - **A4-declare-fanout** — retire the DECLARE_ONLY fan-out from the App pipeline; verifyProjectedHeads stays as the measurement
@@ -233,3 +233,25 @@ version: 11
   After: Cache-reach
 
   Verify: Require Household-storage and Object-draw. Replay native cold and warm draws, indexed lookups, expiry, concurrent misses and recovery over each supported transport with one, two and three useful peers. Compare a constrained client, storage peer and host. Record latency distributions, throughput, amplification, memory and queues against predeclared per-role budgets. Mark unsupported roles explicitly. Disable external bridges throughout.
+
+- **Card-holders** — Count distinct collectives with witnessed holdings for this version
+
+  Checks: concern:saga-02-household-forms, concern:saga-07-custody-witnessed
+
+  Verify: Join independently witnessed shard locations for this version to membership evidence for every holder, including those outside the chapter 02 sample. Keep the count unknown if a holder cannot be resolved. Group devices by collective. Reject seeded rows, peer assertions and pledges alone. The chapter 07 global stocked gauge cannot identify the holders.
+
+- **Card-reconcile** — Compare both counts with observed custody at the current head
+
+  After: Card-holders
+
+  Checks: concern:saga-06-heads-converge, concern:saga-10-card-tells-truth
+
+  Verify: For elohim-host-landing, compare both chapter 10 positive counts with the witnessed collective count at the chapter 06 served and declared head. Match scope and time window. Reject equal stale snapshots and confirm the alpha-A endpoint before a fleet claim.
+
+- **Card-rendered** — Check what each authorized viewer sees against the corresponding snapshot
+
+  After: Card-reconcile
+
+  Checks: concern:saga-09-projectors-carry, concern:saga-10-card-tells-truth
+
+  Verify: Read displayed values on both doorways. Compare like scopes only and allow private differences. Exercise missing manifests, unknown observations, measured zero and partial protection. Keep live and known peers distinct. Separate chapter 09 promises from chapter 10 stewardship. A screenshot or positive count cannot establish recovery.

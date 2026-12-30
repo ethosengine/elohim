@@ -129,8 +129,15 @@ def proxy_request(argv, environ=None):
             stream.settimeout(5)
             stream.connect('\0' + address[1:])
             stream.sendall(request)
+            # session-show checks each held lease in sequence, including peer standing.
+            # Bound the whole reply by one readiness window, even across partial reads.
+            deadline = time.monotonic() + (30 if arguments[:1] == ['session-show'] else 5)
             data = bytearray()
             while b'\n' not in data:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('guardian response timed out')
+                stream.settimeout(remaining)
                 chunk = stream.recv(min(4096, MAX_MESSAGE + 1 - len(data)))
                 if not chunk:
                     raise ValueError('guardian closed before its response')

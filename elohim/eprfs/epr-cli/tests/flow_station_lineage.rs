@@ -1041,3 +1041,261 @@ fn a_merge_installs_the_destination_file_first() {
         ]
     );
 }
+
+#[test]
+fn satisfy_links_only_future_claims_and_follows_a_move_but_not_a_split() {
+    use elohim_epr_rea::{FlowRecord, FlowStore};
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(FILE, &file(1, &station("P", "p")));
+    fx.put(OTHER_FILE, &file_of(OTHER, 1, &station("Z", "z")));
+    fx.put(
+        "genesis/data/timeline/backlog/work.md",
+        "## Row 224 — Needs work\n",
+    );
+    fx.commit("v1");
+    let bind = [
+        "flow",
+        "station",
+        "satisfy",
+        "alpha/P",
+        "backlog:work/row-224",
+        "--json",
+    ];
+    let result = fx.ok(&bind);
+    assert_eq!(result["version"], 2);
+    assert_eq!(result["written"], true);
+    assert_eq!(fx.ok(&bind)["written"], false);
+    fx.commit_and_check("enable v2 and link row 224");
+    let commitment = fx.claim("alpha/P");
+    assert_eq!(
+        fx.claim("alpha/P"),
+        commitment,
+        "same linked claim is a no-op"
+    );
+    let records = flow::ledger_view::LocalFlowStore::open(&fx.root)
+        .unwrap()
+        .records()
+        .unwrap();
+    let (_, FlowRecord::Commitment(c)) = records
+        .iter()
+        .find(|(id, _)| id.to_string() == commitment)
+        .unwrap()
+    else {
+        panic!("claim must be a commitment")
+    };
+    assert_eq!(
+        c.satisfies,
+        [
+            stations::intent_for("alpha", "P").unwrap().0,
+            flow::backlog::intent_for("work", Some(224)).unwrap().0
+        ]
+    );
+    fx.ok(&[
+        "flow",
+        "station",
+        "satisfy",
+        "alpha/P",
+        "backlog:work",
+        "--json",
+    ]);
+    fx.commit_and_check("additional link");
+    let report = flow::backlog::report(&fx.root).unwrap();
+    assert_eq!(
+        report.items[0].state, "open",
+        "new link cannot rewrite the earlier claim"
+    );
+    assert_eq!(report.items[1].state, "claimed");
+    fx.ok(&["flow", "station", "rename", "alpha/P", "beta/X", "--json"]);
+    fx.commit_and_check("move to a v1 destination");
+    assert!(fx
+        .read(OTHER_FILE)
+        .contains("Satisfies: backlog:work/row-224, backlog:work"));
+    assert!(fx.read(OTHER_FILE).contains("epr-stations-version: 2"));
+    fx.ok(&[
+        "flow", "station", "split", "beta/X", "Y", "W", "--title", "first", "--title", "second",
+        "--json",
+    ]);
+    fx.commit_and_check("split does not inherit links");
+    assert!(!fx.read(OTHER_FILE).contains("Satisfies:"));
+}
+
+#[test]
+fn missing_or_duplicated_backlog_target_refuses_before_write_or_claim() {
+    let fx = Fixture::new(&plan(&[]));
+    let initial = file(1, &station("P", "p"));
+    fx.put(FILE, &initial);
+    fx.put(
+        "genesis/data/timeline/backlog/work.md",
+        "## Row 1 — a\n## Row 1 — b\n",
+    );
+    fx.commit("v1");
+    for target in [
+        "backlog:work/row-1",
+        "backlog:work/row-2",
+        "backlog:missing",
+    ] {
+        fx.refused(&["flow", "station", "satisfy", "alpha/P", target]);
+        assert_eq!(fx.read(FILE), initial);
+    }
+    let bad = format!(
+        "{}  Satisfies: backlog:work/row-1\n",
+        initial.replace("stations-version: 1", "stations-version: 2")
+    );
+    fx.put(FILE, &bad);
+    fx.commit("stale link");
+    let refused = fx.refused(&["flow", "claim", "--on", "alpha/P", "--session", SESSION]);
+    assert!(
+        refused.contains("missing or duplicated backlog row"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn planning_pages_only_members_and_does_not_close_delivery_from_remediation() {
+    let fx = Fixture::new(&plan(&[
+        "- [ ] **A** — repair the plan (serves planning-converges)",
+        "- [ ] **B** — deliver (serves alpha)",
+    ]));
+    let repair = ".epr-meta/planning-converges.stations.md";
+    fx.put(
+        ".epr-meta/planning-converges.habit.md",
+        &habit_atom("planning-converges"),
+    );
+    fx.put(
+        repair,
+        &file_of("planning-converges", 1, &station("A", "repair the plan")),
+    );
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!("{}{}", station("B", "deliver"), station("C", "unrelated")),
+        ),
+    );
+    fx.put(
+        "genesis/data/timeline/backlog/work.md",
+        "## Row 1 — deliver\n## Row 2 — verify\n",
+    );
+    fx.commit("three stations, two in scope");
+    let before = fx.read(repair);
+    let refused = fx.refused(&[
+        "flow",
+        "station",
+        "satisfy",
+        "planning-converges/A",
+        "backlog:work",
+    ]);
+    assert!(refused.contains("remediation-binding"), "{refused}");
+    assert_eq!(fx.read(repair), before);
+    fx.ok(&[
+        "flow",
+        "station",
+        "satisfy",
+        "alpha/B",
+        "backlog:work/row-1",
+        "backlog:work/row-2",
+        "--json",
+    ]);
+    fx.ok(&[
+        "flow",
+        "station",
+        "satisfy",
+        "alpha/C",
+        "backlog:work",
+        "--json",
+    ]);
+    fx.commit_and_check("bind only product work");
+    fx.claim("planning-converges/A");
+    fx.fulfil("planning-converges/A");
+    assert!(flow::backlog::report(&fx.root)
+        .unwrap()
+        .items
+        .iter()
+        .all(|i| i.state == "open"));
+    let page = |offset| {
+        fx.ok(&[
+            "flow", "planning", "--on", PLAN, "--limit", "1", "--offset", offset, "--json",
+        ])
+    };
+    let first = page("0");
+    let next = page("1");
+    assert_eq!(first["stations"]["total"], 2);
+    assert_eq!(first["stations"]["nextOffset"], 1);
+    assert_eq!(first["stations"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(first["stations"]["items"][0]["address"], "alpha/B");
+    assert_eq!(
+        next["stations"]["items"][0]["address"],
+        "planning-converges/A"
+    );
+    assert!(next["stations"]["nextOffset"].is_null());
+    assert_eq!(first["links"]["total"], 2);
+    assert_eq!(first["links"]["items"][0], "backlog:work/row-1");
+    assert_eq!(next["links"]["items"][0], "backlog:work/row-2");
+    assert_eq!(first["summary"]["device"]["fulfilled"], 1);
+    assert_eq!(first["summary"]["household"]["no claim"], 1);
+    assert!(first["issues"]["items"].is_array());
+    let beyond = page("20");
+    assert!(beyond["stations"]["items"].as_array().unwrap().is_empty());
+    assert_eq!(beyond["links"]["total"], 2);
+}
+
+#[test]
+fn planning_keeps_an_unadopted_plan_visible_without_expanding_its_links() {
+    let fx = Fixture::new("---\nid: legacy\nstatus: active\nrelatedNodeIds: [other]\n---\n# A story without stations\n");
+    let read = || fx.ok(&["flow", "planning", "--on", PLAN, "--json"]);
+    let before = read();
+    assert_eq!(before["stations"]["total"], 0);
+    assert_eq!(before["links"]["items"], serde_json::json!(["other"]));
+    assert!(before["issues"]["total"].as_u64().unwrap() > 0);
+    fx.put(FILE, &file(1, &station("Separate", "other flow")));
+    fx.commit("other feature gains a station");
+    let after = read();
+    for key in ["scope", "cid", "links", "stations", "summary"] {
+        assert_eq!(before[key], after[key], "{key}");
+    }
+    for bad in ["0", "21", "not-a-count"] {
+        fx.refused(&["flow", "planning", "--on", PLAN, "--limit", bad]);
+    }
+    fx.refused(&["flow", "planning", "--inventory", "--on", PLAN]);
+    fx.refused(&["flow", "planning"]);
+}
+
+#[test]
+fn simultaneous_stations_answering_the_same_need_show_the_overlap() {
+    let fx = Fixture::new(&plan(&[]));
+    fx.put(
+        FILE,
+        &file(
+            1,
+            &format!("{}{}", station("A", "one"), station("B", "two")),
+        ),
+    );
+    fx.put("genesis/data/timeline/backlog/need.md", "# One ask\n");
+    fx.commit("separate work");
+    for address in ["alpha/A", "alpha/B"] {
+        fx.ok(&[
+            "flow",
+            "station",
+            "satisfy",
+            address,
+            "backlog:need",
+            "--json",
+        ]);
+        fx.commit_and_check("declare the shared ask");
+    }
+    let first = fx.claim("alpha/A");
+    let other = fx.ok(&[
+        "flow",
+        "claim",
+        "--on",
+        "alpha/B",
+        "--session",
+        SESSION,
+        "--json",
+    ]);
+    assert!(other["warnings"].to_string().contains(&first), "{other}");
+    let read = fx.ok(&["flow", "backlog", "--item", "backlog:need", "--json"]);
+    let item = &read["items"][0];
+    assert_eq!(item["commitments"].as_array().unwrap().len(), 2);
+    assert_eq!(item["stations"].as_array().unwrap().len(), 2);
+}

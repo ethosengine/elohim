@@ -341,3 +341,33 @@ fn an_unreadable_ledger_claims_no_state_and_lists_no_item() {
     assert!(text.contains("no state is claimed"), "{text}");
     assert!(!text.contains("backlog:cluster-backlog"), "{text}");
 }
+
+#[test]
+fn a_file_owner_does_not_place_every_row_and_unknown_habits_do_not_count() {
+    let dir = tree();
+    let root = dir.path();
+    write(root, ".epr-meta/reader.habit.md", "---\nepr-habit-version: 1\nid: reader\nstatus: red\nactive: false\ninvariant: Read one feature\nretire-when: The flow retires\nchecks: [echo read]\n---\n");
+    write(
+        root,
+        &format!("{}/cluster-backlog.md", backlog::BACKLOG_DIR),
+        &LEDGER.replace("status: backlog", "status: backlog\nserves: [reader]"),
+    );
+    write(
+        root,
+        &format!("{}/standalone.md", backlog::BACKLOG_DIR),
+        &STANDALONE.replace("status: refined", "status: refined\nhabit: unknown"),
+    );
+    let (ok, json) = epr(root, &["--unplaced", "--json"]);
+    assert!(ok, "{json}");
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let items = v["items"].as_array().unwrap();
+    assert_eq!(items.len(), 5, "{v}");
+    assert!(items
+        .iter()
+        .all(|i| i["address"] != "backlog:cluster-backlog"));
+    assert!(items
+        .iter()
+        .any(|i| i["address"] == "backlog:cluster-backlog/row-1"));
+    assert!(items.iter().any(|i| i["address"] == "backlog:standalone"));
+    assert_eq!(v["by_state"]["open"], 5);
+}

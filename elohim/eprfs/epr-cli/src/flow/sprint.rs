@@ -16,6 +16,22 @@ use readings::Readings;
 
 const STATES: [&str; 4] = ["no claim", "claimed", "fulfilled", "accepted"];
 
+/// The ledger coverage view counts a shared station once, with the same
+/// local evidence and lineage rules as the scoped sprint read.
+pub(super) fn local_coverage(
+    root: &Path,
+    declared: &stations::Declared,
+    records: &[(cid::Cid, FlowRecord)],
+) -> BTreeMap<&'static str, usize> {
+    let readings = Readings::new(root, records);
+    let mut counts = BTreeMap::new();
+    for station in &declared.stations {
+        let state = readings.state(station);
+        *counts.entry(device_state(&state)).or_default() += 1;
+    }
+    counts
+}
+
 pub(crate) fn device_state(local: &str) -> &'static str {
     let base = local.split(',').next().unwrap_or_default();
     STATES.into_iter().find(|s| *s == base).unwrap_or(STATES[0])
@@ -128,6 +144,7 @@ impl Scope {
         on: &str,
         declared: &stations::Declared,
         habits: &[registers::HabitEntry],
+        include_legacy: bool,
     ) -> FlowResult<Self> {
         let root = root.canonicalize()?;
         let file = super::confine_under(&root, &root.join(on))?;
@@ -178,6 +195,22 @@ impl Scope {
                     .collisions_in(&path)
                     .map(|c| format!("collision: {}", c.address)),
             );
+            if include_legacy
+                && members.is_empty()
+                && issues.is_empty()
+                && path.ends_with(".md")
+                && [
+                    "genesis/docs/superpowers/plans/",
+                    "genesis/docs/superpowers/specs/",
+                    "genesis/docs/plans/",
+                ]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+            {
+                issues.push(
+                    "No station references found. Check legacy assertions in flow context.".into(),
+                );
+            }
             if members.is_empty() && issues.is_empty() {
                 return Err(FlowError::InvalidArguments(format!(
                     "expected a declared habit atom or plan with stations: {path}"
@@ -193,12 +226,27 @@ impl Scope {
 }
 
 pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<ExitCode> {
+    run_view(root, as_json, on, None)
+}
+
+pub(super) fn run_view(
+    root: &Path,
+    as_json: bool,
+    on: Option<&str>,
+    page: Option<super::planning::Query>,
+) -> FlowResult<ExitCode> {
     let _read = timing::read();
     let ledger = ledger_root(root)?;
     // These inputs are independent. In particular, the bounded berth query must
     // not add its timeout to the history walk on a busy device.
     let (declared, activity, ledger_read) = std::thread::scope(|threads| {
-        let contacts = threads.spawn(presence::activity);
+        let contacts = threads.spawn(|| {
+            if page.is_some() {
+                None
+            } else {
+                presence::activity()
+            }
+        });
         let raw = threads.spawn(|| presence::raw(&ledger, false));
         let declarations = stations::declared(root);
         (declarations, contacts.join().ok().flatten(), raw.join())
@@ -206,7 +254,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     stations::require_complete(&declared)?;
     let habits = timing::time("habits", || registers::read_habits(root))?;
     let scope = on
-        .map(|path| Scope::read(root, path, &declared, &habits))
+        .map(|path| Scope::read(root, path, &declared, &habits, page.is_some()))
         .transpose()?;
     let mut skipped = 0usize;
     let (raw, end) = ledger_read
@@ -347,6 +395,16 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
             contacts.iter().any(|p| p.bound),
         );
         *counts.entry(next).or_insert(0usize) += 1;
+        if page.is_some() {
+            rows.push(
+                json!({"address":s.address, "device":device, "household":household,
+                "intent":s.intent,"state":state,"activeHabit":active,"specCid":s.declaration.as_ref().and_then(|d|d.spec_cid.as_deref()),
+                "team": !intentions.is_empty() || fresh.contains(&s.address),
+                "action":next, "waiting":waiting.len(), "unsupportedTick":unsupported_tick,
+                "commitment":claims.last().map(|(id,_)|id.to_string())}),
+            );
+            continue;
+        }
         let mut history = Vec::new();
         let mut owner = String::new();
         for (index, (id, c)) in claims.iter().enumerate() {
@@ -457,6 +515,25 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     drop(stations_leg);
     let _render = timing::leg("render");
     let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
+    if let (Some(page), Some(q)) = (page, scope.as_ref()) {
+        return super::planning::render(
+            root,
+            &q.path,
+            &declared,
+            page,
+            as_json,
+            super::planning::View {
+                rows,
+                summary: json!({"observer":here,"device":total.device_counts,"household":total.household_counts,
+            "differences":total.differ.len(),"peerHeads":heads.len(),
+            "freshCompleteHeads":heads.values().filter(|h|h["fresh"]==true && h["incomplete"]==false && h["disclosure"]==true).count(),
+            "basis":basis}),
+                issues: q.issues.clone(),
+                peer_warnings: warnings,
+            },
+            &records,
+        );
+    }
     if as_json {
         println!(
             "{}",

@@ -248,6 +248,8 @@ pub fn fulfill(
     let mut staged_cids: HashSet<Cid> = HashSet::new();
     let prefix = opts.surface_prefix.trim_end_matches('/');
 
+    let stories = super::walk::story_concerns(root);
+    let tagged: HashSet<_> = stories.values().flatten().collect();
     for (concern, rollup) in &report.summary.by_concern {
         let all_green = rollup.failed == 0 && rollup.pending == 0 && rollup.passed > 0;
         let is_red = rollup.failed > 0;
@@ -285,53 +287,45 @@ pub fn fulfill(
                 }
             };
 
+            // A rollup for a different tag on this surface proves nothing
+            // about the declared check. Keep legacy untagged stories usable.
+            let proof = if tagged.contains(commit_path) {
+                if !stories
+                    .get(concern)
+                    .is_some_and(|paths| paths.contains(commit_path))
+                {
+                    summary.unmatched_surfaces.push(surface.to_string());
+                    continue;
+                }
+                vec![format!("concern:{concern}")]
+            } else {
+                Vec::new()
+            };
+
             if all_green {
                 if discharged.contains(commit_cid) {
-                    match commitment_latest_event(&records, commit_cid) {
-                        Some((ReaVerb::Dismiss, dismiss_at)) => {
-                            // Regression re-commitment: discharged, then regressed (the
-                            // LATEST-BY-TIME associated event is a Dismiss) — but only if
-                            // THIS report is actually newer than that regression. A
-                            // backfilled/delayed old green report must not paper over a
-                            // chronologically newer Dismiss (module doc above).
-                            if is_strictly_newer(&report.generated_at, &dismiss_at) {
-                                let resource = body_cid_of_file(&root.join(commit_path))
-                                    .ok_or_else(|| {
-                                        FlowError::UnknownResource(commit_path.clone())
-                                    })?;
-                                let event = FlowEvent {
-                                    action: ReaVerb::Produce,
-                                    provider: AgentRef(CI_AGENT.to_string()),
-                                    receiver: super::repository_agent(root)?,
-                                    resource,
-                                    quantity: Magnitude::Count {
-                                        value: 1.0,
-                                        unit: "green-run".to_string(),
-                                    },
-                                    process: None,
-                                    in_scope_of: repo_scope,
-                                    fulfills: vec![*commit_cid],
-                                    satisfies: Vec::new(),
-                                    classified_as: Vec::new(),
-                                    occurred_at: report.generated_at.clone(),
-                                };
-                                stage_or_count(
-                                    event,
-                                    &existing_cids,
-                                    &mut staged_cids,
-                                    &mut to_append,
-                                    &mut summary.refulfilled,
-                                    &mut summary.already_fulfilled,
-                                )?;
-                            } else {
-                                summary.skipped_stale_recovery += 1;
-                            }
-                        }
-                        _ => {
+                    let body = body_cid_of_file(&root.join(commit_path));
+                    let previous = if let Some(check) = proof.first() {
+                        latest_check(&records, commit_cid, check, body).map(|e| {
+                            let exact = e.action == ReaVerb::Produce
+                                && e.classified_as == proof
+                                && Some(e.resource) == body;
+                            (exact, e.occurred_at.clone())
+                        })
+                    } else {
+                        commitment_latest_event(&records, commit_cid)
+                            .map(|(action, at)| (action != ReaVerb::Dismiss, at))
+                    };
+                    if let Some((exact, at)) = previous {
+                        if exact {
                             summary.already_fulfilled += 1;
+                            continue;
+                        }
+                        if !is_strictly_newer(&report.generated_at, &at) {
+                            summary.skipped_stale_recovery += 1;
+                            continue;
                         }
                     }
-                    continue;
                 }
                 let resource = body_cid_of_file(&root.join(commit_path))
                     .ok_or_else(|| FlowError::UnknownResource(commit_path.clone()))?;
@@ -348,7 +342,7 @@ pub fn fulfill(
                     in_scope_of: repo_scope,
                     fulfills: vec![*commit_cid],
                     satisfies: Vec::new(),
-                    classified_as: Vec::new(),
+                    classified_as: proof,
                     occurred_at: report.generated_at.clone(),
                 };
                 stage_or_count(
@@ -356,7 +350,11 @@ pub fn fulfill(
                     &existing_cids,
                     &mut staged_cids,
                     &mut to_append,
-                    &mut summary.fulfilled_new,
+                    if discharged.contains(commit_cid) {
+                        &mut summary.refulfilled
+                    } else {
+                        &mut summary.fulfilled_new
+                    },
                     &mut summary.already_fulfilled,
                 )?;
             } else if is_red {
@@ -379,7 +377,7 @@ pub fn fulfill(
                     in_scope_of: repo_scope,
                     fulfills: Vec::new(),
                     satisfies: Vec::new(),
-                    classified_as: Vec::new(),
+                    classified_as: proof,
                     occurred_at: report.generated_at.clone(),
                 };
                 // A Dismiss that duplicates one already in the sidecar (same report,
@@ -404,6 +402,41 @@ pub fn fulfill(
     }
 
     Ok(summary)
+}
+
+/// One feature can declare multiple concerns. A sibling verdict is
+/// neither a recovery nor a regression of the requested concern. Keep
+/// unlabelled historical evidence for ordering, never for exact credit.
+pub(super) fn latest_check<'a>(
+    records: &'a [(Cid, FlowRecord)],
+    id: &Cid,
+    check: &str,
+    body: Option<Cid>,
+) -> Option<&'a FlowEvent> {
+    records
+        .iter()
+        .filter_map(|(_, row)| {
+            let FlowRecord::Event(e) = row else {
+                return None;
+            };
+            if e.provider.0 != CI_AGENT
+                || !(e.classified_as.is_empty()
+                    || matches!(e.classified_as.as_slice(), [tag] if tag == check))
+            {
+                return None;
+            }
+            match e.action {
+                ReaVerb::Produce if e.fulfills.contains(id) => Some(e),
+                ReaVerb::Dismiss if Some(e.resource) == body => Some(e),
+                _ => None,
+            }
+        })
+        .max_by_key(|e| {
+            (
+                OccurredAtKey::parse(&e.occurred_at),
+                e.action == ReaVerb::Dismiss,
+            )
+        })
 }
 
 /// Stage a freshly-built event for append unless its atom CID is already present (either in
@@ -606,6 +639,14 @@ fn gate_status(raw: &str) -> FlowResult<String> {
 /// Two phases, the idiom this family uses everywhere: Phase 1 resolves and refuses, Phase 2
 /// appends exactly one record or none.
 pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<FulfillOnOutcome> {
+    fulfill_with_projection(root, false, request)
+}
+
+pub(super) fn fulfill_with_projection(
+    root: &Path,
+    defer_tick: bool,
+    request: &FulfillOnRequest,
+) -> FlowResult<FulfillOnOutcome> {
     // The owner check `claim` applies (P2c ruling 2): a session label the caller does not own is
     // refused here, before any read, by the same function.
     let envelope = crate::session_envelope::live_guard(request.actor.session.as_deref(), root)
@@ -697,6 +738,20 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
         verified_station_actor(root, request, address, &commit_cid, &records, &attribution)?;
     }
 
+    // The local planning host verifies, reviews and replays one immutable
+    // revision. A check mark is a later projection of its native record.
+    if defer_tick
+        && (!matches!(
+            station.as_deref(),
+            Some("planning-converges/Resiliency" | "planning-converges/Lenses")
+        ) || request.commits.len() != 1
+            || request.actor.session.is_none()
+            || request.actor.as_ref.is_some())
+    {
+        return Err(FlowError::InvalidArguments(
+            "deferred tick requires one pilot revision and a registered implementer".into(),
+        ));
+    }
     let gap_id = commitment
         .resource_spec
         .classified_as
@@ -773,7 +828,10 @@ pub fn fulfill_on(root: &Path, request: &FulfillOnRequest) -> FlowResult<Fulfill
     // fulfilment is on record, never over a discharge some other record made. The ledger's
     // transaction stays held through the tick (P2c ruling 3), so two fulfils on one plan tick one
     // after the other and neither rename restores the other's empty box.
-    if let Some(address) = station.as_ref().filter(|_| appended || already_recorded) {
+    if defer_tick && (appended || already_recorded) {
+        outcome.tick_missing =
+            Some("planning tick deferred to preserve the reviewed revision".into());
+    } else if let Some(address) = station.as_ref().filter(|_| appended || already_recorded) {
         match tick_station_line(root, address, &store, &mut || {}) {
             Ok(at) => outcome.ticked = Some(at),
             Err(why) => outcome.tick_missing = Some(why),

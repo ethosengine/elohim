@@ -101,6 +101,9 @@ pub struct RemovedReading {
 /// What a stations file says of one of its live stations, beyond the first slice's fields.
 #[derive(Debug, Clone, Serialize)]
 pub struct FileStation {
+    /// Stable backlog intent addresses this station promises to answer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub satisfies: Vec<String>,
     /// Verification paragraph for the sprint evidence view.
     #[serde(skip)]
     pub verify: Option<String>,
@@ -443,6 +446,7 @@ pub fn stations_of(
                 .as_ref()
                 .is_some_and(|c| c.station(&declared.name).is_some());
             let extra = FileStation {
+                satisfies: declared.satisfies.clone(),
                 verify: declared.verify.clone(),
                 atom: file.atom.clone(),
                 revision: file.revision.clone(),

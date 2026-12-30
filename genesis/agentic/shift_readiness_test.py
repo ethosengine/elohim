@@ -94,7 +94,9 @@ class LiveReadiness(unittest.TestCase):
                 process = None
                 try:
                     if reason == 'expiry':
-                        fixture.spec['deadline'] = iso(time.time() + 2)
+                        # Leave time to observe an actual daemon on a busy host.
+                        # The shutdown allowance still starts at the frozen deadline.
+                        fixture.spec['deadline'] = iso(time.time() + 10)
                         fixture.freeze()
                     if reason == 'input':
                         helper = fixture.directory / 'helper.py'
@@ -129,7 +131,7 @@ class LiveReadiness(unittest.TestCase):
                     with socket.socket(socket.AF_UNIX) as server:
                         server.bind('\0' + name)
                         server.listen(1)
-                        server.settimeout(6)
+                        server.settimeout(10)
                         process = subprocess.Popen([sys.executable, '-c', runner],
                                                    cwd=Path(__file__).parent, stdout=subprocess.PIPE,
                                                    stderr=subprocess.STDOUT, text=True)
@@ -152,9 +154,16 @@ class LiveReadiness(unittest.TestCase):
                                 state.atomic(fixture.directory / 'initialization-checkpoint.json', checkpoint)
                         elif reason == 'input':
                             helper.write_text('print(0)\n')
-                        output, _ = process.communicate(timeout=5)
+                        allowance = 4
+                        if reason == 'expiry':
+                            remaining = state.timestamp(fixture.spec['deadline']) - time.time()
+                            self.assertGreater(remaining, 0, 'daemon must be live before expiry')
+                            allowance = remaining + 2
+                        output, _ = process.communicate(timeout=allowance + 1)
                         self.assertEqual(process.returncode, 3, output)
-                        self.assertLess(time.monotonic() - start, 4)
+                        self.assertLess(time.monotonic() - start, allowance)
+                        if reason == 'expiry':
+                            self.assertIn('deadline expired', output)
                         self.assertRegex(output, 'stop marker|revoked|deadline expired|corrupt frozen initialization|private execution input changed')
                         until = time.monotonic() + 2
                         while state.alive(handle) and time.monotonic() < until:
@@ -163,8 +172,9 @@ class LiveReadiness(unittest.TestCase):
                         self.assertFalse(finished.exists())
                         self.assertEqual((fixture.directory / 'initialization.json').read_bytes(), frozen)
                 finally:
-                    if process is not None and process.poll() is None:
-                        process.kill()
+                    if process is not None:
+                        if process.poll() is None:
+                            process.kill()
                         process.communicate(timeout=5)
                     fixture.doCleanups()
 
