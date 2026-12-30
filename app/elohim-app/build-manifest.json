@@ -21,6 +21,7 @@
           "app/lamad/**",
           "elohim/sdk/**",
           "VERSION",
+          "scripts/ci/registry-has.sh",
           "scripts/ci/stage-spa-blob.sh",
           "scripts/ci/stage-spa-blob.test.sh",
           "app/elohim-app/build-manifest.json",

@@ -30,7 +30,9 @@
     ["sha256sum", "--version"], ["cut", "--version"], ["cat", "--version"],
     ["cmp", "--version"], ["comm", "--version"], ["date", "--version"], ["git", "--version"], ["head", "--version"], ["install", "--version"], ["ln", "--version"], ["mv", "--version"], ["paste", "--version"], ["rmdir", "--version"], ["stat", "--version"], ["tail", "--version"], ["xargs", "--version"]
   ],
-  "allowedSkips": [],
+  "allowedSkips": [
+    {"file": "../../scripts/ci/registry-has.test.mjs", "test": "the installed npm answers as the stand-in does, and keeps its credentials", "reason": "no npm on PATH"}
+  ],
   "modules": { ".": ["ajv", "ajv-formats", "js-yaml", "picomatch", "yaml"], "genesis/orchestrator": ["yaml"] },
   "treeEnv": {
     "_comment": [
@@ -204,6 +206,7 @@
       {"file": "../../scripts/ci/build-compute-worker.test.mjs", "reads": ["genesis/agentic/compute/Dockerfile.source", "scripts/ci/build-compute-worker.sh"]},
       {"file": "../../scripts/ci/publish-compute-worker.test.mjs", "reads": ["scripts/ci/publish-compute-worker.sh"]},
       {"file": "../../scripts/ci/registry-map.test.mjs", "reads": ["scripts/ci/registry-map.mjs"]},
+      {"file": "../../scripts/ci/registry-has.test.mjs", "reads": ["Jenkinsfile", "scripts/ci/cargo-publish-epr.sh", "scripts/ci/registry-has.sh", "sophia.Jenkinsfile"]},
       {"file": "../../scripts/ci/capture-compute-worker-grant.test.mjs", "reads": ["elohim/holochain/Jenkinsfile", "scripts/ci/capture-compute-worker-grant.sh"]},
       {"file": "../scripts/ci/runner-preflight.test.mjs", "tree": "its jq and curl children run with a repo cwd and a cleared environment on some branches (E11 skeptic)"},
       {"file": "../scripts/ci/runner-capture-activation.test.mjs", "tree": "reads /proc/self/uid_map, /proc/self/gid_map and the effective uid, and runs its distinct-user checks only where uid 65534 is mapped, so two devices cover different checks for the same bytes"},

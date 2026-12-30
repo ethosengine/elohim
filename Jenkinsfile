@@ -1511,13 +1511,22 @@ BRANCH_NAME=${env.BRANCH_NAME}"""
                                     set -euo pipefail
                                     PKG_VERSION=$(node -p "require('./package.json').version")
                                     echo "Checking if @elohim/storage-client@${PKG_VERSION} exists on Nexus..."
-                                    if npm view "@elohim/storage-client@${PKG_VERSION}" --registry=https://nexus.ethosengine.com/repository/npm/ version 2>/dev/null; then
-                                        echo "ℹ️  @elohim/storage-client@${PKG_VERSION} already published, skipping"
-                                    else
-                                        echo "Publishing @elohim/storage-client@${PKG_VERSION} to Nexus..."
-                                        pnpm publish --no-git-checks
-                                        echo "✅ Published @elohim/storage-client@${PKG_VERSION}"
-                                    fi
+                                    # NEXUS_NPM_REGISTRY moves only this question (tests use it), not the publish
+                                    REGISTRY="${NEXUS_NPM_REGISTRY:-https://nexus.ethosengine.com/repository/npm/}"
+                                    FOUND=0
+                                    bash ../../../scripts/ci/registry-has.sh npm @elohim/storage-client "${PKG_VERSION}" "${REGISTRY}" || FOUND=$?
+                                    case "${FOUND}" in
+                                        0) echo "ℹ️  @elohim/storage-client@${PKG_VERSION} already published, skipping" ;;
+                                        3)
+                                            echo "Publishing @elohim/storage-client@${PKG_VERSION} to Nexus..."
+                                            pnpm publish --no-git-checks
+                                            echo "✅ Published @elohim/storage-client@${PKG_VERSION}"
+                                            ;;
+                                        *)
+                                            echo "❌ Could not ask Nexus for @elohim/storage-client@${PKG_VERSION}. Nothing was published." >&2
+                                            exit 1
+                                            ;;
+                                    esac
                                 '''
                             }
                         }
