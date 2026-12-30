@@ -2521,10 +2521,10 @@ habits:
       - "a2o @concern:devices-share-one-berth (genesis/a2o/features/devflow/devices-share-one-berth.feature, two devices in one container: a held claim refused naming the holder; a push stopped at its landing while the other device holds dev-integration, alpha-fleet or jenkins-dispatch; a silent device read as unconfirmed; an override in effect at once after a long silence that binds the returning device; concurrent claims settled once; a retired device's lease dropped without restart; @act:host; cd genesis/a2o && EPR_BIN=<the pinned epr, not the launcher> pnpm exec cucumber-js --profile devices-share-one-berth --tags '@concern:devices-share-one-berth and not @requires:shem and not @wip'. it selects all ten in-container scenarios)"
       - "a2o @concern:devices-share-one-berth and @requires:shem (the same feature's cross-workspace scenario: the held-claim refusal between the ethosengine and shem workspaces over their own link, no coordination record carried by git, a shared server or the operator; holder/contender halves selected by A2O_T8_ROLE, held when unset; green requires the joined real-workspace receipt)"
     evidence: >
-      DELTA 2026-12-26 (busy sender, status unchanged). A simulated peer read a 150 MiB log and delayed discovery and append six seconds each. One note reached the served store in 12.19 s under the existing 18 s deadline. The Berth suite passed 446 tests.
-    evidence-fingerprint: sha256:3725d2db7e5ab4c4
-    evidence-bytes: 44913
-    evidence-entries: 58
+      DELTA 2026-12-30 (status unchanged) — EPRFS #401 reproduced one unexpected relist when the fixture waited for A to announce the original log before replacing the stop. Replacing it before startup and waiting for the new digest preserved the zero-relist check and eventual stop recovery. All 78 daemon tests passed on Ethosengine.
+    evidence-fingerprint: sha256:28de6506217121ac
+    evidence-bytes: 45246
+    evidence-entries: 59
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-10-23-workspaces-cooperate-as-devices-design.md §3.4 (steward-scoped resources, effectiveness, tie-break, refusal wording), §3.5 (pre-push claims dev-integration), §6 (this habit)"
       - "plan: genesis/docs/superpowers/plans/2026-10-23-workspaces-cooperate-as-devices-plan.md (T0 story and habit; T6 lease view; T7 pre-push and status; T8 the cross-workspace receipt that flips this green)"
