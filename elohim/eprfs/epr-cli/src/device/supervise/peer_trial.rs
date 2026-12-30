@@ -37,8 +37,23 @@ pub(crate) fn peer_trial_available(root: &Path) -> bool {
 /// An overlapping restart is never a reason to force another one.
 pub(crate) fn trial_restart_enabled(root: &Path) -> bool {
     let data = default_data_root(root);
-    matches!(running(&data), Ok(Some(started)) if settled(&started, None))
+    // The replacement peer can start its timer before Ark has observed
+    // readiness. Let the external unit finish before judging either head.
+    !receipt::newest(&data).is_some_and(|row| awaiting_restart(&row, chrono::Utc::now()))
+        && matches!(running(&data), Ok(Some(started)) if settled(&started, None))
         && receipt::restart_on_landing(&main_checkout(root))
+}
+
+fn awaiting_restart(row: &receipt::Row, now: chrono::DateTime<chrono::Utc>) -> bool {
+    row.outcome == "carried"
+        && row
+            .at
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .is_ok_and(|at| {
+                now.signed_duration_since(at)
+                    .to_std()
+                    .is_ok_and(|age| age < DEFERRED_WAIT)
+            })
 }
 
 /// The handover unit waits for the caller to exit. A receipt from some
@@ -580,6 +595,19 @@ mod tests {
             start_ticks: ark.start_ticks,
         });
         assert!(!settled(&ark, None));
+    }
+
+    #[test]
+    fn an_early_timer_waits_for_the_restart_receipt_but_not_forever() {
+        let mut row = receipt::Row::new("arrival", None, None);
+        let at = row.at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        row.outcome = "carried".into();
+        assert!(awaiting_restart(&row, at + Duration::from_secs(65)));
+        assert!(!awaiting_restart(&row, at + DEFERRED_WAIT));
+        for outcome in ["not-ready", "ready", "fell-back"] {
+            row.outcome = outcome.into();
+            assert!(!awaiting_restart(&row, at));
+        }
     }
 
     #[test]

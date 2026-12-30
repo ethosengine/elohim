@@ -184,7 +184,7 @@ struct Pending {
 }
 
 impl Pending {
-    fn recover(&self, root: &Path, store: &Store) -> Result<String, String> {
+    fn recover(&self, root: &Path, store: &Store) -> Result<Option<String>, String> {
         let (current, _) = store.current_artifact().map_err(message)?;
         if current == self.candidate.release {
             at_commit(root, &self.before.commit, |selection| {
@@ -206,19 +206,22 @@ impl Pending {
             // A concurrent installer owns this head. Retire the old journal
             // only after the winning release is verified in service.
             serving(root, &self.name, store, &current)?;
-            return Ok(format!("another landing won, {current} is serving"));
+            return Ok(Some(format!("another landing won, {current} is serving")));
         }
         if serving(root, &self.name, store, &self.before.release).is_err() {
             if !supervise::trial_restart_enabled(root) {
                 return Err("automatic restart unavailable or stopped".into());
             }
             supervise::after_landing(root)?;
+            if supervise::trial_carried(root) {
+                return Ok(None);
+            }
         }
         serving(root, &self.name, store, &self.before.release)?;
-        Ok(format!(
+        Ok(Some(format!(
             "previous {} serving after refusal of {}",
             self.before.release, self.candidate.release
-        ))
+        )))
     }
 
     fn apply(&self, root: &Path, store: &Store) -> Result<Option<String>, String> {
@@ -440,7 +443,13 @@ pub(super) fn finish(
     let (detail, failures) = match result {
         Ok(detail) => (detail, 0),
         Err(reason) => match attempt.recover(root, &store) {
-            Ok(recovered) => {
+            Ok(None) => {
+                return tell(
+                    record,
+                    format!("refused: {reason}, recovery handover pending"),
+                )
+            }
+            Ok(Some(recovered)) => {
                 let previous = record
                     .trials
                     .get(name)

@@ -2858,13 +2858,16 @@ pub(crate) mod tests {
         let unmet = sibling::admit_on(&linux_host(), &document).unwrap_err();
         assert!(unmet.contains("abi.libc"), "{unmet}");
         assert!(
-            !unmet.contains("arch") && !unmet.contains("os "),
+            !unmet.contains("\"arch\"") && !unmet.contains("\"os\""),
             "only glibc fails: {unmet}"
         );
         // A statement missing an axis admission demands names it.
         let bare = br#"[]"#;
         let missing = sibling::admit_on(&host_with_glibc(&[2, 40]), bare).unwrap_err();
-        assert!(missing.contains("arch missing-requirement"), "{missing}");
+        assert!(
+            missing.contains("\"arch\" missing-requirement"),
+            "{missing}"
+        );
         assert!(sibling::admit_on(&host_with_glibc(&[2, 17]), &document).is_ok());
     }
 

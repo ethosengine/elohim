@@ -5190,6 +5190,17 @@ a ready peer with nobody acting.
 
 ## Row 291 — small ends of the unattended fetch of an epr release (OPEN; owner: unassigned; runtime-upgrade-propagation, 2026-12-23)
 
+2026-12-30 ThinkPad branch `self/thinkpad-runtime-1230` covers this list and the December 24 delta.
+The updater retries after 15 minutes, doubling to six hours. It can try another provider or release,
+checks the published roster and host again, and keeps bounded, resumable private copies outside the
+payload store. Status separates received and retained bytes and names the matching checkout command.
+Setting `EPR_UPDATES_EVERY_S=0` turns off polling. `EPR_UPDATES_TRIAL=1` opts a quiet supervised
+device into installation. See `device_updates.rs` and the peer fetch integration tests.
+
+The remaining rollout item is the separate update purpose. Keep `purpose:conformance-copy` until every
+queue reader understands the new label. A writer sends the optional byte bound only to a matching daemon.
+
+
 From two reviews by Ethosengine and one note by Shem. All may follow the first landing.
 
 - A session uses kept epr bytes only at that exact commit, and a builder needs `EPR_FOLLOW_SIBLING=1`.

@@ -202,9 +202,10 @@ pub fn usage() -> &'static str {
      epr device supervise [--status [--json] | --stop]\n    \
      (ark runs this device's declared manifest; a moved head reloads it by restart)\n  \
      epr device updates status [--json] | run [--root <path>]\n    \
-     (status says whether a newer release is offered, and whether it is on this device; run \
-     looks once and fetches it. The peer daemon starts run about every 15 minutes. Neither \
-     installs anything)\n  \
+     (status reports offers, private copies and trial outcomes. Run looks once and fetches. \
+     The peer checks about every 15 minutes. EPR_UPDATES_EVERY_S=0 disables polling. \
+     EPR_UPDATES_TRIAL=1 permits supervised EPR and Ark installation on a quiet device \
+     following unpinned releases. A pending handover is checked on the next run.)\n  \
      epr device layout show [--json] | save [--field binStore|cargoPool|projectRoot]...\n    \
      (where this device keeps its config, executables, cargo pool and checkout, and why)\n  \
      epr device trust <path>\n  epr device approvals [--node <this node URL>]\n    \

@@ -898,7 +898,7 @@ fn sibling_draw(case: Offered) {
         Owed::RefusedForLoader(loaders) => {
             assert!(!output.status.success(), "{}", text(&output));
             let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains("abi.loader unmet"), "{}", text(&output));
+            assert!(stderr.contains("\"abi.loader\" unmet"), "{}", text(&output));
             assert!(
                 loaders
                     .iter()

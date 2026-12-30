@@ -34,7 +34,7 @@ const JOURNAL: &str = "updates-promotion.json";
 const STATE_FILE: &str = "updates.json";
 const VERSION: u32 = 1;
 /// Held for a whole run, so two updaters never work at once. `worker.lock` is a session start's
-/// too, so a run only looks whether that one is free.
+/// too. Discovery probes it briefly and a supervised landing holds it through promotion.
 const UPDATES_LOCK: &str = "updates.lock";
 /// Seconds between looks, read when the daemon starts. 0 turns the unattended look off; `epr
 /// device updates run` still looks. A value that is no number of seconds is not read.

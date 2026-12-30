@@ -868,22 +868,36 @@ fn a_queued_update_checks_the_offered_length_before_reporting_success() {
 #[test]
 #[ignore = "requires a real ARK_BIN and a full supervised exchange window"]
 fn unattended_supervised_peer() {
-    supervised("epr", false);
+    supervised("epr", Trigger::Timer);
 }
 
 #[test]
 #[ignore = "requires ARK_BIN and ARK_TRIAL_BUILD <fixture commit> <destination>"]
 fn unattended_supervisor() {
-    supervised("ark", false);
+    supervised("ark", Trigger::Timer);
 }
 
 #[test]
 #[ignore = "requires a real ARK_BIN and a full supervised exchange window"]
 fn supervised_session_arrival() {
-    supervised("epr", true);
+    supervised("epr", Trigger::Arrival);
 }
 
-fn supervised(tool: &str, arrival: bool) {
+#[test]
+#[ignore = "requires ARK_BIN and a disposable store"]
+fn session_arrival_without_a_running_supervisor() {
+    supervised("epr", Trigger::FirstArrival);
+}
+
+#[derive(PartialEq)]
+enum Trigger {
+    Timer,
+    Arrival,
+    FirstArrival,
+}
+
+fn supervised(tool: &str, trigger: Trigger) {
+    let arrival = trigger != Trigger::Timer;
     use std::io::Write;
     let ark = fs::canonicalize(std::env::var_os("ARK_BIN").unwrap()).unwrap();
     let d = Device::new(IDLE);
@@ -900,7 +914,7 @@ exit 0
     .unwrap();
     fs::set_permissions(&berth, fs::Permissions::from_mode(0o755)).unwrap();
     let policy = repo.join("genesis/agentic/pool-policy.json");
-    fs::write(&policy, r#"{"device_restart":{"on_landing":"on"},"berth":{"channel":{"crosses":{"dev-berth-events@1":["claim","release"]}}}}"#).unwrap();
+    fs::write(&policy, r#"{"device_restart":{"on_landing":"restart"},"berth":{"channel":{"crosses":{"dev-berth-events@1":["claim","release"]}}}}"#).unwrap();
     fs::write(repo.join(".gitignore"), ".eprfs/\n").unwrap();
     let ark_path = "elohim/ark/cli/src/main.rs";
     if tool == "ark" {
@@ -1106,7 +1120,9 @@ exit 0
     }
     let _stop = Stop(command());
     eprintln!("fixture {}: {cid} -> {next}", d.base.path().display());
-    eprintln!("{}", run(&["device", "supervise"]));
+    if trigger != Trigger::FirstArrival {
+        eprintln!("{}", run(&["device", "supervise"]));
+    }
     let current = || {
         let path = if tool == "ark" {
             d.path("stores/ark/current.json")
@@ -1119,9 +1135,11 @@ exit 0
     if arrival {
         git(&repo, &["fetch", "-q", "origin"]);
         git(&repo, &["merge", "-q", "--ff-only", &commit]);
-        within(90, "the serving peer", || {
-            run(&["device", "supervise", "--status"]).contains("peer: ready pid")
-        });
+        if trigger == Trigger::Arrival {
+            within(120, "the serving peer", || {
+                run(&["device", "supervise", "--status"]).contains("peer: ready pid")
+            });
+        }
         let result = command()
             .args(["device", "arrive", "--worker"])
             .output()
@@ -1129,10 +1147,17 @@ exit 0
         eprintln!("{}", text(&result.stderr));
         assert!(result.status.success());
         assert_eq!(current(), next);
-        eprintln!(
-            "{}",
-            fs::read_to_string(d.path("epr-store/peer-trial/last.json")).unwrap()
-        );
+        let receipt = d.path("epr-store/peer-trial/last.json");
+        if trigger == Trigger::FirstArrival {
+            assert!(!receipt.exists());
+        } else {
+            let proof: serde_json::Value =
+                serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
+            eprintln!("{proof}");
+            assert_eq!(proof["phase"], "passed");
+            assert_eq!(proof["candidate"], next);
+            assert!(proof["exchange"]["observedMs"].as_u64().unwrap() >= 120_000);
+        }
         return;
     }
     let start = Instant::now();
