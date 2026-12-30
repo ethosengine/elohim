@@ -904,6 +904,41 @@ test('audited-pins: what could not be compared is said, never passed over', t =>
   assert.deepEqual([red.level, /could not load: no module/.test(red.why)], ['REFUSED', true]);
 });
 
+test('audited-pins: the hook asks before the early passes, a stale pin is a red leg, and the mark skips the later row', t => {
+  const { dir, spawn, commit, base, push } = pinnedRepo(t);
+  const hook = readFileSync(fileURLToPath(new URL('../../.husky/pre-push.bash', import.meta.url)), 'utf8');
+  const [start, end] = ['# Audited pins (seconds', '# ── Audited pins end'].map(mark => hook.indexOf(mark));
+  assert.ok(start > 0 && end > start && end < hook.indexOf('# Nothing changed — let it through') && end < hook.indexOf('# ── .ci-ignore filter'));
+  const run = (env, program) => {
+    put(dir, 'genesis/orchestrator/gate-preflight.mjs', program);
+    const r = spawnSync('bash', ['-c', `gate_step_reading() { echo "reading $2 $3 $1"; return "$1"; }\nleg_red() { echo "red $1: $2"; }\n${hook.slice(start, end)}
+[ -s "$GATE_AUDITED_PINS_MARK" ] && echo marked\ngate_remove_audited_pins_mark\necho goes on`],
+    { cwd: dir, env: { ...process.env, GATE_ROOT: dir, GATE_LIVE_RUN: '', ...env }, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const real = `import { main } from ${JSON.stringify(new URL('./gate-preflight.mjs', import.meta.url).href)};\nprocess.exitCode = main(process.argv.slice(2)); // '--audited-pins'\n`;
+  put(dir, 'docs/a.md', 'a\n');
+  const plain = commit();
+  assert.equal(run(push(plain), real), 'reading audited-pins ran 0\ngoes on\n', 'nothing pinned was pushed: no row, and the later preflight still asks');
+  put(dir, 'bin/tool.py', 'edited\n');
+  const tip = commit();
+  const red = run(push(tip), real);
+  assert.match(red, /^\[preflight\] REFUSED audited-pins: \d+ stale pin/);
+  assert.match(red, /programs\["bin\/tool\.py"\]\.sha256/);
+  assert.match(red, /\nreading audited-pins ran 3\nred audited-pins: the audited-pins check is red \(above\)[^\n]*\nmarked\ngoes on\n$/);
+  const other = push(tip, 'refs/heads/self/x');
+  assert.match(run(other, real), /^\[preflight\] WARN audited-pins: [\s\S]*\nreading audited-pins ran 0\nmarked\ngoes on\n$/);
+  assert.doesNotMatch(run({ GATE_PUSH_REFS: `${push(tip).GATE_PUSH_REFS}\n${other.GATE_PUSH_REFS}` }, real), /marked/, 'several refs: the later preflight asks again');
+  const broken = "process.exitCode = 1; // '--audited-pins'\n";
+  assert.match(run(push(tip), broken), /\nred audited-pins: the audited-pins check could not run \(node exit 1, above\) on a push to dev or main\ngoes on\n$/);
+  assert.match(run(other, broken), /\n\[preflight\] WARN audited-pins: the check could not run \(node exit 1, above\)[^\n]*\ngoes on\n$/);
+  assert.equal(run(push(tip), 'process.exitCode = 1;\n'), 'goes on\n', 'an older program would run its whole preflight');
+  const mark = join(dir, 'pins-mark');
+  const later = refs => { writeFileSync(mark, refs); return runPreflight({ root: dir, projects: [], env: { ...push(tip), GATE_AUDITED_PINS_MARK: mark }, spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } }).some(r => r.check === 'audited-pins'); };
+  assert.deepEqual([later(push(tip).GATE_PUSH_REFS), later(push(base).GATE_PUSH_REFS)], [false, true]);
+});
+
 test("audited-pins: every digest in this repository's two pin files is in a known form", () => {
   const live = path => readFileSync(fileURLToPath(new URL(`../../${path}`, import.meta.url)), 'utf8');
   const { pins, unknown } = heldPins(live(PIN_FILES.inventory), live(PIN_FILES.key));

@@ -11,9 +11,9 @@
 // Under a push the tip of each pushed ref is judged by its own bytes, REFUSED for dev or main and WARN for
 // any other ref. Without a push the working files are read, and it only warns. It rewrites nothing.
 //
-// Not seen here: the digests in other programs (installed packages, jars, suite probes, the
-// REVIEWED table of landing-checks.mjs, which has its own row), and a push whose files select no
-// gate, since the hook then runs no preflight.
+// Not seen here: the digests in other programs (installed packages, jars, suite probes, and the
+// REVIEWED table of landing-checks.mjs, which has its own row). Some pinned files select no gate, so
+// pre-push asks this alone first (`gate-preflight.mjs --audited-pins`).
 //
 // By hand, for every pin in the working files: node genesis/orchestrator/gate-audited-pins.mjs [root]
 import { spawnSync } from 'node:child_process';
