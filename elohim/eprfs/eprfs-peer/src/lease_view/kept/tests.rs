@@ -90,12 +90,12 @@ fn place_of(root: &TempDir, cache: &TempDir, flows: &SidecarFlowStore, program: 
     Place::of(cache.path(), flows.log_path(), &program).expect("place")
 }
 
+/// Append as the flow store does, under the exclusive lock. Without it a reader can take its length
+/// in the middle of a line.
 fn append_to(log: &Path, bytes: &[u8]) {
-    OpenOptions::new()
-        .append(true)
-        .open(log)
-        .and_then(|mut log| log.write_all(bytes))
-        .expect("append");
+    let mut log = OpenOptions::new().append(true).open(log).expect("log");
+    log.lock().expect("lock");
+    log.write_all(bytes).expect("append");
 }
 
 /// The store as `lease_events` built it before anything was kept. The records and their offsets come
