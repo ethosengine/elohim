@@ -1368,6 +1368,7 @@ fn channel_tool(artifact: &ArtifactRef) -> Option<&str> {
 
 /// A live host may draw on the declared peer envelope only while Ark
 /// witnesses this exact process, ready and actually bounded.
+#[cfg(feature = "peer")]
 pub(crate) fn bounded_peer(root: &Path, pid: Option<u32>) -> bool {
     let data = default_data_root(root);
     let Ok(Some(started)) = running(&data) else {

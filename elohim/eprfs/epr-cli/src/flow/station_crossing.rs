@@ -1259,7 +1259,7 @@ struct ServedStores {
 }
 
 /// A served-store file with every field set, for the stored sample.
-#[cfg(test)]
+#[cfg(all(test, feature = "peer"))]
 pub(crate) fn maximal_served_stores(
     repository: &str,
     chain_root: &str,
