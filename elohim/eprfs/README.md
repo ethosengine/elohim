@@ -48,8 +48,8 @@ epr doctor
 
 `setup` only points this clone's local Git configuration at the checked-in
 `.husky/pre-push` gate. It does not publish, install global state, or change the
-working tree. The remaining commands are `doctor`, `explain <path>`, `check`,
-and `ready [--target <ref>] [--deep]`; every report is also available as JSON.
+working tree. Other onboarding commands include `doctor`, `explain <path>`, `check`,
+and `ready [--target <ref>] [--deep]`. Each report is available as JSON.
 
 ## Native feature entry and repository attribution
 
@@ -175,7 +175,7 @@ overlay = local changes relative to that truth
 
 ## Compare two meanings
 
-The F4 handover on December 16 showed discovery without a cue. A live
+On December 16, a peer discovered work without a cue during the F4 handover. A live
 session still answered. On December 25 the stronger test called for execution
 under a grant without an answering session. Read both passages from the
 checkout root with a current build of `epr`.
@@ -326,15 +326,25 @@ reading, leave out `--against` and give the reader only the assistance
 object. Keep later revisions and expected findings private until the
 reader has frozen their observations. No inference service is required.
 
-For a challenge, use `challenge "$base" --file "$draft/base.json" --source
-"$habit" --assist --json` with a source small enough for the 64 KiB
-packet limit. This includes the comparison. Omit `--lines` and `--out`.
+A packet can contain up to 64 KiB. The plan and habit in the walkthrough
+each exceed that limit. Use the smaller scenario for this example. The
+first command prepares a blind reading. After the reader has frozen it,
+the second includes the comparison for a challenge.
+
+```sh
+scenario=genesis/a2o/features/devflow/carry-under-steward-grant.feature
+epr flow meaning discover --on "$scenario" --assist --json | jq .assistance
+epr flow meaning challenge "$base" --file "$draft/base.json" \
+  --source "$scenario" --assist --json | jq .assistance
+```
 
 The reviewer returns a JSON object with the request's `inputCid`, their
 `session` and up to 20 `findings`. Each finding supplies a `sourceCid`,
-a verbatim `passage` from that source and a `question`. Run the same
-command again with `--findings answer.json` added. The CLI checks the
-packet CID and every quote. A changed source requires a new reading.
+a verbatim `passage` from that source and a `question`. Save the blind
+reader’s response as `answer.json` and check the full result with
+`epr flow meaning discover --on "$scenario" --assist --findings answer.json --json`.
+For a response to the challenge, add `--findings answer.json` to the
+challenge command instead. The CLI checks the packet CID and every quote. A changed source requires a new reading.
 The session name is self-reported. Check the sender through the peer
 channel separately. A question remains a suggestion until a participant
 chooses what to do with it. To draft a challenge, select the lines and
