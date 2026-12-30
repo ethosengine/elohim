@@ -85,15 +85,18 @@ export function heldPins(inventoryText, keyText) {
   const suite = /^const NAMED_SUITE = \{\n([\s\S]*?)^\};$/m.exec(keyText)?.[1] ?? '';
   const suitePath = { runner: 'path', list: 'list', file: 'file' };
   keyText.split('\n').forEach((line, i) => {
-    // A pin is found by where it stands, so a mistyped value is a pin that does not match.
+    // A pin is found by where it stands, so a mistyped value is a pin that does not match. Only a whole
+    // literal is a value: one that goes on after its quote is a form this check does not know.
     const known = new Set();
-    const keep = (pin, path, sha256) => { if (path) { known.add(sha256); pins.push({ file: RECIPE_KEY, pin, path, sha256 }); } };
-    const program = /^const (\w+)_SHA256 = (['"`])(.*?)\2/.exec(line);
+    let sites = [...line.matchAll(/^const \w+_SHA256 = |sha\(sources\.get\((?:runner|list|file)\) \?\? ''\) [!=]== /g)].length;
+    const keep = (pin, path, sha256) => { if (path) { sites -= 1; known.add(sha256); pins.push({ file: RECIPE_KEY, pin, path, sha256 }); } };
+    const program = /^const (\w+)_SHA256 = (['"`])([^'"`]*)\2;\s*(?:\/\/.*)?$/.exec(line);
     if (program) keep(`${program[1]}_SHA256`, constant(`${program[1]}_PROGRAM`), program[3]);
-    for (const [, name, , sha256] of line.matchAll(/sha\(sources\.get\((runner|list|file)\) \?\? ''\) [!=]== (['"`])(.*?)\2/g)) {
+    for (const [, name, , sha256] of line.matchAll(/sha\(sources\.get\((runner|list|file)\) \?\? ''\) [!=]== (['"`])([^'"`]*)\2(?=\s*(?:&&|\|\||[);]))/g)) {
       keep(`NAMED_SUITE ${name}`, new RegExp(`^\\s+${suitePath[name]}: '([^']+)'`, 'm').exec(suite)?.[1], sha256);
     }
-    for (const [, digest] of line.matchAll(/['"`]([0-9a-f]{64})['"`]/g)) if (!known.has(digest)) unknown.push(`${RECIPE_KEY} line ${i + 1}`);
+    const strange = [...line.matchAll(/['"`]([0-9a-f]{64})['"`]/g)].some(([, digest]) => !known.has(digest));
+    if (sites > 0 || strange) unknown.push(`${RECIPE_KEY} line ${i + 1}`);
   });
   return { pins, unknown };
 }
