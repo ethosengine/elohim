@@ -2893,6 +2893,26 @@ fn run_station(args: &[String]) -> FlowResult<ExitCode> {
     })
 }
 
+/// The DID that signs a crossing pass, empty for a check; refused where `root` has no authority.
+#[cfg(feature = "peer")]
+fn crossing_device(root: &Path, mode: station_crossing::Mode) -> FlowResult<String> {
+    station_crossing::served_store_authority(root)?;
+    if mode == station_crossing::Mode::Check {
+        return Ok(String::new());
+    }
+    Ok(crate::device_key::DeviceKey::open()
+        .map_err(|e| FlowError::Unavailable(format!("this device's key: {e}")))?
+        .did_key())
+}
+
+/// Without the peer stack no station record crosses, so every mode is refused.
+#[cfg(not(feature = "peer"))]
+fn crossing_device(_root: &Path, _mode: station_crossing::Mode) -> FlowResult<String> {
+    Err(FlowError::Unavailable(
+        "station records cross only in a build with the peer stack".into(),
+    ))
+}
+
 /// `epr flow station cross --repair|--backfill|--check [--root DIR] [--json]`: the one repair
 /// pass over the served store (station-records-cross design §5, §7).
 fn run_station_cross(opts: &GlobalOpts, rest: &[String]) -> FlowResult<ExitCode> {
@@ -2908,23 +2928,7 @@ fn run_station_cross(opts: &GlobalOpts, rest: &[String]) -> FlowResult<ExitCode>
     };
     // Every mode, a check too, is asked for authority before the store is opened: `--root` never
     // carries it to another checkout (review of 592cddbc25, finding 3). A check needs no key.
-    #[cfg(feature = "peer")]
-    let device = {
-        station_crossing::served_store_authority(&opts.root)?;
-        if mode == station_crossing::Mode::Check {
-            String::new()
-        } else {
-            crate::device_key::DeviceKey::open()
-                .map_err(|e| FlowError::Unavailable(format!("this device's key: {e}")))?
-                .did_key()
-        }
-    };
-    #[cfg(not(feature = "peer"))]
-    let device: String = {
-        return Err(FlowError::Unavailable(
-            "station records cross only in a build with the peer stack".into(),
-        ));
-    };
+    let device = crossing_device(&opts.root, mode)?;
     let repair = station_crossing::repair_at(&opts.root, &device, mode)?;
     if opts.json {
         println!("{}", serde_json::to_string_pretty(&repair)?);

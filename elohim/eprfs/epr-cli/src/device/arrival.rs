@@ -11,8 +11,9 @@ use elohim_device_runtime::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(feature = "peer")]
+use std::collections::BTreeSet;
 use std::{
-    collections::BTreeSet,
     fmt, fs,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -447,6 +448,7 @@ fn publication_check(standing: &actor::Standing, publication: Publication) -> Ch
 
 const ROSTER_CHECK: &str = "roster bound";
 const SIBLING_CHECK: &str = "sibling exchange";
+#[cfg(feature = "peer")]
 const CROSSING_DROPS_CHECK: &str = "crossing drops";
 
 /// Whether a sibling device of the same person has exchanged heads with this one, read from the
@@ -769,6 +771,7 @@ fn exchange_check(
 
 /// How far an admitted sibling's acknowledgement may trail this device's own head and still read
 /// as exchanging: a gossip round or two, not a device that has stopped folding.
+#[cfg(feature = "peer")]
 const ACK_SLACK: u64 = 10;
 
 /// One `degraded sibling exchange` line per admitted sibling that has acknowledged none of this
@@ -2494,6 +2497,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "peer")]
     fn write_rules_policy(path: &Path, kinds: &[&str]) -> eprfs_peer::RulesDigest {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
@@ -3036,6 +3040,7 @@ mod tests {
         assert_eq!(alone.state, State::Ok);
         assert!(alone.detail.contains("no sibling in the roster"), "{alone}");
     }
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_match_the_checkout_policy() {
         let dir = tempfile::tempdir().unwrap();
@@ -3057,6 +3062,7 @@ mod tests {
             )
         );
     }
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_drift_names_both_digests_and_the_daemon_policy_path() {
         let dir = tempfile::tempdir().unwrap();
@@ -3091,6 +3097,7 @@ mod tests {
     }
     /// 2026-11-23 on ethosengine: the daemon ran dev's rules from a refreshed private copy while
     /// the checkout it serves sat behind dev. Restarting on the checkout would roll it back.
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_name_the_checkout_as_stale_when_the_daemon_matches_origin_dev() {
         let dir = tempfile::tempdir().unwrap();
@@ -3121,6 +3128,7 @@ mod tests {
             "{line}"
         );
     }
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_say_both_are_behind_when_they_agree_but_origin_dev_moved() {
         let dir = tempfile::tempdir().unwrap();
@@ -3145,6 +3153,7 @@ mod tests {
         assert!(line.contains("both are behind origin/dev"), "{line}");
         assert!(line.contains(&dev_digest.short().to_string()), "{line}");
     }
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_drift_without_origin_dev_says_the_stale_side_is_unknown() {
         let dir = tempfile::tempdir().unwrap();
@@ -3164,6 +3173,7 @@ mod tests {
         assert!(line.contains("which side is stale is unknown"), "{line}");
         assert!(line.contains("fetch origin"), "{line}");
     }
+    #[cfg(feature = "peer")]
     #[test]
     fn peer_rules_are_unknown_when_the_persisted_digest_is_unreadable() {
         let dir = tempfile::tempdir().unwrap();
