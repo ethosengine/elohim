@@ -1236,12 +1236,60 @@ fn free_bytes(dir: &std::path::Path) -> Result<u64, FetchGap> {
     Ok(space.f_bavail.saturating_mul(space.f_frsize))
 }
 
+// Only the daemon holding this device's serve lock touches this directory.
+// Keep at most four partial binaries. Never reuse the normal serving store.
+fn prepare_private(base: &std::path::Path, request: &FetchRequest) -> Result<PathBuf, FetchGap> {
+    let key = request
+        .update_bytes
+        .map(|n| format!("update-{}-{n}", request.output));
+    private_directory(base, key.as_deref()).map_err(|e| FetchGap::LocalStore {
+        reason: e.to_string(),
+    })
+}
+
+fn private_directory(base: &std::path::Path, key: Option<&str>) -> std::io::Result<PathBuf> {
+    use std::fs;
+    let private = |p: &std::path::Path| {
+        if fs::symlink_metadata(p).is_ok() && !queue_dir_is_private(p) {
+            return Err(std::io::Error::other(
+                "private transfer directory is not private",
+            ));
+        }
+        ensure_queue_dir(p)
+    };
+    private(base)?;
+    let mut old = Vec::new();
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("epr-conformance-") {
+            fs::remove_dir_all(entry.path())?;
+        } else if name.starts_with("update-") && Some(name.as_ref()) != key {
+            old.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    old.sort_unstable();
+    for (_, path) in old.into_iter().rev().skip(3) {
+        fs::remove_dir_all(path)?;
+    }
+    let Some(key) = key else {
+        return Ok(base.to_owned());
+    };
+    let dir = base.join(key);
+    private(&dir)?;
+    Ok(dir)
+}
+
 struct ConformanceStore {
     store: Arc<dyn EprfsStorage>,
     _directory: tempfile::TempDir,
 }
 
-fn conformance_store() -> Result<ConformanceStore, FetchGap> {
+fn conformance_store(root: &std::path::Path) -> Result<ConformanceStore, FetchGap> {
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -1250,7 +1298,7 @@ fn conformance_store() -> Result<ConformanceStore, FetchGap> {
     }
     let dir = builder
         .prefix("epr-conformance-")
-        .tempdir()
+        .tempdir_in(root)
         .map_err(|e| FetchGap::LocalStore {
             reason: e.to_string(),
         })?;
@@ -2729,6 +2777,13 @@ impl Run {
                 },
             )
         };
+        if request.update_bytes.is_some() && !request.conformance_copy {
+            self.write_done(
+                &done,
+                &refused("an update requires an exact private copy".into()),
+            );
+            return;
+        }
         if request.conformance_copy
             && (!matches!(request.authority, crate::FetchAuthority::Output { .. })
                 || request.inputs_only
@@ -2875,6 +2930,7 @@ impl Run {
         ));
         let answer_for = for_request.clone();
         self.private_copy_to = request.conformance_copy.then(|| dest.clone());
+        let private_root = self.config.state_dir.join("private-fetch");
         let task = tokio::spawn(async move {
             let mut budget = request.budget();
             let deadline = Instant::now() + budget.total;
@@ -2883,11 +2939,21 @@ impl Run {
                 // complete. An error here must never fall back to the shared store.
                 let scratch;
                 let store = if request.conformance_copy {
-                    scratch = conformance_store()?;
                     let beside = dest.parent().unwrap_or(&dest);
-                    let free = free_bytes(scratch._directory.path())?.min(free_bytes(beside)?);
-                    budget.max_bytes = Some(private_copy_room(free));
-                    scratch.store.clone()
+                    let root = prepare_private(&private_root, &request)?;
+                    let free = free_bytes(&root)?.min(free_bytes(beside)?);
+                    let room = private_copy_room(free);
+                    budget.max_bytes = Some(budget.max_bytes.unwrap_or(room).min(room));
+                    if request.update_bytes.is_some() {
+                        crate::open_payload_store(&root.join("payload")).map_err(|e| {
+                            FetchGap::LocalStore {
+                                reason: e.to_string(),
+                            }
+                        })?
+                    } else {
+                        scratch = conformance_store(&root)?;
+                        scratch.store.clone()
+                    }
                 } else {
                     mount.store().clone()
                 };
@@ -2901,6 +2967,14 @@ impl Run {
                     deadline,
                 )
                 .await?;
+                if request
+                    .update_bytes
+                    .is_some_and(|n| n != fetched.manifest.byte_len)
+                {
+                    return Err(FetchGap::ManifestRejected {
+                        reason: "update length differs from offer".into(),
+                    });
+                }
                 if matches!(request.authority, crate::FetchAuthority::Variant { .. }) {
                     let denied = |reason| FetchGap::InstallRefused {
                         dest: dest.display().to_string(),
@@ -2962,6 +3036,12 @@ impl Run {
                         })
                     }
                 };
+                if let Some(len) = request.update_bytes {
+                    drop(store);
+                    let _ = std::fs::remove_dir_all(
+                        private_root.join(format!("update-{}-{len}", request.output)),
+                    );
+                }
                 Ok::<_, FetchGap>((fetched, receipt))
             }
             .await;
@@ -3930,6 +4010,25 @@ mod tests {
     }
 
     #[test]
+    fn a_private_copy_resumes_in_its_own_directory_and_cleans_dead_scratch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("owned");
+        let one = private_directory(&base, Some("update-a-42")).unwrap();
+        std::fs::write(one.join("chunk"), b"verified").unwrap();
+        let abandoned = base.join("epr-conformance-old");
+        std::fs::create_dir(&abandoned).unwrap();
+        let other = private_directory(&base, Some("update-b-42")).unwrap();
+        assert!(!other.join("chunk").exists());
+        assert!(!abandoned.exists());
+        let resumed = private_directory(&base, Some("update-a-42")).unwrap();
+        assert_eq!(std::fs::read(resumed.join("chunk")).unwrap(), b"verified");
+        for n in 0..10 {
+            private_directory(&base, Some(&format!("update-{n}"))).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(&base).unwrap().count(), 4);
+    }
+
+    #[test]
     fn a_private_copy_leaves_room_on_the_disk() {
         assert_eq!(private_copy_room(0), 0);
         assert_eq!(private_copy_room(KEEP_FREE), 0);
@@ -3944,7 +4043,8 @@ mod tests {
     async fn cancelling_a_conformance_copy_removes_its_private_store() {
         let (send, receive) = oneshot::channel();
         let task = tokio::spawn(async move {
-            let scratch = conformance_store().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            let scratch = conformance_store(home.path()).unwrap();
             send.send(scratch._directory.path().to_path_buf()).unwrap();
             std::future::pending::<()>().await;
         });

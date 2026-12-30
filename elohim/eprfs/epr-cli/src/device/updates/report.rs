@@ -165,8 +165,17 @@ pub(super) fn say(
             state = tool_state;
         }
         detail.push(line.clone());
-        detail.extend(tool_detail(tool));
+        detail.extend(tool_detail(name, tool));
         lines.push(line);
+    }
+    for (name, receipt) in &record.trials {
+        if record.tools.get(name).and_then(|t| t.trial.as_ref()) != Some(&receipt.detail) {
+            detail.push(format!(
+                "  {name} last trial at {}: {}",
+                super::stamp(receipt.at),
+                plain(&receipt.detail)
+            ));
+        }
     }
     detail.push(format!("last look: {last}"));
     if let Some(failure) = &record.could_not_look {
@@ -187,7 +196,8 @@ pub(super) fn say(
         return unknown(
             format!("could not look lately; last look: {last}"),
             detail,
-            "epr peer serve looks about every 15 minutes",
+            "epr peer serve looks about every 15 minutes, and never when it was started with \
+             EPR_UPDATES_EVERY_S=0",
         );
     }
     Said {
@@ -267,7 +277,7 @@ fn tool_line(name: &str, tool: &Tool, installed: Option<&str>) -> (State, String
     }
 }
 
-fn tool_detail(tool: &Tool) -> Vec<String> {
+fn tool_detail(name: &str, tool: &Tool) -> Vec<String> {
     let build = |build: &Option<Build>, none: &str| {
         build.as_ref().map_or_else(
             || none.to_owned(),
@@ -284,7 +294,7 @@ fn tool_detail(tool: &Tool) -> Vec<String> {
     if tool.outcome == Outcome::Skipped {
         return Vec::new();
     }
-    let (none, not_here) = if tool.outcome == Outcome::CouldNotLook {
+    let (none, not_here) = if matches!(tool.outcome, Outcome::CouldNotLook | Outcome::Skipped) {
         ("unknown", "unknown")
     } else {
         ("none newer", "no")
@@ -294,6 +304,18 @@ fn tool_detail(tool: &Tool) -> Vec<String> {
         format!("  newest available: {}", build(&tool.newest, none)),
         format!("  fetched: {}", build(&tool.fetched, not_here)),
     ];
+    if tool.received_bytes > 0 || tool.reused_bytes > 0 {
+        lines.push(format!(
+            "  received {} bytes, reused {} bytes",
+            tool.received_bytes, tool.reused_bytes
+        ));
+    }
+    if let Some(trial) = &tool.trial {
+        lines.push(format!("  trial: {}", plain(trial)));
+    }
+    if tool.outcome == Outcome::Fetched {
+        lines.push(format!("  to install from the matching published checkout use epr bin follow --tool {name} --repo <checkout>"));
+    }
     lines.extend(tool.why.iter().map(|why| format!("  why: {}", plain(why))));
     lines.extend(
         tool.passed_over

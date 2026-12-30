@@ -1814,6 +1814,7 @@ fn request_for(
 ) -> eprfs_peer::FetchRequest {
     eprfs_peer::FetchRequest {
         conformance_copy: false,
+        update_bytes: None,
         inputs_only: false,
         document: None,
         nonce: eprfs_peer::FetchRequest::fresh_nonce(),
@@ -1975,11 +1976,31 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
         .events()
         .into_iter()
         .any(|(_, e)| e.action == ReaVerb::Produce && e.resource == *output.as_cid()));
+    let mut bounded = request_for(
+        &key,
+        &output,
+        holders.clone(),
+        c_side.install_root().join("bounded"),
+    );
+    bounded.authority = eprfs_peer::FetchAuthority::Output {
+        cid: output.clone(),
+    };
+    bounded.conformance_copy = true;
+    bounded.update_bytes = Some(bytes.len() as u64 - 1);
+    assert!(matches!(
+        queue_and_wait(&queue, &bounded).await,
+        eprfs_peer::FetchDone::Gap {
+            gap: FetchGap::ManifestRejected { .. },
+            ..
+        }
+    ));
+    assert!(!bounded.dest.exists());
     let mut occupied = request_for(&key, &output, holders.clone(), copy_dest.clone());
     occupied.authority = eprfs_peer::FetchAuthority::Output {
         cid: output.clone(),
     };
     occupied.conformance_copy = true;
+    occupied.update_bytes = Some(bytes.len() as u64);
     std::fs::write(&copy_dest, b"keep").unwrap();
     assert!(matches!(
         queue_and_wait(&queue, &occupied).await,
@@ -1989,6 +2010,39 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
         }
     ));
     assert_eq!(std::fs::read(&copy_dest).unwrap(), b"keep");
+    // An occupied destination is refused before transfer. Recreate the
+    // durable first chunk of an interrupted download and resume it with
+    // a fresh nonce and destination, without sharing the private bytes.
+    let partial = c_side
+        .state
+        .path()
+        .join("private-fetch")
+        .join(format!("update-{output}-{}", bytes.len()));
+    assert!(!partial.exists());
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&partial)
+            .unwrap();
+        let cache = open_payload_store(&partial.join("payload")).unwrap();
+        let first = &put.manifest.chunks[0].cid;
+        let one = a_store
+            .fetch_blob(first, eprfs_core::FetchPolicy::LocalOnly)
+            .await
+            .unwrap()
+            .bytes;
+        cache.put_blob_verified(first, one).await.unwrap();
+    }
+    occupied.nonce = eprfs_peer::FetchRequest::fresh_nonce();
+    occupied.dest = c_side.install_root().join("resumed");
+    let resumed = queue_and_wait(&queue, &occupied).await;
+    assert!(
+        matches!(resumed, eprfs_peer::FetchDone::Installed {chunks_resumed, chunks_fetched, ..} if chunks_resumed>0 && chunks_fetched>0),
+        "{resumed:?}"
+    );
+    assert_eq!(std::fs::read(&occupied.dest).unwrap(), bytes.to_vec());
+    assert!(!partial.exists());
     let store = c_side.store();
     assert!(!is_held(store.as_ref(), &key.method).await);
     assert!(!is_held(store.as_ref(), &put.manifest_cid).await);
@@ -2036,7 +2090,7 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
             event.action == ReaVerb::Use && event.classified_as.iter().any(|s| s == "draw:hit")
         })
         .collect();
-    assert_eq!(installed.len(), 2);
+    assert_eq!(installed.len(), 3);
     assert_eq!(
         installed
             .iter()
@@ -2045,7 +2099,7 @@ async fn conformance_copy_leaves_a_queued_expected_fetch_of_retained_output_cold
                 .iter()
                 .any(|s| s == "purpose:conformance-copy"))
             .count(),
-        1
+        2
     );
     assert_eq!(installed[0].resource, *output.as_cid());
     // CID authority goes through the same real daemon. It must survive without a locally
@@ -2148,6 +2202,14 @@ async fn conformance_copy_rejects_non_output_authority_and_mixed_requests() {
     let mut derivation = request_for(&key, &output, vec![], dest.clone());
     let legacy = serde_json::to_value(&derivation).unwrap();
     assert!(legacy.get("conformanceCopy").is_none());
+    assert!(legacy.get("updateBytes").is_none());
+    let mut bounded = derivation.clone();
+    bounded.update_bytes = Some(700);
+    assert_eq!(bounded.budget().max_bytes, Some(700));
+    let answer = eprfs_peer::FetchFor::of(&bounded);
+    bounded.update_bytes = Some(u64::MAX);
+    assert_ne!(answer, eprfs_peer::FetchFor::of(&bounded));
+    assert_eq!(bounded.budget().max_bytes, Some(256 * 1024 * 1024));
     assert_eq!(
         serde_json::from_value::<eprfs_peer::FetchRequest>(legacy).unwrap(),
         derivation

@@ -2362,6 +2362,7 @@ fn a_completion_for_another_request_is_never_accepted() {
     let queue = TempDir::new().unwrap();
     let ours = FetchFor {
         conformance_copy: false,
+        update_bytes: None,
         inputs_only: false,
         document: None,
         nonce: "0123456789abcdef0123456789abcdef".into(),

@@ -288,6 +288,7 @@ fn refuse_original_key(receiver: &Device, report: &serde_json::Value, dir: &Path
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
         conformance_copy: false,
+        update_bytes: None,
         inputs_only: false,
         document: None,
         authority,

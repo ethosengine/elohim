@@ -2,13 +2,13 @@
 //!
 //! The peer daemon starts `epr device updates run` as a separate short process. One run looks
 //! once: it fetches the published branch, picks the newest release a sibling device offers for
-//! each followed tool, and keeps its bytes beside the stores without running them. It installs
-//! nothing: `current`, session pins and running processes stay as they are, and it starts no build.
+//! each followed tool, and keeps its bytes beside the stores. Installation through a
+//! supervised trial is opt-in. A look never starts a build or changes session pins.
 use super::arrival_work;
 use crate::bin::sibling::{self, Judges, Offer};
 use crate::peer::SiblingArtifact;
 use ark_core::declaration::{Follow, FollowMode};
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use elohim_device_runtime::bin_store::{
     CommandSpec, Registry, Release, Runner, Store, SystemRunner,
 };
@@ -24,18 +24,25 @@ use std::{
 };
 
 mod report;
+pub(crate) mod trial;
 pub(super) use report::check;
 
 /// The state file has a directory of its own, so a temporary file left in it is this updater's.
 const STATE_DIR: &str = "updates";
+// Keep this outside updates/. Earlier writers sweep that directory on every save.
+const JOURNAL: &str = "updates-promotion.json";
 const STATE_FILE: &str = "updates.json";
 const VERSION: u32 = 1;
 /// Held for a whole run, so two updaters never work at once. `worker.lock` is a session start's
 /// too, so a run only looks whether that one is free.
 const UPDATES_LOCK: &str = "updates.lock";
-/// Seconds between looks, for a test or a live check.
+/// Seconds between looks, read when the daemon starts. 0 turns the unattended look off; `epr
+/// device updates run` still looks. A value that is no number of seconds is not read.
 const EVERY_ENV: &str = "EPR_UPDATES_EVERY_S";
 const EVERY: Duration = Duration::from_secs(15 * 60);
+/// The longest wait before a release whose fetch keeps failing is fetched again. A sibling that is
+/// asleep fails too, so after a night off its release must not wait another day.
+const LONGEST_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
 /// The daemon kills a run that lasts longer than this.
 const RUN_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// A run ends itself before that, so one whose daemon is gone does not hold the lock.
@@ -68,6 +75,12 @@ struct Record {
     fetching: Option<Process>,
     /// By tool, from the last look that finished.
     tools: Tools,
+    /// By tool. An epr that does not know this leaves it out, and then nothing waits.
+    #[serde(default)]
+    failing: Waits,
+    /// The last settled trial per tool survives subsequent discovery passes.
+    #[serde(default)]
+    trials: BTreeMap<String, trial::Receipt>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -130,6 +143,12 @@ struct Tool {
     passed_over: Vec<String>,
     /// How far a fetch that was chosen has come, until it ends.
     draw: Option<Step>,
+    #[serde(default)]
+    received_bytes: u64,
+    #[serde(default)]
+    reused_bytes: u64,
+    #[serde(default)]
+    trial: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,6 +166,74 @@ struct Build {
     device: Option<String>,
 }
 
+/// The releases of one tool whose last fetch failed, while `newest` is the newest one offered.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Failing {
+    newest: Option<String>,
+    releases: BTreeMap<String, Failures>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Failures {
+    /// How many in a row.
+    count: u32,
+    last: String,
+    why: String,
+}
+
+impl Failing {
+    /// Why `release` is not fetched at `now`, when its wait has not passed.
+    fn waits(&self, newest: Option<&Build>, release: &str, now: DateTime<Utc>) -> Option<String> {
+        if self.newest.as_deref() != newest.map(|build| build.release.as_str()) {
+            return None;
+        }
+        let failures = self.releases.get(release)?;
+        let last = DateTime::parse_from_rfc3339(&failures.last)
+            .ok()?
+            .with_timezone(&Utc);
+        let next = last + wait_after(failures.count);
+        // A clock that was set back does not make the wait longer.
+        (last..next).contains(&now).then(|| {
+            format!(
+                "the fetch of {release} failed {} time(s) in a row, and it is not tried again \
+                 before {}: {}",
+                failures.count,
+                stamp(next),
+                failures.why
+            )
+        })
+    }
+
+    fn ended(&mut self, draw: &Draw, fetched: &Result<Build, String>, now: DateTime<Utc>) {
+        let Err(why) = fetched else {
+            self.releases.remove(&draw.release);
+            return;
+        };
+        let newest = draw.tool.newest.as_ref().map(|build| build.release.clone());
+        if self.newest != newest {
+            self.newest = newest;
+            self.releases.clear();
+        }
+        let failures = self.releases.entry(draw.release.clone()).or_default();
+        failures.count = failures.count.saturating_add(1);
+        failures.last = stamp(now);
+        failures.why.clone_from(why);
+    }
+}
+
+/// The ordinary interval after one failure, and twice as long after each further one.
+fn wait_after(failures: u32) -> Duration {
+    EVERY
+        .saturating_mul(2_u32.saturating_pow(failures.saturating_sub(1)))
+        .min(LONGEST_WAIT)
+}
+
+fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
 impl Tool {
     fn new(outcome: Outcome, why: Option<String>) -> Self {
         Self {
@@ -157,6 +244,9 @@ impl Tool {
             why,
             passed_over: Vec::new(),
             draw: None,
+            received_bytes: 0,
+            reused_bytes: 0,
+            trial: None,
         }
     }
 }
@@ -245,7 +335,7 @@ fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, St
     let Some(_only) = locked(UPDATES_LOCK)? else {
         return Ok("skipped: another look is running".into());
     };
-    let now = || Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
+    let now = || stamp(Utc::now());
     // Whatever this run does not learn stays as the last finished look left it.
     let mut record = match read(dir) {
         Ok(record) => record.unwrap_or_default(),
@@ -254,21 +344,28 @@ fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, St
         Err(Unread::Damaged(_)) => Record::default(),
     };
     record.version = VERSION;
+    if dir.join(JOURNAL).try_exists().map_err(|e| e.to_string())? {
+        trial::finish(root, dir, &mut record, until)?;
+        return Ok("checked interrupted promotion, see epr device updates status".into());
+    }
     // Only whether a tool is being installed now. A session start that finds this lock held
     // follows nothing, so it is let go before anything is read.
     let installing = || locked(arrival_work::WORKER_LOCK).map(|free| free.is_none());
-    let said = match look(root, &installing) {
+    let said = match look(root, &installing, record.failing.clone()) {
         Ok(None) => Ok("skipped: this device is installing a tool; next time".into()),
         Ok(Some(look)) => {
             record.looked_at = Some(now());
             record.could_not_look = None;
             record.fetching = Process::this();
             // Before any byte moves, so a run that dies while fetching leaves what is newer.
-            look.fetch(until, &mut |tools| {
+            look.fetch(until, &mut |tools, failing| {
                 record.tools.clone_from(tools);
+                record.failing.clone_from(failing);
                 write(dir, &record)
             })?;
             record.fetching = None;
+            write(dir, &record)?;
+            trial::finish(root, dir, &mut record, until)?;
             Ok("looked; epr device updates status says what was found".into())
         }
         Err(why) => {
@@ -340,6 +437,8 @@ fn read(dir: &Path) -> Result<Option<Record>, Unread> {
 
 /// The followed tools by name.
 type Tools = BTreeMap<String, Tool>;
+/// The followed tools with a release that waits before it is fetched again, by name.
+type Waits = BTreeMap<String, Failing>;
 
 /// What was chosen for every followed tool, and what is still to be fetched.
 struct Look {
@@ -347,12 +446,14 @@ struct Look {
     registry: Registry,
     tools: Tools,
     draws: Vec<(String, Draw)>,
+    failing: Waits,
 }
 
 /// Look at every followed tool. `Ok(None)` when a tool is being installed.
 fn look(
     root: &Path,
     installing: &dyn Fn() -> Result<bool, String>,
+    failing: Waits,
 ) -> Result<Option<Look>, String> {
     let repo = crate::git::main_checkout(root)?;
     if !repo.join(".git").exists() {
@@ -375,6 +476,7 @@ fn look(
     let rosters = Rosters::read(&repo, &reference, &found.served_root)?;
     let mut tools = BTreeMap::new();
     let mut draws = Vec::new();
+    let none = Failing::default();
     for follow in &manifest.follows {
         let Some(name) = follow.channel.strip_prefix("bin:") else {
             continue;
@@ -392,6 +494,8 @@ fn look(
                     me: &found.device,
                     admits: &|device| rosters.published.admits_device(device),
                     not_run: &sibling::not_run_dir(name)?,
+                    failing: failing.get(name).unwrap_or(&none),
+                    now: Utc::now(),
                 };
                 sibling::on_this_device(&repo, name, |judges| choose(&offered, judges))?
             },
@@ -417,6 +521,7 @@ fn look(
         registry,
         tools,
         draws,
+        failing,
     }))
 }
 
@@ -426,37 +531,55 @@ impl Look {
     fn fetch(
         mut self,
         until: Instant,
-        save: &mut dyn FnMut(&Tools) -> Result<(), String>,
+        save: &mut dyn FnMut(&Tools, &Waits) -> Result<(), String>,
     ) -> Result<(), String> {
         for (name, draw) in self.draws {
             if let Some(tool) = self.tools.get_mut(&name) {
                 tool.draw = Some(Step::Started);
             }
-            save(&self.tools)?;
-            let fetched = open(&self.registry, &name).and_then(|store| {
-                let incoming = incoming()?;
-                let bounded = |output: &str, dest: &Path| {
-                    let bytes = draw.bytes_of(output)?;
-                    crate::artifact::fetch_update(&self.repo, output, dest, until)
-                        .map_err(|e| e.to_string())?;
-                    is_as_long(dest, bytes)
-                };
-                sibling::on_this_device(&self.repo, &name, |judges| {
-                    let judges = Judges {
-                        payload_format: judges.payload_format,
-                        admit: judges.admit,
-                        fetch: &bounded,
-                        staged: judges.staged,
-                    };
-                    let not_run = sibling::not_run_dir(&name)?;
-                    fetch(&store, &incoming, &not_run, &draw, &judges)
-                })?
-            });
-            if let Some(tool) = self.tools.get_mut(&name) {
-                draw.ended(tool, fetched);
-            }
+            save(&self.tools, &self.failing)?;
+            let received_total = std::cell::Cell::new(0u64);
+            let reused = std::cell::Cell::new(0u64);
+            let tool = self
+                .tools
+                .get_mut(&name)
+                .ok_or("tool missing during fetch")?;
+            draw.attempt(
+                tool,
+                self.failing.entry(name.clone()).or_default(),
+                Utc::now(),
+                until,
+                |draw| {
+                    open(&self.registry, &name).and_then(|store| {
+                        let incoming = incoming()?;
+                        let bounded = |output: &str, dest: &Path| {
+                            let bytes = draw.bytes_of(output)?;
+                            let received = crate::artifact::fetch_update(
+                                &self.repo, output, dest, until, bytes,
+                            )
+                            .map_err(|e| e.to_string())?;
+                            is_as_long(dest, bytes)?;
+                            received_total.set(received_total.get().saturating_add(received));
+                            reused.set(reused.get().saturating_add(bytes.saturating_sub(received)));
+                            Ok(())
+                        };
+                        sibling::on_this_device(&self.repo, &name, |judges| {
+                            let judges = Judges {
+                                payload_format: judges.payload_format,
+                                admit: judges.admit,
+                                fetch: &bounded,
+                                staged: judges.staged,
+                            };
+                            let not_run = sibling::not_run_dir(&name)?;
+                            fetch(&store, &incoming, &not_run, draw, &judges)
+                        })?
+                    })
+                },
+            );
+            tool.received_bytes = received_total.get();
+            tool.reused_bytes = reused.get();
         }
-        save(&self.tools)?;
+        save(&self.tools, &self.failing)?;
         for (name, tool) in &self.tools {
             let removed = sibling::not_run_dir(name).and_then(|dir| keep_what_is_named(&dir, tool));
             if let Err(why) = removed {
@@ -539,6 +662,9 @@ struct Offered<'a> {
     admits: &'a dyn Fn(&str) -> bool,
     /// See [`sibling::not_run_dir`].
     not_run: &'a Path,
+    /// This tool's releases that wait before they are fetched again.
+    failing: &'a Failing,
+    now: DateTime<Utc>,
 }
 
 enum Choice {
@@ -550,7 +676,10 @@ enum Choice {
 struct Draw {
     tool: Tool,
     commit: String,
+    /// The one of `offers` that is fetched: the first this host can run.
+    release: String,
     offers: Vec<Offer>,
+    alternatives: Vec<Draw>,
     /// The size its device recorded for each output.
     sizes: BTreeMap<String, u64>,
 }
@@ -567,16 +696,33 @@ impl Draw {
         }
     }
 
-    fn ended(self, tool: &mut Tool, fetched: Result<Build, String>) {
+    fn attempt(
+        &self,
+        tool: &mut Tool,
+        failing: &mut Failing,
+        now: DateTime<Utc>,
+        until: Instant,
+        mut ask: impl FnMut(&Draw) -> Result<Build, String>,
+    ) {
         tool.draw = None;
-        match fetched {
-            Ok(build) => {
-                tool.outcome = Outcome::Fetched;
-                tool.fetched = Some(build);
-                tool.why = self.tool.why;
+        let mut gaps = tool.why.take().into_iter().collect::<Vec<_>>();
+        for choice in std::iter::once(self).chain(&self.alternatives) {
+            if Instant::now() >= until {
+                gaps.push("update deadline expired".into());
+                break;
             }
-            Err(why) => tool.why = Some(why),
+            let result = ask(choice);
+            failing.ended(choice, &result, now);
+            match result {
+                Ok(build) => {
+                    tool.outcome = Outcome::Fetched;
+                    tool.fetched = Some(build);
+                    break;
+                }
+                Err(why) => gaps.push(why),
+            }
         }
+        tool.why = joined(gaps);
     }
 }
 
@@ -625,7 +771,10 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
     let kept = |commit: &String| {
         sibling::offers(&rows, offered.me, commit, offered.bins)
             .into_iter()
-            .find(|offer| sibling::is_kept(offered.not_run, offer))
+            .find(|offer| {
+                sibling::admissible(offer, judges.payload_format, judges.admit).is_ok()
+                    && sibling::is_kept(offered.not_run, offer)
+            })
             .map(|offer| Build {
                 release: offer.release,
                 commit: commit.clone(),
@@ -643,12 +792,13 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
         ..Tool::new(Outcome::NoneNewer, None)
     };
     let mut gaps = Vec::new();
+    let mut choices = Vec::new();
     for commit in &newer {
         let here: Vec<&Release> = held
             .iter()
             .filter(|release| built_from(release, commit) && store.verified(&release.cid))
             .collect();
-        let offers = sibling::offers(&rows, offered.me, commit, offered.bins);
+        let mut offers = sibling::offers(&rows, offered.me, commit, offered.bins);
         // The installed bytes were also built from this commit, so nothing below it is newer. An
         // admitted device that lies about this can only delay an update.
         if here.iter().any(|release| release.cid == current)
@@ -663,7 +813,9 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
                 device: None,
             };
             tool.newest.get_or_insert_with(|| build.clone());
-            tool.fetched = Some(build);
+            tool.fetched = kept(commit)
+                .filter(|k| k.release == build.release)
+                .or(Some(build));
             break;
         }
         let Some(first) = offers.first() else {
@@ -689,35 +841,62 @@ fn choose(offered: &Offered<'_>, judges: &Judges<'_>) -> Result<Choice, String> 
         if tool.fetched.is_some() {
             break;
         }
-        let unmet: Vec<String> = offers
-            .iter()
-            .filter_map(|offer| {
-                sibling::admissible(offer, judges.payload_format, judges.admit).err()
-            })
-            .collect();
-        if unmet.len() < offers.len() {
-            tool.outcome = Outcome::NotFetched;
-            tool.why = joined(gaps);
-            tool.fetched = newer.iter().find_map(kept);
-            return Ok(Choice::Draw(Draw {
-                tool,
+        // One that waits holds up no other: the next newest is judged in its place.
+        offers.retain(|offer| {
+            let waits = offered
+                .failing
+                .waits(tool.newest.as_ref(), &offer.release, offered.now);
+            let is_due = waits.is_none();
+            gaps.extend(waits);
+            is_due
+        });
+        let judge = |offer: &Offer| sibling::admissible(offer, judges.payload_format, judges.admit);
+        for offer in offers {
+            if let Err(reason) = judge(&offer) {
+                gaps.push(reason);
+                continue;
+            }
+            if choices.iter().any(|d: &Draw| d.release == offer.release) {
+                continue;
+            }
+            let sizes = rows
+                .iter()
+                .filter(|r| {
+                    r.commit == *commit
+                        && r.device == offer.device
+                        && r.release.as_ref() == Some(&offer.release)
+                })
+                .map(|r| (r.output.clone(), r.bytes))
+                .collect();
+            choices.push(Draw {
+                tool: tool.clone(),
                 commit: commit.clone(),
-                sizes: rows
-                    .iter()
-                    .filter(|row| row.commit == *commit)
-                    .map(|row| (row.output.clone(), row.bytes))
-                    .collect(),
-                offers,
-            }));
+                release: offer.release.clone(),
+                offers: vec![offer],
+                sizes,
+                alternatives: vec![],
+            });
+            if choices.len() == 8 {
+                break;
+            }
         }
-        gaps.extend(unmet);
+        if choices.len() == 8 {
+            break;
+        }
+    }
+    tool.why = joined(gaps);
+    let mut choices = choices.into_iter();
+    if let Some(mut first) = choices.next() {
+        tool.outcome = Outcome::NotFetched;
+        first.tool = tool;
+        first.alternatives = choices.collect();
+        return Ok(Choice::Draw(first));
     }
     tool.outcome = match (&tool.fetched, &tool.newest) {
         (Some(_), _) => Outcome::Fetched,
         (None, Some(_)) => Outcome::NotFetched,
         (None, None) => Outcome::NoneNewer,
     };
-    tool.why = joined(gaps);
     Ok(Choice::Said(tool))
 }
 
@@ -862,6 +1041,25 @@ struct Rosters {
     unseen: Option<String>,
 }
 
+/// Offline follows must honor revocations already seen by the updater.
+pub(crate) fn cached_admission(
+    repo: &Path,
+    served: &Path,
+) -> Result<Option<eprfs_peer::Admission>, String> {
+    let Some(published) = super::published_refs().into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(name) = published.strip_prefix("refs/remotes/") else {
+        return Ok(None);
+    };
+    let reference = format!("{FETCHED_REFS}{name}");
+    let refs = git(repo, &["for-each-ref", "--format=%(refname)", &reference])?;
+    if !refs.lines().any(|r| r == reference) {
+        return Ok(None);
+    }
+    Rosters::read(repo, &reference, served).map(|views| Some(views.published))
+}
+
 impl Rosters {
     fn read(repo: &Path, reference: &str, served_root: &Path) -> Result<Self, String> {
         let device = crate::peer::Device::open(served_root, None).map_err(|e| e.to_string())?;
@@ -962,11 +1160,22 @@ fn git_with(repo: &Path, args: &[&str], set: &[(&str, &str)]) -> Result<String, 
     }
 }
 
+/// How long to wait between looks, or `None` when the unattended look is off.
+fn interval(set: Option<Duration>) -> Option<Duration> {
+    let every = set.unwrap_or(EVERY);
+    (!every.is_zero()).then_some(every)
+}
+
 /// Start a look about every fifteen minutes, from a thread of the daemon that does nothing else.
-/// It waits for each look to end before it starts the next.
+/// It waits for each look to end before it starts the next. With [`EVERY_ENV`] 0 it starts none.
 pub(crate) fn start_timer(root: &Path) {
     let root = root.to_path_buf();
-    let every = seconds_from(EVERY_ENV).unwrap_or(EVERY);
+    let Some(every) = interval(seconds_from(EVERY_ENV)) else {
+        say_on_stderr(&format!(
+            "epr peer: device updates will not be looked for: {EVERY_ENV} is 0"
+        ));
+        return;
+    };
     let started = std::thread::Builder::new()
         .name("device-updates".into())
         .spawn(move || loop {

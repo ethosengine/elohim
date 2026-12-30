@@ -135,6 +135,18 @@ impl Device {
     }
 
     fn offer_as(&self, commit: &str, release: &str, output: impl Fn(&str) -> cid::Cid) {
+        self.offer_bins(commit, release, &["epr", "bin-launch"], |bin| {
+            (output(bin), 1)
+        });
+    }
+
+    fn offer_bins(
+        &self,
+        commit: &str,
+        release: &str,
+        bins: &[&str],
+        output: impl Fn(&str) -> (cid::Cid, u64),
+    ) {
         let requires = serde_json::to_vec(&serde_json::json!([
             {"axis": "arch", "source": "extracted",
                 "predicate": {"kind": "equal", "value": std::env::consts::ARCH}},
@@ -144,8 +156,8 @@ impl Device {
         .unwrap();
         let cid = |what: &str| atom_cid(&format!("{what} {commit}")).unwrap();
         let mut store = SidecarFlowStore::open(&self.path("repo")).unwrap();
-        for bin in ["epr", "bin-launch"] {
-            let output = output(bin);
+        for bin in bins {
+            let (output, size) = output(bin);
             let event = FlowEvent {
                 action: ReaVerb::Produce,
                 provider: AgentRef(self.sibling.did_key()),
@@ -168,7 +180,7 @@ impl Device {
                     format!("manifest:{}", cid("manifest")),
                     format!("env:key={}", cid("key")),
                     format!("env:output={output}"),
-                    "env:bytes=1".into(),
+                    format!("env:bytes={size}"),
                     format!("env:commit={commit}"),
                     format!("env:release={release}"),
                     format!("env:release-bin={bin}"),
@@ -455,11 +467,7 @@ fn a_run_killed_while_fetching_leaves_what_is_newer_and_blocks_no_session() {
     assert!(!device.path("built").exists(), "a look started a build");
 }
 
-/// Bytes a look kept are neither run nor fetched again: not by the next look, and not by the
-/// follow that installs them, which judges them as it judges a sibling's.
-#[test]
-fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
-    let device = Device::new(IDLE);
+fn offer_kept_copy(device: &Device) -> (String, PathBuf) {
     let newer = device.publish("newer", |_| {});
     let registry: Registry = serde_json::from_value(serde_json::json!({
         "version": 1, "tools": {"epr": {"bins": ["epr", "bin-launch"]}}
@@ -481,6 +489,60 @@ fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
     let not_run = device.path("stores/incoming/not-run/epr");
     fs::create_dir_all(&not_run).unwrap();
     fs::rename(&bytes, not_run.join(&release)).unwrap();
+    (newer, ran)
+}
+
+#[test]
+fn a_peer_timer_finds_the_release_and_defers_without_supervision() {
+    let device = Device::new("#!/bin/sh\nexec \"$TEST_EPR\" \"$@\"\n");
+    let (newer, ran) = offer_kept_copy(&device);
+    let head = device.current();
+    let policy = device.path("pool-policy.json");
+    fs::write(
+        &policy,
+        r#"{"berth":{"channel":{"crosses":{"dev-berth-events@1":["claim","release"]}}}}"#,
+    )
+    .unwrap();
+    let daemon = Serving(
+        device
+            .command()
+            .args(["peer", "serve", "--listen", "127.0.0.1:0", "--root"])
+            .arg(device.path("repo"))
+            .arg("--policy")
+            .arg(policy)
+            .env("TEST_EPR", env!("CARGO_BIN_EXE_epr"))
+            .env("EPR_PEER_RELAYS", "off")
+            .env("EPR_UPDATES_EVERY_S", "3")
+            .env("EPR_UPDATES_TRIAL", "1")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    within(60, "the daemon recorded the deferral", || {
+        let Some(record) = fs::read(device.state())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            return false;
+        };
+        record["lastRun"]["startedBy"] == daemon.0.id()
+            && record["tools"]["epr"]["fetched"]["commit"] == newer
+            && record["tools"]["epr"]["trial"]
+                .as_str()
+                .is_some_and(|t| t.contains("deferred because supervised restarts"))
+    });
+    drop(daemon);
+    assert_eq!(device.current(), head);
+    assert!(!ran.exists());
+    assert!(!device.path("built").exists());
+}
+
+/// Bytes a look kept are neither run nor fetched again: not by the next look, and not by the
+/// follow that installs them, which judges them as it judges a sibling's.
+#[test]
+fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
+    let device = Device::new(IDLE);
+    let (newer, ran) = offer_kept_copy(&device);
     let _daemon = device.silent_daemon();
     let head = device.current();
 
@@ -491,6 +553,20 @@ fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
     assert!(status.contains("on this device, not installed"), "{status}");
     assert!(!device.fetch_is_queued());
     assert!(!ran.exists(), "a look ran what it keeps");
+    let attempt = device
+        .command()
+        .args(["device", "updates", "run"])
+        .env("EPR_UPDATES_TRIAL", "1")
+        .output()
+        .unwrap();
+    assert!(attempt.status.success(), "{}", text(&attempt.stderr));
+    let status = device.status();
+    assert!(
+        status.contains("deferred because supervised restarts"),
+        "{status}"
+    );
+    assert_eq!(head, device.current());
+    assert!(!ran.exists());
 
     let repo = device.path("repo");
     git(&repo, &["fetch", "-q", "origin"]);
@@ -500,7 +576,7 @@ fn kept_bytes_are_not_run_by_a_look_and_a_follow_takes_them() {
     follow
         .args(["bin", "follow", "--tool", "epr", "--repo"])
         .arg(&repo)
-        .env("EPR_FOLLOW_SIBLING", "1")
+        .env_remove("EPR_FOLLOW_SIBLING")
         .stderr(fs::File::create(&log).unwrap());
     let mut follow = Serving(follow.spawn().unwrap());
     within(60, "the follow ended", || {
@@ -542,6 +618,11 @@ fn a_run_ends_itself_and_its_git_at_its_limit() {
     assert!(!device.fetch_is_queued());
     let status = device.status();
     assert!(status.contains("it was withdrawn"), "{status}");
+    // The next look is a process of its own. It still knows of the failure and fetches nothing.
+    assert!(run("8"));
+    assert!(!device.fetch_is_queued());
+    let status = device.status();
+    assert!(status.contains("failed 1 time(s) in a row"), "{status}");
     drop(daemon);
 
     // A remote that accepts and never answers.
@@ -725,4 +806,371 @@ fn a_running_daemon_starts_the_installed_updater_once_and_a_hung_one_holds_nothi
         serving.0.try_wait().unwrap().is_some()
     });
     assert!(serving.0.wait().unwrap().success());
+}
+
+/// The daemon and caller both bound the output. Even an older or misbehaving
+/// responder that reports success for a longer file cannot get the file kept.
+#[test]
+fn a_queued_update_checks_the_offered_length_before_reporting_success() {
+    use eprfs_peer::{fetch_done_path, write_queue_file, FetchDone, FetchFor, FetchRequest};
+    let device = Device::new(IDLE);
+    let newer = device.publish("newer", |_| {});
+    device.offer(&newer);
+    let _daemon = device.silent_daemon();
+    let head = device.current();
+    let queue = device.path("config/epr/peer/fetch-queue");
+    let mut updater = device
+        .command()
+        .args(["device", "updates", "run"])
+        .spawn()
+        .unwrap();
+    within(35, "a bounded private request", || device.fetch_is_queued());
+    let path = fs::read_dir(&queue)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let request: FetchRequest = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert!(request.conformance_copy);
+    assert_eq!(
+        request.update_bytes, None,
+        "unknown queue reader must get the legacy shape"
+    );
+    fs::remove_file(path).unwrap();
+    fs::write(&request.dest, b"xx").unwrap();
+    let reply = FetchDone::Installed {
+        for_request: FetchFor::of(&request),
+        manifest: request.holders[0].manifest.clone(),
+        manifest_from: device.sibling.did_key(),
+        fetched_from: vec![device.sibling.did_key()],
+        chunks_fetched: 1,
+        chunks_resumed: 0,
+        bytes_fetched: 2,
+        use_record: None,
+        wasted: 0,
+        seconds: 0.1,
+    };
+    write_queue_file(&fetch_done_path(&queue, &request.stem()), &reply).unwrap();
+    assert!(updater.wait().unwrap().success());
+    let status = device.status();
+    assert!(
+        status.contains("2 bytes") && status.contains("1"),
+        "{status}"
+    );
+    assert!(!request.dest.exists());
+    assert_eq!(device.current(), head);
+    assert!(!device.path("built").exists());
+}
+
+/// Exercise a timer from a supervised peer with disposable keys, releases
+/// and a local-only remote. The fake Berth represents an otherwise idle host.
+#[test]
+#[ignore = "requires a real ARK_BIN and a full supervised exchange window"]
+fn unattended_supervised_peer() {
+    supervised("epr", false);
+}
+
+#[test]
+#[ignore = "requires ARK_BIN and ARK_TRIAL_BUILD <fixture commit> <destination>"]
+fn unattended_supervisor() {
+    supervised("ark", false);
+}
+
+#[test]
+#[ignore = "requires a real ARK_BIN and a full supervised exchange window"]
+fn supervised_session_arrival() {
+    supervised("epr", true);
+}
+
+fn supervised(tool: &str, arrival: bool) {
+    use std::io::Write;
+    let ark = fs::canonicalize(std::env::var_os("ARK_BIN").unwrap()).unwrap();
+    let d = Device::new(IDLE);
+    let repo = d.path("repo");
+    let berth = repo.join("genesis/agentic/bin/berth");
+    fs::create_dir_all(berth.parent().unwrap()).unwrap();
+    fs::write(
+        &berth,
+        r#"#!/bin/sh
+if [ "$1" = status ]; then echo '{"moorings":[],"unavailable":[]}'; fi
+exit 0
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&berth, fs::Permissions::from_mode(0o755)).unwrap();
+    let policy = repo.join("genesis/agentic/pool-policy.json");
+    fs::write(&policy, r#"{"device_restart":{"on_landing":"on"},"berth":{"channel":{"crosses":{"dev-berth-events@1":["claim","release"]}}}}"#).unwrap();
+    fs::write(repo.join(".gitignore"), ".eprfs/\n").unwrap();
+    let ark_path = "elohim/ark/cli/src/main.rs";
+    if tool == "ark" {
+        fs::create_dir_all(repo.join(ark_path).parent().unwrap()).unwrap();
+        fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../ark/cli/src/main.rs"),
+            repo.join(ark_path),
+        )
+        .unwrap();
+        git(&repo, &["add", ark_path]);
+    }
+    git(&repo, &["add", ".gitignore", "genesis"]);
+    git(&repo, &["commit", "-qm", "fixture"]);
+    git(&repo, &["push", "-q", "origin", "HEAD:dev"]);
+    let before = git(&repo, &["rev-parse", "HEAD"]);
+    fs::rename(d.path("epr-store"), d.path("script-store")).unwrap();
+    let command = || {
+        let mut cmd = d.command();
+        if tool == "ark" {
+            cmd.env_remove("ARK_BIN");
+        } else {
+            cmd.env("ARK_BIN", &ark);
+        }
+        cmd.env("EPR_BERTH_BIN", &berth)
+            .env("EPR_PEER_RELAYS", "off")
+            .env("XDG_STATE_HOME", d.path("state"))
+            .env("XDG_DATA_HOME", d.path("data"))
+            .env("DEVWORKSPACE_ID", "trial")
+            .env("CARGO_HOME", d.path("cargo"))
+            .env_remove("EPR_REPO_ROOT")
+            .env_remove("EPR_BIN")
+            .env_remove("ELOHIM_SESSION_OWNER_PID");
+        cmd
+    };
+    let run = |args: &[&str]| {
+        let out = command().args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {} {}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        text(&out.stdout)
+    };
+    let make = |tag: &str| {
+        let dir = d.path(tag);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("epr");
+        fs::copy(env!("CARGO_BIN_EXE_epr"), &exe).unwrap();
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&exe)
+            .unwrap()
+            .write_all(tag.as_bytes())
+            .unwrap();
+        fs::copy("/bin/bash", dir.join("bin-launch")).unwrap();
+        dir
+    };
+    let build_ark = |tag: &str, commit: &str| {
+        let dir = d.path(tag);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(Command::new(std::env::var_os("ARK_TRIAL_BUILD").unwrap())
+            .arg(commit)
+            .arg(dir.join("ark"))
+            .status()
+            .unwrap()
+            .success());
+        dir
+    };
+    let install = |name: &str, old: PathBuf| {
+        let old_release: serde_json::Value = serde_json::from_str(&run(&[
+            "bin",
+            "--tool",
+            name,
+            "ingest",
+            old.join(name).to_str().unwrap(),
+            "--source-commit",
+            &before,
+            "--tree-clean",
+            "true",
+            "--repo",
+            repo.to_str().unwrap(),
+        ]))
+        .unwrap();
+        let cid = old_release["cid"].as_str().unwrap();
+        run(&[
+            "bin",
+            "--tool",
+            name,
+            "land",
+            cid,
+            "--commit",
+            &before,
+            "--expect",
+            "none",
+            "--repo",
+            repo.to_str().unwrap(),
+        ]);
+        run(&[
+            "device",
+            "follow",
+            &format!("bin:{name}"),
+            "--mode",
+            "apply",
+        ]);
+
+        cid.to_owned()
+    };
+    let peer = install("epr", make("original"));
+    let cid = if tool == "ark" {
+        install("ark", build_ark("original-ark", &before))
+    } else {
+        peer
+    };
+    let mut args = vec!["device", "run", "epr", "--name", "peer"];
+    let mut vars = Vec::new();
+    for (key, path) in [
+        ("HOME", d.path("")),
+        ("XDG_CONFIG_HOME", d.path("config")),
+        ("XDG_CACHE_HOME", d.path("cache")),
+        ("XDG_STATE_HOME", d.path("state")),
+        ("XDG_DATA_HOME", d.path("data")),
+        ("ELOHIM_DEVICE_KEY_FILE", d.path("key/ed25519.seed")),
+        ("BIN_STORE", d.path("stores")),
+        ("EPR_STORE", d.path("epr-store")),
+        ("EPR_PAYLOAD_STORE", d.path("payload")),
+        ("EPR_BERTH_BIN", berth.clone()),
+    ] {
+        vars.push(format!("{key}={}", path.display()));
+    }
+    for entry in &vars {
+        args.extend(["--env", entry]);
+    }
+    for entry in [
+        "PATH=/usr/bin:/bin",
+        "EPR_PEER_RELAYS=off",
+        if arrival {
+            "EPR_UPDATES_EVERY_S=0"
+        } else {
+            "EPR_UPDATES_EVERY_S=10"
+        },
+        "EPR_UPDATES_TRIAL=1",
+        "DEVWORKSPACE_ID=trial",
+    ] {
+        args.extend(["--env", entry]);
+    }
+    args.extend([
+        "--ready-line",
+        "epr peer: serving",
+        "--",
+        "peer",
+        "serve",
+        "--root",
+        repo.to_str().unwrap(),
+        "--listen",
+        "127.0.0.1:0",
+        "--policy",
+        policy.to_str().unwrap(),
+    ]);
+    run(&args);
+    let commit = d.publish("next", |p| {
+        let path = if tool == "ark" {
+            "elohim/ark/release"
+        } else {
+            "release"
+        };
+        fs::write(p.join(path), "next").unwrap();
+    });
+    let files = if tool == "ark" {
+        build_ark("candidate", &commit)
+    } else {
+        make("candidate")
+    };
+    let bins: &[&str] = if tool == "ark" {
+        &["ark"]
+    } else {
+        &["epr", "bin-launch"]
+    };
+    let registry: Registry =
+        serde_json::from_value(serde_json::json!({"version":1,"tools":{(tool):{"bins":bins}}}))
+            .unwrap();
+    let next = Store::new(d.path("unused"), tool, &registry)
+        .unwrap()
+        .release_cid_of(&files)
+        .unwrap();
+    d.offer_bins(&commit, &next, bins, |bin| {
+        let bytes = fs::read(files.join(bin)).unwrap();
+        (*BlobCid::compute_bytes(&bytes).as_cid(), bytes.len() as u64)
+    });
+    let kept = d.path("stores/incoming/not-run").join(tool);
+    fs::create_dir_all(&kept).unwrap();
+    fs::rename(&files, kept.join(&next)).unwrap();
+    struct Stop(Command);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let result = self
+                .0
+                .args(["device", "supervise", "--stop"])
+                .output()
+                .unwrap();
+            eprintln!("fixture stop {} {}", result.status, text(&result.stderr));
+        }
+    }
+    let _stop = Stop(command());
+    eprintln!("fixture {}: {cid} -> {next}", d.base.path().display());
+    eprintln!("{}", run(&["device", "supervise"]));
+    let current = || {
+        let path = if tool == "ark" {
+            d.path("stores/ark/current.json")
+        } else {
+            d.path("epr-store/current.json")
+        };
+        serde_json::from_slice::<serde_json::Value>(&fs::read(path).unwrap()).unwrap()["cid"]
+            .clone()
+    };
+    if arrival {
+        git(&repo, &["fetch", "-q", "origin"]);
+        git(&repo, &["merge", "-q", "--ff-only", &commit]);
+        within(90, "the serving peer", || {
+            run(&["device", "supervise", "--status"]).contains("peer: ready pid")
+        });
+        let result = command()
+            .args(["device", "arrive", "--worker"])
+            .output()
+            .unwrap();
+        eprintln!("{}", text(&result.stderr));
+        assert!(result.status.success());
+        assert_eq!(current(), next);
+        eprintln!(
+            "{}",
+            fs::read_to_string(d.path("epr-store/peer-trial/last.json")).unwrap()
+        );
+        return;
+    }
+    let start = Instant::now();
+    let mut last = String::new();
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(start.elapsed() < Duration::from_secs(780), "{}", d.status());
+        let Some(state) = fs::read(d.state())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            continue;
+        };
+        let line = state["tools"][tool]["trial"].as_str().unwrap_or_default();
+        if last != line {
+            eprintln!("{line}");
+            last = line.into();
+        }
+        if !state["trials"][tool].is_null() {
+            eprintln!("settled {}", state["trials"][tool]);
+            assert_eq!(state["trials"][tool]["failures"], 0);
+            assert_eq!(current(), next);
+            eprintln!("{}", d.status());
+            for receipt in [
+                "epr-store/peer-trial/last.json",
+                "repo/.eprfs/status/ark/device/restarts.jsonl",
+            ] {
+                if let Ok(data) = fs::read_to_string(d.path(receipt)) {
+                    eprintln!("{data}");
+                }
+            }
+            break;
+        }
+        assert!(!line.contains("recovery failed"), "{line}");
+        if start.elapsed() > Duration::from_secs(180)
+            && !d.path("key/arrival/updates-promotion.json").exists()
+        {
+            panic!("{}", d.status());
+        }
+    }
 }

@@ -882,6 +882,7 @@ fn requests() -> Vec<FetchRequest> {
         .zip(transports.into_iter().cycle())
         .map(|(authority, transport)| FetchRequest {
             conformance_copy: true,
+            update_bytes: None,
             inputs_only: true,
             document: Some(blob("document")),
             nonce: "nonce".into(),
@@ -908,6 +909,7 @@ fn fetch_requests() -> Vec<u8> {
 fn fetch_answers() -> Vec<u8> {
     let asked = || FetchFor {
         conformance_copy: true,
+        update_bytes: None,
         inputs_only: true,
         document: Some(blob("document")),
         nonce: "nonce".into(),

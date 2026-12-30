@@ -3,8 +3,7 @@ use super::report::say;
 use super::*;
 use crate::bin::tests::{glibc_at_least, host_with_glibc, row, sibling_bins, two_bin_store};
 use crate::device::arrival::State;
-use chrono::DateTime;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::os::unix::fs::PermissionsExt;
 
 const ME: &str = "did:key:me";
@@ -23,6 +22,9 @@ struct World {
     /// Where a sibling serves each output from.
     served: BTreeMap<String, PathBuf>,
     fetches: Cell<u32>,
+    failing: RefCell<Failing>,
+    /// When the last look was.
+    looked: Cell<DateTime<Utc>>,
 }
 
 impl World {
@@ -42,6 +44,8 @@ impl World {
             rows: Vec::new(),
             served: BTreeMap::new(),
             fetches: Cell::new(0),
+            failing: RefCell::default(),
+            looked: Cell::new(at("2026-12-22T10:00:00Z")),
         };
         let commit = world.commits[1].clone();
         world.installed = world.hold("installed", &commit);
@@ -115,7 +119,15 @@ impl World {
         release
     }
 
+    /// A look so long after the one before it that no release waits any more.
     fn try_look(&self, refused: &[&str]) -> Result<Tool, String> {
+        self.try_look_after(LONGEST_WAIT, refused)
+    }
+
+    fn try_look_after(&self, wait: Duration, refused: &[&str]) -> Result<Tool, String> {
+        let now = self.looked.get() + wait;
+        self.looked.set(now);
+        let failing = self.failing.borrow().clone();
         let host = host_with_glibc(&[2, 31]);
         let judges = Judges {
             payload_format: None,
@@ -137,6 +149,8 @@ impl World {
             me: ME,
             admits: &|device| !refused.contains(&device),
             not_run: &self.not_run(),
+            failing: &failing,
+            now,
         };
         let draw = match choose(&offered, &judges)? {
             Choice::Said(tool) => return Ok(tool),
@@ -144,14 +158,36 @@ impl World {
         };
         let mut tool = draw.tool.clone();
         let incoming = self.tmp.path().join("incoming");
-        let fetched = fetch(&self.store, &incoming, &self.not_run(), &draw, &judges);
-        draw.ended(&mut tool, fetched);
+        draw.attempt(
+            &mut tool,
+            &mut self.failing.borrow_mut(),
+            now,
+            Instant::now() + EVERY,
+            |choice| fetch(&self.store, &incoming, &self.not_run(), choice, &judges),
+        );
         keep_what_is_named(&self.not_run(), &tool)?;
         Ok(tool)
     }
 
     fn look(&self, refused: &[&str]) -> Tool {
         self.try_look(refused).unwrap()
+    }
+
+    /// A look that many minutes after the last one, and whether it asked for any bytes.
+    fn look_after(&self, minutes: u64) -> (Tool, bool) {
+        let before = self.fetches.get();
+        let wait = Duration::from_secs(minutes * 60);
+        let tool = self.try_look_after(wait, &[]).unwrap();
+        (tool, self.fetches.get() > before)
+    }
+
+    /// Nobody answers for the bytes of `release` any more.
+    fn stop_serving(&mut self, release: &str) {
+        for row in &self.rows {
+            if row.release.as_deref() == Some(release) {
+                self.served.remove(&row.output);
+            }
+        }
     }
 }
 
@@ -373,7 +409,9 @@ fn a_fetch_nobody_asked_for_is_bounded_by_its_recorded_size() {
     let draw = Draw {
         tool: Tool::new(Outcome::NotFetched, None),
         commit: "c".repeat(40),
+        release: "new".into(),
         offers: Vec::new(),
+        alternatives: Vec::new(),
         sizes: sizes.map(|(output, bytes)| (output.into(), bytes)).into(),
     };
     assert_eq!(draw.bytes_of("fits"), Ok(MOST_BYTES));
@@ -456,6 +494,87 @@ fn a_failed_fetch_is_not_fetched_with_its_reason() {
 }
 
 #[test]
+fn a_release_that_keeps_failing_waits_twice_as_long_each_time() {
+    let mut world = World::new();
+    let c3 = world.commits[3].clone();
+    let three = world.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    let served = world.served.clone();
+    world.stop_serving(&three);
+    assert!(world.look_after(0).1);
+
+    let (tool, asked) = world.look_after(14);
+    assert!(!asked);
+    assert_eq!(tool.outcome, Outcome::NotFetched);
+    assert_eq!(tool.newest.unwrap().release, three);
+    let why = tool.why.unwrap();
+    for part in [
+        "failed 1 time(s)",
+        "before 2026-12-22T10:15:00Z",
+        "nobody serves it",
+    ] {
+        assert!(why.contains(part), "{part}\n{why}");
+    }
+    assert!(world.look_after(1).1, "the second try");
+    assert!(!world.look_after(29).1);
+    assert!(world.look_after(1).1, "the third try");
+    assert!(!world.look_after(59).1);
+
+    // Once it is here, nothing is remembered against it.
+    world.served = served;
+    let (tool, asked) = world.look_after(1);
+    assert!(asked);
+    assert_eq!(tool.outcome, Outcome::Fetched);
+    assert!(world.failing.borrow().releases.is_empty());
+
+    assert_eq!(wait_after(1), EVERY);
+    assert_eq!(wait_after(4), EVERY * 8);
+    assert_eq!(wait_after(5), EVERY * 16);
+    for many in [6, 40, u32::MAX] {
+        assert_eq!(wait_after(many), Duration::from_secs(6 * 60 * 60));
+    }
+}
+
+#[test]
+fn a_newest_release_that_waits_does_not_hold_up_the_next_newest() {
+    let mut world = World::new();
+    let (c2, c3) = (world.commits[2].clone(), world.commits[3].clone());
+    let two = world.offer(A, &c2, "two", "2026-12-20T09:00:00Z", &[2, 17]);
+    let three = world.offer(A, &c3, "three", "2026-12-21T09:00:00Z", &[2, 17]);
+    world.stop_serving(&three);
+    assert_eq!(world.look_after(0).0.outcome, Outcome::Fetched);
+
+    let (tool, _) = world.look_after(10);
+
+    assert_eq!(tool.outcome, Outcome::Fetched, "{tool:?}");
+    assert_eq!(tool.newest.unwrap().release, three);
+    assert_eq!(tool.fetched.unwrap().release, two);
+    assert!(tool.why.unwrap().contains("failed 1 time(s)"));
+    // The one that waits is still tried again in its time.
+    let (tool, asked) = world.look_after(5);
+    assert!(asked);
+    assert_eq!(tool.fetched.unwrap().release, two);
+}
+
+#[test]
+fn another_newest_release_does_not_wait() {
+    let mut world = World::new();
+    let (c2, c3) = (world.commits[2].clone(), world.commits[3].clone());
+    let two = world.offer(A, &c2, "two", "2026-12-20T09:00:00Z", &[2, 17]);
+    world.stop_serving(&two);
+    assert!(world.look_after(0).1);
+    let three = world.offer(A, &c3, "three", "2026-12-21T09:00:00Z", &[2, 17]);
+    world.stop_serving(&three);
+
+    assert!(world.look_after(1).1);
+
+    let failing = world.failing.borrow();
+    assert_eq!(failing.newest.as_ref(), Some(&three));
+    assert_eq!(failing.releases.len(), 2);
+    assert_eq!(failing.releases[&two].count, 1);
+    assert_eq!(failing.releases[&three].count, 1);
+}
+
+#[test]
 fn an_installed_release_off_the_published_branch_cannot_be_compared() {
     let world = World::new();
     let other = commit(&world.repo(), "not pushed");
@@ -530,6 +649,8 @@ fn another_tool_is_fetched_by_its_own_bins_without_running_them() {
             me: ME,
             admits: &|_| true,
             not_run: &not_run,
+            failing: &Failing::default(),
+            now: Utc::now(),
         };
         let Choice::Draw(draw) = choose(&offered, &judges).unwrap() else {
             panic!("the newer {name} is not drawn");
@@ -616,6 +737,8 @@ fn seen(outcome: Outcome) -> Record {
             },
         )]
         .into(),
+        failing: Waits::new(),
+        trials: BTreeMap::new(),
     }
 }
 
@@ -765,7 +888,9 @@ fn only_the_fetch_being_tried_is_written_as_started() {
     let draw = || Draw {
         tool: Tool::new(Outcome::NotFetched, None),
         commit: "c".repeat(40),
+        release: "new".into(),
         offers: Vec::new(),
+        alternatives: Vec::new(),
         sizes: BTreeMap::new(),
     };
     let waits = || Tool {
@@ -778,9 +903,10 @@ fn only_the_fetch_being_tried_is_written_as_started() {
         registry: serde_json::from_value(serde_json::json!({"version": 1, "tools": {}})).unwrap(),
         tools: [("ark".into(), waits()), ("epr".into(), waits())].into(),
         draws: vec![("ark".into(), draw()), ("epr".into(), draw())],
+        failing: Waits::new(),
     };
     let mut saved = Vec::new();
-    look.fetch(Instant::now(), &mut |tools| {
+    look.fetch(Instant::now(), &mut |tools, _| {
         saved.push((tools["ark"].draw, tools["epr"].draw));
         Ok(())
     })
@@ -793,6 +919,42 @@ fn only_the_fetch_being_tried_is_written_as_started() {
             (None, None)
         ]
     );
+}
+
+/// A fetch that had no time to start is not the release's failure.
+#[test]
+fn only_a_fetch_that_was_tried_is_counted() {
+    for (seconds, counted) in [(0, 0), (600, 1)] {
+        let draw = Draw {
+            tool: Tool::new(Outcome::NotFetched, None),
+            commit: "c".repeat(40),
+            release: "new".into(),
+            offers: Vec::new(),
+            alternatives: Vec::new(),
+            sizes: BTreeMap::new(),
+        };
+        // With no tool registered the fetch fails at once.
+        let look = Look {
+            repo: PathBuf::new(),
+            registry: serde_json::from_value(serde_json::json!({"version": 1, "tools": {}}))
+                .unwrap(),
+            tools: [("epr".into(), draw.tool.clone())].into(),
+            draws: vec![("epr".into(), draw)],
+            failing: Waits::new(),
+        };
+        let mut saved = Waits::new();
+        let until = Instant::now() + Duration::from_secs(seconds);
+        look.fetch(until, &mut |_, failing| {
+            saved.clone_from(failing);
+            Ok(())
+        })
+        .unwrap();
+        let count = saved
+            .get("epr")
+            .and_then(|failing| failing.releases.get("new"))
+            .map_or(0, |failures| failures.count);
+        assert_eq!(count, counted, "{seconds} s left");
+    }
 }
 
 fn state_file(dir: &Path) -> PathBuf {
@@ -812,6 +974,30 @@ fn a_damaged_file_is_an_error_and_an_absent_one_is_not() {
             "{text}"
         );
     }
+}
+
+/// An epr from before the waits wrote the same version without them.
+#[test]
+fn a_file_without_waits_is_read_and_one_with_them_keeps_its_version() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(state_file(dir.path()), "{\"version\":1,\"tools\":{}}").unwrap();
+    let Ok(Some(mut record)) = read(dir.path()) else {
+        panic!("a file of an older epr was not read");
+    };
+    assert!(record.failing.is_empty());
+    let failing = Failing {
+        newest: Some("new".into()),
+        releases: [("new".to_owned(), Failures::default())].into(),
+    };
+    record.failing.insert("epr".into(), failing);
+    write(dir.path(), &record).unwrap();
+    let written = fs::read(state_file(dir.path())).unwrap();
+    let written: serde_json::Value = serde_json::from_slice(&written).unwrap();
+    assert_eq!(written["version"], 1);
+    let Ok(Some(again)) = read(dir.path()) else {
+        panic!("what was written was not read");
+    };
+    assert_eq!(again.failing["epr"].newest.as_deref(), Some("new"));
 }
 
 #[test]
@@ -916,6 +1102,23 @@ fn looks_are_spread_around_a_quarter_hour() {
     assert!(OWN_LIMIT < RUN_LIMIT && RUN_LIMIT <= wait(EVERY, 0));
 }
 
+#[test]
+fn an_interval_of_zero_turns_the_unattended_look_off_and_status_says_so() {
+    assert_eq!(interval(Some(Duration::ZERO)), None);
+    assert_eq!(interval(None), Some(EVERY));
+    let second = Duration::from_secs(1);
+    assert_eq!(interval(Some(second)), Some(second));
+
+    let stale = say(
+        &Ok(Some(seen(Outcome::NoneNewer))),
+        at("2026-12-22T12:00:00Z"),
+        &|_| Some("old".into()),
+    );
+    let stale = serde_json::to_value(stale).unwrap();
+    let cure = stale["cure"].as_str().unwrap();
+    assert!(cure.contains(&format!("{EVERY_ENV}=0")), "{cure}");
+}
+
 /// Every write to `/dev/full` fails as on a full disk. This test runs itself again with its
 /// stderr there: the timer has to outlive a look it cannot report, and the deadline still ends
 /// the process.
@@ -955,4 +1158,36 @@ fn a_full_disk_under_the_log_stops_neither_the_timer_nor_the_deadline() {
         Some(1),
         "3: the timer ended; 4: the deadline did not end the run"
     );
+}
+
+#[test]
+fn a_missing_newest_offer_does_not_starve_the_next_one() {
+    let mut world = World::new();
+    let (c2, c3) = (world.commits[2].clone(), world.commits[3].clone());
+    world.offer(A, &c3, "three", "2026-12-20T09:00:00Z", &[2, 17]);
+    world.served.clear();
+    let two = world.offer(B, &c2, "two", "2026-12-20T08:00:00Z", &[2, 17]);
+    let tool = world.look(&[]);
+    assert_eq!(tool.outcome, Outcome::Fetched, "{tool:?}");
+    assert_eq!(tool.fetched.unwrap().release, two);
+    assert!(world.is_kept(&two));
+    let count = world.fetches.get();
+    world.look_after(1);
+    assert_eq!(
+        count,
+        world.fetches.get(),
+        "failed output retried during backoff"
+    );
+}
+
+#[test]
+fn pending_promotion_survives_status_writes_and_blocks_new_draws_when_damaged() {
+    let dir = tempfile::tempdir().unwrap();
+    let journal = dir.path().join(JOURNAL);
+    fs::write(&journal, b"{").unwrap();
+    write(dir.path(), &Record::default()).unwrap();
+    assert_eq!(fs::read(&journal).unwrap(), b"{");
+    let err = look_and_record(dir.path(), dir.path(), Instant::now()).unwrap_err();
+    assert!(err.contains("EOF"), "{err}");
+    assert!(journal.exists());
 }

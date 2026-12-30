@@ -293,6 +293,8 @@ struct Options {
     release_bin: Option<String>,
     duration_ms: u64,
     conformance_copy: bool,
+    update_bytes: Option<u64>,
+    received: std::cell::Cell<u64>,
     cross: bool,
     payload_store: Option<PathBuf>,
     dest: Option<PathBuf>,
@@ -1537,17 +1539,19 @@ pub(crate) fn fetch_update(
     output: &str,
     dest: &Path,
     until: Instant,
-) -> ArtifactResult<()> {
+    bytes: u64,
+) -> ArtifactResult<u64> {
     let options = Options {
         repo: std::fs::canonicalize(repo).unwrap_or_else(|_| repo.to_path_buf()),
         output: Some(custody::parse_cid(output)?),
         dest: Some(dest.to_path_buf()),
         quiet: true,
         conformance_copy: true,
+        update_bytes: Some(bytes),
         until: Some(until),
         ..Options::default()
     };
-    fetch(&options).map(|_| ())
+    fetch(&options).map(|_| options.received.get())
 }
 
 fn put(options: &Options) -> ArtifactResult<ExitCode> {
@@ -2068,6 +2072,15 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
     let request = FetchRequest {
         nonce: FetchRequest::fresh_nonce(),
         conformance_copy: options.conformance_copy,
+        // Older readers deny unknown fields. Keep their original private
+        // request shape and check the length before retaining the result.
+        update_bytes: options.update_bytes.filter(|_| {
+            ServeLock::holder(&peer_dir).is_some_and(|pid| {
+                std::fs::canonicalize(format!("/proc/{pid}/exe")).is_ok_and(|exe| {
+                    std::fs::canonicalize("/proc/self/exe").is_ok_and(|this| exe == this)
+                })
+            })
+        }),
         inputs_only: false,
         document: None,
         authority: authority.clone(),
@@ -2121,6 +2134,7 @@ fn fetch(options: &Options) -> ArtifactResult<ExitCode> {
             {
                 custody::record_divergence(&found.served_root, &found.device, key_cid, &selection)?;
             }
+            options.received.set(bytes_fetched);
             if options.quiet {
                 return Ok(ExitCode::SUCCESS);
             }

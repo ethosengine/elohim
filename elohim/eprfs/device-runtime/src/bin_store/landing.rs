@@ -488,6 +488,16 @@ impl Store {
             let health = self.health_repo(repo);
             let health_note = self.health(cid, commit, health, &transition)?;
             let feedback = self.feedback_health(cid, health)?;
+            // A trial may take minutes. Do not block another landing or the supervisor.
+            if let (Some(trial), Some(previous)) = (&self.landing_trial, expected.as_deref()) {
+                if previous != cid && transition == Transition::Forward {
+                    let name = self.config.bins.first().ok_or_else(|| {
+                        Refusal::new("registry-invalid", "tool has no executable")
+                    })?;
+                    trial(previous, cid, &self.artifact(cid)?.join(name))
+                        .map_err(|reason| Refusal::new("trial-refused", reason))?;
+                }
+            }
             let _locks = match &feedback {
                 Some(qualified) => qualified.locks(self)?,
                 None => vec![files::Lock::acquire(&self.root, files::MUTATION_WAIT)?],

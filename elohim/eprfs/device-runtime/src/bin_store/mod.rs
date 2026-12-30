@@ -414,6 +414,8 @@ pub struct IngestOptions {
     /// `directory-v1` release.
     pub payload_formats: Option<String>,
 }
+type LandingTrial = dyn Fn(&str, &str, &Path) -> std::result::Result<(), String> + Send + Sync;
+
 /// A device-local store for one registered tool.
 #[derive(Clone)]
 pub struct Store {
@@ -429,6 +431,7 @@ pub struct Store {
     /// revalidation run when that differs from the checkout the bytes are selected from
     /// ([`Store::with_health_root`]). `None` asks both questions of the selecting checkout.
     health_root: Option<PathBuf>,
+    landing_trial: Option<Arc<LandingTrial>>,
     now: Arc<dyn Fn() -> String + Send + Sync>,
     #[cfg(test)]
     before_ingest_lock: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -457,6 +460,7 @@ impl Store {
             peer_first: false,
             payload_store_format: None,
             health_root: None,
+            landing_trial: None,
             now: Arc::new(files::now),
             #[cfg(test)]
             before_ingest_lock: None,
@@ -570,6 +574,17 @@ impl Store {
             .first()
             .ok_or_else(|| Refusal::new("registry-invalid", "tool has no executable"))?;
         Ok((cid.clone(), self.artifact(&cid)?.join(name)))
+    }
+
+    /// Require an additional local trial before replacing an installed executable.
+    /// The callback receives the prior and proposed release CIDs and the primary executable.
+    /// The store rechecks the candidate and the expected current after it returns.
+    pub fn with_landing_trial(
+        mut self,
+        trial: impl Fn(&str, &str, &Path) -> std::result::Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.landing_trial = Some(Arc::new(trial));
+        self
     }
 
     /// The tool whose releases this store holds.

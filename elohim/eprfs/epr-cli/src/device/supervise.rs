@@ -61,6 +61,12 @@ const HANDOVER_WAIT: Duration = Duration::from_secs(20);
 
 type Outcome<T> = Result<T, String>;
 
+#[cfg(feature = "peer")]
+mod peer_trial;
+#[cfg(feature = "peer")]
+pub(crate) use peer_trial::{
+    peer_trial_available, trial_carried, trial_peer, trial_restart_enabled, verify_trial_service,
+};
 mod receipt;
 mod scope;
 

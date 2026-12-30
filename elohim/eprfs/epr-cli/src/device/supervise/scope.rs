@@ -129,6 +129,8 @@ pub(super) fn delegated_scope(host: &Host, description: &str) -> Result<Scope, S
 pub(super) const RESTART_ENV: &[&str] = &[
     "HOME",
     "BIN_STORE",
+    "EPR_STORE",
+    "ARK_STORE",
     "ELOHIM_DEVICE_KEY_FILE",
     "ELOHIM_RUNTIME_CONFIG_PATH",
     "ELOHIM_RUNTIME_MANIFEST_PATH",
@@ -700,6 +702,8 @@ mod tests {
         let env = |key: &str| match key {
             "ARK_BIN" | "ARK_ENFORCEMENT" | "EPR_ARK_SCOPE" | "LD_PRELOAD" => Some("x".into()),
             "EPR_BERTH_BIN" => Some("/b/berth".into()),
+            "EPR_STORE" => Some("/e/store".into()),
+            "ARK_STORE" => Some("/a/store".into()),
             "ELOHIM_SESSION_ID" => Some("s".into()),
             _ => None,
         };
@@ -728,6 +732,8 @@ mod tests {
                 "--property=Type=exec",
                 "--description=epr device restart carried outside ark",
                 "--working-directory=/work",
+                "--setenv=EPR_STORE=/e/store",
+                "--setenv=ARK_STORE=/a/store",
                 "--setenv=ELOHIM_SESSION_ID=s",
                 "--setenv=EPR_BERTH_BIN=/b/berth",
                 "--",

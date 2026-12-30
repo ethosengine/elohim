@@ -360,6 +360,7 @@ pub(super) fn draw_key_document(
     }
     let request = FetchRequest {
         conformance_copy: false,
+        update_bytes: None,
         inputs_only: true,
         document: method_read.then(|| document.clone()),
         nonce: FetchRequest::fresh_nonce(),

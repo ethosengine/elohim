@@ -333,6 +333,14 @@ fn execute_with(args: &[String], restart: bool, warn_role: bool) -> Result<Strin
     } else {
         store
     };
+    #[cfg(feature = "peer")]
+    let store =
+        if !restart && !warn_role && *tool == "epr" && matches!(verb, "bootstrap" | "follow") {
+            let checkout = store.repo_root(options.get("--repo").map(Path::new))?;
+            crate::device::updates::trial::arrival(store, &checkout, None).map_err(argument)?
+        } else {
+            store
+        };
     let repo = || store.repo_root(options.get("--repo").map(Path::new));
     let identity = session::resolve();
     let closure = options.get("--closure").map(Path::new);
@@ -1196,11 +1204,14 @@ pub(crate) mod sibling {
             why =
                 format!("follow: drawing {tool} from a sibling first: this device does not build");
         }
-        // A host that builds and did not ask for a draw takes the path it always took: nothing
-        // is read here that could refuse before the follow's own checks.
-        if !first {
-            eprintln!("{why}");
-            return Ok(Drawn::for_tool(tool));
+        // A builder can reuse verified bytes without opting into a network draw.
+        let kept_only = !first;
+        if kept_only {
+            if !not_run_dir(tool).is_ok_and(|dir| dir.is_dir()) {
+                eprintln!("{why}");
+                return Ok(Drawn::for_tool(tool));
+            }
+            why = format!("follow: checking kept {tool} bytes before a local build");
         }
         let commit = store.source_state(repo)?["head"]
             .as_str()
@@ -1245,7 +1256,7 @@ pub(crate) mod sibling {
             })
             .ok_or_else(|| refused("layout-no-data-home", "no incoming directory to draw into"))?;
         let mut answered = Vec::new();
-        match draw(store, repo, &commit, &incoming, &mut answered) {
+        match draw(store, repo, &commit, &incoming, &mut answered, kept_only) {
             Ok(record) => {
                 if !may_build {
                     eprintln!("{why}; {commit} is published on {published}{local}");
@@ -1303,10 +1314,16 @@ pub(crate) mod sibling {
         commit: &str,
         incoming: &Path,
         answered: &mut Vec<String>,
+        kept_only: bool,
     ) -> Result<Value, Draw> {
         let mut found = crate::peer::custody_artifacts(repo, None)
             .map_err(|e| Draw::Gap(format!("no-record: {e}")))?;
         let bins = bins_of(store.tool());
+        if let Some(view) =
+            crate::device::updates::cached_admission(repo, &found.served_root).map_err(Draw::Gap)?
+        {
+            found.rows.retain(|r| view.admits_device(&r.device));
+        }
         // A put names the commit its device landed; a tool whose sources that commit did not
         // touch was built from the older one asked for here.
         for row in &mut found.rows {
@@ -1319,7 +1336,11 @@ pub(crate) mod sibling {
                 commit.clone_into(&mut row.commit);
             }
         }
-        let offers = offers(&found.rows, &found.device, commit, bins);
+        let mut offers = offers(&found.rows, &found.device, commit, bins);
+        let kept = not_run_dir(store.tool()).map_err(Draw::Gap)?;
+        if kept_only {
+            offers.retain(|offer| is_kept(&kept, offer));
+        }
         if offers.is_empty() {
             let mut candidates: Vec<_> = found
                 .rows
@@ -1383,6 +1404,20 @@ pub(crate) mod sibling {
             );
             answered.sort();
             answered.dedup();
+            if kept_only {
+                let local = |output: &str, dest: &Path| {
+                    from_kept(&kept, output, dest)
+                        .then_some(())
+                        .ok_or_else(|| "kept bytes changed".to_string())
+                };
+                let judges = Judges {
+                    fetch: &local,
+                    payload_format: judges.payload_format,
+                    admit: judges.admit,
+                    staged: judges.staged,
+                };
+                return draw_first(store, repo, commit, incoming, &offers, &judges);
+            }
             draw_first(store, repo, commit, incoming, &offers, judges)
         })
         .map_err(Draw::Gap)?
@@ -1645,10 +1680,10 @@ pub(crate) mod sibling {
                     .and_then(|o| o.get("required"))
                     .map(|r| r.get("predicate").unwrap_or(r))
                 {
-                    Some(required) => format!("{axis} {} (requires {required})", check.summary),
+                    Some(required) => format!("{axis:?} {} (requires {required})", check.summary),
                     // Admission demands some axes of every statement (arch, os).
                     None => format!(
-                        "{axis} {}: the statement records no {axis} clause",
+                        "{axis:?} {}: the statement records no {axis:?} clause",
                         check.summary
                     ),
                 }

@@ -1870,6 +1870,9 @@ pub struct FetchRequest {
     /// this unknown field rather than populate their normal payload store.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conformance_copy: bool,
+    /// Exact local updater bound. Readers without support must reject this request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_bytes: Option<u64>,
     /// Fetch a document from the recorded key. This read never installs an artifact or records Use.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
@@ -1902,6 +1905,7 @@ impl FetchRequest {
             stall: Duration::from_secs(self.stall_s.max(1)),
             total: Duration::from_secs(self.total_s.max(1)),
             transport: self.transport,
+            max_bytes: self.update_bytes.map(|n| n.min(256 * 1024 * 1024)),
             ..FetchBudget::default()
         }
     }
@@ -1927,6 +1931,9 @@ impl FetchRequest {
 pub struct FetchFor {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conformance_copy: bool,
+    /// Exact local updater bound. Readers without support must reject this request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inputs_only: bool,
     /// For a document-only read, pin one member of the recorded key. Omission
@@ -1944,6 +1951,7 @@ impl FetchFor {
     pub fn of(request: &FetchRequest) -> FetchFor {
         FetchFor {
             conformance_copy: request.conformance_copy,
+            update_bytes: request.update_bytes,
             inputs_only: request.inputs_only,
             document: request.document.clone(),
             nonce: request.nonce.clone(),

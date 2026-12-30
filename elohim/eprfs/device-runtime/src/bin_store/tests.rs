@@ -6447,3 +6447,48 @@ fn gc_keeps_the_release_a_live_process_executes() {
     let removed = f.store.gc(&f.path("proc"), at).unwrap();
     assert_eq!(removed["removed"], json!([running.cid]));
 }
+
+#[test]
+fn a_refused_trial_cannot_replace_current_even_after_health_passes() {
+    let mut f = Fixture::new("epr");
+    let a = f.release("stable");
+    f.land(&a).unwrap();
+    let b = f.release("candidate");
+    let stable = a.cid.clone();
+    let candidate = b.cid.clone();
+    f.store = f.store.with_landing_trial(move |previous, next, path| {
+        assert_eq!(previous, stable);
+        assert_eq!(next, candidate);
+        assert!(path.is_file());
+        Err("exchange stopped".into())
+    });
+    assert_eq!(
+        f.land_expected(&b, Some(&a.cid)).unwrap_err().kind,
+        "trial-refused"
+    );
+    assert_eq!(f.store.head("current"), Some(a.cid));
+}
+
+#[test]
+fn a_trial_holds_no_mutation_lock_and_cannot_overwrite_a_concurrent_move() {
+    let mut f = Fixture::new("epr");
+    let a = f.release("stable");
+    let b = f.release("candidate");
+    let other = f.release("competing");
+    f.land(&a).unwrap();
+    let store = f.store.clone();
+    let winner = other.cid.clone();
+    let root = f.tmp.path().to_owned();
+    let commit = f.commit();
+    f.store = f.store.with_landing_trial(move |previous, _, _| {
+        store
+            .land_expected(&winner, &commit, &root, Transition::Forward, Some(previous))
+            .unwrap();
+        Ok(())
+    });
+    assert_eq!(
+        f.land_expected(&b, Some(&a.cid)).unwrap_err().kind,
+        "current-moved"
+    );
+    assert_eq!(f.store.head("current"), Some(other.cid));
+}

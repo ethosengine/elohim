@@ -266,6 +266,8 @@ if sys.argv[1:] == ['--version']:
     if count > 1:
         cid = ${JSON.stringify(mintByteCid(Buffer.from('a different epr build')))}
     print(json.dumps({'id': 'elohim-epr-cli', 'version': 'wrong-cid-fixture', 'cid': cid}))
+elif sys.argv[1:] == ['payload', 'formats', '--json']:
+    subprocess.run([${JSON.stringify(candidateSource)}, *sys.argv[1:]], check=True)
 elif sys.argv[1:] == ['flow', 'report', 'scope']:
     print('scope: aligned')
 else:
@@ -636,6 +638,12 @@ shutil.copy2(${JSON.stringify(launcherSource)}, out / 'bin-launch')
 `
     );
     chmodSync(join(mockBin, 'cargo'), 0o755);
+    // The bootstrap checks the pin before calling the fixture's Cargo.
+    writeFileSync(
+      join(mockBin, 'rustup'),
+      '#!/bin/sh\n[ "$*" = "toolchain list" ] || exit 2\necho 1.100.0\n',
+      { mode: 0o755 }
+    );
     const legacy = '#!/bin/sh\necho "unknown command bin" >&2\nexit 2\n';
     const sha = 'sha256:' + createHash('sha256').update(legacy).digest('hex');
     const old = join(state.store, sha);

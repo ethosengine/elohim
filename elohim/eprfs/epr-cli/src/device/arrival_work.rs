@@ -56,6 +56,15 @@ fn each_tool(root: &Path, long: bool) -> Result<()> {
                 .map(|(cid, _)| cid)
         };
         let before = current();
+        // Trials belong to the detached worker. Never block the session-start hook.
+        #[cfg(feature = "peer")]
+        if !long
+            && tool == "epr"
+            && before.is_some()
+            && super::supervise::peer_trial_available(root)
+        {
+            continue;
+        }
         let result = (|| {
             let store = crate::bin::payload_store_configured(
                 Store::from_environment(tool, &registry)?,
@@ -83,6 +92,13 @@ fn each_tool(root: &Path, long: bool) -> Result<()> {
             }
             if follow.pin.is_some() {
                 if long {
+                    #[cfg(feature = "peer")]
+                    let store =
+                        super::updates::trial::arrival(store.clone(), root, follow.pin.as_deref())
+                            .map_err(|detail| Refusal {
+                                kind: "trial-refused".into(),
+                                detail,
+                            })?;
                     let source = crate::bin::sibling::fallback_source(tool);
                     let build = build_role.follow_build(&source);
                     store.follow_declared_for_build(root, None, follow, &build)?;
@@ -214,11 +230,25 @@ pub(super) fn try_lock(dir: &Path, name: &str) -> std::io::Result<Option<Flock>>
         .ok()
         .and_then(std::result::Result::ok))
 }
+/// A read-only updater briefly probes this same lock. Give it a chance to
+/// finish before treating a busy lock as an installer. Only the detached
+/// worker waits, and a real installation still excludes this worker.
+fn worker_lock(dir: &Path, pause: impl FnOnce()) -> std::io::Result<Option<Flock>> {
+    if let Some(lock) = try_lock(dir, WORKER_LOCK)? {
+        return Ok(Some(lock));
+    }
+    pause();
+    try_lock(dir, WORKER_LOCK)
+}
+
 /// Serialize long work across runtimes on this device; kernel lock release survives worker death.
 /// The worker unlocks when it finishes rather than leaving the release to the close, which a
 /// child it forked could still hold a copy of until its `exec`.
 pub(super) fn work(root: &Path) -> Result<()> {
-    let Some(_held) = try_lock(&worker_dir()?, WORKER_LOCK)? else {
+    let Some(_held) = worker_lock(&worker_dir()?, || {
+        std::thread::sleep(std::time::Duration::from_millis(25))
+    })?
+    else {
         eprintln!("device arrival: another worker is already following tools");
         return Ok(());
     };
@@ -268,6 +298,18 @@ mod tests {
         );
         (calls, result.unwrap_or(false), lines)
     }
+    #[test]
+    fn a_probe_does_not_cost_the_arrival_its_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let probe = try_lock(dir.path(), WORKER_LOCK).unwrap().unwrap();
+        let held = worker_lock(dir.path(), || drop(probe)).unwrap().unwrap();
+        assert!(worker_lock(dir.path(), || {}).unwrap().is_none());
+        drop(held);
+        assert!(worker_lock(dir.path(), || panic!("free lock"))
+            .unwrap()
+            .is_some());
+    }
+
     #[test]
     fn bootstrap_refusal_never_installs() {
         let (calls, installed, lines) = exercise("bootstrap");
