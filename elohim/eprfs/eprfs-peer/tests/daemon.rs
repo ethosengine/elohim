@@ -3954,9 +3954,9 @@ async fn while_the_own_log_is_lost_only_the_sibling_that_fails_is_listed_again()
     daemon.shutdown().await;
 }
 
-/// A failed fold makes A build its index of B's records again, from a log that lost B's stop and
-/// holds another record in its place, so its count agrees. The first fold after that is cut short
-/// before it reaches the stop. The stop still comes.
+/// A's log has the expected record count but lost B's stop. After a failed fetch,
+/// A rebuilds its index from that log. The next fold ends before reaching the stop.
+/// A must still recover it when B announces another head.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_first_fold_cut_short_still_brings_the_lost_record() {
     let name =
@@ -3970,28 +3970,25 @@ async fn a_first_fold_cut_short_still_brings_the_lost_record() {
         .map(|n| (n, event_with("dev-landing@1", "halt", env(n))))
         .max_by_key(|(_, event)| name(event))
         .unwrap();
-    // It is written after the stop, so A never announces a log that ends with the stop.
-    let after = claims("after")
-        .find(|event| name(event) > name(&stop))
-        .unwrap();
-    let (a, daemon, [b, _c]) = with_siblings_by_hand(|_, _| {}).await;
-    b.checkout.append(stop.clone());
-    b.checkout.append(after);
-    b.says(1, &b.root()).await;
-    heard_whole(&a, &b, 1).await;
-    let log = a.checkout.store().log_path().to_path_buf();
-    let replaced: String = std::fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            if line.contains("reason:halt") {
-                in_place_of(line, &b.device.did, env(n)) + "\n"
-            } else {
-                line.to_string() + "\n"
-            }
-        })
-        .collect();
-    write_atomically(&log, replaced.as_bytes());
+    // Start with B's root recorded and a same-length substitution in A's log.
+    // A running daemon could announce a digest of the original log before the
+    // substitution. It would then detect the loss and correctly relist B.
+    let (a, daemon, [b, _c]) = with_siblings_by_hand(|a, [b, _]| {
+        b.checkout.append(stop.clone());
+        folded_before(a, b, stop.clone());
+        let log = a.checkout.store().log_path().to_path_buf();
+        let original = std::fs::read_to_string(&log).unwrap();
+        let other = in_place_of(original.trim_end(), &b.device.did, env(n));
+        write_atomically(&log, format!("{other}\n").as_bytes());
+    })
+    .await;
+    eventually("A has announced the substituted log", || {
+        a.table()
+            .own_log
+            .last()
+            .is_some_and(|row| row.events == 1 && row.digest.is_some())
+    })
+    .await;
     b.says(2, &eprfs_core::BlobCid::compute(b"a root nobody serves"))
         .await;
     eventually("the fold fails", || a.table().channel.fold_failures == 1).await;
@@ -4006,7 +4003,7 @@ async fn a_first_fold_cut_short_still_brings_the_lost_record() {
     let stop = elohim_epr_rea::atom_cid(&stop).unwrap();
     b.says(3, &b.root()).await;
     eventually("the next fold is cut short", || {
-        held().len() == 2 + eprfs_peer::MAX_FOLD_EVENTS
+        held().len() == 1 + eprfs_peer::MAX_FOLD_EVENTS
     })
     .await;
     assert!(!held().contains(&stop));
