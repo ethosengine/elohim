@@ -36,6 +36,11 @@ fn main() -> ExitCode {
         println!("{}", usage());
         return ExitCode::SUCCESS;
     }
+    // Before any session or checkout work, like the question above.
+    if let Some(usage) = check_usage(&raw) {
+        println!("{usage}");
+        return ExitCode::SUCCESS;
+    }
     // A producer asks the binary being published what its bytes link. This answers before
     // checkout discovery or session setup so staging an epr cannot mutate or depend on this
     // device's state.
@@ -410,6 +415,35 @@ fn global_args(args: Vec<String>) -> Result<(Option<PathBuf>, Vec<String>)> {
         }
     }
     Ok((repo, retained))
+}
+
+/// The usage of a verb that checks work before a push, when `raw` asks for it. Without this, `check`
+/// takes `--help` for a path and reports on that.
+fn check_usage(raw: &[String]) -> Option<&'static str> {
+    let (command, rest) = raw.split_first()?;
+    if !rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        return None;
+    }
+    match command.as_str() {
+        "check" => Some(
+            "usage: epr check [PATH...] [--repo PATH] [--json]\n\n  \
+             Reports what governance says about the changed files, or about the paths given. \
+             Advisory: it exits 0 with findings.",
+        ),
+        "ready" => Some(
+            "usage: epr ready [--target REF] [--deep] [--repo PATH] [--json]\n\n  \
+             Checks everything changed since REF: this branch's upstream, or origin/dev without one. \
+             --deep also runs the EPRFS tests when the change touches EPRFS. It exits 1 when a \
+             finding stops the push.",
+        ),
+        "doctor" => Some(
+            "usage: epr doctor [--repo PATH] [--json]\n       epr doctor --exercise\n\n  \
+             Checks that this checkout has what governance needs. It exits 1 when something \
+             required is missing. --exercise instead tries the C code this epr links, and needs \
+             no checkout.",
+        ),
+        _ => None,
+    }
 }
 
 fn ready_args(args: &[String]) -> Result<(Option<String>, bool)> {

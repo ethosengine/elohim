@@ -144,6 +144,20 @@ fn the_verbs_that_take_and_finish_work_answer_help_on_stdout() {
     }
 }
 
+/// `check` once took `--help` for a path: it exited 0 and said nothing about its use.
+#[test]
+fn the_verbs_that_check_before_a_push_answer_help_on_stdout() {
+    for (verb, option) in [
+        ("check", "[PATH...]"),
+        ("ready", "--target"),
+        ("doctor", "--exercise"),
+    ] {
+        let out = answer(&[verb, "--help"]);
+        assert!(out.contains(option), "{verb} does not name {option}: {out}");
+        assert_eq!(answer(&[verb, "-h"]), out);
+    }
+}
+
 #[test]
 fn the_flow_family_answers_help_on_stdout() {
     let out = answer(&["flow", "--help"]);
