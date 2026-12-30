@@ -5778,6 +5778,22 @@ seconds; or one command rewrites them. A command that rewrites must print what i
 
 **Done when** a push with one stale pin in either file is refused before the first gate, and the line names the file and the pin.
 
+### Row 226, delta 2 (2026-12-30): the preflight compares the pins (BUILT on `row-226-stale-pins`, not landed; one gap OPEN)
+
+`genesis/orchestrator/gate-audited-pins.mjs` is the first cure. It reads both files from each pushed commit and compares every
+pin with that commit's bytes. A push to `dev` or `main` gets `REFUSED audited-pins`, with the file, the pin, and the digest to set
+once the change has been read. Any other push, and a run by hand, only warns. It rewrites nothing.
+
+- By hand, before a review: `node genesis/orchestrator/gate-audited-pins.mjs`.
+- Replayed on the first incident of this row (`e2e4b0d3f7`), it names both forgotten pins in 69 ms. On the cure
+  (`cbad1bf0ea`) it is clear.
+- The refusal is live before the first gate. Whether the gates still run after it is `gate_on_red` in `pool-policy.json`, which
+  says `continue`: stop the run by hand, or set `GATE_ON_RED=stop`.
+- **OPEN:** 13 pinned files select no gate when they are changed alone, so the hook runs no preflight and the stale pin lands.
+  Among them are `.claude/hooks/_observation.py`, `.claude/settings.json` and `.npmrc`. The cure is an early call in
+  `.husky/pre-push.bash`, beside `--doc-cut`.
+- Not covered: the digests in other programs, such as `gate-read-recipe.mjs` and `gate-tree-view.mjs`.
+
 ## Row 318 — brit: a `switch` that was cut off could be neither continued nor aborted (OPEN; owner: brit; 2026-12-24)
 
 Seen once on ThinkPad and not reproduced. The brit version in use at the time was not recorded; the cause below was read in

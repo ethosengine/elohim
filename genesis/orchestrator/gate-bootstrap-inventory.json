@@ -173,6 +173,11 @@
       "sha256": "57e6744695f8545f8421706c2fc997a066fb4cefb044e8dd025b358bea67a39a",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/gate-audited-pins.mjs": {
+      "mode": "100644",
+      "sha256": "feef359961b8e2953842977afd0e4a555bfb0c243f89397c228c6abbc54db6b9",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
     "genesis/orchestrator/gate-conflicts.mjs": {
       "mode": "100644",
       "sha256": "8a3353acf1615103e94d73abdb372c434a482f088e6f5eada3aeab37fe87c6f5",
@@ -260,7 +265,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "b9b4dc474fd29fb55a20608535b238cf0d888d90907102e99f2ba5fbd817c41c",
+      "sha256": "c45851f5461f185cdcf98d1dc6297f4b08aadaf4ba656f2667f4d91de2a0819a",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data; the confinement probe of a carried measurement"
     },
     "genesis/orchestrator/gate-push-record.mjs": {

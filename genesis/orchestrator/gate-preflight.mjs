@@ -48,6 +48,9 @@ try { stationTickGuard = await import('./station-tick-guard.mjs'); } catch (erro
 let stationCheckGuard = null;
 let stationCheckGuardError = null;
 try { stationCheckGuard = await import('./station-check-guard.mjs'); } catch (error) { stationCheckGuardError = error; }
+let pinGuard = null;
+let pinGuardError = null;
+try { pinGuard = await import('./gate-audited-pins.mjs'); } catch (error) { pinGuardError = error; }
 
 const ROOT = process.env.GATE_ROOT
   ? resolve(process.env.GATE_ROOT)
@@ -882,6 +885,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
     // On a push to dev or main pre-push runs this one alone first (`--reviewed-texts`), with a mark like the checks below.
     ...(reviewedTextsMarkHonoured(env) ? [] : timed(() => checkReviewedTexts({ root, changed: exact }))),
+    ...timed(() => auditedPinRows({ root, env, changed: exact, spawn })),
     // pre-push runs this one alone before its early passes (`--fleet-roll`); it is skipped here only
     // when that run's mark file holds exactly this push's ref list.
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),
@@ -919,6 +923,18 @@ export function docCutRows(env, options = {}, guard = docCutGuard, loadError = d
   return row('doc-cut', deploys ? 'REFUSED' : 'WARN',
     `the doc-cut check could not load: ${String(loadError?.message || loadError).split('\n')[0]}`,
     'node genesis/orchestrator/doc-cut-guard.mjs names the load error; fix it and push again');
+}
+
+/**
+ * The audited-pins rows, from gate-audited-pins.mjs, or when that module cannot load, one row saying
+ * so: red on a push that names dev or main, a WARN otherwise.
+ */
+export function auditedPinRows(options, guard = pinGuard, loadError = pinGuardError) {
+  if (guard) return guard.checkAuditedPins(options);
+  const deploys = /^refs\/heads\/(dev|main)\s/m.test(String(options.env?.GATE_PUSH_REFS ?? ''));
+  return row('audited-pins', deploys ? 'REFUSED' : 'WARN',
+    `the audited-pins check could not load: ${String(loadError?.message || loadError).split('\n')[0]}`,
+    'node genesis/orchestrator/gate-audited-pins.mjs names the load error; fix it and push again');
 }
 
 /**
