@@ -422,3 +422,29 @@ async fn streamed_repair_excludes_a_deleted_parent_and_a_sibling_with_another_fa
     store.store(&second).await.unwrap();
     assert!(store.list_servable().unwrap().contains(&damaged.cid));
 }
+
+#[tokio::test]
+async fn repairing_one_gap_discovers_a_truncated_sibling_without_a_parent_read() {
+    let root = private_root();
+    let store = BlobStore::open_owner(root.path()).await.unwrap();
+    let data = bytes(47, 9 * 1024 * 1024);
+    let parent = store.store(&data).await.unwrap();
+    let first = &parent.chunks[0];
+    let tail = parent.chunks.last().unwrap();
+    let tail_start = data.len() - tail.len as usize;
+    let other = store.store(&data[first.len as usize..]).await.unwrap();
+    assert!(other.chunks.iter().any(|c| c.cid == tail.cid));
+    let path = |cid: ByteCid| {
+        elohim_blob_store::fanout_path(&root.path().join("chunks"), &cid.to_string())
+    };
+    std::fs::remove_file(path(first.cid)).unwrap();
+    assert!(store.get_chunk(&first.cid).await.is_err());
+    assert!(store.list_servable().unwrap().contains(&other.cid));
+    std::fs::write(path(tail.cid), &data[tail_start..data.len() - 1]).unwrap();
+    store.store(&data[..first.len as usize]).await.unwrap();
+    let offers = store.list_servable().unwrap();
+    assert!(offers.contains(&first.cid));
+    for cid in [parent.cid, other.cid, tail.cid] {
+        assert!(!offers.contains(&cid));
+    }
+}

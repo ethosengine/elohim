@@ -1417,7 +1417,13 @@ impl Inner {
                 .iter()
                 .rev()
                 .all(|chunk| match self.unit_len(&chunk.cid) {
-                    Ok(len) => len == u64::from(chunk.len),
+                    Ok(len) if len == u64::from(chunk.len) => true,
+                    Ok(_) => {
+                        // Only a failed CID check or absence invalidates sibling
+                        // offers. A bad layout length implicates this parent alone.
+                        let _ = self.verified_unit(chunk);
+                        false
+                    }
                     Err(error) => {
                         if error.kind() == io::ErrorKind::NotFound {
                             self.withdraw_unit(&chunk.cid);
@@ -2373,22 +2379,33 @@ impl Inner {
     /// Hash every chunk of a chunked payload against its own CID and the whole against
     /// `cid`. Only a definitive defect — a missing chunk, a wrong length, a hash
     /// mismatch — condemns the payload. Any other read error is [`Verdict::Unknown`].
+    fn verified_unit(&self, chunk: &ChunkRef) -> std::result::Result<Vec<u8>, Verdict> {
+        let bytes = match self.read_unit(&chunk.cid) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.withdraw_unit(&chunk.cid);
+                return Err(Verdict::Defect(format!("chunk {}: missing", chunk.cid)));
+            }
+            Err(error) => return Err(Verdict::Unknown(format!("chunk {}: {error}", chunk.cid))),
+        };
+        let actual = compute_bytes_cid(&bytes);
+        if actual != chunk.cid {
+            self.withdraw_unit(&chunk.cid);
+            return Err(Verdict::Defect(format!(
+                "chunk {} hashes to {actual}",
+                chunk.cid
+            )));
+        }
+        Ok(bytes)
+    }
+
     fn chunked_verdict(&self, cid: &ByteCid, chunks: Vec<ChunkRef>, update_units: bool) -> Verdict {
         let mut whole = blake3::Hasher::new();
         for chunk in &chunks {
-            let bytes = match self.read_unit(&chunk.cid) {
+            let bytes = match self.verified_unit(chunk) {
                 Ok(bytes) => bytes,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                    self.withdraw_unit(&chunk.cid);
-                    return Verdict::Defect(format!("chunk {}: missing", chunk.cid));
-                }
-                Err(error) => return Verdict::Unknown(format!("chunk {}: {error}", chunk.cid)),
+                Err(verdict) => return verdict,
             };
-            let actual = compute_bytes_cid(&bytes);
-            if actual != chunk.cid {
-                self.withdraw_unit(&chunk.cid);
-                return Verdict::Defect(format!("chunk {} hashes to {actual}", chunk.cid));
-            }
             if bytes.len() as u64 != u64::from(chunk.len) {
                 return Verdict::Defect(format!(
                     "chunk {} is {} bytes, not {}",
