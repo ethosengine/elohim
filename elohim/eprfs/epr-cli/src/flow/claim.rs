@@ -208,6 +208,10 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
         (None, None) => None,
     };
 
+    let backlog = match station.as_ref().and_then(|s| s.declaration.as_ref()) {
+        Some(d) => super::station_verbs::backlog_intents(root, &d.satisfies)?,
+        None => Vec::new(),
+    };
     let mut store = LocalFlowStore::open(root)?.transaction()?;
     let records = store.records()?;
     let (intent_cid, intent) = match &station {
@@ -308,6 +312,7 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
 
     let provider = AgentRef(attribution.provider(&author));
     let mut satisfies = vec![intent_cid];
+    satisfies.extend(backlog.iter().map(|(cid, _)| *cid));
     if let (Some(station), Some((session, _))) = (&station, &scope) {
         satisfies.extend(super::presence::work::answers(
             &records,
@@ -369,6 +374,19 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
             ));
         }
     }
+    // Distinct stations can contribute to the same need. Report overlapping
+    // work without superseding a different station or borrowing its authority.
+    let mut overlap = Vec::new();
+    if appended && !backlog.is_empty() {
+        let targets: Vec<_> = backlog.iter().map(|(cid, _)| (*cid, None)).collect();
+        for (other, provider) in standing_claims(&records, &targets) {
+            if !superseded_by.contains(&other.to_string()) {
+                overlap.push(format!(
+                    "shared backlog work: coordinate with {provider} on {other}"
+                ));
+            }
+        }
+    }
     let outcome = ClaimOutcome {
         intent: intent_cid.to_string(),
         gap_id,
@@ -386,15 +404,20 @@ pub fn claim(root: &Path, request: &ClaimRequest) -> FlowResult<ClaimOutcome> {
             let reason = naming.strip_prefix(stations::NAMED_NOT_STATION);
             vec![positional_warning(&gap_id_for_warning, reason)]
         } else {
-            Vec::new()
+            overlap
         },
     };
 
-    // ── Phase 2: append. The station intent when it is absent, then the one commitment. ──
+    // ── Phase 2: append any absent station and backlog intents, then the one commitment. ──
     if appended {
-        let mut batch = Vec::with_capacity(2);
+        let mut batch = Vec::with_capacity(2 + backlog.len());
         if mint_intent {
             batch.push(FlowRecord::Intent(intent));
+        }
+        for (cid, item) in backlog {
+            if !records.iter().any(|(known, _)| *known == cid) {
+                batch.push(FlowRecord::Intent(item));
+            }
         }
         batch.push(record);
         store.append_batch(batch)?;

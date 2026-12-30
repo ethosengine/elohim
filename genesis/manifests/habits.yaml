@@ -114,9 +114,9 @@ habits:
       - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
     evidence: >
       DELTA 2026-12-29 (local cache checks, status unchanged). Cache-rebuild now covers time collisions during eviction, capacity during replacement and concurrent publication. The cache crate passed 28 default and 53 native tests plus native Clippy. The app gate passed 4,764 tests. No distributed cache performance or grant-invalidation verdict.
-    evidence-fingerprint: sha256:f6e7bb44d5f00287
-    evidence-bytes: 287592
-    evidence-entries: 193
+    evidence-fingerprint: sha256:f3fbb87c64da885d
+    evidence-bytes: 287815
+    evidence-entries: 194
     guard: >
       Regression risk = the fleet-safety invariants in sync/projector.rs
       (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach
@@ -1668,6 +1668,29 @@ habits:
       - "elohim/holochain/dna/imagodei/.epr-meta/custodial-authority-answerable.habit.md (the collective-held grant the carry-forward rides; no on-behalf flag)"
       - "genesis/data/timeline/backlog/alpha-adam-peer-meta-store-disk-io-error.md (the incident: adam and eve at zero free, gertrude's slot dead, 2026-10-08)"
 
+  - id: plural-lenses-remain-visible
+    declared: elohim/elohim-storage/.epr-meta/plural-lenses-remain-visible.habit.md
+    invariant: >
+      When two schools author valid, notarized lenses for one EPR, a member can
+      see both schools and their aims together. Ranking cannot erase either
+      reading or grant one school sole authority.
+    status: unwired
+    active: false
+    evidence: >
+      DELTA 2026-12-27: The planning scenario followed T7 to PR5 and PR5 back to T7 on an empty ledger. All 19 steps passed. Ballots remain deferred and both product checks stay open.
+    evidence-fingerprint: sha256:2685e0f0682843c2
+    evidence-bytes: 329
+    evidence-entries: 2
+    first_move: >
+      Exercise author-lens on one conductor and recheck storage independently.
+      Then wire the two-school scenario through the real signal and household route.
+    refs:
+      - "genesis/a2o/features/qahal/plural-mishpat-lenses.feature"
+      - "genesis/docs/superpowers/plans/2026-06-27-plural-mishpat-lenses-service-layer-plan.md"
+    retire-when: >
+      The ordinary household governance suite proves the same plural visibility,
+      provenance and revocation guarantees on every lens-market change.
+
   - id: release-retention
     declared: elohim/elohim-storage/.epr-meta/release-retention.habit.md
     invariant: >
@@ -2452,10 +2475,10 @@ habits:
       - "epr flow report --bound session-open-context-bytes-ceiling (soft 95000, hard 100000 over session-open-context-bytes@1, the declared sum load-project-context.py folds once per session; first ratchet step, to be moved DOWN as root instructions are cut)"
       - "root-instruction size check — pre-push refuses a projected root CLAUDE.md/AGENTS.md that grows past its declared bound. OWED: no such check exists yet"
     evidence: >
-      DELTA 2026-12-28b (RED preserved). An independent app-port reader cloned a synthetic library at 9cc5fcbe, separated member renewal from accepted staff work and surfaced the disputed waitlist rule and unverified email. The plan command now separates proposals from authorized changes.
-    evidence-fingerprint: sha256:05d28c0d277a49d1
-    evidence-bytes: 30142
-    evidence-entries: 36
+      DELTA 2026-12-30 (status unchanged). The guardian expiry test now runs a copy of Berth inside its disposable checkout. A symlink loaded the host policy and refused the claim before expiry. All 152 shift reconciliation, lease, contract and attribution tests passed on Ethosengine.
+    evidence-fingerprint: sha256:d4294c8d3ba41b0f
+    evidence-bytes: 31178
+    evidence-entries: 39
     guard: >
       Regression risks: (1) greening by handing every agent everything — a brief that inlines the
       whole corpus answers the five questions and defeats the habit; the context meter's ceiling is
@@ -2615,6 +2638,33 @@ habits:
     retire-when: >
       when a held tool call reaches the steward by a transport that does not pass through an agent, on two
       devices, supervised by the device manifest, with the observer's own liveness shown in `berth status`.
+
+  - id: planning-converges
+    declared: genesis/agentic/.epr-meta/planning-converges.habit.md
+    invariant: >
+      A participant can follow a feature from its purpose and outstanding needs to the
+      stations that serve it. The first read is bounded. It distinguishes local evidence
+      from household reports and leaves related flows available to follow separately.
+      Reconciling the plan never establishes delivery of the feature.
+    status: red
+    active: false
+    checks:
+      - "a2o @concern:planning-converges (genesis/a2o/features/devflow/planning-convergence.feature)"
+      - "epr flow planning --on genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md --limit 2 --json"
+      - "just gate eprfs (flow_station_lineage, flow_backlog and planning projection tests)"
+    evidence: >
+      DELTA 2026-12-30 (RED preserved) — The live saga gate now selects all six previously uncovered inputs. All 74 gate input audit tests passed, and the three planning controller probes passed twice with a one-second fixture heartbeat. Production timing is unchanged.
+    evidence-fingerprint: sha256:f60b873e5b4bd2cf
+    evidence-bytes: 5728
+    evidence-entries: 16
+    guard: >
+      Keep evidence and authority separate. A declaration, a historical tick and a peer report
+      each tell a reader something different. Publishing a planning repair grants no product acceptance.
+    refs:
+      - "genesis/docs/superpowers/plans/2026-12-26-planning-convergence-plan.md"
+    retire-when: >
+      The normal planning and arrival checks enforce the same bounded reads, historical
+      reconciliation and prevention of false delivery without a separate campaign.
 
   - id: build-earns-reach-by-attestation
     declared: genesis/orchestrator/.epr-meta/build-earns-reach-by-attestation.habit.md

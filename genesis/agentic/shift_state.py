@@ -186,7 +186,9 @@ def under(root, relative):
 def _findings_root(root):
     """The repository's main checkout for `root` (`.claude/scripts/_lib/epr_meta.findings_root`,
     read from files, no git): the device's one flow store lives there for every linked worktree."""
-    scripts = str(Path(__file__).resolve().parents[2] / '.claude/scripts')
+    source = Path(__file__).resolve()
+    # The frozen copy runs from .claude/shifts/<id>/driver, not genesis/agentic.
+    scripts = str(source.parents[4 if source.parent.name == 'driver' else 2] / '.claude/scripts')
     if scripts not in sys.path:
         sys.path.insert(0, scripts)
     from _lib.epr_meta import findings_root
@@ -287,9 +289,25 @@ def checkpoint(directory, **updates):
         return contract, state
 
 
+def planning_read_timeout(contract):
+    """The full scoped ledger can take minutes. A read cannot extend the frozen shift."""
+    remaining = timestamp(contract['deadline']) - time.time()
+    if remaining <= 0:
+        raise Refused('absolute deadline expired before planning read')
+    return min(300, remaining)
+
+
+def context_command(contract):
+    return ['epr', 'flow', 'context', contract['scope_cid'], '--json']
+
+
 def native_context(contract):
-    raw = run(['epr', 'flow', 'context', contract['scope_cid'], '--json'], contract['worktree'])
-    context = json.loads(raw)
+    options = {'timeout': planning_read_timeout(contract)} if 'planning' in contract else {}
+    raw = run(context_command(contract), contract['worktree'], **options)
+    return validate_context(contract, json.loads(raw))
+
+
+def validate_context(contract, context):
     reconciliation = context['reconciliation']
     if reconciliation['scope_cid'] != contract['scope_cid']:
         raise Refused('native scope differs from original intent scope')
@@ -312,12 +330,16 @@ def native_context(contract):
 
 def require_acceptance(contract, delivered):
     """Ask the native evaluator first; inspect its current pinned report for revision binding."""
-    context, promise = native_context(contract)
+    # Native station appointment and acceptance use the main checkout's evidence paths.
+    # The shift itself and its private report still belong to the retained worktree.
+    owner = _findings_root(contract['worktree']) if 'planning' in contract else contract['worktree']
+    context, promise = native_context({**contract, 'worktree': str(owner)})
     if promise['acceptance'] != 'accepted' or promise['issues']:
         raise Refused(f"current native acceptance is {promise['acceptance']}: {promise['issues']}")
     ids = set(promise['acceptance_records'])
     decisions = {}
-    for row in flow_rows(contract['worktree']):
+    records = flow_rows(contract['worktree'])
+    for row in records:
         if row['cid'] in ids:
             decisions[row['cid']] = row['record'].get('classifiedAs', [])
     superseded = {slot.removeprefix('supersedes:') for slots in decisions.values()
@@ -328,7 +350,15 @@ def require_acceptance(contract, delivered):
     paths = [slot.removeprefix('report-path:') for slot in leaves[0] if slot.startswith('report-path:')]
     if len(paths) != 1:
         raise Refused('current acceptance has no exact pinned report')
-    report = read(under(contract['worktree'], paths[0]))
+    report_path = under(owner, paths[0])
+    if 'planning' in contract:
+        under(home(contract['worktree'], contract['id']), report_path)
+    report = read(report_path)
     if report['revision'] != delivered or report['intent'] != contract['intent']:
         raise Refused('accepted evidence does not bind the exact delivered revision and intent')
+    if 'planning' in contract:
+        from shift_planning import acceptance
+        context = {**context, 'acceptanceCid': next(cid for cid in decisions if cid not in superseded),
+                   'readerSession': acceptance(contract, promise, leaves[0], report, records),
+                   'examined': {str(under(owner, entry['path'])) for entry in report['evidence']}}
     return context

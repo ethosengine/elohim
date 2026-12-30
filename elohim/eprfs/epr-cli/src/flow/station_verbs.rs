@@ -337,6 +337,129 @@ pub fn add(root: &Path, address: &str, station: NewStation) -> FlowResult<AddOut
     })
 }
 
+/// Resolve the same file and row identities the backlog reader offers. In particular a
+/// duplicated row has no identity and a file-level intent cannot stand in for it.
+pub(crate) fn backlog_intents(
+    root: &Path,
+    addresses: &[String],
+) -> FlowResult<Vec<(Cid, elohim_epr_rea::Intent)>> {
+    if addresses.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = super::backlog::files(root)?;
+    addresses
+        .iter()
+        .map(|address| {
+            let (slug, row) = stations_file::backlog_target(address)
+                .ok_or_else(|| refuse(format!("invalid backlog address `{address}`")))?;
+            let Some(file) = files.iter().find(|f| f.slug == slug) else {
+                return Err(refuse(format!("no backlog item declares `{address}`")));
+            };
+            if let Some(number) = row {
+                if !file.rows.rows.iter().any(|r| r.number == number) {
+                    return Err(refuse(format!(
+                        "missing or duplicated backlog row `{address}`"
+                    )));
+                }
+            }
+            super::backlog::intent_for(&slug, row)
+        })
+        .collect()
+}
+
+/// Only a file gaining a backlog link needs the new grammar. Existing v1 prose that would
+/// acquire meaning during the upgrade is caught by the writer's readback.
+pub(crate) fn upgrade_for_links(lines: &mut [String]) -> FlowResult<()> {
+    let mut found = false;
+    for line in lines.iter_mut().skip(1).take_while(|l| l.trim() != "---") {
+        if line.starts_with("epr-stations-version:") {
+            *line = format!("epr-stations-version: {}", stations_file::BACKLOG_FORMAT);
+            found = true;
+        }
+    }
+    if !found {
+        return Err(refuse("no epr-stations-version line in the frontmatter"));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct Satisfaction {
+    pub address: String,
+    pub file: String,
+    pub version: u32,
+    pub satisfies: Vec<String>,
+    pub written: bool,
+}
+
+/// Append bindings to a live station. Existing commitments and the station's wording stay put.
+pub fn satisfy(root: &Path, address: &str, targets: &[String]) -> FlowResult<Satisfaction> {
+    let (habit, name) = address
+        .split_once('/')
+        .ok_or_else(|| refuse("expected <habit>/<name>"))?;
+    if targets.is_empty() {
+        return Err(refuse("expected at least one backlog address"));
+    }
+    let (_, rel) = paths_of(root, habit)?;
+    let text = std::fs::read_to_string(writable(root, &rel)?)?;
+    let (file, layout) = stations_file::parse_layout(habit, &text)
+        .map_err(|errors| refuse(format!("{rel}: {}", errors[0])))?;
+    let station = file
+        .station(name)
+        .ok_or_else(|| refuse(format!("no live station `{address}`")))?;
+    let mut satisfies = station.satisfies.clone();
+    for target in targets {
+        if !satisfies.contains(target) {
+            satisfies.push(target.clone());
+        }
+    }
+    backlog_intents(root, &satisfies)?;
+    let written = satisfies != station.satisfies;
+    let mut version = file.version;
+    if written {
+        let mut lines: Vec<_> = text.lines().map(str::to_owned).collect();
+        if file.format_version == stations_file::FORMAT_VERSION {
+            upgrade_for_links(&mut lines)?;
+            version = raise_version(&mut lines, &rel, version)?;
+        }
+        let at = layout.station(name).expect("parsed live station");
+        let paragraph = format!("  Satisfies: {}", satisfies.join(", "));
+        if let Some(&(first, end)) = at.typed.get(&stations_file::Typed::Satisfies) {
+            lines.splice(first - 1..end - 1, [paragraph]);
+        } else {
+            let pos = at.declaring_end - 1;
+            lines.splice(pos..pos, [String::new(), paragraph]);
+        }
+        let edited = lines.join("\n") + if text.ends_with('\n') { "\n" } else { "" };
+        let parsed = stations_file::parse(habit, &edited)
+            .map_err(|errors| refuse(format!("{rel}: {}", errors[0])))?;
+        for old in &file.stations {
+            let want = if old.name == name {
+                &satisfies
+            } else {
+                &old.satisfies
+            };
+            if !parsed
+                .station(&old.name)
+                .is_some_and(|s| s.span == old.span && &s.satisfies == want)
+            {
+                return Err(refuse(format!(
+                    "upgrading {rel} would reinterpret existing prose on `{}`",
+                    old.name
+                )));
+            }
+        }
+        write_all(root, &[(rel.clone(), edited)])?;
+    }
+    Ok(Satisfaction {
+        address: address.into(),
+        file: rel,
+        version,
+        satisfies,
+        written,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // adopt
 // ---------------------------------------------------------------------------

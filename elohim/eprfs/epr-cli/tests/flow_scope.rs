@@ -20,6 +20,9 @@ use elohim_epr_cli::flow::scope::{
 };
 use tempfile::TempDir;
 
+#[path = "flow_scope/planning_saga.rs"]
+mod planning_saga;
+
 /// The scope line as recorded against the live `cluster-state.yaml`.
 ///
 /// This is the witness of record once `scope-reconcile.py` is gone. Recorded 2026-09-10 as

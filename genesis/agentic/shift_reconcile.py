@@ -22,12 +22,14 @@ def commit_identity(contract, step, pending, dispatch):
     raise Refused('commit dispatch changed or lacks its unique attempt identity')
 
 
-def native_argv(step, delivered):
+def native_argv(step, delivered, *, planning=False):
     argv = list(step['argv'])
     if step.get('commit_revision') is True:
         if argv[:3] != ['epr', 'flow', 'fulfill'] or '--commit' in argv:
             raise Refused('commit_revision requires fulfillment without explicit commit arguments')
         argv += ['--commit', delivered]
+        if planning:
+            argv.append('--defer-planning-tick')
     return argv
 
 
@@ -41,7 +43,9 @@ def cid_text(value):
 def report_identity(contract, path):
     report = under(contract['worktree'], path)
     before = digest(report)
-    context = json.loads(run(['epr', 'flow', 'context', str(report), '--json'], contract['worktree']))
+    from shift_state import planning_read_timeout
+    options = {'timeout': planning_read_timeout(contract)} if 'planning' in contract else {}
+    context = json.loads(run(['epr', 'flow', 'context', str(report), '--json'], contract['worktree'], **options))
     if digest(report) != before:
         raise Refused('fulfillment report changed while its native identity was inspected')
     return {'path': str(report.relative_to(contract['worktree'])), 'sha256': before,
@@ -56,7 +60,7 @@ def dispatch_binding(contract, step, argv):
     index = 3
     while index < len(argv):
         flag = argv[index]
-        if flag == '--json':
+        if flag == '--json' or (flag == '--defer-planning-tick' and 'planning' in contract):
             index += 1
             continue
         if flag not in {'--on', '--report', '--status', '--as', '--session', '--commit'} or index + 1 == len(argv):
@@ -69,14 +73,23 @@ def dispatch_binding(contract, step, argv):
         else:
             options[flag] = value
         index += 2
-    if options.get('--on') != contract['commitment'] or not options.get('--as') or not options.get('--report'):
+    actor = options.get('--as')
+    if 'planning' in contract:
+        from shift_planning import claim
+        seat = claim(contract['worktree'], options.get('--session'))
+        _, promise = native_context(contract)
+        if '--as' in options or seat['recordCid'] != promise['attribution']['actor_claim']:
+            raise Refused('planning fulfillment requires the registered implementer session alone')
+        actor = seat['claimed']
+    if options.get('--on') != contract['commitment'] or not actor or not options.get('--report'):
         raise Refused('fulfillment must name the exact original commitment, report and actor')
     status = options.get('--status', '').strip().upper().replace('-', '_')
     if status not in {'DONE', 'DONE_WITH_CONCERNS'}:
         raise Refused('fulfillment has no discharging native status')
-    native_context(contract)
+    if 'planning' not in contract:
+        native_context(contract)
     return {'commitment': contract['commitment'], 'scope_cid': contract['scope_cid'],
-            'actor': options['--as'], 'status': status, 'commits': commits,
+            'actor': actor, 'status': status, 'commits': commits,
             'report': report_identity(contract, options['--report'])}
 
 
@@ -149,7 +162,7 @@ def observe_effect(directory, contract, checkpoint, step, pending, dispatch):
                 raise Refused('remote dev does not name the originally accepted revision')
             effect['remote'] = rows[0]
     elif kind == 'native' and dispatch.get('argv', [])[:3] == ['epr', 'flow', 'fulfill']:
-        if dispatch['argv'] != native_argv(step, pending['revision']) or dispatch_binding(contract, step, dispatch['argv']) != dispatch.get('native_binding'):
+        if dispatch['argv'] != native_argv(step, pending['revision'], planning='planning' in contract) or dispatch_binding(contract, step, dispatch['argv']) != dispatch.get('native_binding'):
             raise Refused('native fulfillment dispatch or original report changed')
         effect, context = native_effect(contract, dispatch)
     else:

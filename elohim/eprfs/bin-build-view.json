@@ -7,6 +7,8 @@
           "elohim/eprfs/Cargo.toml",
           "elohim/eprfs/Cargo.lock",
           ".cargo/config.toml",
+          ".epr-meta/elohim/algorithms/planning-focus.json",
+          ".epr-meta/elohim/planning-pilots.json",
           "elohim/eprfs/device-runtime/Cargo.toml",
           "elohim/eprfs/device-runtime/src/**",
           "elohim/eprfs/epr-cli/Cargo.toml",

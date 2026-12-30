@@ -113,3 +113,9 @@ DELTA 2026-12-22 (Shem, RED preserved): Review-crosses ran live. A seat on Shem 
 DELTA 2026-12-28 (RED preserved). The plan command and station-keeping now carry one unfinished feature into the valueflow brief. Independent readers kept a blocked retry separate from a ready removal and distinguished Doorway A5 client resolution from the resolver’s seven-day check. These were planning exercises. No delivery or acceptance was recorded.
 
 DELTA 2026-12-28b (RED preserved). An independent app-port reader cloned a synthetic library at 9cc5fcbe, separated member renewal from accepted staff work and surfaced the disputed waitlist rule and unverified email. The plan command now separates proposals from authorized changes.
+
+DELTA 2026-12-29 (RED preserved): An agent finished its Resiliency comparison but the launcher retried because a permission notice carried plain text. The regression test reproduced the crash. Both original logs now parse, and a notice alone cannot prove a command ran. Branch locking failed separately in the isolated host, so the next shift must verify the independently inspected local commit.
+
+DELTA 2026-12-29b (RED preserved) — The Resiliency worker timed out reading four leases in sequence. The status reply now shares one 30-second window across chunks. Other replies have five seconds. Ownership and expiry checks still apply. On Shem, just gate agentic-shift passed the 246 shift tests, 446 Berth tests and 73 remaining cases with one skip.
+
+DELTA 2026-12-30 (status unchanged). The guardian expiry test now runs a copy of Berth inside its disposable checkout. A symlink loaded the host policy and refused the claim before expiry. All 152 shift reconciliation, lease, contract and attribution tests passed on Ethosengine.

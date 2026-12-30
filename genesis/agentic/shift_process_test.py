@@ -402,9 +402,72 @@ supervisor.checkpoint=host_checkpoint_failure
         self.assertEqual(process.returncode, 0)
         self.assertEqual(len(list((self.directory/'operations/implement').glob('dispatch-*.json'))), 1)
 
+    def check_planning_probe(self, eligible, *, replace_controller=False):
+        # Keep the full controller and guardian. Only the fixture's second
+        # context read waits, so several real heartbeats must pass during it.
+        # Give both fixture processes a full second between heartbeats. With the
+        # usual 0.2s, a busy host can legitimately discard a completed probe
+        # as stale and retry it, obscuring the controller replacement assertion.
+        driver = self.driver / 'shift_supervisor.py'
+        source = driver.read_text()
+        self.assertIn('HEARTBEAT = 0.2\n', source)
+        driver.write_text(source.replace('HEARTBEAT = 0.2\n', 'HEARTBEAT = 1\n'))
+        self.contract['planning'] = {}
+        self.fixture.freeze()
+        # The success case crosses the production socket timeout of 10s.
+        delay = 11 if eligible and not replace_controller else 3.5
+        probe = self.directory / 'probe-started'
+        executable = self.bin / 'epr'
+        original = self.bin / 'epr-original'
+        executable.rename(original)
+        self.executable('epr', f"""import os, sys, time
+from pathlib import Path
+if sys.argv[1:3] == ['flow', 'context'] and Path({str(self.directory / 'guardian-ready.json')!r}).exists():
+    with Path({str(probe)!r}).open('a') as stream:
+        stream.write('read\\n')
+    time.sleep({delay})
+    if not {eligible}:
+        print('{{"reconciliation": {{"scope_cid":"other"}}}}')
+        sys.exit(0)
+os.execv({str(original)!r}, [{str(original)!r}, *sys.argv[1:]])
+""")
+        process = self.launch(instrumentation="""
+def selected(*args):
+    raise supervisor.Refused('selection reached')
+supervisor.next_operation = selected
+""")
+        self.wait_for(probe.exists)
+        first = self.checkpoint()
+        if replace_controller:
+            state.signal_handle(first['controller'], signal.SIGKILL)
+        process.wait(timeout=20)
+        self.assertEqual(process.returncode, 3)
+        last = self.checkpoint()
+        if replace_controller:
+            self.assertNotEqual(first['controller'], last['controller'])
+            self.assertEqual(probe.read_text().splitlines(), ['read', 'read'])
+        else:
+            self.assertEqual(first['controller'], last['controller'])
+            self.assertEqual(probe.read_text().splitlines(), ['read'])
+        self.assertGreater(last['heartbeat'], first['heartbeat'])
+        refusal, = self.directory.glob('refusal-*.json')
+        self.assertIn('selection reached' if eligible else 'native scope differs', state.read(refusal)['reason'])
+        self.assertIsNone(last.get('worker'))
+
+    def test_slow_planning_read_keeps_controller_responsive(self):
+        self.check_planning_probe(True)
+
+    def test_slow_planning_read_still_refuses_changed_scope_before_selection(self):
+        self.check_planning_probe(False)
+
+    def test_replaced_controller_must_read_planning_context_again(self):
+        self.check_planning_probe(True, replace_controller=True)
+
     def test_expiry_stops_agent_outside_conversation(self):
         self.env['FIXTURE_AGENT_SECONDS'] = '120'
-        self.contract['deadline'] = iso(time.time()+3)
+        # Exercise expiry during work, even when guardian startup takes several seconds.
+        expires = time.time() + 12
+        self.contract['deadline'] = iso(expires)
         grant = state.read(self.directory / 'authority.json')
         grant['deadline'] = self.contract['deadline']
         state.atomic(self.directory / 'authority.json', grant)
@@ -412,7 +475,10 @@ supervisor.checkpoint=host_checkpoint_failure
         self.fixture.freeze()
         process = self.launch()
         worker = self.wait_for(lambda: self.checkpoint().get('worker'))
-        process.wait(timeout=8)
+        remaining = expires - time.time()
+        self.assertGreater(remaining, 0, 'worker must be live before expiry')
+        self.assertTrue(state.alive(worker))
+        process.wait(timeout=remaining + 5)
         self.assertEqual(process.returncode, 3)
         self.wait_for(lambda: not state.alive(worker))
         with self.assertRaisesRegex(state.Refused, 'expired'):

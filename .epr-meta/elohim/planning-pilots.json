@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "authority": "Approved distributed planning convergence pilots, local-delivery only",
+  "method": "planning-focus",
+  "expiresUnix": 1798650151,
+  "pilots": {
+    "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md": "planning-converges/Resiliency",
+    "genesis/docs/superpowers/plans/2026-06-27-plural-mishpat-lenses-service-layer-plan.md": "planning-converges/Lenses"
+  }
+}

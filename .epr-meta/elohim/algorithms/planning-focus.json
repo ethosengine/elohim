@@ -1,0 +1,32 @@
+{
+  "id": "planning-focus",
+  "version": 1,
+  "artifact_type": "algorithm-content",
+  "purpose": "Order permitted work for investigation without changing shared identity or evidence.",
+  "executor": "focus-and-role-v1",
+  "governance": {
+    "owner": "planning-converges",
+    "source": ".epr-meta/elohim/algorithms/planning-focus.json",
+    "executor": "elohim/eprfs/epr-cli/src/flow/planning/perspective.rs",
+    "checks": ["just gate eprfs", "a2o @concern:planning-converges"],
+    "retire_when": "The pilot authority expires or a reviewed successor replaces this method.",
+    "authority_boundary": "Local advisory ordering only. Evaluate after each shift. Wider use needs a new ruling."
+  },
+  "application": "Permitted local station rows and current disclosed team signals before pagination",
+  "inputs": ["explicit focus", "declared role and capability", "recent participation", "current commitments", "team activity", "epic links", "corrections", "regressions", "required evidence"],
+  "weights": {
+    "explicitFocus": 128,
+    "correction": 64,
+    "regression": 48,
+    "role": 32,
+    "capability": 24,
+    "commitment": 16,
+    "recentParticipation": 12,
+    "team": 8,
+    "activeHabit": 4,
+    "blocked": 2,
+    "epic": 1
+  },
+  "tieBreak": "stable declaration order",
+  "fitness": ["first page relevance", "missed concerns", "unchanged replay", "disclosure", "reviewer disagreements", "execution cost"]
+}
