@@ -848,6 +848,19 @@ test('audited-pins: a pin that is missing or mistyped is a stale one', t => {
   }
 });
 
+test('audited-pins: a digest written in two halves is said, not refused', t => {
+  const { dir, commit, push, ask, key, write } = pinnedRepo(t);
+  for (const digest of [hex('reach\n'), hex('run\n')]) {
+    const halves = key.replace(`'${digest}'`, `'${digest.slice(0, 32)}' +\n  '${digest.slice(32)}'`);
+    assert.notEqual(halves, key);
+    put(dir, PIN_FILES.key, halves);
+    write(d => { d.programs[PIN_FILES.key].sha256 = hex(halves); });
+    const [r] = ask(push(commit()));
+    assert.equal(r.level, 'WARN', r.why);
+    assert.match(r.why, /gate-recipe-key\.mjs line \d+ holds a digest in a form this check does not know/);
+  }
+});
+
 test('audited-pins: a pushed commit is read as it is, and no import of its justfile is followed', t => {
   const { dir, git, spawn, commit, push, texts } = pinnedRepo(t);
   // The fixture's own spawn drops the environment, which is what is under test here.
