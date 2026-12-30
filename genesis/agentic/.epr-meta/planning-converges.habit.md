@@ -55,3 +55,5 @@ DELTA 2026-12-29h (RED preserved) — The Resiliency review at dc1737afa9 mapped
 DELTA 2026-12-30 (RED preserved) — With the July original and stale-edge backlog supplied, meaning discovery replayed both reviews twice. The 58-assertion draft omitted the Jenkins retirement quote and the backlog source. The 74-assertion revision quoted both. Two isolated iroh peers retained direct lineage across reconnect and withheld history when disabled. Household inference, cross-device receipt and planning acceptance remain open.
 
 DELTA 2026-12-30 (RED preserved) — On dev 6b7cbe27 with the planning and ontology changes, EPR located both unchanged F4 passages after refreshing the plan and habit references. All seven planning-convergence scenarios passed. The Resiliency writer report retains its historical scope and needs independent revalidation against this tree.
+
+DELTA 2026-12-30 (RED preserved) — The combined integration passed 74 gate input audit tests with six live saga inputs covered. Both bridges also read the two meaning fixtures and the F4 sidecar, and cargo-bridge gained the recipes file.

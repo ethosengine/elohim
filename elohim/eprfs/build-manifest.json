@@ -82,6 +82,12 @@
         "steps": ["rust-build-test"],
         "inputs": {
           "sources": [
+            ".epr-meta/repository.yaml",
+            ".claude/epr-meta/recipes.yaml",
+            "elohim/elohim-storage/.epr-meta/dataplane-convergence.habit.md",
+            "elohim/elohim-storage/.epr-meta/dataplane-convergence.stations.md",
+            "genesis/agentic/.epr-meta/planning-converges.habit.md",
+            "genesis/agentic/.epr-meta/planning-converges.stations.md",
             "genesis/docs/**",
             "genesis/research/**",
             "elohim/sdk/domains/lamad/manifest.json",

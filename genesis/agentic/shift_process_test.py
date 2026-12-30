@@ -405,10 +405,17 @@ supervisor.checkpoint=host_checkpoint_failure
     def check_planning_probe(self, eligible, *, replace_controller=False):
         # Keep the full controller and guardian. Only the fixture's second
         # context read waits, so several real heartbeats must pass during it.
+        # Give both fixture processes a full second between heartbeats. With the
+        # usual 0.2s, a busy host can legitimately discard a completed probe
+        # as stale and retry it, obscuring the controller replacement assertion.
+        driver = self.driver / 'shift_supervisor.py'
+        source = driver.read_text()
+        self.assertIn('HEARTBEAT = 0.2\n', source)
+        driver.write_text(source.replace('HEARTBEAT = 0.2\n', 'HEARTBEAT = 1\n'))
         self.contract['planning'] = {}
         self.fixture.freeze()
         # The success case crosses the production socket timeout of 10s.
-        delay = 11 if eligible and not replace_controller else 1.5
+        delay = 11 if eligible and not replace_controller else 3.5
         probe = self.directory / 'probe-started'
         executable = self.bin / 'epr'
         original = self.bin / 'epr-original'
