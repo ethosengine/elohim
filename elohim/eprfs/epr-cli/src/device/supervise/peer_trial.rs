@@ -26,6 +26,17 @@ pub(crate) fn peer_trial_available(root: &Path) -> bool {
     let data = default_data_root(root);
     match read_record(&data) {
         Ok(None) => false,
+        // A clean stop leaves the choice of Ark on disk. It does not
+        // provide a supervisor for this arrival. An interrupted handover
+        // still needs recovery, and an unreadable passport still refuses.
+        Ok(Some(ark))
+            if !is_same_process(ark.pid, ark.start_ticks)
+                && !cut_off(&data)
+                && !receipt::newest(&data)
+                    .is_some_and(|row| awaiting_restart(&row, chrono::Utc::now())) =>
+        {
+            false
+        }
         Ok(Some(ark)) => !matches!(read_device_head(None), Ok(head)
             if head.cid().ok().as_ref() == Some(&ark.manifest_cid)
                 && declared_peer_serve(&head).is_none()),
@@ -33,7 +44,7 @@ pub(crate) fn peer_trial_available(root: &Path) -> bool {
     }
 }
 
-/// A supervisor deliberately stopped by a person has no running record.
+/// A supervisor deliberately stopped by a person retains its last record.
 /// An overlapping restart is never a reason to force another one.
 pub(crate) fn trial_restart_enabled(root: &Path) -> bool {
     let data = default_data_root(root);
@@ -143,7 +154,8 @@ pub(crate) fn trial_peer(
     create_private_dir(&dir)?;
     let _turn = RestartTurn::take_within(&dir, Duration::ZERO)?;
     clean_interrupted(&dir)?;
-    let ark = running(&data)?.ok_or("no running device Ark for peer trial")?;
+    let ark = running(&data)?
+        .ok_or("no running device Ark for peer trial; check epr device supervise --status")?;
     let head = read_device_head(None)?;
     if head.cid().map_err(why)? != ark.manifest_cid {
         return Err("the device manifest moved before the peer trial".into());

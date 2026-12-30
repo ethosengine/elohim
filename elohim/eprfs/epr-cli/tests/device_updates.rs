@@ -709,6 +709,32 @@ fn a_device_revoked_on_the_published_branch_is_not_drawn_from() {
 }
 
 #[test]
+fn a_newer_published_roster_supersedes_a_stopped_pollers_mirror() {
+    let device = Device::alone(IDLE);
+    let repo = device.path("repo");
+    let initial = device.epr(&["device", "updates", "run"]);
+    assert!(initial.status.success(), "{}", text(&initial.stderr));
+    device.publish("enroll", |root| device.enroll_sibling(root));
+    let (newer, ran) = offer_kept_copy(&device);
+    git(&repo, &["fetch", "-q", "origin"]);
+    git(&repo, &["merge", "-q", "--ff-only", &newer]);
+    let out = device
+        .command()
+        .env("EPR_UPDATES_EVERY_S", "0")
+        .args(["bin", "follow", "--tool", "epr", "--repo"])
+        .arg(&repo)
+        .output()
+        .unwrap();
+    // Reaching local re-extraction proves the newly admitted offer was considered.
+    assert!(
+        text(&out.stderr).contains("what its drawn bytes require"),
+        "{}",
+        text(&out.stderr)
+    );
+    assert!(!ran.exists());
+}
+
+#[test]
 fn a_sibling_this_checkout_does_not_know_yet_is_named() {
     let device = Device::alone(IDLE);
     let newer = device.publish("enroll", |root| device.enroll_sibling(root));
@@ -889,8 +915,15 @@ fn session_arrival_without_a_running_supervisor() {
     supervised("epr", Trigger::FirstArrival);
 }
 
+#[test]
+#[ignore = "requires ARK_BIN and a disposable store"]
+fn session_arrival_after_an_explicit_stop() {
+    supervised("epr", Trigger::Stopped);
+}
+
 #[derive(PartialEq)]
 enum Trigger {
+    Stopped,
     Timer,
     Arrival,
     FirstArrival,
@@ -1135,10 +1168,16 @@ exit 0
     if arrival {
         git(&repo, &["fetch", "-q", "origin"]);
         git(&repo, &["merge", "-q", "--ff-only", &commit]);
-        if trigger == Trigger::Arrival {
+        if trigger != Trigger::FirstArrival {
             within(120, "the serving peer", || {
                 run(&["device", "supervise", "--status"]).contains("peer: ready pid")
             });
+        }
+        if trigger == Trigger::Stopped {
+            run(&["device", "supervise", "--stop"]);
+            assert!(repo
+                .join(".eprfs/status/ark/device/supervise.json")
+                .is_file());
         }
         // Even if a different worker is busy, session start must pin
         // current before a later trial can move the device head.
@@ -1173,8 +1212,14 @@ exit 0
         assert_eq!(current(), next);
         assert_eq!(pin(), cid);
         let receipt = d.path("epr-store/peer-trial/last.json");
-        if trigger == Trigger::FirstArrival {
+        if trigger != Trigger::Arrival {
             assert!(!receipt.exists());
+            if trigger == Trigger::Stopped {
+                let status: serde_json::Value =
+                    serde_json::from_str(&run(&["device", "supervise", "--status", "--json"]))
+                        .unwrap();
+                assert_eq!(status["running"], false, "{status}");
+            }
         } else {
             let proof: serde_json::Value =
                 serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();

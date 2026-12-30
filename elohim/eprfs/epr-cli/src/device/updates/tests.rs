@@ -1194,4 +1194,13 @@ fn pending_promotion_survives_status_writes_and_blocks_new_draws_when_damaged() 
     let err = look_and_record(dir.path(), dir.path(), Instant::now()).unwrap_err();
     assert!(err.contains("EOF"), "{err}");
     assert!(journal.exists());
+    let Ok(Some(record)) = read(dir.path()) else {
+        panic!("missing recovery status")
+    };
+    assert!(record.last_run.is_some());
+    assert!(record
+        .could_not_look
+        .unwrap()
+        .why
+        .contains("pending promotion recovery"));
 }

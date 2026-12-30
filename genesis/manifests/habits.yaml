@@ -1766,10 +1766,10 @@ habits:
       - "a2o @concern:runtime-upgrade-propagation (genesis/a2o/features/delivery/runtime-upgrade-propagation.feature — Stations 1-9 RUNNABLE on holochain 0.7 (it8/it9 2026-09-04, 9/9 twice; r12 2026-09-02 8/8 on 0.6): steps/delivery/runtime-upgrade-propagation.steps.ts composes the three drivers against the household mesh; the two constitutional scenarios stay scenario-level @wip / pending)"
       - "manual chain (mesh): genesis/a2o/scripts/epr-release-package.ts (T1) → release-ceremony.ts channel create / publish / promote / revert <manifest> (T2) → GET /admin/adoption on every peer (T3/T4) → release-attestation-probe.ts EXIT=0 (T5)"
     evidence: >
-      DELTA 2026-12-30 (F5 and session arrival, isolated ThinkPad). At 0c05c7795 the timer promoted EPR after 128.091 seconds of exchange. An early look deferred until Ark finished the 60-second restart, then confirmed the serving executable with zero failures. The Ark timer confirmed takeover again in 80.37 seconds. Restart rows use the shared arrival path, so read them with the updater receipt to identify timer runs. After review, status distinguished current from the last look and no longer suggested reinstalling current. Both arrival fixtures pinned the old release while the worker was busy and kept that pin after promotion. The supervised trial exchanged for 142.238 seconds and the first arrival created no trial receipt. The live Ark stayed at PID 1793412 because its external binary and loaded policy lack an exact restoration path.
-    evidence-fingerprint: sha256:c4efac7240f99c09
-    evidence-bytes: 40887
-    evidence-entries: 37
+      DELTA 2026-12-30 (Shem review). An explicitly stopped Ark left a record on disk. The isolated session worker installed the update without a trial and kept Ark stopped and the old session pinned (74.87 seconds). Fourteen updater integration tests passed, including a sibling admitted after polling stopped. A published descendant supersedes the cached roster. A damaged promotion journal remains in place and reports the attempted recovery and last run (40 focused tests passed).
+    evidence-fingerprint: sha256:0c28c1d30e85c4bc
+    evidence-bytes: 41367
+    evidence-entries: 38
     refs:
       - "spec: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md (§5 verify floors, §10 receipt chain)"
       - "arc: genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md (cycle-time table)"

@@ -345,7 +345,17 @@ fn look_and_record(root: &Path, dir: &Path, until: Instant) -> Result<String, St
     };
     record.version = VERSION;
     if dir.join(JOURNAL).try_exists().map_err(|e| e.to_string())? {
-        trial::finish(root, dir, &mut record, until)?;
+        let result = trial::finish(root, dir, &mut record, until);
+        record.last_run = Some(Run {
+            started_by,
+            finished_at: now(),
+        });
+        record.could_not_look = result.as_ref().err().map(|why| Failure {
+            at: now(),
+            why: format!("pending promotion recovery: {why}"),
+        });
+        write(dir, &record)?;
+        result?;
         return Ok("checked interrupted promotion, see epr device updates status".into());
     }
     // Only whether a tool is being installed now. A session start that finds this lock held
@@ -1057,7 +1067,18 @@ pub(crate) fn cached_admission(
     if !refs.lines().any(|r| r == reference) {
         return Ok(None);
     }
-    Rosters::read(repo, &reference, served).map(|views| Some(views.published))
+    // Polling can be off while a normal fetch advances the tracking
+    // branch. Only a published descendant may supersede cached revocations.
+    let cached = git(repo, &["rev-parse", "--verify", &reference])?;
+    let refs = git(repo, &["for-each-ref", "--format=%(refname)", &published])?;
+    let selected = if refs.lines().any(|r| r == published)
+        && git(repo, &["merge-base", cached.trim(), &published])?.trim() == cached.trim()
+    {
+        published
+    } else {
+        reference
+    };
+    Rosters::read(repo, &selected, served).map(|views| Some(views.published))
 }
 
 impl Rosters {
