@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 63
+version: 65
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -254,7 +254,7 @@ version: 63
 
 - **Household-storage** — A household can recover every supported storage path after losing a peer
 
-  After: Whole-restore, Chunk-restore, Shard-cold-restore, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
+  After: Whole-restore, Chunk-restore, Shard-cold-restore, Repair-contention, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
 
   Verify: On one identified revision and topology run all six paths without publisher or warm reader. Attach inventories, refusal controls, actual serving peers, transfer and repair times, budgets and final verified coverage by object and stripe. Require all six passing and cleanup verified. Label the result single-host process loss only.
 
@@ -313,3 +313,9 @@ version: 63
   After: Shard-membership
 
   Verify: Pair each verified composite placement with the layout needed for a cold read. Test both transports, a rejected index, replay, conflict and a disconnected publisher. A layout proves neither whole possession nor independent custody.
+
+- **Repair-contention** — A reader can finish a cold draw while background repair pursues the same bytes
+
+  After: Shard-cold-restore
+
+  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. A warm reader, a generic 503 or background completion alone cannot pass.
