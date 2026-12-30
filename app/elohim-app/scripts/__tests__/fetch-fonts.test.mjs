@@ -36,12 +36,20 @@ const OUTPUT_SUBSETS = ['vietnamese', 'latin-ext', 'latin'];
 const FA_FONTS = ['fa-brands-400', 'fa-regular-400', 'fa-solid-900', 'fa-v4compatibility'].flatMap(
   name => [`${name}.ttf`, `${name}.woff2`]
 );
+// The licence of Material Icons is in the app's own assets; the others are in their packages.
+const ICONS_LICENSE = 'src/assets/licenses/material-icons.txt';
+const LICENSES = {
+  'fontawesome/LICENSE.txt': `${FA}/LICENSE.txt`,
+  'google/noto-sans-LICENSE.txt': '@fontsource-variable/noto-sans/LICENSE',
+  'google/source-sans-3-LICENSE.txt': '@fontsource-variable/source-sans-3/LICENSE',
+};
 
 function packageFiles() {
   const files = {
     [`${ICONS}/files/material-icons-latin-400-normal.woff2`]: 'icons',
     [`${FA}/css/all.min.css`]: '.fa{src:url(../webfonts/fa-solid-900.woff2)}',
   };
+  for (const path of Object.values(LICENSES)) files[path] = `licence in ${path}`;
   for (const font of FA_FONTS) files[`${FA}/webfonts/${font}`] = `bytes of ${font}`;
   for (const { slug, family, weight } of FAMILIES) {
     for (const [style, sheet] of [
@@ -81,6 +89,7 @@ function fixture(t, { modules = 'app/elohim-app/node_modules' } = {}) {
   mkdirSync(join(app, 'scripts'), { recursive: true });
   copyFileSync(script, join(app, 'scripts/fetch-fonts.sh'));
   for (const [path, text] of Object.entries(packageFiles())) put(join(root, modules, path), text);
+  put(join(app, ICONS_LICENSE), 'licence of the icons');
   for (const tool of ['curl', 'wget']) {
     put(join(root, 'bin', tool), `#!/bin/sh\necho "${tool} $*" >> "${root}/network"\nexit 7\n`);
     chmodSync(join(root, 'bin', tool), 0o755);
@@ -139,6 +148,7 @@ test('writes the files index.html links, and the fonts they name', t => {
       'google/google-fonts.css',
       'material-icons/material-icons.css',
       'material-icons/material-icons.woff2',
+      ...Object.keys(LICENSES),
       ...googleFiles,
       ...FA_FONTS.map(font => `webfonts/${font}`),
     ].sort()
@@ -153,6 +163,36 @@ test('writes the files index.html links, and the fonts they name', t => {
     files['material-icons/material-icons.css'],
     /font-family: 'Material Icons';[\s\S]*\.material-icons \{/
   );
+});
+
+test('each font has its licence beside it, or named in its stylesheet', t => {
+  const f = fixture(t);
+  passes(f.run());
+  const files = snapshot(f.fonts);
+  for (const [output, source] of Object.entries(LICENSES)) {
+    assert.equal(files[output], `licence in ${source}`);
+  }
+  const [, named] = files['material-icons/material-icons.css'].match(
+    /^\/\* Material Icons\. Copyright 2018 Google, Inc\. Apache License 2\.0: (\S+) \*\/\n/
+  );
+  assert.equal(join(f.fonts, 'material-icons', named), join(f.app, ICONS_LICENSE));
+});
+
+test('a missing licence fails, names it, and leaves no fonts directory', t => {
+  for (const path of Object.values(LICENSES)) {
+    const f = fixture(t);
+    rmSync(join(f.modules, path));
+    const result = f.run();
+    assert.equal(result.status, 1, path);
+    assert.match(result.stderr, /has no LICENSE(\.txt)? \(missing or empty\)/);
+    assert.equal(existsSync(f.fonts), false, path);
+  }
+  const f = fixture(t);
+  rmSync(join(f.app, ICONS_LICENSE));
+  const result = f.run();
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(ICONS_LICENSE), result.stderr);
+  assert.equal(existsSync(f.fonts), false);
 });
 
 test('keeps the family names, weights, styles, subsets and unicode ranges', t => {
@@ -197,7 +237,7 @@ test('keeps the family names, weights, styles, subsets and unicode ranges', t =>
 test('finds packages in the workspace node_modules too', t => {
   const f = fixture(t, { modules: 'node_modules' });
   passes(f.run());
-  assert.equal(Object.keys(snapshot(f.fonts)).length, 24);
+  assert.equal(Object.keys(snapshot(f.fonts)).length, 27);
 });
 
 for (const name of [FA, ICONS, ...FAMILIES.map(({ slug }) => `@fontsource-variable/${slug}`)]) {
