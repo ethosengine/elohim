@@ -23,7 +23,7 @@ pub(super) fn public_scope(conn: &mut diesel::SqliteConnection, cid: &ByteCid) -
     rows.iter()
         .any(|(_, reach)| {
             crate::blob_reach::serves_anonymously(reach)
-                && content_diesel::is_distribution_safe_reach(reach)
+                && crate::reach_verifier::rules::p2p_shard::permits_raw_placement(reach)
         })
         .then_some(scope)
 }
