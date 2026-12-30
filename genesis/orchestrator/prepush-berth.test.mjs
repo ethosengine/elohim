@@ -58,7 +58,8 @@ case "$1" in
  capabilities) echo "\${CAPABILITIES-}"; exit "\${CAP_RC:-0}";;
  session-show) if [ "\${SESSION_HELD-}" = 1 ]; then echo '{"mooring":{"session":"claude-9"},"leases":{"dev-integration":{"claimed_at":1001.125}}}'; else echo '{"mooring":{"session":"claude-9"},"leases":{}}'; fi;;
  moor) exit "\${MOOR_RC:-0}";; unmoor) sleep "\${UNMOOR_S:-0}"; exit 0;;
- owner-check) m=$(mode "owner:$2"); [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
+ owner-check) m=$(mode "owner:$2");
+  if [[ "$m" == unread* ]]; then echo x >> "$here/owner-asked"; if [ "$m" = unread ] || [ "$(wc -l < "$here/owner-asked")" -le 2 ]; then echo "$2: REFUSED — the steward lease view did not answer: timed out after 10 seconds" >&2; exit 3; fi; exit 0; fi; [ "$m" = 0 ] && exit 0; echo "$2: REFUSED — held by a watcher" >&2; exit "$m";;
  release) m=$(mode "release:$2"); [ "$m" = 0 ] || { echo "$2: release failed" >&2; exit 1; }; echo "$2: released"; exit 0;;
  claim)
   if [[ " $* " == *" --ready "* ]]; then
@@ -100,6 +101,10 @@ case "$1" in
    U) echo "$2: renewed here, but the renew record did not reach this device's channel store" >&2; exit 1;;
    L) if [ "$n" -eq 2 ]; then echo "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" >&2; exit 1; fi;;
    K) if [ "$n" -ge 2 ]; then echo "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" >&2; exit 1; fi;;
+   unread|unread-2|unread-renew|unread-renew-1)
+    # The view never answers, answers at the third ask, never answers a renewal, or misses one renewal.
+    case "$m" in unread) no=1;; unread-2) no=$((n <= 2));; unread-renew) no=$((n >= 2));; *) no=$((n == 2));; esac
+    [ "$no" = 0 ] || { echo "$2: REFUSED — the steward lease view did not answer: timed out after 10 seconds" >&2; exit 3; };;
    E) echo Traceback >&2; exit 1;;
    M) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    Z) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkNew — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  waiting: did:key:z6MkNew to acknowledge our seq 5 (has not acknowledged yet; no head held here)" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
@@ -717,7 +722,7 @@ test("a_busy_store_lock_on_renew_is_retried_not_a_refusal", async (t) => {
     env: { PHASE_L_PUSH_PID: String(s.pid), ...lockEnv("L") },
   });
   assert.equal(r.status, 0, r.out);
-  assert.match(r.out, /STATUS: say .*store lock was busy on renew; retrying \(1 of 3\)/);
+  assert.match(r.out, /STATUS: say .*store lock was busy; retrying \(1 of 3\)/);
   assert.doesNotMatch(r.out, /REFUSED|lost renew refused/);
   await stop(s);
 });
@@ -731,6 +736,75 @@ test("a_store_lock_that_stays_busy_on_renew_still_stops_the_push", async (t) => 
     r.out,
     /REFUSED: renewing dev-integration while it waited to land was refused \(above\)\. The push stops\./,
   );
+});
+const viewEnv = (mode, more = {}) => ({
+  BERTH_PREPUSH_VIEW_RETRY_S: "0.05",
+  BERTH_MODES: `{"dev-integration":"${mode}"}`,
+  ...more,
+});
+test("a_lease_view_that_does_not_answer_the_claim_is_asked_again", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: viewEnv("unread-2") });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /lease view did not answer in time; asking again \(2 of 5\)/);
+  assert.doesNotMatch(r.out, /asking again \(3 of 5\)|REFUSED: this push/);
+  assert.equal(claimWrites(r.calls).length, 3, r.calls.join("\n"));
+});
+test("a_lease_view_that_never_answers_refuses_the_push_after_its_bound", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: viewEnv("unread") });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /asking again \(5 of 5\)/);
+  assert.match(r.out, /REFUSED: this push needs dev-integration/);
+  assert.equal(claimWrites(r.calls).length, 6, r.calls.join("\n"));
+});
+test("a_lane_that_is_held_is_not_asked_again", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: viewEnv("3") });
+  assert.equal(r.status, 1, r.out);
+  assert.doesNotMatch(r.out, /asking again/);
+  assert.equal(claimWrites(r.calls).length, 1, r.calls.join("\n"));
+});
+test("a_renewal_whose_lease_view_does_not_answer_once_keeps_the_landing", async (t) => {
+  const fx = fixture(t),
+    s = spawn("sleep", ["30"]);
+  t.after(() => s.kill("SIGKILL"));
+  const r = await runBlock(fx, {
+    after: slowHandoff,
+    env: viewEnv("unread-renew-1", { PHASE_L_PUSH_PID: String(s.pid), BERTH_PREPUSH_TTL_S: "3" }),
+  });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /STATUS: say .*asking again \(1 of 5\)/);
+  assert.doesNotMatch(r.out, /REFUSED|lost renew refused/);
+  await stop(s);
+});
+test("a_renewal_whose_lease_view_never_answers_stops_the_push_and_gives_its_lease_back", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { after: slowHandoff, env: viewEnv("unread-renew", { BERTH_PREPUSH_TTL_S: "3" }) });
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /asking again \(5 of 5\)/);
+  assert.match(r.out, /REFUSED: renewing dev-integration while it waited to land was refused/);
+  // Berth said nothing about the lease, so it may still be this session's: it is released by its claim.
+  assert.match(argv(release(await pollCalls(fx, (c) => !!release(c)))), /--expected-claimed-at 1001\.125$/);
+});
+test("a_hand_held_lease_whose_view_does_not_answer_is_asked_again", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: viewEnv("unread-2", { SESSION_HELD: "1" }) });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /asking again \(2 of 5\)/);
+  assert.match(r.out, /claimed by this session already \(renewed\)/);
+});
+test("a_watched_resource_whose_view_does_not_answer_is_asked_again_and_never_read_as_free", async (t) => {
+  for (const [mode, status, said] of [
+    ["unread-2", 0, /asking again \(2 of 5\)/],
+    ["unread", 1, /REFUSED: whether a watcher holds jenkins-dispatch could not be read/],
+  ]) {
+    const fx = fixture(t, "feat: land [build:app]"),
+      r = await runBlock(fx, { env: viewEnv("0", { BERTH_MODES: `{"owner:jenkins-dispatch":"${mode}"}` }) });
+    assert.equal(r.status, status, r.out);
+    assert.match(r.out, said);
+    assert.doesNotMatch(r.out, /is held by a watcher/);
+  }
 });
 test("a device needs a successful lane-aware Berth capability check before landing", async (t) => {
   for (const [capabilities, code, ok] of [

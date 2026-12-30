@@ -6431,3 +6431,17 @@ Cures, best first: 1. keep the lease store with its log position and read only w
 log has grown by a set amount, which saves one of the two hashes; 3. the optimised dev profile. A longer limit only moves the date.
 
 **Done when** the call costs the same on a log of 150 MB as on one of 75 MB, and a lane claim succeeds at a load of 30.
+
+## Row 359 — one slow lease read refuses a landing whose gates have all passed (cure in this change; owner: Shem; devices-share-one-berth, 2026-12-30)
+
+`berth` gives `epr peer leases` a fixed 10 s (`PEER_TIMEOUT_S`). On Shem, at a load of 24 to 34, the read took 5.5 to 10.4 s with the
+installed epr 0.3.4, which does not yet hold the cure of row 358. The push of row 226 was refused at its last step twice, at 20:44:08Z and
+21:05:19Z, each time after all gates had passed; Ethosengine then landed it. A renewal that could not read the view was refused in the same way,
+and the hook then took the lease for lost and did not release it.
+
+**Cure.** The pre-push hook asks again up to 5 more times, 5 s apart (`BERTH_PREPUSH_VIEW_RETRY_S`), when berth's refusal says that the view did
+not answer: at the first claim, at a renewal, at a lease held by hand and at the owner checks. A view that never answers still refuses the push. It
+is never read as a free lane, and a refusal that names a holder is not asked again. Row 358 lowers the cost of the read itself.
+
+**Done when** a landing on a device under load has gone out after at least one `asking again` line. Also open: `berth say` and other callers
+of the view outside the hook still get one try each.

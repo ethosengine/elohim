@@ -804,19 +804,56 @@ phase_l_agent_on_signal() { # name
   exit 0
 }
 
+# True when berth refused because `epr peer leases` gave no answer within berth's own limit (10 s). On
+# 2026-12-30 (shem, load 24 to 34) that read took 5.5 to 10.4 s, and a push whose gates had all passed
+# was refused twice on it. Berth has decided nothing then: no device was seen to hold the lane, and none
+# was seen not to. The phrase is `_run_peer_leases`'s in genesis/agentic/bin/berth. A refusal with an
+# override on the record, and a renewal that was written, begin otherwise and are not matched.
+PHASE_L_VIEW_TRIES=5
+PHASE_L_VIEW_RETRY_S="${BERTH_PREPUSH_VIEW_RETRY_S:-5}"
+phase_l_view_unread() { # berth output
+  grep -q '^[a-z0-9-]*: REFUSED — the steward lease view did not answer' <<<"$1"
+}
+
+# Ask berth from the hook itself, again while the lease view does not answer. Sets PHASE_L_ASKED to the
+# last answer; returns its rc.
+phase_l_ask() { # berth arguments
+  local rc unread=0
+  PHASE_L_ASKED=$("$BERTH_BIN" "$@" 2>&1)
+  rc=$?
+  while [ "$rc" -ne 0 ] && phase_l_view_unread "$PHASE_L_ASKED" && [ "$unread" -lt "$PHASE_L_VIEW_TRIES" ]; do
+    unread=$((unread + 1))
+    echo "[pre-push] Phase L: the lease view did not answer in time; asking again ($unread of $PHASE_L_VIEW_TRIES)"
+    phase_l_nap "$PHASE_L_VIEW_RETRY_S"
+    PHASE_L_ASKED=$("$BERTH_BIN" "$@" 2>&1)
+    rc=$?
+  done
+  return "$rc"
+}
+
 # A claim that retries while berth's store lock is busy. 2026-11-24, reproduced three times:
 # "berth: epr session: REFUSED lock-timeout: store lock remained busy for 5s" on a renew (or on
 # the re-claim when an override took effect) stopped a push whose gates had all passed. A busy lock
 # is not a refusal: try again 3 more times, BERTH_PREPUSH_RENEW_RETRY_S (default 2) apart. Any
 # other answer, or a fourth lock-timeout, is returned as before. Sets PHASE_L_OUT; returns berth's rc.
+# A lease view that did not answer is no answer either (phase_l_view_unread): asked again up to 5 more
+# times, BERTH_PREPUSH_VIEW_RETRY_S (default 5) apart. An unread lease never counts as held or free.
 phase_l_agent_claim_patient() {
-  local rc tries=0
+  local rc tries=0 unread=0
   phase_l_agent_claim
   rc=$?
+  while [ "$rc" -ne 0 ] && phase_l_view_unread "$PHASE_L_OUT" && [ "$unread" -lt "$PHASE_L_VIEW_TRIES" ] &&
+        phase_l_agent_bound "$PHASE_L_VIEW_RETRY_S" >/dev/null; do
+    unread=$((unread + 1))
+    phase_l_agent_say say "[pre-push] Phase L: the lease view did not answer in time; asking again ($unread of $PHASE_L_VIEW_TRIES)"
+    sleep "$PHASE_L_VIEW_RETRY_S" </dev/null
+    phase_l_agent_claim
+    rc=$?
+  done
   while [ "$rc" -ne 0 ] && [[ "$PHASE_L_OUT" == *lock-timeout* ]] && [ "$tries" -lt 3 ] &&
         phase_l_agent_bound "${BERTH_PREPUSH_RENEW_RETRY_S:-2}" >/dev/null; do
     tries=$((tries + 1))
-    phase_l_agent_say say "[pre-push] Phase L: the store lock was busy on renew; retrying ($tries of 3)"
+    phase_l_agent_say say "[pre-push] Phase L: the store lock was busy; retrying ($tries of 3)"
     sleep "${BERTH_PREPUSH_RENEW_RETRY_S:-2}" </dev/null
     phase_l_agent_claim
     rc=$?
@@ -852,8 +889,10 @@ phase_l_agent_renew() {
     return 0
   fi
   # berth answered no: this session no longer holds the lease, so nothing is released for it. A
-  # timeout, a passed deadline or a busy store lock is no answer: the lease may still be ours.
-  if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [[ "$PHASE_L_OUT" != *lock-timeout* ]]; then
+  # timeout, a passed deadline, a busy store lock or an unread lease view is no answer: the lease may
+  # still be ours.
+  if [ "$rc" -ne 124 ] && [ "$rc" -ne 137 ] && [[ "$PHASE_L_OUT" != *lock-timeout* ]] &&
+     ! phase_l_view_unread "$PHASE_L_OUT"; then
     PHASE_L_NOT_HELD=1
   fi
   phase_l_agent_say berth "$PHASE_L_OUT"
@@ -1182,7 +1221,7 @@ phase_l_agent() { # dir, session, for whom
     return
   fi
   now=$(date +%s)
-  phase_l_agent_claim
+  phase_l_agent_claim_patient
   rc=$?
   if [ "$rc" -eq 3 ] && phase_l_agent_overridden; then
     phase_l_agent_override_wait
@@ -1434,8 +1473,9 @@ phase_l_claim() {
   if [ "${kept:-0}" = 1 ]; then
     # Berth itself refuses any other claim than the named one, under the lock that writes it.
     [ -z "${LANDING_LANE:-}" ] || expect=(--expect "$LANDING_LANE")
-    out=$("$BERTH_BIN" claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok "${expect[@]}" 2>&1)
+    phase_l_ask claim dev-integration --class verify --ttl "$BERTH_TTL_S" --offline-ok "${expect[@]}"
     rc=$?
+    out=$PHASE_L_ASKED
     [ -n "$out" ] && printf '%s\n' "$out" >&2
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq 1 ] && grep -q '^dev-integration: renewed here, but ' <<<"$out"; }; then
       # What berth answers has to name that claim too. A renewal that it could not announce names no time.
@@ -1494,9 +1534,13 @@ phase_l_claim() {
 phase_l_owner_checks() {
   local res out rc
   for res in $BERTH_WATCHED; do
-    out=$("$BERTH_BIN" owner-check "$res" --action "push to dev" 2>&1)
+    phase_l_ask owner-check "$res" --action "push to dev"
     rc=$?
+    out=$PHASE_L_ASKED
     [ -n "$out" ] && printf '%s\n' "$out" >&2
+    if [ "$rc" -ne 0 ] && phase_l_view_unread "$out"; then
+      phase_l_refuse "[pre-push] REFUSED: whether a watcher holds $res could not be read (above); dev-integration is released. Nothing was pushed."
+    fi
     case "$rc" in
       0) ;;
       3) phase_l_refuse "[pre-push] REFUSED: $res is held by a watcher (above); dev-integration is released. Nothing was pushed." ;;
