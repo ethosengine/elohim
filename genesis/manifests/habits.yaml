@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Parent-recheck, status unchanged). A truncated sibling escaped the early length check when a different gap was filled. The blob-store gate passed the two-parent regression in one_copy. On a size mismatch the owner checks that unit against its own CID before withdrawing dependent offers. A transient stat failure still gives no verdict on the unit.
-    evidence-fingerprint: sha256:811ee049c1650d55
-    evidence-bytes: 46580
-    evidence-entries: 44
+      DELTA 2026-12-30 (Responsive-serving, Pool-pressure, status unchanged). On 6bf3402fe1 the storage gate recorded bafyreibi7kyv75q… with 6,058 passes and 58 ignored. The loopback swarm answered Have and returned busy for a shard while a whole reply was paced. Shared byte permits, private refusal, foreground recovery with zero background slots, an invalid policy and renewed loss during cooldown passed. The household passed 135 delivery steps at 220354Z and 50 readiness steps at 220743Z. The launcher initially missed Matthew. All three live DNA maps matched the installed cells on recheck. Feedback capture was incomplete. Reports remain in pantry-serving-1230.
+    evidence-fingerprint: sha256:74042b64743b7874
+    evidence-bytes: 47247
+    evidence-entries: 45
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
