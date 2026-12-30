@@ -375,14 +375,23 @@ spec:
                                     set -euo pipefail
                                     PKG_VERSION=$(node -p "require('./packages/sophia-element/package.json').version")
                                     echo "Checking if @ethosengine/sophia-element@${PKG_VERSION} exists on Nexus..."
-                                    if npm view "@ethosengine/sophia-element@${PKG_VERSION}" --registry=https://nexus.ethosengine.com/repository/npm/ version 2>/dev/null; then
-                                        echo "ℹ️  @ethosengine/sophia-element@${PKG_VERSION} already published to Nexus, skipping"
-                                    else
-                                        echo "Publishing @ethosengine/sophia-element@${PKG_VERSION} to Nexus..."
-                                        echo "//nexus.ethosengine.com/repository/npm-hosted/:_authToken=${NEXUS_TOKEN}" > ~/.npmrc
-                                        pnpm --filter @ethosengine/sophia-element publish --no-git-checks --registry=https://nexus.ethosengine.com/repository/npm-hosted/
-                                        echo "✅ Published @ethosengine/sophia-element@${PKG_VERSION} to Nexus"
-                                    fi
+                                    # NEXUS_NPM_REGISTRY moves only this question (tests use it), not the publish
+                                    REGISTRY="${NEXUS_NPM_REGISTRY:-https://nexus.ethosengine.com/repository/npm/}"
+                                    FOUND=0
+                                    bash ../scripts/ci/registry-has.sh npm @ethosengine/sophia-element "${PKG_VERSION}" "${REGISTRY}" || FOUND=$?
+                                    case "${FOUND}" in
+                                        0) echo "ℹ️  @ethosengine/sophia-element@${PKG_VERSION} already published to Nexus, skipping" ;;
+                                        3)
+                                            echo "Publishing @ethosengine/sophia-element@${PKG_VERSION} to Nexus..."
+                                            echo "//nexus.ethosengine.com/repository/npm-hosted/:_authToken=${NEXUS_TOKEN}" > ~/.npmrc
+                                            pnpm --filter @ethosengine/sophia-element publish --no-git-checks --registry=https://nexus.ethosengine.com/repository/npm-hosted/
+                                            echo "✅ Published @ethosengine/sophia-element@${PKG_VERSION} to Nexus"
+                                            ;;
+                                        *)
+                                            echo "❌ Could not ask Nexus for @ethosengine/sophia-element@${PKG_VERSION}. Nothing was published." >&2
+                                            exit 1
+                                            ;;
+                                    esac
                                 '''
                             }
                         }

@@ -240,13 +240,24 @@ test('Nexus publication guard executes for every job; local install and compilat
   assert.ok(text.lastIndexOf("sh 'pnpm install --frozen-lockfile && pnpm run build'", start) > text.indexOf("stage('Install Dependencies')"));
   const tmp = mkdtempSync(new URL('./.publish-test-', import.meta.url));
   try {
-    for (const command of ['node', 'npm', 'pnpm']) writeFileSync(join(tmp, command), '#!/bin/bash\nprintf "%s\\n" "' + command + ' $*" >> "$CALLS"\n' + (command === 'node' ? 'echo 1.2.3\n' : command === 'npm' ? 'exit 1\n' : ''), {mode: 0o755});
-    for (const name of [...branches, 'dev', 'main']) for (const change of ['', '215']) {
-      const calls = join(tmp, 'calls');
+    for (const command of ['node', 'npm', 'pnpm']) writeFileSync(join(tmp, command), '#!/bin/bash\nprintf "%s\\n" "' + command + ' $*" >> "$CALLS"\n' + (command === 'node' ? 'echo 1.2.3\n' : command === 'npm' ? 'echo "npm error code $NPM_SAYS" >&2\nexit 1\n' : ''), {mode: 0o755});
+    const calls = join(tmp, 'calls');
+    // Jenkins runs the block in the package's directory; it finds scripts/ci/registry-has.sh from there.
+    const run = (script, env) => {
       writeFileSync(calls, '');
-      const result = spawnSync('bash', ['-c', allowed({BRANCH_NAME: name, CHANGE_ID: change}) ? block : 'true'], {encoding: 'utf8', env: {...process.env, PATH: `${tmp}:${process.env.PATH}`, CALLS: calls, BRANCH_NAME: name, CHANGE_ID: change}});
+      return spawnSync('bash', ['-c', script], {encoding: 'utf8', cwd: new URL('../../elohim/sdk/storage-client-ts/', import.meta.url),
+        env: {...process.env, PATH: `${tmp}:${process.env.PATH}`, CALLS: calls, REGISTRY_ASK_PAUSE: '0', ...env}});
+    };
+    for (const name of [...branches, 'dev', 'main']) for (const change of ['', '215']) {
+      const result = run(allowed({BRANCH_NAME: name, CHANGE_ID: change}) ? block : 'true', {NPM_SAYS: 'E404', BRANCH_NAME: name, CHANGE_ID: change});
       assert.equal(result.status, 0, result.stderr);
       assert.equal(readFileSync(calls, 'utf8').includes('pnpm publish'), !change && ['dev', 'main'].includes(name), `${name} CHANGE_ID=${change}`);
     }
+    // npm cannot reach the registry: that is not "absent", so nothing is published.
+    const unreachable = run(block, {NPM_SAYS: 'ECONNREFUSED', NEXUS_NPM_REGISTRY: 'http://127.0.0.1:1/npm/', BRANCH_NAME: 'dev', CHANGE_ID: ''});
+    assert.notEqual(unreachable.status, 0);
+    assert.match(readFileSync(calls, 'utf8'), /^npm view /m);
+    assert.doesNotMatch(readFileSync(calls, 'utf8'), /pnpm publish/);
+    assert.match(unreachable.stderr, /registry unreachable: http:\/\/127\.0\.0\.1:1\/npm\//);
   } finally { rmSync(tmp, {recursive: true, force: true}); }
 });

@@ -209,6 +209,9 @@
             "app/elohim-app/scripts/__tests__/hc-test-report.sh",
             "app/elohim-app/scripts/hc-start.sh",
             "app/elohim-app/scripts/**/*.test.sh",
+            "scripts/ci/registry-*",
+            "scripts/ci/cargo-publish-epr.sh",
+            "sophia.Jenkinsfile",
             "genesis/agentic/bin/berth",
             "genesis/agentic/berth_test.py",
             "genesis/agentic/pool-policy.json"
@@ -237,6 +240,9 @@
             "app/elohim-app/scripts/__tests__/hc-test-report.sh",
             "app/elohim-app/scripts/hc-start.sh",
             "app/elohim-app/scripts/**/*.test.sh",
+            "scripts/ci/registry-*",
+            "scripts/ci/cargo-publish-epr.sh",
+            "sophia.Jenkinsfile",
             "genesis/agentic/bin/berth",
             "genesis/agentic/berth_test.py",
             "genesis/agentic/pool-policy.json"
