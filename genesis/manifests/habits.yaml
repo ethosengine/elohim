@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Parent-recheck, status unchanged). The owner-store regression observed two unit reads during the first partial repair. Checking for gaps before hashing brought that count to zero on every partial repair and one read per unit when the last chunk arrived. Both feature sets passed the blob-store gate (169 passes). At 78ec732915 both serving receipts verified, including the 50-step doorway readiness run 20261230T161017Z. The next Repair-contention run must also measure database connections held by queued repairs. The total fetch deadline still ends an attempt even when an ordered layout is available.
-    evidence-fingerprint: sha256:a1d9cf400c0fdbac
-    evidence-bytes: 45234
-    evidence-entries: 42
+      DELTA 2026-12-30 (Pool-recovery, Whole-restore, Repair-contention, status unchanged). The native blob tests in shard_frame_budget restored a 32 KiB public copy across two fixture collectives with 64 KiB left in reserve. One byte less headroom moved zero bytes and left the deficit open. The controlled 68 MiB test queued two repairs and two readers with an 8 MiB peak and all ten database connections free at the stalled transfer. In household 20261230T190444Z-97f633c1 both readers verified 68 MiB on the first request in 3.82 and 6.08 seconds with five distinct transfers and zero repeats. No background race finished in that window. On 3dcb694733 the timed restart, steady read, corruption repair and two-source outage passed on dual, iroh and libp2p (191636Z, 192434Z, 192530Z, last transport verified by receipts). Storage passed 6,054 tests with 58 ignored. Live adoption overlap, verified collective recipient bindings and independent steward and site loss remain open.
+    evidence-fingerprint: sha256:1b35a8deb6122165
+    evidence-bytes: 46212
+    evidence-entries: 43
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
