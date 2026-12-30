@@ -1,6 +1,7 @@
 #!/bin/bash
 # Put the bundled fonts in src/assets/fonts: Material Icons, Font Awesome 6.4.0,
 # Noto Sans and Source Sans 3 (latin, latin-ext, vietnamese).
+# Each font has its licence with it.
 # They come from npm packages pinned in pnpm-lock.yaml, so `pnpm install` must run
 # first and this script needs no network.
 # Can be run from anywhere; finds paths relative to script location
@@ -49,12 +50,16 @@ trap cleanup EXIT
 NEW="$STAGE/fonts"
 
 # ── Material Icons ──────────────────────────────────────────────────
+# The package's own LICENSE says OFL; Google publishes these icons under Apache 2.0, so the
+# app keeps Google's licence file and the stylesheet names it.
 copy_material_icons() {
-  local dir="$NEW/material-icons"
+  local dir="$NEW/material-icons" license=src/assets/licenses/material-icons.txt
+  [ -s "$APP_DIR/$license" ] || fail "$license is missing or empty. Restore it from the repository"
   mkdir -p "$dir"
   copy_file @fontsource/material-icons files/material-icons-latin-400-normal.woff2 \
     "$dir/material-icons.woff2"
   cat > "$dir/material-icons.css" <<'CSS'
+/* Material Icons. Copyright 2018 Google, Inc. Apache License 2.0: ../../licenses/material-icons.txt */
 @font-face {
   font-family: 'Material Icons';
   font-style: normal;
@@ -85,6 +90,7 @@ copy_fontawesome() {
   local package=@fortawesome/fontawesome-free font
   mkdir -p "$NEW/fontawesome" "$NEW/webfonts"
   copy_file "$package" css/all.min.css "$NEW/fontawesome/all.min.css"
+  copy_file "$package" LICENSE.txt "$NEW/fontawesome/LICENSE.txt"
   for font in fa-brands-400 fa-regular-400 fa-solid-900 fa-v4compatibility; do
     copy_file "$package" "webfonts/$font.woff2" "$NEW/webfonts/$font.woff2"
     copy_file "$package" "webfonts/$font.ttf" "$NEW/webfonts/$font.ttf"
@@ -100,6 +106,7 @@ copy_text_font() {
   local slug="$1" family="$2" package="@fontsource-variable/$1"
   local dir="$NEW/google" style sheet subset name css block want
   mkdir -p "$dir"
+  copy_file "$package" LICENSE "$dir/$slug-LICENSE.txt"
   css="$(package_dir "$package")"
   for style in italic normal; do
     sheet=wght.css
