@@ -11,19 +11,21 @@ Feature: Jessica recovers a whole artifact when its publisher goes offline
   Only the first object's disposable copy on Jessica can be damaged. A cleanup
   hook restores stopped processes and checks their health even on failure.
 
-  At startup Jessica has two announcement cycles (60 seconds here) from
-  her first request to get the artifact. She may retry only when the peer reports that exact
+  Jessica has two announcement cycles (60 seconds here) from the start
+  of her restart to get the artifact. First-request success counts even if
+  she has already discovered James. She may retry only when the peer reports that exact
   CID as syncing and tells her how long to wait. After discovery both the
   cold read and the repair must succeed on the first request.
 
   @wip @whole-startup
-  Scenario: A reader asks for a release immediately after restarting
+  Scenario: A reader asks for a release after restarting
     Given the harness holds the exclusive drill lock on its owned household mesh
     And Matthew and James hold two fresh whole artifacts and Jessica holds neither
-    When the harness stops Matthew after verifying both artifacts on each source
+    When the harness starts the discovery timer and restarts Jessica
+    And the harness stops Matthew after verifying both artifacts on each source
     Then Matthew has no running storage process and does not answer direct storage requests
-    When Jessica restarts and requests the first artifact during discovery
-    Then the startup read finishes within 60 seconds and retries only after the stated delay for that syncing CID
+    When Jessica requests the first artifact without waiting for discovery
+    Then Jessica receives all original bytes within 60 seconds of starting the restart and retries only after the stated delay for that syncing CID
     And Jessica receives the original bytes from James and persists them under their byte CID
     When the harness restores Matthew after the recovery drill
     Then all three storage peers respond successfully to their storage health checks

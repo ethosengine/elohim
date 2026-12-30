@@ -37,6 +37,7 @@ interface Trial {
   second: Artifact;
   source: TransferSource;
   damaged?: Buffer;
+  restartAt?: number;
   read?: { bytes: Uint8Array; log: string; elapsed: number; retries: number; startup: boolean };
   miss?: { status: number; body: string; retryAfter: string | null; elapsed: number };
 }
@@ -113,23 +114,33 @@ When(
 );
 
 When(
-  'Jessica restarts and requests the first artifact during discovery',
+  'the harness starts the discovery timer and restarts Jessica',
   { timeout: 400_000 },
   async function (this: E2EWorld) {
     assert.ok(destructiveAllowed(), 'Requires an owned household');
     const state = trial(this);
-    await assertStopped('matthew');
+    state.restartAt = performance.now();
     await meshControl('storage-restart', 'jessica');
+  }
+);
+
+When(
+  'Jessica requests the first artifact without waiting for discovery',
+  { timeout: 65_000 },
+  async function (this: E2EWorld) {
+    const state = trial(this);
+    assert.ok(state.restartAt);
     await empty(state.first);
     await retrieve(state, true);
   }
 );
 
 Then(
-  'the startup read finishes within 60 seconds and retries only after the stated delay for that syncing CID',
+  'Jessica receives all original bytes within 60 seconds of starting the restart and retries only after the stated delay for that syncing CID',
   function (this: E2EWorld) {
-    const { read } = trial(this);
+    const { read, first } = trial(this);
     assert.ok(read?.startup);
+    verified(read.bytes, first);
     assert.ok(read.elapsed <= 60_000);
   }
 );
@@ -138,11 +149,14 @@ async function retrieve(state: Trial, startup = false) {
   await assertStopped('matthew');
   const log = peerLogPath('jessica');
   const before = await readFile(log, 'utf8');
-  const start = performance.now();
+  const start = startup ? state.restartAt : performance.now();
+  assert.ok(start);
   // The fixture allows two default announcements at boot. Steady
   // cold reads and corruption repairs still have exactly one request.
   const budget = startup ? 60_000 : 15_000;
-  const signal = AbortSignal.timeout(budget);
+  const remaining = Math.floor(budget - (performance.now() - start));
+  assert.ok(remaining > 0, 'Discovery budget expired before the first GET');
+  const signal = AbortSignal.timeout(remaining);
   let retries = 0;
   let bytes: Uint8Array;
   for (;;) {
