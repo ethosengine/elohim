@@ -6,10 +6,11 @@
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Seek};
-use std::path::Path;
 
 use cid::Cid;
-use elohim_epr_rea::{decode_flow_records, FabricError, FlowRecord};
+use elohim_epr_rea::{FabricError, FlowRecord, SidecarFlowStore};
+
+use crate::transport_store::decode_transport_records;
 
 type Result<T> = std::result::Result<T, FabricError>;
 
@@ -25,9 +26,10 @@ pub(super) struct CapturedFlowLog {
 }
 
 impl CapturedFlowLog {
-    /// Open the log and take its length under the shared lock, which is not kept.
-    pub(super) fn open(path: &Path) -> Result<Self> {
-        let file = File::open(path)?;
+    /// Open the log of a store the caller already opened, and take its length under the shared
+    /// lock, which is not kept.
+    pub(super) fn open(store: &SidecarFlowStore) -> Result<Self> {
+        let file = File::open(store.log_path())?;
         file.lock_shared()?;
         let length = file.metadata()?.len();
         file.unlock()?;
@@ -93,7 +95,7 @@ impl CapturedFlowLog {
         self.at_line_start = bytes.last().is_none_or(|byte| *byte == b'\n');
         take(&bytes);
         let text = std::str::from_utf8(&bytes).map_err(|error| not_utf8(error, start))?;
-        let records = decode_flow_records(text)?;
+        let records = decode_transport_records(text)?;
         let starts = record_starts(text, start);
         if starts.len() != records.len() {
             return Err(FabricError::Decode(

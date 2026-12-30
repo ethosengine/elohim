@@ -428,7 +428,7 @@ pub(super) fn read(
     place: Result<&Place, &str>,
     limit: u64,
 ) -> Result<Answer, PeerError> {
-    let mut log = CapturedFlowLog::open(flows.log_path()).map_err(PeerError::FlowStore)?;
+    let mut log = CapturedFlowLog::open(flows).map_err(PeerError::FlowStore)?;
     let found = place
         .map_err(unusable)
         .and_then(|place| Ok((place, place.read()?)));
@@ -475,7 +475,7 @@ pub(super) fn rebuild(
     flows: &SidecarFlowStore,
     place: Result<&Place, &str>,
 ) -> Result<(LeaseStore, LeaseRebuild, Saved), PeerError> {
-    let mut log = CapturedFlowLog::open(flows.log_path()).map_err(PeerError::FlowStore)?;
+    let mut log = CapturedFlowLog::open(flows).map_err(PeerError::FlowStore)?;
     let kept = place.map_err(unusable).and_then(Place::read);
     let extended = match kept {
         // An error in the added part is met again by the full build, which reports it.

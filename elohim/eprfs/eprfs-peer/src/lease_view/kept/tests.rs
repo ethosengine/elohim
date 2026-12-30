@@ -557,7 +557,7 @@ fn a_held_lock_delays_neither_a_reader_nor_an_appender() {
     let before = fs::read(bench.kept()).expect("kept");
     let held = lock(&bench.place.file(LOCK), Duration::ZERO).expect("lock");
     assert!(held.is_some());
-    CapturedFlowLog::open(bench.flows.log_path()).expect("the log's own lock is another one");
+    CapturedFlowLog::open(&bench.flows).expect("the log's own lock is another one");
     bench.append(&log(10, 2));
     let answer = bench.read_and_keep();
     assert_eq!(answer.way, Way::Kept { decoded: 2 });
