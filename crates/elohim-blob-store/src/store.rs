@@ -229,6 +229,9 @@ struct ServableIndex {
     layouts: std::collections::HashMap<ByteCid, Box<[ByteCid]>>,
     /// Reverse edges keep a missing-unit probe independent of inventory size.
     dependents: std::collections::HashMap<ByteCid, std::collections::HashSet<ByteCid>>,
+    /// A withdrawn layout stays reachable for repair, never for serving.
+    /// A second fault replaces the token, invalidating any older verification.
+    withdrawn: std::collections::HashMap<ByteCid, Arc<()>>,
     /// A scrub is walking the tree. Marks and removals that land meanwhile are kept
     /// here so the scrub's (older) verdicts do not overwrite them.
     scanning: bool,
@@ -238,6 +241,7 @@ struct ServableIndex {
 
 impl ServableIndex {
     fn mark(&mut self, cid: &ByteCid) {
+        self.withdrawn.remove(cid);
         self.set.insert(*cid);
         if self.scanning {
             self.removed_during_scan.remove(cid);
@@ -258,6 +262,7 @@ impl ServableIndex {
     }
 
     fn remove(&mut self, cid: &ByteCid) {
+        self.withdrawn.remove(cid);
         if let Some(units) = self.layouts.remove(cid) {
             for unit in units.iter() {
                 if let Some(parents) = self.dependents.get_mut(unit) {
@@ -268,6 +273,10 @@ impl ServableIndex {
                 }
             }
         }
+        self.hide(cid);
+    }
+
+    fn hide(&mut self, cid: &ByteCid) {
         self.set.remove(cid);
         if self.scanning {
             self.marked_during_scan.remove(cid);
@@ -719,7 +728,12 @@ impl BlobStore {
     pub async fn store(&self, data: &[u8]) -> Result<StoreResult> {
         let inner = self.inner.clone();
         let data = Bytes::copy_from_slice(data);
-        blocking(move || inner.store(&data)).await
+        blocking(move || {
+            inner
+                .store(&data)
+                .map(|stored| inner.recheck_parents(stored))
+        })
+        .await
     }
 
     /// Store a payload read from `reader`, holding at most one maximum chunk (plus the
@@ -730,7 +744,12 @@ impl BlobStore {
     {
         let inner = self.inner.clone();
         let handle = tokio::runtime::Handle::current();
-        blocking(move || inner.store_stream(BlockingReader { handle, reader })).await
+        blocking(move || {
+            inner
+                .store_stream(BlockingReader { handle, reader })
+                .map(|stored| inner.recheck_parents(stored))
+        })
+        .await
     }
 
     /// Read a whole payload, recomputing its BLAKE3 before returning a byte.
@@ -904,6 +923,7 @@ impl BlobStore {
         for gone in index.removed_during_scan.drain() {
             verified.remove(&gone);
         }
+        index.withdrawn.clear();
         index.layouts.retain(|cid, _| verified.contains(cid));
         index.dependents.retain(|_, parents| {
             parents.retain(|parent| verified.contains(parent));
@@ -1359,11 +1379,50 @@ impl Inner {
             return;
         }
         index.remove(cid);
-        if let Some(parents) = index.dependents.remove(cid) {
+        if let Some(parents) = index.dependents.get(cid).cloned() {
             for parent in parents {
-                index.remove(&parent);
+                index.hide(&parent);
+                index.withdrawn.insert(parent, Arc::new(()));
             }
         }
+    }
+
+    /// Runs on the publishing blocking worker, after releasing the write locks.
+    /// bounded-work: one streamed verification per affected withdrawn layout,
+    /// even if several repaired chunks name it. Never scan unrelated inventory.
+    fn recheck_parents(&self, stored: StoreResult) -> StoreResult {
+        let pending = {
+            let index = self.index();
+            if index.withdrawn.is_empty() {
+                return stored;
+            }
+            stored
+                .chunks
+                .iter()
+                .flat_map(|c| index.dependents.get(&c.cid).into_iter().flatten())
+                .filter_map(|cid| index.withdrawn.get(cid).map(|token| (*cid, token.clone())))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        for (cid, token) in pending {
+            let Ok(Some(Entry::Marker(bound))) = self.read_entry(&cid) else {
+                continue;
+            };
+            let Ok(chunks) = self.read_layout(&cid, &bound) else {
+                continue;
+            };
+            if !matches!(self.chunked_verdict(&cid, chunks, false), Verdict::Whole(_)) {
+                continue;
+            }
+            let mut index = self.index();
+            if index
+                .withdrawn
+                .get(&cid)
+                .is_some_and(|current| Arc::ptr_eq(current, &token))
+            {
+                index.mark(&cid);
+            }
+        }
+        stored
     }
 
     /// Mark a payload and each of its chunks servable.
@@ -2285,7 +2344,7 @@ impl Inner {
                 Err(error) => Verdict::Unknown(format!("layout record: {error}")),
                 Ok(bytes) => match Self::layout_from(cid, &bound, &bytes) {
                     Err(reason) => Verdict::Defect(reason),
-                    Ok(chunks) => self.chunked_verdict(cid, chunks),
+                    Ok(chunks) => self.chunked_verdict(cid, chunks, true),
                 },
             },
         }
@@ -2294,7 +2353,7 @@ impl Inner {
     /// Hash every chunk of a chunked payload against its own CID and the whole against
     /// `cid`. Only a definitive defect — a missing chunk, a wrong length, a hash
     /// mismatch — condemns the payload. Any other read error is [`Verdict::Unknown`].
-    fn chunked_verdict(&self, cid: &ByteCid, chunks: Vec<ChunkRef>) -> Verdict {
+    fn chunked_verdict(&self, cid: &ByteCid, chunks: Vec<ChunkRef>, update_units: bool) -> Verdict {
         let mut whole = blake3::Hasher::new();
         for chunk in &chunks {
             let bytes = match self.read_unit(&chunk.cid) {
@@ -2318,7 +2377,9 @@ impl Inner {
                     chunk.len
                 ));
             }
-            self.mark_servable(&chunk.cid);
+            if update_units {
+                self.mark_servable(&chunk.cid);
+            }
             whole.update(&bytes);
         }
         let actual = ByteCid::from_digest(*whole.finalize().as_bytes());

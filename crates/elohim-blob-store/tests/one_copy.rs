@@ -237,7 +237,7 @@ async fn a_failed_middle_chunk_withdraws_every_dependent_offer() {
     assert_eq!(store.store(&verified).await.unwrap().cid, unit);
     let repaired = store.list_servable().unwrap();
     assert!(repaired.contains(&unit));
-    assert!(!repaired.contains(&a.cid) && !repaired.contains(&b.cid));
+    assert!(repaired.contains(&a.cid) && repaired.contains(&b.cid));
     for (cid, expected) in [(a.cid, data), (b.cid, other)] {
         assert_eq!(store.get(&cid).await.unwrap().as_ref(), expected);
         assert!(store.list_servable().unwrap().contains(&cid));
@@ -388,4 +388,37 @@ async fn a_legacy_inline_copy_never_masks_a_missing_layout_unit() {
     let offers = store.list_servable().unwrap();
     assert!(offers.contains(&unit));
     assert!(!offers.contains(&a.cid));
+}
+
+#[tokio::test]
+async fn streamed_repair_excludes_a_deleted_parent_and_a_sibling_with_another_fault() {
+    let root = private_root();
+    let store = BlobStore::open_owner(root.path()).await.unwrap();
+    let mut data = bytes(47, 9 * 1024 * 1024);
+    let valid = store.store(&data).await.unwrap();
+    data.push(1);
+    let damaged = store.store(&data).await.unwrap();
+    data.push(2);
+    let deleted = store.store(&data).await.unwrap();
+    let unit = valid.chunks[1].cid;
+    assert_eq!(damaged.chunks[1].cid, unit);
+    let tail = damaged.chunks.last().unwrap().cid;
+    assert_ne!(valid.chunks.last().unwrap().cid, tail);
+    let path = |id: &str| elohim_blob_store::fanout_path(&root.path().join("chunks"), id);
+    let repair = std::fs::read(path(&unit.to_string())).unwrap();
+    std::fs::remove_file(path(&unit.to_string())).unwrap();
+    assert!(store.get_chunk(&unit).await.is_err());
+    store.delete(&deleted.cid).await.unwrap();
+    let second = std::fs::read(path(&tail.to_string())).unwrap();
+    std::fs::remove_file(path(&tail.to_string())).unwrap();
+    store
+        .store_stream(std::io::Cursor::new(repair))
+        .await
+        .unwrap();
+    let offers = store.list_servable().unwrap();
+    assert!(offers.contains(&valid.cid));
+    assert!(!offers.contains(&damaged.cid));
+    assert!(!offers.contains(&deleted.cid));
+    store.store(&second).await.unwrap();
+    assert!(store.list_servable().unwrap().contains(&damaged.cid));
 }
