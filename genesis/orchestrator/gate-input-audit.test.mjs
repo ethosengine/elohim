@@ -774,12 +774,15 @@ test('default read-set options preserve the five device-runtime gate outputs byt
   // genesis/orchestrator/gate-fence-scope.json, the rule table that epr-cli's src/flow/gate_fence/tests.rs
   // embeds. Each read set without it equals the digest it had; nothing is unresolved, and the other
   // three did not move. So a change to that table re-keys both bridges.
+  // 2026-12-30: both bridges gained planning-focus.json, planning-pilots.json and ten
+  // shift inputs. Removing just those twelve restores each previous read set exactly.
+  // Neither bridge has unresolved reads.
   const expected = new Map([
     ['elohim-storage', 'd2c747a649ec51bdf512a1ba98ea7ed2d7be1bf5e9000f0f7e67ccc84633e079'],
     ['steward-node', '71880e5df8ec21f7ab922cb880ac48829fc2e35a15be731f66d02b78b6dec89e'],
     ['elohim-ark', '9391ec9f8eebaacca2cfad5c23e7e0e3af6a0d3d3fc6ae60d6763dc1b7b5d9fd'],
-    ['cargo-bridge', '55d4e15f623e5d6b3ef12c25ea5e9e070bde19d4c33ae7471003095d0c43cd46'],
-    ['jenkins-bridge', '394511b0548be90a30ae7d643a010f52bd1d310e772eaa67d9b51cb3c64121c5'],
+    ['cargo-bridge', '18f1c27ebad277cb4525eb1c56c184128d5a353aa07177528f73391a3b6b2251'],
+    ['jenkins-bridge', 'edbb09ca22ea9b4ce936f4f071797f69707a931e9a4ff547a2086ce5c916d366'],
   ]);
   for (const [name, digest] of expected) {
     const bytes = JSON.stringify(realReadSet(name));
