@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import {
   checkElementDists, checkEvidenceRecordable, checkMeasureView, checkNodeModules, checkReadSets, checkSophiaUmd,
   main, cargoInputChange, decisionChanges, checkEprBin, checkArk, checkCargoDeny, checkCargoLocks, checkCBaselineOffer, checkStorageClientDist, checkWorkspaceDists, checkSubmodules, checkTmpdir, emitLive, NAMED_READ_SET_PROJECTS, PREFLIGHT_READ_SET_PROJECTS, onRedPolicy,
-  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts, pushedReviewedTexts, auditedPinRows,
+  fleetRollRows, docCutRows, stationTickRows, stationCheckRows, stationCheckLines, runPreflight, checkSubmodulePins, checkReviewedTexts, pushedReviewedTexts, auditedPinRows, pushedPinRows,
 } from './gate-preflight.mjs';
 import { checkAuditedPins, heldPins } from './gate-audited-pins.mjs';
 import { REVIEWED, reviewedDigest } from './landing-checks.mjs';
@@ -941,8 +941,12 @@ test('audited-pins: the hook asks before the early passes, a stale pin is a red 
   const inherits = commit();
   const two = `refs/heads/dev ${inherits} ${tip}\n${other.GATE_PUSH_REFS}`;
   assert.match(run({ GATE_PUSH_REFS: two }, real), /^\[preflight\] WARN audited-pins: [\s\S]*ran 0\ngoes on\n$/);
-  assert.deepEqual(runPreflight({ root: dir, projects: [], env: { GATE_PUSH_REFS: two }, spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } })
-    .filter(r => r.check === 'audited-pins').map(r => r.level), ['WARN']);
+  assert.deepEqual(pushedPinRows({ root: dir, projects: [{ name: 'orchestrator' }], env: { GATE_PUSH_REFS: two }, spawn, changed: ['bin/tool.py'] })
+    .map(r => r.level), ['WARN']);
+  // A replacement object cannot take a changed path out of the range.
+  git('replace', tip, plain);
+  assert.match(run(push(tip), real), /^\[preflight\] REFUSED audited-pins/);
+  git('replace', '-d', tip);
   const mark = join(dir, 'pins-mark');
   const later = refs => { writeFileSync(mark, refs); return runPreflight({ root: dir, projects: [], env: { ...push(tip), GATE_AUDITED_PINS_MARK: mark }, spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } }).some(r => r.check === 'audited-pins'); };
   assert.deepEqual([later(push(tip).GATE_PUSH_REFS), later(push(base).GATE_PUSH_REFS)], [false, true]);
