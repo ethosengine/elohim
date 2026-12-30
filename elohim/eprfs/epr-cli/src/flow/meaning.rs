@@ -6,6 +6,8 @@ use elohim_epr_rea::atom_cid;
 use serde_json::{json, Value};
 use std::{path::Path, process::ExitCode};
 
+mod workbench;
+
 fn bad(e: impl std::fmt::Display) -> FlowError {
     FlowError::InvalidArguments(e.to_string())
 }
@@ -28,7 +30,21 @@ fn report(input: &Reconciliation) -> FlowResult<Value> {
 
 pub(super) fn run(args: &[String]) -> FlowResult<ExitCode> {
     let (opts, args) = super::parse_global(args)?;
-    let usage="meaning define <definition.json> <source> | compare <proposal.json> | explain <proposal.json> [source ...] | share <proposal.json> <proposalCid> <proposal|qualification> | inbox | reading <proposal.json> <action> | propose <proposal.json> <closes-at> | respond <proposal.json> <action> <reject|abstain> <reason> | ratify <proposal.json> <action> <collective> | withdraw <attestation> <reason> [--json]";
+    if args.first().is_some_and(|s| {
+        matches!(
+            s.as_str(),
+            "discover" | "propose-mapping" | "challenge" | "revise" | "lineage"
+        )
+    }) {
+        let output = workbench::run(&opts.root, &args)?;
+        if opts.json {
+            println!("{output}");
+        } else {
+            workbench::render(&output);
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let usage="meaning discover|propose-mapping|challenge|revise|lineage (see eprfs README) | define <definition.json> <source> | compare <proposal.json> | explain <proposal.json> [source ...] | share <proposal.json> <proposalCid> <proposal|qualification> | inbox | reading <proposal.json> <action> | propose <proposal.json> <closes-at> | respond <proposal.json> <action> <reject|abstain> <reason> | ratify <proposal.json> <action> <collective> | withdraw <attestation> <reason> [--json]";
     let (verb, rest) = args.split_first().ok_or_else(|| bad(usage))?;
     let call = |function: &str, input: Value| json!({"zome":"content_store","function":function,"input":input,"submitted":false});
     let result = match (verb.as_str(), rest) {
@@ -396,6 +412,44 @@ pub(super) mod crossing {
             }
         }
         json!({"proposalDevices":proposals.len(),"qualificationDevices":qualifications.len(),"directQualificationDevices":direct.len()})
+    }
+
+    pub(super) fn lineage_rows(root: &Path) -> FlowResult<Vec<Reconciliation>> {
+        let fold = DeviceFold::read(root);
+        let rules = active_rules(&fold)?;
+        let served = fold
+            .heads
+            .as_ref()
+            .and_then(|h| h.store.as_ref())
+            .ok_or_else(|| bad("served log unavailable"))?;
+        if served.log.canonicalize()? != crate::flow::plane::flows_path(root)?.canonicalize()?
+            || fold.admission.is_none()
+            || !["proposal", "qualification"]
+                .iter()
+                .all(|k| rules.allow().shaped_kind_enabled("meaning@1", k))
+        {
+            return Err(bad("incomplete peer view"));
+        }
+        let store = ledger_view::open_raw_for_crossing(&fold.root).map_err(bad)?;
+        let events = store.events().map_err(bad)?;
+        let mut rows = Vec::new();
+        for (_, e) in events {
+            if let Some((_, p)) = admitted(&e, |device| fold.admits(device), rules.allow()) {
+                rows.push(p);
+            } else if e
+                .classified_as
+                .first()
+                .is_some_and(|s| s == "meaning:reading")
+                && station_crossing::via(&e).is_none()
+                && rules.allow().admits(&e)
+            {
+                if let Some(p) = decode(&e) {
+                    rows.push(p);
+                }
+            }
+        }
+
+        Ok(rows)
     }
 
     pub(super) fn exchange(root: &Path, publish: Option<FlowEvent>) -> FlowResult<Value> {

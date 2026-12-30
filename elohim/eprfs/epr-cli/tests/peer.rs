@@ -6452,6 +6452,11 @@ async fn meaning_qualification_returns_over_iroh_and_reconnect_is_idempotent() {
         ],
     );
     transfer(&a, &b, &a, &policy, 2).await;
+    let lineage = meaning(&a, &["lineage", cid, "--file", file]);
+    assert_eq!(lineage["peerHistory"], "available");
+    assert_eq!(lineage["total"], 2);
+    assert_eq!(lineage["items"][1]["proposalCid"], child);
+    assert_eq!(lineage["items"][1]["relation"], "child");
     let reconnected = meaning(&a, &["inbox"]);
     let rows = reconnected["historical"].as_array().unwrap();
     for expected in [&reply, &next] {
@@ -6520,5 +6525,8 @@ async fn meaning_qualification_returns_over_iroh_and_reconnect_is_idempotent() {
     );
     std::fs::write(&policy, r#"{"berth":{"channel":{"crosses":{}}}}"#).unwrap();
     assert!(planning().is_null());
+    let local = meaning(&a, &["lineage", cid, "--file", file]);
+    assert_eq!(local["peerHistory"], "unavailable");
+    assert_eq!(local["total"], 1);
     assert_eq!(meaning(&a, &["compare", file]), original);
 }

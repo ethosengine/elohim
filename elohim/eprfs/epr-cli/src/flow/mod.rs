@@ -4126,7 +4126,7 @@ fn usage() -> String {
      BLOCKED-BY-ENV against the same manifest)\n  \
      | memory collective|pin|contribute|project|feedback|graduate [--input PATH] [--session ID] [--json] [--root DIR] \
      (collective explains local declaration and strict input contracts; no network publication)\n  \
-     | meaning define|compare|explain|share|inbox|reading|propose|respond|ratify|withdraw (governance calls prepared locally) [--json]\n  \
+     | meaning discover|propose-mapping|challenge|revise|lineage|define|compare|explain|share|inbox|reading|propose|respond|ratify|withdraw (governance calls prepared locally) [--json]\n  \
      | planning (--on <plan-or-habit-path> | --inventory) [--convergence] [--perspective focus|declaration] [--explain] [--dependencies|--impact] [--station ADDRESS] [--depth N] [--limit 1..20] [--offset N] [--json] [--root DIR]\n  \
      | backlog [--unplaced] [--all] [--item backlog:<slug>[/row-<N>]] [--json] [--root DIR] \
      (every backlog file and ledger row with its folded state; declared status shown, never folded)\n  \
