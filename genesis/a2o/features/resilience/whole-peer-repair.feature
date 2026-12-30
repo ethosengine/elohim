@@ -24,6 +24,6 @@ Feature: Jessica recovers a whole artifact when its publisher goes offline
     When the harness stops James after the verified repair
     Then neither James nor Matthew has a running storage process or answers direct requests
     When Jessica requests the uncached second artifact while both sources are offline
-    Then Jessica reports the artifact missing within ten seconds and persists no copy
+    Then Jessica reports the second artifact unavailable within ten seconds, either missing or syncing with a retry delay, and persists no copy
     When the harness restores James and Matthew
     Then all three storage peers respond successfully to their storage health checks

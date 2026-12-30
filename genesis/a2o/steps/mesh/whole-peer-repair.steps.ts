@@ -36,7 +36,7 @@ interface Trial {
   source: TransferSource;
   damaged?: Buffer;
   read?: { bytes: Uint8Array; log: string; elapsed: number };
-  miss?: { status: number; body: string; elapsed: number };
+  miss?: { status: number; body: string; retryAfter: string | null; elapsed: number };
 }
 
 const trials = new WeakMap<E2EWorld, Trial>();
@@ -241,6 +241,7 @@ When(
     state.miss = {
       status: response.status,
       body: await response.text(),
+      retryAfter: response.headers.get('retry-after'),
       elapsed: performance.now() - start,
     };
     await bothDown();
@@ -248,16 +249,29 @@ When(
 );
 
 Then(
-  'Jessica reports the artifact missing within ten seconds and persists no copy',
+  'Jessica reports the second artifact unavailable within ten seconds, either missing or syncing with a retry delay, and persists no copy',
   async function (this: E2EWorld) {
     const { second, miss } = trial(this);
     assert.ok(miss);
-    assert.equal(miss.status, 404);
-    assert.equal(miss.body, 'Blob not found');
+    if (miss.status === 404) {
+      assert.equal(miss.body, 'Blob not found');
+    } else {
+      // The peer race can outlive the request. A pool or persistence 503 is a failure.
+      assert.equal(miss.status, 503);
+      assert.equal(miss.retryAfter, '5');
+      const body = JSON.parse(miss.body) as { status: string; blobCid: string };
+      assert.equal(body.status, 'syncing');
+      assert.equal(body.blobCid, second.cid);
+    }
     assert.ok(miss.elapsed <= 10_000);
     await empty(second);
     this.attach(
-      JSON.stringify({ cid: second.cid, status: miss.status, elapsedMs: Math.round(miss.elapsed) }),
+      JSON.stringify({
+        cid: second.cid,
+        status: miss.status,
+        retryAfter: miss.retryAfter,
+        elapsedMs: Math.round(miss.elapsed),
+      }),
       'application/json'
     );
   }
