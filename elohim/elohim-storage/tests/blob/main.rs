@@ -19,6 +19,7 @@ mod compute_triptych;
 #[cfg(feature = "p2p")]
 mod distribute_shards_diversity;
 mod inventory_writer_smoke;
+mod private_archive;
 mod put_blob_dual_write;
 mod rs_blob_erasure_coded_put;
 mod seed_e2e_dual_address;
