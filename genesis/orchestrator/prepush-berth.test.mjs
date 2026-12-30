@@ -529,15 +529,16 @@ test("an_effective_claim_ends_the_override_wait_on_the_short_poll", async (t) =>
   const fx = fixture(t),
     started = Date.now(),
     r = await runBlock(fx, {
+      timeout: 35000,
       env: {
         BERTH_MODES: '{"dev-integration":"P"}',
         BERTH_OVERRIDE_POLL_S: "1",
-        BERTH_PREPUSH_OVERRIDE_MAX_S: "8",
+        BERTH_PREPUSH_OVERRIDE_MAX_S: "40",
       },
     });
   assert.equal(r.status, 0, r.out);
-  // The whole override wait is 8 s. A busy device needs up to 5 s for the early way out.
-  assert.ok(Date.now() - started < 7500, r.out);
+  // The whole override wait is 40 s. The early way out took 5 s alone and 8 s on a busy device (row 359).
+  assert.ok(Date.now() - started < 30000, r.out);
   assert.match(
     r.out,
     /Phase L: the claim became effective \d+s into the override wait; proceeding \(override not needed\)/,
