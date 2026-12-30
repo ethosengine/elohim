@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 72
+version: 73
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -347,3 +347,9 @@ version: 72
   After: Band-allocation
 
   Verify: Match a current collective, device and resource to an active commitment. Refuse stale, generic, revoked and duplicated contributions. Count physical capacity once across aliases and pools.
+
+- **Pool-stock** — A collective sees missing protection and available reserve separately
+
+  After: Pool-contribution
+
+  Verify: Replay duplicate and reordered observations in two scopes. Verify coverage against required copies or reconstructible stripes and reserve against usable bytes. Trace a deficit back to its evidence. Missing evidence stays unknown.
