@@ -2456,7 +2456,9 @@ GATE_AUDITED_PINS_MARK=$(mktemp 2>/dev/null) || GATE_AUDITED_PINS_MARK=""
 gate_remove_audited_pins_mark() { [ -z "$GATE_AUDITED_PINS_MARK" ] || rm -f -- "$GATE_AUDITED_PINS_MARK"; }
 HOOK_ON_EXIT="$HOOK_ON_EXIT gate_remove_audited_pins_mark"
 export GATE_AUDITED_PINS_MARK
-if [ -n "$GATE_PUSH_REFS" ] && grep -qs -e "'--audited-pins'" genesis/orchestrator/gate-preflight.mjs; then
+if [ -n "$GATE_PUSH_REFS" ] && ! grep -qs -e "'--audited-pins'" genesis/orchestrator/gate-preflight.mjs; then
+  echo "[preflight] WARN audited-pins: this worktree's gate-preflight.mjs is older than the check, so no pin was compared here; rebase onto dev"
+elif [ -n "$GATE_PUSH_REFS" ]; then
   READING_STARTED_S=$SECONDS
   READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
   node genesis/orchestrator/gate-preflight.mjs --audited-pins

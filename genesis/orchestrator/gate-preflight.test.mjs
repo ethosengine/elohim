@@ -905,7 +905,7 @@ test('audited-pins: what could not be compared is said, never passed over', t =>
 });
 
 test('audited-pins: the hook asks before the early passes, a stale pin is a red leg, and the mark skips the later row', t => {
-  const { dir, spawn, commit, base, push } = pinnedRepo(t);
+  const { dir, git, spawn, commit, base, push } = pinnedRepo(t);
   const hook = readFileSync(fileURLToPath(new URL('../../.husky/pre-push.bash', import.meta.url)), 'utf8');
   const [start, end] = ['# Audited pins (seconds', '# ── Audited pins end'].map(mark => hook.indexOf(mark));
   assert.ok(start > 0 && end > start && end < hook.indexOf('# Nothing changed — let it through') && end < hook.indexOf('# ── .ci-ignore filter'));
@@ -928,12 +928,21 @@ test('audited-pins: the hook asks before the early passes, a stale pin is a red 
   assert.match(red, /programs\["bin\/tool\.py"\]\.sha256/);
   assert.match(red, /\nreading audited-pins ran 3\nred audited-pins: the audited-pins check is red \(above\)[^\n]*\nmarked\ngoes on\n$/);
   const other = push(tip, 'refs/heads/self/x');
-  assert.match(run(other, real), /^\[preflight\] WARN audited-pins: [\s\S]*\nreading audited-pins ran 0\nmarked\ngoes on\n$/);
+  assert.match(run(other, real), /^\[preflight\] WARN audited-pins: [\s\S]*\nreading audited-pins ran 0\ngoes on\n$/, 'after a warning the later preflight asks again');
   assert.doesNotMatch(run({ GATE_PUSH_REFS: `${push(tip).GATE_PUSH_REFS}\n${other.GATE_PUSH_REFS}` }, real), /marked/, 'several refs: the later preflight asks again');
   const broken = "process.exitCode = 1; // '--audited-pins'\n";
   assert.match(run(push(tip), broken), /\nred audited-pins: the audited-pins check could not run \(node exit 1, above\) on a push to dev or main\ngoes on\n$/);
   assert.match(run(other, broken), /\n\[preflight\] WARN audited-pins: the check could not run \(node exit 1, above\)[^\n]*\ngoes on\n$/);
-  assert.equal(run(push(tip), 'process.exitCode = 1;\n'), 'goes on\n', 'an older program would run its whole preflight');
+  assert.match(run(push(tip), 'process.exitCode = 1;\n'), /^\[preflight\] WARN audited-pins: this worktree's gate-preflight\.mjs is older[^\n]*\ngoes on\n$/, 'an older program would run its whole preflight');
+  // A new main at the tip of dev has no range of its own; and one ref's change asks nothing of another ref.
+  git('update-ref', 'refs/remotes/origin/dev', tip);
+  assert.match(run({ GATE_PUSH_REFS: `refs/heads/main ${tip} ${'0'.repeat(40)}` }, real), /^\[preflight\] REFUSED audited-pins/);
+  put(dir, 'docs/a.md', 'b\n');
+  const inherits = commit();
+  const two = `refs/heads/dev ${inherits} ${tip}\n${other.GATE_PUSH_REFS}`;
+  assert.match(run({ GATE_PUSH_REFS: two }, real), /^\[preflight\] WARN audited-pins: [\s\S]*ran 0\ngoes on\n$/);
+  assert.deepEqual(runPreflight({ root: dir, projects: [], env: { GATE_PUSH_REFS: two }, spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } })
+    .filter(r => r.check === 'audited-pins').map(r => r.level), ['WARN']);
   const mark = join(dir, 'pins-mark');
   const later = refs => { writeFileSync(mark, refs); return runPreflight({ root: dir, projects: [], env: { ...push(tip), GATE_AUDITED_PINS_MARK: mark }, spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } }).some(r => r.check === 'audited-pins'); };
   assert.deepEqual([later(push(tip).GATE_PUSH_REFS), later(push(base).GATE_PUSH_REFS)], [false, true]);
