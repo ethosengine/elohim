@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 70
+version: 71
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -335,3 +335,9 @@ version: 70
 - **Device-capacity** — A steward sees how much this device can still carry safely
 
   Verify: Compare device, volume and runtime limits with live available bytes. Protect runtime headroom. A stale observation cannot increase supply. Measure upload, memory, compute and slots independently.
+
+- **Band-allocation** — A steward reserves device capacity for distinct services
+
+  After: Device-capacity
+
+  Verify: Exercise own, dwelling, collective and commons reservations. Check the baseline commons service, explicit extra allocations, withdrawal, protected floors and a conflicting claim on the same device.
