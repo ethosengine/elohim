@@ -142,9 +142,16 @@ describe("seed-humans projection row", () => {
     expect(asked.at(-1)).toBe("POST /api/v1/identity/register");
   });
 
-  it("still tries the create when the lookup gives no answer", async () => {
-    const asked = fakeStorage(500, 409);
+  it.each([500, 503, 401])("sends no create when the lookup answers %i, and says so", async (status) => {
+    const asked = fakeStorage(status, 201);
+    const row = await seedProjectionRow(DOORWAY, housed);
+    expect(row.result).toBe("failed");
+    expect(row.error).toMatch(new RegExp(`^lookup HTTP ${status}`));
+    expect(asked).toEqual(["GET /api/v1/identity/human-matthew-manager/profile"]);
+  });
+
+  it("reports a row that another run created in between as existing", async () => {
+    fakeStorage(404, 409);
     expect(await seedProjectionRow(DOORWAY, housed)).toEqual({ result: "exists" });
-    expect(asked).toHaveLength(2);
   });
 });

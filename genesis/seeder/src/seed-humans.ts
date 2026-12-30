@@ -550,14 +550,21 @@ export async function seedProjectionRow(
   }
 
   try {
-    // 200 = the row is there; 404 = it is not. Any other answer decides nothing.
+    // 200 = the row is there; 404 = it is not. Any other answer decides nothing, and then no
+    // create is sent: it could be the very call that closes the doorway's circuit.
     const existing = await sendRetryingShed(
       () => fetch(`${doorwayUrl}/api/v1/identity/${encodeURIComponent(human.id)}/profile`),
       'GET /api/v1/identity/{id}/profile'
     );
-    await existing.body?.cancel();
+    const lookupText = await existing.text();
     if (existing.status === 200) {
       return { result: 'exists' };
+    }
+    if (existing.status !== 404) {
+      return {
+        result: 'failed',
+        error: `lookup HTTP ${existing.status}: ${lookupText.slice(0, 200)}`,
+      };
     }
 
     const res = await sendRetryingShed(() => fetch(`${doorwayUrl}/api/v1/identity/register`, {
