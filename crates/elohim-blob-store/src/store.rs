@@ -1410,6 +1410,24 @@ impl Inner {
             let Ok(chunks) = self.read_layout(&cid, &bound) else {
                 continue;
             };
+            // Check the tail first so in-order repair usually needs just one
+            // stat. A gap skips hashing the growing prefix. Presence alone
+            // never restores an offer, even for a same-length replacement.
+            if !chunks
+                .iter()
+                .rev()
+                .all(|chunk| match self.unit_len(&chunk.cid) {
+                    Ok(len) => len == u64::from(chunk.len),
+                    Err(error) => {
+                        if error.kind() == io::ErrorKind::NotFound {
+                            self.withdraw_unit(&chunk.cid);
+                        }
+                        false
+                    }
+                })
+            {
+                continue;
+            }
             if !matches!(self.chunked_verdict(&cid, chunks, false), Verdict::Whole(_)) {
                 continue;
             }
@@ -1450,14 +1468,16 @@ impl Inner {
 
     /// A chunk's bytes, from `chunks/<cid>`. Not verified here.
     fn read_unit(&self, cid: &ByteCid) -> io::Result<Vec<u8>> {
+        #[cfg(test)]
+        {
+            guard(&self.faults).unit_reads += 1;
+        }
         fs::read(self.chunk_path(cid))
     }
 
-    /// A chunk file's length; `None` when there is none.
-    fn unit_len(&self, cid: &ByteCid) -> Option<u64> {
-        fs::metadata(self.chunk_path(cid))
-            .ok()
-            .map(|meta| meta.len())
+    /// Keep a definite gap distinct from a transient failure to stat a unit.
+    fn unit_len(&self, cid: &ByteCid) -> io::Result<u64> {
+        fs::metadata(self.chunk_path(cid)).map(|meta| meta.len())
     }
 
     /// Whether `chunks/<cid>` holds exactly the bytes `cid` names.
@@ -2401,9 +2421,10 @@ impl Inner {
             Ok(Some(Entry::Inline(_))) => true,
             Ok(Some(Entry::Damaged { .. })) => false,
             Ok(Some(Entry::Marker(bound))) => self.read_layout(cid, &bound).is_ok_and(|chunks| {
-                chunks
-                    .iter()
-                    .all(|chunk| self.unit_len(&chunk.cid) == Some(u64::from(chunk.len)))
+                chunks.iter().all(|chunk| {
+                    self.unit_len(&chunk.cid)
+                        .is_ok_and(|len| len == u64::from(chunk.len))
+                })
             }),
             Ok(None) | Err(_) => false,
         }
@@ -2983,6 +3004,7 @@ mod tests {
 
     #[derive(Debug, Default)]
     pub(super) struct Faults {
+        pub unit_reads: usize,
         pub writes: usize,
         pub enospc_at: Option<usize>,
         pub crash_at: Option<usize>,
@@ -3810,6 +3832,33 @@ mod tests {
         assert!(listed.contains(&other.cid) && listed.contains(&inline.cid));
         assert!(!listed.contains(&victim.cid));
         assert_eq!(store.stats().total_blobs, 2);
+    }
+
+    #[tokio::test]
+    async fn repairing_in_order_reads_each_parent_unit_only_when_complete() {
+        let dir = private_dir();
+        let store = BlobStore::open_owner(dir.path()).await.unwrap();
+        let parent = store.store(&chunked_payload()).await.unwrap();
+        let mut repairs = Vec::new();
+        for chunk in &parent.chunks {
+            let path = store.inner.chunk_path(&chunk.cid);
+            repairs.push(fs::read(&path).unwrap());
+            fs::remove_file(path).unwrap();
+        }
+        assert!(repairs.len() > 1);
+        assert!(store.get_chunk(&parent.chunks[0].cid).await.is_err());
+        faults(&store).unit_reads = 0;
+        let last = repairs.pop().unwrap();
+        for bytes in repairs {
+            store.store(&bytes).await.unwrap();
+            let offers = store.list_servable().unwrap();
+            assert!(!offers.contains(&parent.cid));
+            assert!(!offers.contains(&parent.chunks.last().unwrap().cid));
+            assert_eq!(faults(&store).unit_reads, 0);
+        }
+        store.store(&last).await.unwrap();
+        assert!(store.list_servable().unwrap().contains(&parent.cid));
+        assert_eq!(faults(&store).unit_reads, parent.chunks.len());
     }
 
     #[tokio::test]

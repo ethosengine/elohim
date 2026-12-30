@@ -240,7 +240,7 @@ version: 69
 
   After: Store-integrity, Local-recovery
 
-  Verify: Distribute ordered chunks including a repeat and short tail. Start with an empty reader and the publisher down. Require contributions from two peers, verify ranges and full CID. Remove one required chunk, reject partial success and resume after it returns without fetching completed chunks again.
+  Verify: Distribute ordered chunks including a repeat and short tail. Start with an empty reader and the publisher down. Require contributions from two peers, verify ranges and full CID. Remove one required chunk, reject partial success and resume after it returns without fetching completed chunks again. Have a slow whole-file holder exhaust the total deadline. Check cancellation and resume from the local layout within a new authorized attempt.
 
 - **Quilt-migration** — A steward moves content between tiers without losing its protection
 
@@ -320,13 +320,13 @@ version: 69
 
   After: Shard-cold-restore, Path-delivery
 
-  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry per client within a shared 60 seconds. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass.
+  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry per client within a shared 60 seconds. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass. Queue several repairs together. Record database pool occupancy, queue time charged to the pull deadline and whether a reader can still acquire a connection. Check that cancellation releases the connections and slots.
 
 - **Parent-recheck** — After repairing a chunk the peer rechecks every affected file and offers verified files again
 
   After: Store-integrity
 
-  Verify: Corrupt two chunks across shared layouts. Repair one, check every sibling and keep any incomplete parent withdrawn. Repair the second and verify the remaining parent by its own CID. Delete a parent during withdrawal and verify it stays absent.
+  Verify: Corrupt two chunks across shared layouts. Repair one, check every sibling and keep any incomplete parent withdrawn. Repair the second and verify the remaining parent by its own CID. Delete a parent during withdrawal and verify it stays absent. Repair missing chunks in order. Check that incomplete repairs skip the growing prefix and that the final repair reads each unit once to verify the parent.
 
 - **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path
 
