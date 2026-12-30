@@ -90,3 +90,8 @@ where the elohim explains with receipts and can act — all in the friend's voic
 (.claude/memory/feedback_epr_chrome_is_the_trust_signal.md). They are the visible half of doorway-service's
 `served-under-standing` habit (doorway/doorway-service/.epr-meta/served-under-standing.habit.md), whose invariant requires the
 chrome to carry exactly these; that habit references them here rather than re-registering them, so this atom stays their one home.
+
+DELTA 2026-12-30 (status unchanged): the reading shape gave an article's text 212px beside its contents menu on every wide
+screen, and 180px under Focus. The text now has its own limit. The new scenario "On a wide screen an article keeps a comfortable
+line beside its contents menu" failed on alpha as deployed (text 212px, menu 300px); against this change served locally on alpha
+data its six steps passed, and the run's console check then failed on a script the local server had not built. Not yet run on alpha.
