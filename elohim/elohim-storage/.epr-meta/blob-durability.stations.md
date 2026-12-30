@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 75
+version: 76
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -365,3 +365,9 @@ version: 75
   After: Pool-pressure
 
   Verify: Race two requests against one allocation. Respect both floors, device limits and receiver scope. Reject a cycle, a replay and an expired grant. Leave unmet demand as an intent.
+
+- **Pool-recovery** — Two collectives verify the effect of a repair after a peer disappears
+
+  After: Pool-balance
+
+  Verify: Use two fixture collectives and an active scoped commitment. Lose a peer, transfer fresh verified bytes, remeasure both pools, replay and partition. The recipient recovers coverage and the supplier retains its reserve. One host proves no site diversity.
