@@ -133,8 +133,16 @@
 }
 
 .epr-home__focal--reading {
+  --markdown-content-margin: 0 auto 0 0;
+
   border: 0;
   background: transparent;
+}
+
+/* The markdown reader limits its own text, beside its contents menu. A limit
+   on both together left the text what the menu did not take: 212px. */
+.epr-home__focal--reading ::ng-deep .epr-focal > :not(:has(.markdown-wrapper)) {
+  display: block;
   max-width: 72ch;
 }
 
@@ -158,10 +166,24 @@
   top: 24px;
 }
 
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .epr-home__body {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
+  }
+}
+
+/* From here up the markdown reader shows its contents menu beside the text, so
+   a reading gets a wider page, a narrower rail and type that grows with it. */
+@media (width >= 1280px) {
+  .epr-home:has(.epr-home__body--reading) {
+    max-width: clamp(1200px, 640px + 50vw, 1760px);
+  }
+
+  .epr-home__body--reading {
+    --markdown-font-size: clamp(1rem, 0.75rem + 0.28vw, 1.25rem);
+
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 22vw, 368px);
   }
 }
 
@@ -518,9 +540,15 @@
 }
 
 :host(.epr-home--focused) .epr-home__focal--reading {
-  max-width: 72ch;
-  margin: 0 auto;
+  --markdown-content-margin: 0 auto;
+  --markdown-reading-width: clamp(1000px, 64vw, 1400px);
+  --markdown-font-size: clamp(1.0625rem, 0.8rem + 0.33vw, 1.3125rem);
+
   padding: 16px 16px 48px;
+}
+
+:host(.epr-home--focused) .epr-home__focal--reading ::ng-deep .epr-focal > * {
+  margin-inline: auto;
 }
 
 /* On touch the protocol chip and the buttons grow to 44px, so what they sit in

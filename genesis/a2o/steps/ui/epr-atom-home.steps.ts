@@ -135,6 +135,35 @@ Then('the legs sit in a rail beside the content', async function (this: E2EWorld
   assert.ok(await page.legsBesideContent(), 'legs are not beside the reading column');
 });
 
+When(
+  '{word} opens the atom home for {string} on a screen {int} pixels wide',
+  async function (this: E2EWorld, humanName: string, id: string, width: number) {
+    await requirePwDevice(this, humanName).page.setViewportSize({ width, height: 1080 });
+    const { page, appUrl } = home(this, humanName);
+    await page.goto(appUrl, id);
+  }
+);
+
+When('{word} presses Focus', async function (this: E2EWorld, humanName: string) {
+  const { page } = requirePwDevice(this, humanName);
+  await page.getByRole('button', { name: 'Focus', exact: true }).click();
+  await page.getByRole('button', { name: 'Leave focus' }).waitFor({ state: 'visible' });
+});
+
+Then(
+  "the article's text is at least twice as wide as its contents menu",
+  async function (this: E2EWorld) {
+    const { page } = requirePwDevice(this, 'Matthew');
+    const text = page.locator('.markdown-content p').first();
+    await text.waitFor({ state: 'visible' });
+    const line = await text.boundingBox();
+    const menu = await page.locator('.toc-sidebar').boundingBox();
+    assert.ok(line && menu, 'the article has no text or no contents menu');
+    assert.ok(menu.x + menu.width <= line.x, 'the contents menu is not beside the text');
+    assert.ok(line.width >= 2 * menu.width, `text ${line.width}px, menu ${menu.width}px`);
+  }
+);
+
 // --- legs ---
 
 Then(

@@ -156,6 +156,16 @@
 
 /* Desktop: show TOC as sidebar (Standard Mode Only) */
 @media (width >= 1280px) {
+  /* A host may size the menu and the text together, and the text itself. */
+  .markdown-wrapper:not(.embedded) {
+    max-width: var(--markdown-reading-width, none);
+    margin-inline: auto;
+  }
+
+  .markdown-wrapper:not(.embedded) .markdown-content {
+    font-size: var(--markdown-font-size, 16px);
+  }
+
   .markdown-wrapper:not(.embedded) .toc-toggle {
     display: none;
   }
@@ -190,7 +200,7 @@
   min-width: 0;
   padding: 1rem;
   max-width: 75ch;
-  margin: 0 auto;
+  margin: var(--markdown-content-margin, 0 auto);
   font-family:
     -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif,
     'Apple Color Emoji', 'Segoe UI Emoji';
