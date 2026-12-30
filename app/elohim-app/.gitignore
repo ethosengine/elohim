@@ -52,4 +52,5 @@ Thumbs.db
 /src/assets/sophia-plugin/
 /src/assets/react/
 /src/assets/fonts/
+/.fonts.*/
 /src/assets/apps-sw.js
