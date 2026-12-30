@@ -1140,13 +1140,38 @@ exit 0
                 run(&["device", "supervise", "--status"]).contains("peer: ready pid")
             });
         }
-        let result = command()
+        // Even if a different worker is busy, session start must pin
+        // current before a later trial can move the device head.
+        let session = || {
+            let mut cmd = command();
+            cmd.env("ELOHIM_SESSION_ID", "trial-session")
+                .env("ELOHIM_SESSION_OWNER_PID", std::process::id().to_string());
+            cmd
+        };
+        let pin = || {
+            let bytes = fs::read(d.path("epr-store/sessions/trial-session")).unwrap();
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["cid"].clone()
+        };
+        {
+            let _busy = d.hold("worker.lock");
+            let fast = session().args(["device", "arrive"]).output().unwrap();
+            eprintln!("{}", text(&fast.stderr));
+            assert!(fast.status.success());
+            within(30, "detached worker observed the busy lock", || {
+                fs::read_to_string(d.path("key/arrival/arrival.log"))
+                    .is_ok_and(|s| s.contains("another worker"))
+            });
+            assert_eq!(current(), cid);
+            assert_eq!(pin(), cid);
+        }
+        let result = session()
             .args(["device", "arrive", "--worker"])
             .output()
             .unwrap();
         eprintln!("{}", text(&result.stderr));
         assert!(result.status.success());
         assert_eq!(current(), next);
+        assert_eq!(pin(), cid);
         let receipt = d.path("epr-store/peer-trial/last.json");
         if trigger == Trigger::FirstArrival {
             assert!(!receipt.exists());

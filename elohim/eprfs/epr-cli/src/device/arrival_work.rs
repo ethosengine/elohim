@@ -56,15 +56,8 @@ fn each_tool(root: &Path, long: bool) -> Result<()> {
                 .map(|(cid, _)| cid)
         };
         let before = current();
-        // Trials belong to the detached worker. Never block the session-start hook.
-        #[cfg(feature = "peer")]
-        if !long
-            && tool == "epr"
-            && before.is_some()
-            && super::supervise::peer_trial_available(root)
-        {
-            continue;
-        }
+        // The fast path still repairs the launcher and pins verified
+        // current. Only the detached worker follows and tries new bytes.
         let result = (|| {
             let store = crate::bin::payload_store_configured(
                 Store::from_environment(tool, &registry)?,

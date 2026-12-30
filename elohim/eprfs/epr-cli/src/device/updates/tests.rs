@@ -775,9 +775,13 @@ fn status_says_what_is_offered_installed_and_fetched() {
     assert!(two.line.contains(&still), "{}", two.line);
 
     // A session installed it after the look.
-    assert!(say_with(seen(Outcome::Fetched), "new")
-        .line
-        .contains("was installed since"));
+    assert!(detail.contains("to install from the matching published checkout"));
+    let promoted = say_with(seen(Outcome::Fetched), "new");
+    assert!(promoted.line.contains("was installed since"));
+    let detail = promoted.detail.join("\n");
+    assert!(detail.contains("installed: new"), "{detail}");
+    assert!(detail.contains("installed at last look: old"), "{detail}");
+    assert!(!detail.contains("to install"), "{detail}");
 }
 
 #[test]

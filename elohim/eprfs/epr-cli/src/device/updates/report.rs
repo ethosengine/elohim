@@ -160,12 +160,13 @@ pub(super) fn say(
     let mut lines = Vec::new();
     let mut state = State::Ok;
     for (name, tool) in &record.tools {
-        let (tool_state, line) = tool_line(name, tool, installed(name).as_deref());
+        let current = installed(name);
+        let (tool_state, line) = tool_line(name, tool, current.as_deref());
         if state == State::Ok || tool_state == State::Unknown {
             state = tool_state;
         }
         detail.push(line.clone());
-        detail.extend(tool_detail(name, tool));
+        detail.extend(tool_detail(name, tool, current.as_deref()));
         lines.push(line);
     }
     for (name, receipt) in &record.trials {
@@ -277,7 +278,7 @@ fn tool_line(name: &str, tool: &Tool, installed: Option<&str>) -> (State, String
     }
 }
 
-fn tool_detail(name: &str, tool: &Tool) -> Vec<String> {
+fn tool_detail(name: &str, tool: &Tool, current: Option<&str>) -> Vec<String> {
     let build = |build: &Option<Build>, none: &str| {
         build.as_ref().map_or_else(
             || none.to_owned(),
@@ -300,7 +301,11 @@ fn tool_detail(name: &str, tool: &Tool) -> Vec<String> {
         ("none newer", "no")
     };
     let mut lines = vec![
-        format!("  installed: {}", build(&tool.installed, "unknown")),
+        format!("  installed: {}", current.unwrap_or("unknown")),
+        format!(
+            "  installed at last look: {}",
+            build(&tool.installed, "unknown")
+        ),
         format!("  newest available: {}", build(&tool.newest, none)),
         format!("  fetched: {}", build(&tool.fetched, not_here)),
     ];
@@ -313,7 +318,15 @@ fn tool_detail(name: &str, tool: &Tool) -> Vec<String> {
     if let Some(trial) = &tool.trial {
         lines.push(format!("  trial: {}", plain(trial)));
     }
-    if tool.outcome == Outcome::Fetched {
+    if tool.outcome == Outcome::Fetched
+        && current.is_some_and(|cid| {
+            tool.fetched.as_ref().is_some_and(|f| f.release != cid)
+                && tool
+                    .installed
+                    .as_ref()
+                    .is_some_and(|old| old.release == cid)
+        })
+    {
         lines.push(format!("  to install from the matching published checkout use epr bin follow --tool {name} --repo <checkout>"));
     }
     lines.extend(tool.why.iter().map(|why| format!("  why: {}", plain(why))));
