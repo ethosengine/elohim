@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 73
+version: 74
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -353,3 +353,9 @@ version: 73
   After: Pool-contribution
 
   Verify: Replay duplicate and reordered observations in two scopes. Verify coverage against required copies or reconstructible stripes and reserve against usable bytes. Trace a deficit back to its evidence. Missing evidence stays unknown.
+
+- **Pool-pressure** — A collective recognizes persistent pressure and imminent loss
+
+  After: Pool-stock
+
+  Verify: Compare stock and replenishment with declared bounds. Check one transient, sustained depletion, immediate loss, recovery margin, cooldown and stale inputs. Show a demand only within authorized scope.
