@@ -118,6 +118,15 @@ fn parse_args(args: &[String]) -> CovResult<Args> {
 
 /// Entry point invoked by `main` for `epr covenant …`.
 pub fn run(args: &[String]) -> CovResult<ExitCode> {
+    // Asked first or right after the verb. Further on, `-h` can be the value of a flag.
+    if args
+        .iter()
+        .take(2)
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        println!("{}", usage());
+        return Ok(ExitCode::SUCCESS);
+    }
     let verb = args.first().map(String::as_str).ok_or_else(usage)?;
     if !matches!(verb, "offer" | "record" | "check" | "show") {
         return Err(format!("unknown covenant command `{verb}`\n{}", usage()));

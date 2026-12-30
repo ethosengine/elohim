@@ -159,6 +159,24 @@ fn the_verbs_that_check_before_a_push_answer_help_on_stdout() {
 }
 
 #[test]
+fn the_verbs_about_this_device_and_its_covenant_answer_help_on_stdout() {
+    for (args, option) in [
+        (["device", "status"], "--would"),
+        (["device", "arrive"], "--strict"),
+        (["device", "updates"], "epr device updates"),
+        (["covenant", "show"], "--session"),
+    ] {
+        let out = answer(&[args[0], args[1], "--help"]);
+        assert!(
+            out.contains(option),
+            "{args:?} does not name {option}: {out}"
+        );
+        assert_eq!(answer(&[args[0], args[1], "-h"]), out);
+    }
+    assert!(answer(&["covenant", "--help"]).contains("covenant"));
+}
+
+#[test]
 fn the_flow_family_answers_help_on_stdout() {
     let out = answer(&["flow", "--help"]);
     assert!(out.contains("memory"), "{out}");
