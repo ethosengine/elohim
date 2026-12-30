@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 71
+version: 72
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -341,3 +341,9 @@ version: 71
   After: Device-capacity
 
   Verify: Exercise own, dwelling, collective and commons reservations. Check the baseline commons service, explicit extra allocations, withdrawal, protected floors and a conflicting claim on the same device.
+
+- **Pool-contribution** — A collective can draw only on contributions its members authorized
+
+  After: Band-allocation
+
+  Verify: Match a current collective, device and resource to an active commitment. Refuse stale, generic, revoked and duplicated contributions. Count physical capacity once across aliases and pools.
