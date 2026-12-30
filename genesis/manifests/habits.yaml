@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Parent-recheck, Chunk-restore, Path-delivery and Repair-contention, status unchanged). Blob-store gate and 42 focused storage tests passed on the development build. Two damaged chunks, a deleted file, interrupted ordered recovery on four local stores with controlled peer replies, shared progress and expiring path estimates have local coverage. Live overlap, independent stewards and physical failure domains remain open.
-    evidence-fingerprint: sha256:38460cc131bd14c2
-    evidence-bytes: 43154
-    evidence-entries: 39
+      DELTA 2026-12-30 (Shard-inventory and Repair-contention, status unchanged). Household 20261230T151348Z-ed3abca7 found stale status after restart. In 20261230T152212Z-f2de29b3 the cold single read and whole repair passed, but two readers waited on the stopped holder while James held usable indices, and an outstanding search hid the local gap. Check fresh accepting projections, public references and connected holders before counting progress. Retain both failed runs alongside the next trial.
+    evidence-fingerprint: sha256:9a1d5fbc7615789e
+    evidence-bytes: 43650
+    evidence-entries: 40
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

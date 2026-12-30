@@ -977,16 +977,14 @@ async fn deliverability_lookup(
     )
 }
 
-/// Fix B syncing-status JSON body for the `GET /blob/{hash}` route: the
-/// in-request heal budget expired while bytes are still being pulled from peers
-/// in the background. Paired with a 503 + `Retry-After: 5`. Deliberately
-/// distinct from the `FinalizeFailed` 503 bodies (which are plain text) so a
-/// client can tell "syncing, retry" from "finalize failed, retry".
-fn syncing_blob_body(hash: &str) -> String {
-    format!(
-        r#"{{"status":"syncing","blobCid":"{}","hint":"bytes are being pulled from peers; retry"}}"#,
-        hash
-    )
+/// A pending fetch can coexist with a known local gap. Keep the specific
+/// missing unit visible while the caller waits for the next retry.
+fn syncing_blob_body(hash: &str, gap: Option<String>) -> String {
+    let mut body = serde_json::json!({"status":"syncing","blobCid":hash,"hint":"bytes are being pulled from peers; retry"});
+    if let Some(gap) = gap {
+        body["incomplete"] = gap.into();
+    }
+    body.to_string()
 }
 
 /// Fix B syncing-status JSON body for the `/apps/` resolver. Same shape as
@@ -4655,7 +4653,7 @@ impl HttpServer {
     /// Map a peer-heal outcome onto the `/blob` route's response shape.
     ///
     /// `local_gap` and `manifest` carry forward what the local read already
-    /// learned: the gap names the missing shard in a terminal 404, and the
+    /// learned: the gap names the missing shard during or after a heal, and the
     /// manifest supplies the mime type/ETag for bytes a peer just supplied —
     /// the arm this diff's shard-gap→peer-heal fall-through newly reaches.
     fn blob_response_for_heal(
@@ -4665,6 +4663,12 @@ impl HttpServer {
         local_gap: Option<(usize, String)>,
         manifest: Option<&ShardManifest>,
     ) -> Response<Full<Bytes>> {
+        let gap = || {
+            local_gap.as_ref().map(|(index, cid)| {
+                let count = manifest.map_or(0, |m| m.custody_units().len());
+                format!("Blob incomplete: shard {index} of {count} ({cid}) missing")
+            })
+        };
         match outcome {
             BlobHealOutcome::Bytes { bytes, healed_from } => {
                 if healed_from.is_some() {
@@ -4693,38 +4697,32 @@ impl HttpServer {
                     .unwrap()
             }
             BlobHealOutcome::Syncing { started } => {
-                // Fix B: the peer-heal exceeded its in-request budget; the
-                // fetch continues in the background. Degrade with a
-                // syncing 503 + Retry-After (distinct JSON body from the
-                // FinalizeFailed plain-text 503s above) instead of
-                // blocking the request open for the full cross-peer race.
                 debug!(hash = %hash, background_fetch = started, "Fix B: heal budget expired — returning syncing 503");
+                // Only the stripe scan observed an individual missing unit.
+                let observed = manifest
+                    .zip(local_gap.as_ref())
+                    .filter(|(m, (index, cid))| {
+                        m.shards()
+                            .nth(*index)
+                            .is_some_and(|(_, shard)| shard.cid.to_string() == *cid)
+                    })
+                    .and_then(|_| gap());
                 Self::with_cors_headers(Response::builder())
                     .status(StatusCode::SERVICE_UNAVAILABLE)
                     .header(header::RETRY_AFTER, "5")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Full::new(Bytes::from(syncing_blob_body(hash))))
+                    .body(Full::new(Bytes::from(syncing_blob_body(hash, observed))))
                     .unwrap()
             }
             // Nothing local, nothing from peers. Naming the absent shard keeps
             // a partially-replicated composite distinguishable from an unknown
             // blob — the peer race has now been tried either way.
-            BlobHealOutcome::NotFound => match local_gap {
-                Some((index, shard_cid)) => {
-                    let total_shards = manifest.map(|m| m.custody_units().len()).unwrap_or(0);
-                    warn!(
-                        hash = %hash,
-                        shard_index = index,
-                        shard_cid = %shard_cid,
-                        shards = total_shards,
-                        "Blob manifest resolved but a shard is missing locally and no peer served it"
-                    );
+            BlobHealOutcome::NotFound => match gap() {
+                Some(detail) => {
+                    warn!(hash = %hash, %detail, "no peer served the missing shard");
                     Self::with_cors_headers(Response::builder())
                         .status(StatusCode::NOT_FOUND)
-                        .body(Full::new(Bytes::from(format!(
-                            "Blob incomplete: shard {} of {} ({}) missing",
-                            index, total_shards, shard_cid
-                        ))))
+                        .body(Full::new(Bytes::from(detail)))
                         .unwrap()
                 }
                 None => {
@@ -22687,7 +22685,12 @@ mod apps_resolver_heal_tests {
     #[test]
     fn syncing_blob_body_is_syncing_json() {
         let cid = compute_bytes_cid(b"syncing").to_string();
-        let body = syncing_blob_body(&cid);
+        let body = syncing_blob_body(&cid, None);
+        let gap = "Blob incomplete: shard 2 of 35 (unit) missing";
+        let pending: serde_json::Value =
+            serde_json::from_str(&syncing_blob_body(&cid, Some(gap.to_owned()))).unwrap();
+        assert_eq!(pending["incomplete"], gap);
+        assert_eq!(pending["blobCid"], cid);
         let v: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
         assert_eq!(v["status"], "syncing");
         assert_eq!(v["blobCid"], cid);

@@ -136,7 +136,11 @@ struct ShardRaces {
 }
 
 impl ShardRaces {
-    fn new(manifest: &ShardManifest, local: &HashMap<usize, Vec<u8>>) -> Self {
+    fn new(
+        manifest: &ShardManifest,
+        local: &HashMap<usize, Vec<u8>>,
+        connected_holder: impl Fn(usize) -> bool,
+    ) -> Self {
         let mut ready = VecDeque::new();
         let mut spares = Vec::with_capacity(manifest.stripes.len());
         let width = usize::from(manifest.data_shards()) + usize::from(manifest.erasure.parity);
@@ -153,6 +157,11 @@ impl ShardRaces {
             let mut absent: VecDeque<_> = (start..start + width)
                 .filter(|i| !local.contains_key(i))
                 .collect();
+            // A usable parity index beats waiting on the vanished publisher.
+            // Preserve the complete spare list, including iroh-only paths.
+            absent
+                .make_contiguous()
+                .sort_by_key(|index| !connected_holder(*index));
             let needed = absent
                 .len()
                 .saturating_sub(usize::from(manifest.erasure.parity));
@@ -291,8 +300,6 @@ async fn fetch_units(
         }
     }
 
-    let mut plan = plan_shard_holders(&units, composite_holders, &per_shard_hosts);
-
     // Local-first: a shard already on disk needs no race at all. Splitting
     // this from the network plan keeps `distinct_source_peers` honest (only
     // network-served shards count) and avoids wasting a swarm slot on a
@@ -319,7 +326,41 @@ async fn fetch_units(
         .blob_store
         .recovery
         .get_or_init(|| recovery::Recovery::new(params.total_inflight));
-    let mut races = ShardRaces::new(manifest, &fetched);
+    let mut plan = plan_shard_holders(&units, composite_holders, &per_shard_hosts);
+    if !manifest.stripes.is_empty() && !params.connected.is_empty() {
+        if let Some(scope) = recovery::public_scope(conn, &manifest.blob_cid) {
+            let mut hints = HashMap::new();
+            recovery::include_announced_holders(
+                conn,
+                &scope,
+                fresh_after,
+                &units,
+                &fetched,
+                params.connected,
+                &mut hints,
+            );
+            // A hint cannot displace inventory, including the rotated
+            // composite fallback which iroh truncates to one batch.
+            for (cid, candidates) in &mut plan {
+                if let Some(peers) = hints.get(cid) {
+                    for peer in peers {
+                        if !candidates.contains(peer) {
+                            candidates.push(peer.clone());
+                        }
+                    }
+                    per_shard_hosts
+                        .entry(*cid)
+                        .or_default()
+                        .extend(peers.iter().cloned());
+                }
+            }
+        }
+    }
+    let mut races = ShardRaces::new(manifest, &fetched, |index| {
+        per_shard_hosts
+            .get(&units[index])
+            .is_some_and(|hosts| hosts.iter().any(|p| params.connected.contains(p)))
+    });
     let mut scheduled_units = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
     let mut results = FuturesUnordered::new();
@@ -1160,9 +1201,20 @@ mod tests {
     }
 
     #[test]
+    fn connected_parity_precedes_a_missing_publishers_index_without_losing_the_spare() {
+        let (rs, _) = rs_4_7(b"three held");
+        let local = HashMap::from([(0, vec![]), (3, vec![]), (6, vec![])]);
+        let mut races = ShardRaces::new(&rs, &local, |i| i == 5);
+        assert_eq!(races.ready.pop_front(), Some(5));
+        assert!(races.ready.is_empty());
+        races.finish(5, false);
+        assert_eq!(races.ready.pop_front(), Some(1));
+    }
+
+    #[test]
     fn rs_4_7_stops_admitting_races_at_four_landed_shards() {
         let (rs, _) = rs_4_7(b"seven bytes of payload");
-        let mut races = ShardRaces::new(&rs, &HashMap::new());
+        let mut races = ShardRaces::new(&rs, &HashMap::new(), |_| false);
         assert_eq!(races.ready.len(), 4);
         while let Some(index) = races.ready.pop_front() {
             races.finish(index, true);
@@ -1175,7 +1227,7 @@ mod tests {
     fn rs_4_7_miss_admits_one_bounded_replacement() {
         let (rs, _) = rs_4_7(b"first three landed");
         let local = HashMap::from([(0, vec![]), (1, vec![]), (2, vec![])]);
-        let mut races = ShardRaces::new(&rs, &local);
+        let mut races = ShardRaces::new(&rs, &local, |_| false);
         for expected in 3..7 {
             assert_eq!(races.ready.len(), 1);
             let index = races.ready.pop_front().unwrap();
@@ -1305,7 +1357,7 @@ mod tests {
     #[test]
     fn chunked_manifest_never_skips_a_missing_shard() {
         let manifest = chunked(b"a small chunked payload");
-        let mut races = ShardRaces::new(&manifest, &HashMap::new());
+        let mut races = ShardRaces::new(&manifest, &HashMap::new(), |_| false);
         assert_eq!(races.ready.pop_front(), Some(0));
         races.finish(0, false);
         assert_eq!(races.missing, 1);

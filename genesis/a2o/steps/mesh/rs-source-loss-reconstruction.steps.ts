@@ -728,8 +728,25 @@ Then(
     });
     const text = await response.text();
     const elapsedMs = performance.now() - start;
-    assert.equal(response.status, 404, 'expected a declared incomplete artifact');
-    assert.match(text, /^Blob incomplete: shard \d+ of 35 \([^)]+\) missing$/);
+    let detail = text;
+    if (response.status === 503) {
+      const body = JSON.parse(text) as { status: string; blobCid: string; incomplete?: string };
+      assert.equal(body.status, 'syncing');
+      assert.equal(body.blobCid, hash);
+      assert.match(response.headers.get('retry-after') ?? '', /^[1-9]\d*$/);
+      assert.ok(body.incomplete, 'syncing alone cannot prove an incomplete artifact');
+      detail = body.incomplete;
+    } else {
+      assert.equal(response.status, 404, 'expected a declared incomplete artifact');
+    }
+    const gap = /^Blob incomplete: shard (\d+) of 35 \(([^)]+)\) missing$/.exec(detail);
+    assert.ok(gap, 'missing shard detail');
+    const position = Number(gap[1]);
+    const placement = stateFor(this).placement;
+    assert.ok(placement);
+    const shard = placement.stripes.flatMap(stripe => stripe.shards)[position];
+    assert.equal(shard?.cid, gap[2], 'reported gap does not match this layout');
+    assert.equal(await localHead('jessica')(gap[2]), undefined, 'reported gap is locally present');
     assert.ok(elapsedMs <= 10_000);
     await assertIsolatedInventory(this);
     this.attach(

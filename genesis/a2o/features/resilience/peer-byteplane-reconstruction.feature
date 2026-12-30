@@ -47,7 +47,9 @@ Feature: A household artifact remains readable after its storing peer stops
   If James also goes offline before the first read, Jessica lacks the
   fourth index needed to reconstruct a stripe. She must report the
   incomplete artifact within ten seconds and keep her existing shards
-  available for recovery. A generic missing file or an unavailable
+  available for recovery. Jessica names a missing shard and its position.
+  If the search is still running, she also names the artifact and tells
+  the reader when to retry. A generic missing file or an unavailable
   storage service would leave the member guessing what happened.
 
   Each scenario uses fresh bytes. The harness restarts every process it
