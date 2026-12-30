@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 76
+version: 77
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -164,7 +164,7 @@ version: 76
 
 - **Archive-yield** — An interactive draw stays responsive while archive replication runs
 
-  After: Path-delivery
+  After: Path-delivery, Repair-contention
 
   Verify: Measure idle and saturated interactive reads under each declared peer budget. Account queued, throttled and failed transfers separately and show archive progress after the foreground load ends.
 
@@ -234,7 +234,7 @@ version: 76
 
   After: Store-integrity, Local-recovery
 
-  Verify: On the owned household publish an unchunked object, stop the publisher, prove the reader starts empty and retrieve from a named survivor. Compare length and byte CID. Withhold the last eligible source and require a bounded unavailable result. Restore the process on every exit.
+  Verify: On the owned household publish an unchunked object, stop the publisher, prove the reader starts empty and retrieve from a named survivor. Compare length and byte CID. Withhold the last eligible source and require a bounded unavailable result. Restore the process on every exit. Test immediate restart separately. Allow CID-specific syncing with delayed retry only within a predeclared discovery budget. Keep the steady cold read strict.
 
 - **Chunk-restore** — A cold reader assembles a chunked object from surviving peers
 
@@ -256,7 +256,7 @@ version: 76
 
 - **Household-storage** — A household can recover every supported storage path after losing a peer
 
-  After: Parent-recheck, Whole-restore, Chunk-restore, Shard-cold-restore, Repair-contention, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
+  After: Parent-recheck, Whole-restore, Chunk-restore, Shard-cold-restore, Repair-contention, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield, Pool-recovery
 
   Verify: On one identified revision and topology run all six paths without publisher or warm reader. Attach inventories, refusal controls, actual serving peers, transfer and repair times, budgets and final verified coverage by object and stripe. Require all six passing and cleanup verified. Label the result single-host process loss only.
 
@@ -318,7 +318,7 @@ version: 76
 
 - **Repair-contention** — A reader can finish a cold draw while background repair pursues the same bytes
 
-  After: Shard-cold-restore, Path-delivery
+  After: Shard-cold-restore, Path-delivery, Pool-contribution
 
   Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry per client within a shared 60 seconds. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass. Queue several repairs together. Record database pool occupancy, queue time charged to the pull deadline and whether a reader can still acquire a connection. Check that cancellation releases the connections and slots.
 
@@ -329,6 +329,8 @@ version: 76
   Verify: Corrupt two chunks across shared layouts. Repair one, check every sibling and keep any incomplete parent withdrawn. Repair the second and verify the remaining parent by its own CID. Delete a parent during withdrawal and verify it stays absent. Repair missing chunks in order. Check that incomplete repairs skip the growing prefix and that the final repair reads each unit once to verify the parent.
 
 - **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path
+
+  After: Band-allocation
 
   Verify: Compare a fast NAS, a constrained uplink, an intermittent peer, a slow archive and an unknown path. Separate transport, sample age, size and confidence from the pledge. Exercise saturation, expiry, exploration, the configured floor and cap. Check that bad bytes never improve the estimate and a slow contribution never loses custody credit for its speed.
 

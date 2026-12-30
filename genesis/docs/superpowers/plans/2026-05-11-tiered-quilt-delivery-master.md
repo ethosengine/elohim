@@ -91,6 +91,55 @@ writer in Salvage-activation. Count possession and an active promise separately.
 
 #### Prove household recovery before runtime integration
 
+- [ ] **Device-capacity** — A steward sees how much this device can still carry safely (serves blob-durability)
+
+- [ ] **Band-allocation** — A steward reserves device capacity for distinct services (serves blob-durability)
+
+- [ ] **Pool-contribution** — A collective can draw only on contributions its members authorized (serves blob-durability)
+
+- [ ] **Pool-stock** — A collective sees missing protection and available reserve separately (serves blob-durability)
+
+- [ ] **Pool-pressure** — A collective recognizes persistent pressure and imminent loss (serves blob-durability)
+
+- [ ] **Pool-balance** — A collective can ask another to restore a deficit within existing authority (serves blob-durability)
+
+- [ ] **Pool-recovery** — Two collectives verify the effect of a repair after a peer disappears (serves blob-durability)
+
+The library keeps verified copies on two peers. When one disappears,
+the survivor sends the release to the workshop. The workshop can hold
+that copy while it has room above the reserve its members need. Both collectives check their
+stocks again after a transfer. The library checks what it can recover.
+The workshop checks what it can still promise. A second observation of
+the same repair earns no extra capacity or credit.
+
+Use the device footprint design of October 6 for the own, dwelling,
+collective and commons bands. Divide usable storage after runtime headroom.
+Leave each unused reservation reclaimable. Count a physical volume once.
+An extra allocation requires the steward's assent on that device and a
+current commitment for that recipient. A commons offer with no recipient
+can serve the commons. It cannot authorize a draw by a named pool.
+
+The October 4 commons pool design supplies the collective and commitment
+model. Keep the first trial to public bytes and fixture memberships. A
+broader rollout waits for a verified binding from the collective named by
+membership to the recipient action on the promise. Hold the work whenever
+that binding is unknown. No balance signal changes consent.
+
+Compare verified coverage and unallocated headroom separately. Inspect
+the rate of replenishment and the rate of loss in the same window.
+Coalesce repeated demand. Recheck the supplier's floor at admission,
+release unused reservations on cancellation and check both sides again
+after delivery. Keep a deficit open if evidence expires. Preserve local
+reads when a pool disappears.
+
+`blob-durability/Pool-recovery` supplies the loss and reserve evidence for
+`dataplane-convergence/Peer-performance`. Replay the same cold draw with
+one, two and three eligible holders, retaining the budgets and device facts.
+`blob-durability/Store-pressure` needs the retained and reclaimable bytes
+from release-retention. Verify that cache reclamation keeps every pinned,
+running and pledged object readable. Measure pool occupancy, peak bytes,
+upload limits and CPU pressure independently.
+
 - [ ] **Parent-recheck** — After repairing a chunk the peer rechecks every affected file and offers verified files again (serves blob-durability)
 
 - [ ] **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path (serves blob-durability)
