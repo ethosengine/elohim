@@ -16,6 +16,7 @@
           "app/elohim-app/tsconfig*.json",
           "app/elohim-app/package.json",
           "app/elohim-app/vite.config.ts",
+          "app/elohim-app/scripts/fetch-fonts.sh",
           "app/elohim-library/**",
           "app/elohim-elements/**",
           "app/lamad/**",
