@@ -73,6 +73,8 @@ pub fn storage_error(error: BlobStoreError) -> StorageError {
 
 /// Blob storage manager. Cheap to share: the state lives behind one `Arc`.
 pub struct BlobStore {
+    #[cfg(feature = "p2p")]
+    pub(crate) recovery: std::sync::OnceLock<crate::p2p::blob_swarm::recovery::Recovery>,
     core: elohim_blob_store::BlobStore,
 }
 
@@ -94,12 +96,18 @@ impl BlobStore {
                 }
             });
         }
-        Ok(Self { core })
+        Ok(Self {
+            #[cfg(feature = "p2p")]
+            recovery: Default::default(),
+            core,
+        })
     }
 
     /// A store in a fresh temporary directory (tests).
     pub fn new_memory() -> Self {
         Self {
+            #[cfg(feature = "p2p")]
+            recovery: Default::default(),
             core: elohim_blob_store::BlobStore::new_memory(),
         }
     }

@@ -156,13 +156,34 @@ pub async fn race_fetch_budgeted(
     parallelism: usize,
     budget: &FetchBudget,
 ) -> FetchOutcome {
+    race_planned(
+        cid,
+        candidates,
+        cmd_tx,
+        is_connected,
+        parallelism,
+        budget,
+        &super::transport_paths::DeliveryWindow::fixed(budget.stall_deadline),
+    )
+    .await
+}
+
+pub(super) async fn race_planned(
+    cid: &ByteCid,
+    candidates: Vec<String>,
+    cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
+    is_connected: impl Fn(&str) -> bool,
+    parallelism: usize,
+    budget: &FetchBudget,
+    window: &super::transport_paths::DeliveryWindow,
+) -> FetchOutcome {
     let connected: Vec<String> = candidates.into_iter().filter(|p| is_connected(p)).collect();
     if connected.is_empty() {
         return FetchOutcome::NoCandidates;
     }
     match tokio::time::timeout(
         budget.total_deadline,
-        race_batches(cid, connected, cmd_tx, parallelism.max(1), budget),
+        race_batches(cid, connected, cmd_tx, parallelism.max(1), budget, window),
     )
     .await
     {
@@ -211,6 +232,7 @@ async fn race_batches(
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
     parallelism: usize,
     budget: &FetchBudget,
+    window: &super::transport_paths::DeliveryWindow,
 ) -> FetchOutcome {
     let mut iter = connected.into_iter();
     // bounded-work: at most `budget.retries` batches of `parallelism` racers, each
@@ -229,7 +251,9 @@ async fn race_batches(
             };
             let cmd_tx = cmd_tx.clone();
             let cid = *cid;
-            let stall = budget.stall_deadline;
+            let stall = window
+                .for_path(&peer_label, super::transport_paths::Transport::Libp2p)
+                .min(budget.stall_deadline);
             let started = std::time::Instant::now();
             let handle = tokio::spawn(async move {
                 let (reply_tx, reply_rx) = oneshot::channel();
@@ -261,19 +285,24 @@ async fn race_batches(
             let Ok((peer, started, reply)) = joined else {
                 continue;
             };
-            let ok = reply.is_ok();
-            crate::p2p::transport_paths::global().record(
-                &peer,
-                crate::p2p::transport_paths::Transport::Libp2p,
-                crate::p2p::transport_paths::OpClass::Small,
-                ok.then(|| started.elapsed()),
-                ok,
-                false,
-            );
-            let Ok(reply) = reply else { continue };
+            let observe = |ok: bool| {
+                crate::p2p::transport_paths::global().record(
+                    &peer,
+                    crate::p2p::transport_paths::Transport::Libp2p,
+                    crate::p2p::transport_paths::OpClass::Small,
+                    ok.then(|| started.elapsed()),
+                    ok,
+                    false,
+                );
+            };
+            let Ok(reply) = reply else {
+                observe(false);
+                continue;
+            };
             match reply {
                 BlobFetchReply::Bytes(bytes) => {
                     if bytes.len() as u64 > budget.max_bytes {
+                        observe(false);
                         tracing::warn!(
                             target: "elohim_storage::blob_fetch",
                             cid = %cid, source_peer = %peer, size = bytes.len(),
@@ -283,6 +312,13 @@ async fn race_batches(
                         continue;
                     }
                     if verify_fetched_bytes(&bytes, cid) {
+                        observe(true);
+                        crate::p2p::transport_paths::global().delivered(
+                            &peer,
+                            crate::p2p::transport_paths::Transport::Libp2p,
+                            bytes.len(),
+                            started.elapsed(),
+                        );
                         tracing::debug!(
                             target: "recovery::transport",
                             blob_cid = %cid,
@@ -296,11 +332,13 @@ async fn race_batches(
                             source_peer: peer,
                         };
                     }
+                    observe(false);
                     // Bytes that do not hash to the CID: never trusted.
                     crate::metrics::add_blob_fetch_wasted_bytes("hash_failure", bytes.len());
                 }
                 BlobFetchReply::Manifest(manifest) => {
                     if manifest.blob_cid != *cid {
+                        observe(false);
                         tracing::warn!(
                             target: "elohim_storage::blob_swarm",
                             requested = %cid,
@@ -311,6 +349,7 @@ async fn race_batches(
                         continue;
                     }
                     if !budget.admits_manifest(&manifest) || manifest.validate().is_err() {
+                        observe(false);
                         tracing::warn!(
                             target: "elohim_storage::blob_swarm",
                             cid = %cid,
@@ -320,6 +359,7 @@ async fn race_batches(
                         );
                         continue;
                     }
+                    observe(true);
                     crate::metrics::inc_blob_swarm_manifest_received();
                     return FetchOutcome::Manifest {
                         manifest,
@@ -704,7 +744,7 @@ mod tests {
         let (cmd_tx, mut cmd_rx) = mpsc::channel::<crate::p2p::P2PCommand>(4);
         let responder = tokio::spawn(async move {
             if let Some(crate::p2p::P2PCommand::FetchBlob { reply, .. }) = cmd_rx.recv().await {
-                let _ = reply.send(Ok(BlobFetchReply::Bytes(b"something else".to_vec())));
+                let _ = reply.send(Ok(BlobFetchReply::Bytes(vec![7; 128 << 10])));
             }
         });
         let outcome = race_fetch(
@@ -718,6 +758,10 @@ mod tests {
         .await;
         responder.await.expect("responder");
         assert!(matches!(outcome, FetchOutcome::Miss), "got {outcome:?}");
+        let rows = crate::p2p::transport_paths::global().view();
+        let mut samples = rows.iter().filter(|row| row.peer == peer.to_string());
+        assert_eq!(samples.next().unwrap().success_rate, Some(0.0));
+        assert!(samples.next().is_none(), "bad bytes set a delivery rate");
     }
 
     /// `finalize_fetch_success` persists the bytes FIRST, then writes the

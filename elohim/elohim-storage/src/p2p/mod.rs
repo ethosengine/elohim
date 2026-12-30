@@ -9586,7 +9586,7 @@ impl P2PNode {
         holder_hint: Option<String>,
     ) {
         use crate::p2p::blob_fetch::finalize_fetch_success;
-        use crate::p2p::blob_swarm::{race_fetch_with_swarm, SwarmFetchParams, SwarmRaceOutcome};
+        use crate::p2p::blob_swarm::{background_fetch, SwarmFetchParams, SwarmRaceOutcome};
 
         let Ok(cid) = ByteCid::parse(&hash) else {
             return;
@@ -9692,8 +9692,7 @@ impl P2PNode {
                 blob_store: &blob_store,
             };
             let outcome =
-                race_fetch_with_swarm(&cid, candidates, &mut conn, &fresh_after, &swarm_params)
-                    .await;
+                background_fetch(&cid, candidates, &mut conn, &fresh_after, &swarm_params).await;
             drop(conn);
 
             match outcome {

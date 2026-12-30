@@ -60,13 +60,13 @@
 //! serving happily over `GET /blob/{hash}` produced `none served it` on every
 //! sweep (measured 2026-09-04, station 7).
 //!
-//! The pull therefore goes through [`race_fetch_with_swarm`], not
+//! The pull therefore goes through [`background_fetch`], not
 //! `race_fetch`: the manifest-aware superset that already existed for exactly
 //! this, persists the manifest, and follows it into independent per-shard races.
 //! Nothing here re-implements reassembly — the swarm module owns it, the same
 //! way the HTTP local-miss heal consumes it.
 //!
-//! [`race_fetch_with_swarm`]: crate::p2p::blob_swarm::race_fetch_with_swarm
+//! [`background_fetch`]: crate::p2p::blob_swarm::background_fetch
 
 use elohim_epr::address::ByteCid;
 use std::path::Path;
@@ -407,7 +407,7 @@ fn merge_candidates(inventory: Vec<String>, connected: &[String], cap: usize) ->
 impl BlobPuller for RaceFetchPuller {
     async fn pull(&self, blob_cid: &str, declared_bytes: u64) -> PullOutcome {
         use crate::p2p::blob_fetch::finalize_fetch_success;
-        use crate::p2p::blob_swarm::{race_fetch_with_swarm, SwarmFetchParams, SwarmRaceOutcome};
+        use crate::p2p::blob_swarm::{background_fetch, SwarmFetchParams, SwarmRaceOutcome};
 
         // The manifest's byte CID is what goes on the wire, admitted by full decode.
         let blob_cid = &match ByteCid::parse(blob_cid) {
@@ -475,7 +475,7 @@ impl BlobPuller for RaceFetchPuller {
             blob_store: &self.blob_store,
         };
 
-        // `race_fetch_with_swarm`, NOT `race_fetch`: it is the manifest-aware
+        // `background_fetch`, NOT `race_fetch`: it is the manifest-aware
         // superset — a direct hit still resolves immediately, and a manifest
         // reply is persisted and FOLLOWED into an independent per-shard swarm
         // fetch rather than reported as a dead end. That is the whole cure for
@@ -485,7 +485,7 @@ impl BlobPuller for RaceFetchPuller {
         let deadline = per_peer * (Self::MAX_BATCHES as u32 + 1);
         let outcome = match tokio::time::timeout(
             deadline,
-            race_fetch_with_swarm(blob_cid, candidates, &mut conn, &fresh_after, &params),
+            background_fetch(blob_cid, candidates, &mut conn, &fresh_after, &params),
         )
         .await
         {

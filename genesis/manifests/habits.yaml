@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-30 (Whole-restore, Shard-cold-restore, status unchanged). On one host, iroh 20261230T010026Z-8a0eb9af passed 14 steps (32 KiB cold 31 ms, same-request repair 26 ms, both sources down returned CID-specific syncing after 5,007 ms with Retry-After 5). Libp2p 010850Z-8a0eb9af and dual 011759Z-c05f48b7 each passed 48 steps. Dual recovered 68 MiB from James with Matthew down (four iroh stripe receipts and one libp2p, reassembly 1,352 ms), refused a second loss in 87 ms and repaired whole bytes in 11 ms. The new Repair-contention prerequisite preserves two failures. Background adoption warmed the reader in 005428Z and 010121Z. In 005833Z the cold GET returned 503 at five seconds and the swarm finished in 35,341 ms after the drill had failed. Verified iroh receipts now name the endpoint separately from the routing label. The lane distinguishes equal iroh IDs from dual identities. Revised unavailable-response story read 0/0/0 READY in one round. Local private_archive verified a tier copy retry, loss of three of seven encrypted shards, rotated reader keys and refusal after further damage. Consent, live revocation, pledged migration and physical independence remain open.
-    evidence-fingerprint: sha256:ba440376f1f947b0
-    evidence-bytes: 42712
-    evidence-entries: 38
+      DELTA 2026-12-30 (Parent-recheck, Chunk-restore, Path-delivery and Repair-contention, status unchanged). Blob-store gate and 42 focused storage tests passed on the development build. Two damaged chunks, a deleted file, interrupted ordered recovery on four local stores with controlled peer replies, shared progress and expiring path estimates have local coverage. Live overlap, independent stewards and physical failure domains remain open.
+    evidence-fingerprint: sha256:38460cc131bd14c2
+    evidence-bytes: 43154
+    evidence-entries: 39
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

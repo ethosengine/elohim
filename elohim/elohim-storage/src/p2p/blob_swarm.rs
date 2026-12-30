@@ -26,9 +26,12 @@
 //! - the reassembled payload is verified against the manifest's byte CID before it
 //!   is returned (every unit is also checked against its own CID as it lands).
 
+pub(crate) mod recovery;
+
+use super::transport_paths::DeliveryWindow;
 use crate::blob_store::BlobStore;
 use crate::db::peer_blob_inventory::lookup_hosts;
-use crate::p2p::blob_fetch::{finalize_fetch_success, race_fetch, FetchOutcome};
+use crate::p2p::blob_fetch::{finalize_fetch_success, race_planned, FetchBudget, FetchOutcome};
 use crate::sharding::{ShardEncoder, ShardManifest};
 use diesel::SqliteConnection;
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
@@ -138,7 +141,12 @@ impl ShardRaces {
         let mut spares = Vec::with_capacity(manifest.stripes.len());
         let width = usize::from(manifest.data_shards()) + usize::from(manifest.erasure.parity);
         if manifest.stripes.is_empty() {
-            ready.extend((0..manifest.chunks.len()).filter(|i| !local.contains_key(i)));
+            let mut scheduled = HashSet::new();
+            ready.extend(
+                (0..manifest.chunks.len()).filter(|i| {
+                    scheduled.insert(manifest.chunks[*i].cid) && !local.contains_key(i)
+                }),
+            );
         }
         for (stripe, _) in manifest.stripes.iter().enumerate() {
             let start = stripe * width;
@@ -175,8 +183,14 @@ impl ShardRaces {
 fn reassemble(manifest: &ShardManifest, fetched: &mut HashMap<usize, Vec<u8>>) -> Option<Vec<u8>> {
     let bytes = if manifest.stripes.is_empty() {
         let mut out = Vec::with_capacity(usize::try_from(manifest.byte_len).unwrap_or(0));
-        for index in 0..manifest.chunks.len() {
-            out.extend_from_slice(fetched.get(&index)?);
+        let mut first = HashMap::new();
+        for (index, chunk) in manifest.chunks.iter().enumerate() {
+            let position = first.entry(chunk.cid).or_insert(index);
+            let bytes = fetched.get(position)?;
+            if bytes.len() != chunk.len as usize {
+                return None;
+            }
+            out.extend_from_slice(bytes);
         }
         out
     } else {
@@ -230,6 +244,25 @@ pub async fn fetch_shards_via_swarm(
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmFetchOutcome {
+    fetch_units(
+        manifest,
+        composite_holders,
+        conn,
+        fresh_after,
+        params,
+        false,
+    )
+    .await
+}
+
+async fn fetch_units(
+    manifest: &ShardManifest,
+    composite_holders: &[String],
+    conn: &mut SqliteConnection,
+    fresh_after: &str,
+    params: &SwarmFetchParams<'_>,
+    background: bool,
+) -> SwarmFetchOutcome {
     let started = Instant::now();
     if let Err(error) = manifest.validate() {
         warn!(%error, "refusing invalid shard layout before scheduling");
@@ -265,7 +298,11 @@ pub async fn fetch_shards_via_swarm(
     // network-served shards count) and avoids wasting a swarm slot on a
     // shard we already have.
     let mut fetched: HashMap<usize, Vec<u8>> = HashMap::new();
+    let mut seen = HashSet::new();
     for (index, shard_cid) in units.iter().enumerate() {
+        if manifest.stripes.is_empty() && !seen.insert(*shard_cid) {
+            continue;
+        }
         // An unstriped chunk may exist only as part of another payload.
         // Large standalone units can themselves be chunked, requiring get().
         let local = match params.blob_store.get(shard_cid).await {
@@ -278,6 +315,10 @@ pub async fn fetch_shards_via_swarm(
     }
 
     let network_race_count = units.len() - fetched.len();
+    let admission = params
+        .blob_store
+        .recovery
+        .get_or_init(|| recovery::Recovery::new(params.total_inflight));
     let mut races = ShardRaces::new(manifest, &fetched);
     let mut completed_network_races = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
@@ -291,36 +332,59 @@ pub async fn fetch_shards_via_swarm(
     // peer that is *transferring* is indistinguishable from a peer that is
     // *dead*, and the round records a miss either way. The configured value
     // stays the FLOOR — raising it raises it for every object.
-    let largest_unit = manifest
-        .shards()
-        .map(|(_, s)| u64::from(s.len))
-        .chain(manifest.chunks.iter().map(|c| u64::from(c.len)))
-        .max()
-        .unwrap_or(0);
-    let per_peer_timeout = crate::p2p::blob_fetch::size_aware_timeout(
-        largest_unit,
-        params.per_peer_timeout,
-        MAX_PER_SHARD_TIMEOUT,
-    );
-    let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
+    let sizes: Vec<_> = if manifest.stripes.is_empty() {
+        manifest.chunks.iter().map(|c| u64::from(c.len)).collect()
+    } else {
+        manifest.shards().map(|(_, s)| u64::from(s.len)).collect()
+    };
+    let make_race = |index: usize, shard_cid: ByteCid, mut candidates: Vec<String>| {
+        let size = sizes[index];
         async move {
+            let queued = Instant::now();
+            let permit = admission.admit(shard_cid, background).await;
+            let queue_ms = queued.elapsed().as_millis() as u64;
+            // A concurrent repair may have published while we were queued.
+            // Only verified local storage can discharge our own request.
+            let held = match params.blob_store.get(&shard_cid).await {
+                Err(_) if manifest.stripes.is_empty() => {
+                    params.blob_store.get_chunk(&shard_cid).await
+                }
+                other => other,
+            };
+            if let Ok(bytes) = held {
+                return (index, shard_cid, Ok(bytes.to_vec()), permit);
+            }
+            let floor = crate::p2p::blob_fetch::size_aware_timeout(
+                size,
+                params.per_peer_timeout,
+                MAX_PER_SHARD_TIMEOUT,
+            );
+            let per_peer_timeout = crate::p2p::transport_paths::global().plan_delivery(
+                &mut candidates,
+                size,
+                floor,
+                MAX_PER_SHARD_TIMEOUT,
+                (index + 1).is_multiple_of(crate::p2p::transport_paths::EXPLORE_EVERY as usize),
+            );
             // Q11 atomic timing budget: ONE shard's race, not the surrounding
             // swarm fan-out.
             let shard_fetch_started = Instant::now();
-            let outcome = race_fetch_dual(
+            let outcome = race_unit(
                 &shard_cid,
                 candidates,
                 cmd_tx,
                 |p: &str| connected.contains(p),
                 per_shard_parallelism,
-                per_peer_timeout,
+                &per_peer_timeout,
             )
             .await;
             crate::metrics::observe_atom_duration(
                 crate::metrics::ConvergenceAtom::ShardFetch,
                 shard_fetch_started.elapsed(),
             );
-            (index, shard_cid, outcome)
+            tracing::debug!(target: "recovery::transport", %shard_cid, background, queue_ms,
+                service_ms = shard_fetch_started.elapsed().as_millis() as u64, "unit race completed");
+            (index, shard_cid, Err(outcome), permit)
         }
     };
 
@@ -334,8 +398,16 @@ pub async fn fetch_shards_via_swarm(
             let (cid, candidates) = &mut plan[index];
             results.push(make_race(index, *cid, std::mem::take(candidates)));
         }
-        let Some((index, shard_cid, outcome)) = results.next().await else {
+        let Some((index, shard_cid, outcome, _permit)) = results.next().await else {
             break;
+        };
+        let outcome = match outcome {
+            Ok(local) => {
+                fetched.insert(index, local);
+                races.finish(index, true);
+                continue;
+            }
+            Err(outcome) => outcome,
         };
         completed_network_races += 1;
         match outcome {
@@ -377,9 +449,20 @@ pub async fn fetch_shards_via_swarm(
         races.finish(index, fetched.contains_key(&index));
     }
 
-    let shards_fetched = fetched.len();
+    // Repeated positions reference one verified buffer. Report coverage by
+    // position as before, while only scheduling the first occurrence.
+    let shards_fetched = if manifest.stripes.is_empty() {
+        let landed: HashSet<_> = fetched.keys().map(|i| units[*i]).collect();
+        units.iter().filter(|cid| landed.contains(*cid)).count()
+    } else {
+        fetched.len()
+    };
     let shards_failed = units.len().saturating_sub(shards_fetched);
-    let parity_skipped = network_race_count.saturating_sub(completed_network_races);
+    let parity_skipped = if manifest.stripes.is_empty() {
+        0
+    } else {
+        network_race_count.saturating_sub(completed_network_races)
+    };
     for _ in 0..parity_skipped {
         crate::metrics::inc_blob_swarm_shard_fetched("parity_skipped");
     }
@@ -456,13 +539,39 @@ pub async fn race_fetch_with_swarm(
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
+    fetch_composite(blob_cid, candidates, conn, fresh_after, params, false).await
+}
+
+pub(crate) async fn background_fetch(
+    blob_cid: &ByteCid,
+    candidates: Vec<String>,
+    conn: &mut SqliteConnection,
+    fresh_after: &str,
+    params: &SwarmFetchParams<'_>,
+) -> SwarmRaceOutcome {
+    fetch_composite(blob_cid, candidates, conn, fresh_after, params, true).await
+}
+
+async fn fetch_composite(
+    blob_cid: &ByteCid,
+    candidates: Vec<String>,
+    conn: &mut SqliteConnection,
+    fresh_after: &str,
+    params: &SwarmFetchParams<'_>,
+    background: bool,
+) -> SwarmRaceOutcome {
     // The publisher can disappear immediately after placement. A survivor
-    // with a striped layout can go straight to the missing unit races.
+    // with a composite layout can go straight to the missing unit races.
     let budget = crate::p2p::blob_fetch::FetchBudget::for_stall(params.per_peer_timeout);
-    let local = crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid)
-        .filter(|m| !m.stripes.is_empty() && budget.admits_manifest(m));
-    let manifest = if let Some(layout) = local {
-        Box::new(layout)
+    let mut local =
+        crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid).filter(|m| {
+            (!m.stripes.is_empty() || m.chunks.len() > 1)
+                && m.blob_cid == *blob_cid
+                && budget.admits_manifest(m)
+                && m.validate().is_ok()
+        });
+    let manifest = if let Some(striped) = local.take_if(|m| !m.stripes.is_empty()) {
+        Box::new(striped)
     } else {
         let outcome = race_fetch_dual(
             blob_cid,
@@ -502,12 +611,22 @@ pub async fn race_fetch_with_swarm(
 
                 manifest
             }
+            FetchOutcome::Miss | FetchOutcome::NoCandidates if local.is_some() => {
+                Box::new(local.expect("guarded local layout"))
+            }
             FetchOutcome::Miss | FetchOutcome::BudgetExhausted => return SwarmRaceOutcome::Miss,
             FetchOutcome::NoCandidates => return SwarmRaceOutcome::NoCandidates,
         }
     };
-    let swarm_outcome =
-        fetch_shards_via_swarm(&manifest, &candidates, conn, fresh_after, params).await;
+    let swarm_outcome = fetch_units(
+        &manifest,
+        &candidates,
+        conn,
+        fresh_after,
+        params,
+        background,
+    )
+    .await;
     match swarm_outcome.bytes {
         Some(bytes) if swarm_outcome.shards_failed > 0 => SwarmRaceOutcome::Reconstructible {
             bytes,
@@ -633,6 +752,28 @@ pub async fn race_fetch_dual(
     parallelism: usize,
     per_peer_timeout: Duration,
 ) -> FetchOutcome {
+    race_unit(
+        blob_cid,
+        candidates,
+        cmd_tx,
+        is_connected,
+        parallelism,
+        &DeliveryWindow::fixed(per_peer_timeout),
+    )
+    .await
+}
+
+async fn race_unit(
+    blob_cid: &ByteCid,
+    candidates: Vec<String>,
+    cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
+    // `Sync` (not just `Fn`) because the dual path boxes the libp2p leg into a
+    // `Send` future alongside the iroh legs; every call site's closure borrows
+    // an immutable `HashSet`, which already satisfies it.
+    is_connected: impl Fn(&str) -> bool + Sync,
+    parallelism: usize,
+    window: &DeliveryWindow,
+) -> FetchOutcome {
     #[cfg(feature = "p2p-iroh")]
     if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
         return race_both_planes(
@@ -642,18 +783,19 @@ pub async fn race_fetch_dual(
             cmd_tx,
             &is_connected,
             parallelism,
-            per_peer_timeout,
+            window,
         )
         .await;
     }
 
-    race_fetch(
+    race_planned(
         blob_cid,
         candidates,
         cmd_tx,
         &is_connected,
         parallelism,
-        per_peer_timeout,
+        &FetchBudget::for_stall(window.longest()),
+        window,
     )
     .await
 }
@@ -680,7 +822,7 @@ async fn race_both_planes(
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
     is_connected: &(impl Fn(&str) -> bool + Sync),
     parallelism: usize,
-    per_peer_timeout: Duration,
+    window: &DeliveryWindow,
 ) -> FetchOutcome {
     use futures::future::FutureExt;
 
@@ -699,29 +841,32 @@ async fn race_both_planes(
     let libp2p_candidates = candidates.iter().filter(|p| is_connected(p)).count();
     let legs = plan_race_legs(iroh_targets.len(), libp2p_candidates);
     if legs == RaceLegs::Libp2pOnly {
-        return race_fetch(
+        return race_planned(
             blob_cid,
             candidates,
             cmd_tx,
             is_connected,
             parallelism,
-            per_peer_timeout,
+            &FetchBudget::for_stall(window.longest()),
+            window,
         )
         .await;
     }
 
+    let budget = FetchBudget::for_stall(window.longest());
     let mut in_flight: FuturesUnordered<futures::future::BoxFuture<'_, FetchOutcome>> =
         FuturesUnordered::new();
 
     if legs == RaceLegs::Both {
         in_flight.push(
-            race_fetch(
+            race_planned(
                 blob_cid,
                 candidates.clone(),
                 cmd_tx,
                 is_connected,
                 parallelism,
-                per_peer_timeout,
+                &budget,
+                window,
             )
             .boxed(),
         );
@@ -729,6 +874,7 @@ async fn race_both_planes(
 
     for (peer_id, addr) in iroh_targets.iter().cloned() {
         let wire = wire_addr;
+        let per_peer_timeout = window.for_path(&peer_id, super::transport_paths::Transport::Iroh);
         in_flight.push(
             async move {
                 // The iroh leg may ride a relay locally (no direct address in the
@@ -832,6 +978,12 @@ async fn race_both_planes(
                                 Some(started.elapsed()),
                                 true,
                                 false,
+                            );
+                            crate::p2p::transport_paths::global().delivered(
+                                &peer_id,
+                                crate::p2p::transport_paths::Transport::Iroh,
+                                bytes.len(),
+                                started.elapsed(),
                             );
                             tracing::debug!(
                                 target: "recovery::transport",
@@ -990,7 +1142,7 @@ mod tests {
     }
 
     /// An unstriped (chunked) manifest.
-    fn chunked(data: &[u8]) -> ShardManifest {
+    pub(super) fn chunked(data: &[u8]) -> ShardManifest {
         crate::sharding::ShardEncoder::new(crate::sharding::ShardConfig::default())
             .create_manifest(data, "application/octet-stream", "commons")
             .expect("chunked manifest")
@@ -1193,6 +1345,10 @@ mod tests {
         let mut altered = fetched.clone();
         altered.get_mut(&0).expect("chunk 0")[0] ^= 1;
         assert_eq!(reassemble(&m, &mut altered), None);
+
+        let mut wrong_lengths = m.clone();
+        wrong_lengths.chunks[0].len -= 1;
+        assert_eq!(reassemble(&wrong_lengths, &mut fetched), None);
 
         let mut missing = fetched;
         missing.remove(&0);

@@ -91,6 +91,36 @@ writer in Salvage-activation. Count possession and an active promise separately.
 
 #### Prove household recovery before runtime integration
 
+- [ ] **Parent-recheck** — After repairing a chunk the peer rechecks every affected file and offers verified files again (serves blob-durability)
+
+- [ ] **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path (serves blob-durability)
+
+- [ ] **Repair-contention** — A reader can finish a cold draw while background repair pursues the same bytes (serves blob-durability)
+
+A household NAS can serve interactive reads while a second household contributes
+a trickle of archive capacity. Keep both contributions useful. The steward
+chooses what to offer and when. The storage tier describes the service.
+A reader estimates delivery on its current connection from verified payloads.
+A fast transfer never grants permission to draw more.
+
+Before the trial, record the offered tier, availability, byte and concurrency
+limits, and the reader's budget. Compare idle and competing draws on a NAS,
+a constrained uplink, an intermittent link and a cold archive. Repeat with
+no history, expired observations and saturation. Record the transport, sample
+count and age, queue delay, verified bytes per second and time to completion.
+Keep first byte (`drawLatencyBudget`) separate from a complete verified draw.
+For an archive, measure recall delay and resumed progress against its pledge.
+Unknown performance stays open. A slow transfer alone says nothing about
+independent custody.
+
+Only the controlled 68 MiB household contention trial uses a 60-second
+completion budget. Start the clock at the first cold request with the
+publisher down. Allow one retry after a CID-specific syncing reply and its
+advertised delay. Require matching bytes before the original deadline.
+Record the concurrent repair, distinct transfers and peak bytes in flight.
+A read without observed overlap is a baseline. Carry these measurements to
+`dataplane-convergence/Peer-performance` for each runtime.
+
 - [ ] **Whole-restore** — A cold reader retrieves a whole object after its publisher stops (serves blob-durability)
 
 - [ ] **Chunk-restore** — A cold reader assembles a chunked object from surviving peers (serves blob-durability)

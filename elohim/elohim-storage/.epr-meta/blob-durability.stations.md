@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 65
+version: 68
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -164,6 +164,8 @@ version: 65
 
 - **Archive-yield** — An interactive draw stays responsive while archive replication runs
 
+  After: Path-delivery
+
   Verify: Measure idle and saturated interactive reads under each declared peer budget. Account queued, throttled and failed transfers separately and show archive progress after the foreground load ends.
 
 - **Blind-restore** — A household restores private content without granting custodians permission to read it
@@ -254,7 +256,7 @@ version: 65
 
 - **Household-storage** — A household can recover every supported storage path after losing a peer
 
-  After: Whole-restore, Chunk-restore, Shard-cold-restore, Repair-contention, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
+  After: Parent-recheck, Whole-restore, Chunk-restore, Shard-cold-restore, Repair-contention, Blind-restore, Quilt-migration, Private-recall, Store-pressure, Quilt-repair, Collection-health, Archive-yield
 
   Verify: On one identified revision and topology run all six paths without publisher or warm reader. Attach inventories, refusal controls, actual serving peers, transfer and repair times, budgets and final verified coverage by object and stripe. Require all six passing and cleanup verified. Label the result single-host process loss only.
 
@@ -316,6 +318,16 @@ version: 65
 
 - **Repair-contention** — A reader can finish a cold draw while background repair pursues the same bytes
 
-  After: Shard-cold-restore
+  After: Shard-cold-restore, Path-delivery
 
-  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. A warm reader, a generic 503 or background completion alone cannot pass.
+  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry within 60 seconds total. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass.
+
+- **Parent-recheck** — After repairing a chunk the peer rechecks every affected file and offers verified files again
+
+  After: Store-integrity
+
+  Verify: Corrupt two chunks across shared layouts. Repair one, check every sibling and keep any incomplete parent withdrawn. Repair the second and verify the remaining parent by its own CID. Delete a parent during withdrawal and verify it stays absent.
+
+- **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path
+
+  Verify: Compare a fast NAS, a constrained uplink, an intermittent peer, a slow archive and an unknown path. Separate transport, sample age, size and confidence from the pledge. Exercise saturation, expiry, exploration, the configured floor and cap. Check that bad bytes never improve the estimate and a slow contribution never loses custody credit for its speed.

@@ -97,6 +97,9 @@ pub const MAX_KEYS: usize = 4096;
 
 #[derive(Debug, Clone, Default)]
 pub struct PathObservation {
+    // End-to-end verified receive rate. This includes remote service time,
+    // so it is neither an RTT nor a declaration of the device's capacity.
+    delivery: Option<(f64, Instant, usize)>,
     pub rtt_ewma_ms: Option<f64>,
     ring: VecDeque<bool>,
     pub attempts: u64,
@@ -334,6 +337,9 @@ pub struct TransportPathView {
     pub last_sample_age_s: Option<u64>,
     pub saturation_hint: bool,
     pub attempts: u64,
+    pub verified_bytes_per_second: Option<u64>,
+    pub delivery_sample_age_s: Option<u64>,
+    pub delivery_samples: usize,
 }
 
 type Key = (String, Transport, OpClass);
@@ -351,7 +357,124 @@ pub fn global() -> &'static PathObservations {
     GLOBAL.get_or_init(PathObservations::default)
 }
 
+// Forget the prediction after a quiet period. Keep the age visible for diagnosis.
+const DELIVERY_FRESH: Duration = Duration::from_secs(300);
+
+/// A slow leg may need more time without extending every other dial.
+pub(super) struct DeliveryWindow {
+    floor: Duration,
+    extensions: HashMap<(String, Transport), Duration>,
+}
+
+impl DeliveryWindow {
+    pub(super) fn fixed(floor: Duration) -> Self {
+        Self {
+            floor,
+            extensions: HashMap::new(),
+        }
+    }
+    pub(super) fn for_path(&self, peer: &str, transport: Transport) -> Duration {
+        self.extensions
+            .get(&(peer.to_owned(), transport))
+            .copied()
+            .unwrap_or(self.floor)
+    }
+    pub(super) fn longest(&self) -> Duration {
+        self.extensions
+            .values()
+            .copied()
+            .max()
+            .unwrap_or(self.floor)
+    }
+}
+
 impl PathObservations {
+    /// Only verified payloads feed the estimate. Tiny transfers mostly measure
+    /// request setup and must not set the pace for a multi-MiB unit.
+    pub(super) fn delivered(
+        &self,
+        peer: &str,
+        transport: Transport,
+        bytes: usize,
+        elapsed: Duration,
+    ) {
+        if bytes < 64 * 1024 || elapsed.is_zero() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let key = (peer.to_owned(), transport, OpClass::Bulk);
+        if inner.len() >= MAX_KEYS && !inner.contains_key(&key) {
+            return;
+        }
+        let path = inner.entry(key).or_default();
+        let sample = bytes as f64 / elapsed.as_secs_f64();
+        let (rate, count) = match path.delivery {
+            Some((previous, at, count)) if at.elapsed() < DELIVERY_FRESH => (
+                previous * (1.0 - EWMA_ALPHA) + sample * EWMA_ALPHA,
+                count.saturating_add(1),
+            ),
+            _ => (sample, 1),
+        };
+        path.delivery = Some((rate, Instant::now(), count));
+    }
+
+    /// Keep inventory rotation for discovery. A recent sustained slow path
+    /// may extend the timeout for this unit, never shrink an operator floor.
+    pub(super) fn plan_delivery(
+        &self,
+        candidates: &mut [String],
+        bytes: u64,
+        floor: Duration,
+        cap: Duration,
+        explore: bool,
+    ) -> DeliveryWindow {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut window = DeliveryWindow::fixed(floor);
+        let mut estimates = HashMap::new();
+        for peer in candidates.iter() {
+            let mut best = None;
+            let mut degraded = false;
+            for transport in [Transport::Iroh, Transport::Libp2p] {
+                let Some(path) = inner.get(&(peer.clone(), transport, OpClass::Bulk)) else {
+                    continue;
+                };
+                let Some((rate, at, count)) = path.delivery else {
+                    continue;
+                };
+                if at.elapsed() >= DELIVERY_FRESH || count < MIN_SAMPLES_FOR_DEGRADED {
+                    continue;
+                }
+                let rate = (rate.ceil() as u64).max(1);
+                let allowance =
+                    Duration::from_secs(bytes.div_ceil(rate).saturating_mul(2)).min(cap);
+                if allowance > floor {
+                    window
+                        .extensions
+                        .insert((peer.clone(), transport), allowance);
+                }
+                // The existing dual-plane byte race records failures under
+                // Small. A fresh throughput estimate must not hide them.
+                let raced = inner.get(&(peer.clone(), transport, OpClass::Small));
+                if path.state() == PathState::Degraded
+                    || raced.is_some_and(|r| r.state() == PathState::Degraded)
+                {
+                    degraded = true;
+                } else {
+                    best = best.max(Some(rate));
+                }
+            }
+            estimates.insert(
+                peer.clone(),
+                (best.is_none() && degraded, std::cmp::Reverse(best)),
+            );
+        }
+        drop(inner);
+        if !explore && selection_enabled() {
+            candidates.sort_by_key(|peer| estimates[peer]);
+        }
+        window
+    }
+
     /// Record one sample. `rtt` is only meaningful on `ok`; a `None` RTT on a
     /// success still counts toward the success rate (the caller had no clock).
     pub fn record(
@@ -490,6 +613,12 @@ impl PathObservations {
                 last_sample_age_s: o.last_sample_age().map(|d| d.as_secs()),
                 saturation_hint: o.saturation_hint,
                 attempts: o.attempts,
+                verified_bytes_per_second: o
+                    .delivery
+                    .filter(|(_, at, _)| at.elapsed() < DELIVERY_FRESH)
+                    .map(|(rate, _, _)| rate as u64),
+                delivery_sample_age_s: o.delivery.map(|(_, at, _)| at.elapsed().as_secs()),
+                delivery_samples: o.delivery.map_or(0, |(_, _, count)| count),
             })
             .collect();
         rows.sort_by(|a, b| {
@@ -781,5 +910,82 @@ mod tests {
             false,
         );
         assert_eq!(s.best_known_rtt_ms(&["peer-b"]), Some(12));
+    }
+}
+
+#[cfg(test)]
+mod delivery_tests {
+    use super::*;
+
+    #[test]
+    fn constrained_draws_respect_caps_and_yield_when_saturated() {
+        let paths = PathObservations::default();
+        let mut peers = ["busy", "new", "limited"].map(String::from);
+        let floor = Duration::from_secs(9);
+        let cap = Duration::from_secs(120);
+        let plan = |peers: &mut [String]| paths.plan_delivery(peers, 8 << 20, floor, cap, false);
+        for _ in 0..MIN_SAMPLES_FOR_DEGRADED {
+            paths.delivered("busy", Transport::Iroh, 2 << 20, Duration::from_millis(20));
+            paths.delivered(
+                "limited",
+                Transport::Libp2p,
+                1 << 16,
+                Duration::from_secs(5),
+            );
+        }
+        paths.record("busy", Transport::Iroh, OpClass::Bulk, None, false, true);
+        let window = plan(&mut peers);
+        assert_eq!(window.for_path("limited", Transport::Libp2p), cap);
+        assert_eq!(window.for_path("limited", Transport::Iroh), floor);
+        assert_eq!(window.for_path("new", Transport::Libp2p), floor);
+        if selection_enabled() {
+            assert_eq!(peers, ["limited", "new", "busy"]);
+        }
+        assert!(!paths.view().iter().any(|row| row.peer == "new"));
+    }
+
+    #[test]
+    fn a_slow_archive_gets_time_only_while_its_own_samples_are_fresh() {
+        let paths = PathObservations::default();
+        let mut candidates = vec!["archive".to_owned(), "nas".to_owned()];
+        let plan = |peers: &mut [String], explore| {
+            paths.plan_delivery(
+                peers,
+                4 << 20,
+                Duration::from_secs(5),
+                Duration::from_secs(100),
+                explore,
+            )
+        };
+        paths.delivered("archive", Transport::Iroh, 1024, Duration::from_secs(1));
+        assert!(paths.view().is_empty());
+        for _ in 0..MIN_SAMPLES_FOR_DEGRADED {
+            paths.delivered("archive", Transport::Iroh, 1 << 20, Duration::from_secs(10));
+            paths.delivered("nas", Transport::Libp2p, 1 << 20, Duration::from_millis(10));
+        }
+        assert_eq!(
+            plan(&mut candidates, true).for_path("archive", Transport::Iroh),
+            Duration::from_secs(80)
+        );
+        assert_eq!(candidates[0], "archive");
+        assert_eq!(
+            plan(&mut candidates, false).for_path("nas", Transport::Libp2p),
+            Duration::from_secs(5)
+        );
+        plan(&mut candidates, false);
+        if selection_enabled() {
+            assert_eq!(candidates[0], "nas");
+        }
+        for path in paths.inner.lock().unwrap().values_mut() {
+            path.delivery.as_mut().unwrap().1 -= DELIVERY_FRESH;
+        }
+        assert_eq!(
+            plan(&mut candidates, false).longest(),
+            Duration::from_secs(5)
+        );
+        assert!(paths
+            .view()
+            .iter()
+            .all(|p| p.verified_bytes_per_second.is_none()));
     }
 }
