@@ -341,7 +341,7 @@ test('a helper that outlives an ask does not hold the hook, and the text of one 
   for (const options of ['', 'set -eu', 'set -o posix', 'set -euo posix']) {
     const at = device(t, prints(answer()));
     const err = join(at.root, 'stderr');
-    const helper = placed(at, 'node', `(trap '' TERM; echo "$BASHPID" >>"$HOME/helpers"; sleep 1.5; echo late >&2; echo late; exec sleep 8) & sleep 0.2; echo line >&2; exec sleep 20`);
+    const helper = placed(at, 'node', `(trap '' TERM; echo "$BASHPID" >>"$HOME/helpers"; sleep 1.5; echo late >&2; echo late; exec sleep 60) & sleep 0.2; echo line >&2; exec sleep 20`);
     const text = `HOOK_ON_EXIT=""\nHOOK_WORK_TREE=${JSON.stringify(ROOT)}\nPROJECTS=x\n${pushLines(REFS)}\n${helper}\n${BLOCK}\nGATE_FENCE_ANSWER_SHA256=x\n${AFTER}
 for handler in $HOOK_ON_EXIT; do "$handler"; done\necho end`.replace('-k 1 11 ', '-k 1 1 ');
     const file = openSync(err, 'w');
@@ -352,7 +352,8 @@ for handler in $HOOK_ON_EXIT; do "$handler"; done\necho end`.replace('-k 1 11 ',
     closeSync(file);
     // Each helper is one process that sleeps on, and it is still there when the hook has ended.
     for (const pid of readFileSync(join(at.root, 'helpers'), 'utf8').trim().split('\n')) process.kill(Number(pid), 'SIGKILL');
-    assert.ok(took < 2900, `${options}: ${took} ms for two asks of 1 s`);
+    // Far above two asks of 1 s on a busy host, far below the minute a hook held by the helper would take.
+    assert.ok(took < 20_000, `${options}: ${took} ms for two asks of 1 s`);
     assert.deepEqual([said.status, said.stdout, readdirSync(join(at.root, 'tmp'))], [0, 'end\n', []], options);
     assert.match(readFileSync(err, 'utf8'), /^line\n.*no native answer: the ask itself did not finish\nline\n.*second native ask: unobserved: the ask itself did not finish\n$/, options);
   }
