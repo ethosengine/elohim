@@ -51,6 +51,7 @@ import {
   transferEvidence,
   type ManifestWire,
   type Placement,
+  type TransferSource,
 } from './rs-source-loss.helpers.js';
 
 const HOUSEHOLD_PEERS = ['matthew', 'jessica', 'james'] as const;
@@ -566,11 +567,11 @@ Then(
     const receiver = state.reconstructedBy;
     const source = SURVIVORS.find(name => name !== receiver);
     assert.ok(source, 'No distinct surviving source peer');
-    const sourceStatus = await jsonAt<{ peerId: string }>(peerUrl(source), '/p2p/status');
+    const sourceStatus = await jsonAt<TransferSource>(peerUrl(source), '/p2p/status');
     assert.ok(sourceStatus.peerId, 'Source peer has no transport identity');
     assert.ok(state.transferLog, 'No receiver log entries during the read');
     const evidence = logFields(state.transferLog);
-    const transfers = transferEvidence(placement, evidence, sourceStatus.peerId);
+    const transfers = transferEvidence(placement, evidence, sourceStatus);
     this.attach(
       JSON.stringify({
         artifactHash: artifact(this).hash,

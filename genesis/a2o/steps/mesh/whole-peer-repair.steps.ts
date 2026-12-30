@@ -21,6 +21,7 @@ import {
   peerUrl,
   stopOwnedSource,
 } from './rs-source-loss-reconstruction.steps.js';
+import { receivedFrom, type TransferSource } from './rs-source-loss.helpers.js';
 
 function fresh() {
   const bytes = new Uint8Array(randomBytes(32 * 1024));
@@ -32,7 +33,7 @@ type Peer = Parameters<typeof peerUrl>[0];
 interface Trial {
   first: Artifact;
   second: Artifact;
-  source: { peerId: string; irohNodeId?: string };
+  source: TransferSource;
   damaged?: Buffer;
   read?: { bytes: Uint8Array; log: string; elapsed: number };
   miss?: { status: number; body: string; elapsed: number };
@@ -133,13 +134,7 @@ async function verifyRead(world: E2EWorld) {
   verified(read.bytes, first);
   verified(await readFile(local('jessica', first)), first);
   const receipt = logFields(read.log).find(
-    row =>
-      row['message'] === 'share-blob received' &&
-      row['blob_cid'] === first.cid &&
-      ((row['transport'] === 'libp2p' && row['source_peer'] === source.peerId) ||
-        (row['transport'] === 'iroh' &&
-          !!source.irohNodeId &&
-          row['source_node'] === source.irohNodeId))
+    row => row['blob_cid'] === first.cid && receivedFrom(row, source)
   );
   assert.ok(receipt, 'No verified whole transfer from James during this request');
   world.attach(

@@ -6,6 +6,7 @@ import {
   coldSurvivors,
   fixtureStripes,
   requirePlacement,
+  receivedFrom,
   transferEvidence,
   type ManifestWire,
 } from '../rs-source-loss.helpers.js';
@@ -118,6 +119,8 @@ void test('refuses a wrong length, a single warm stripe or a complete copy on ei
   await assert.rejects(read(right, full), /james holds a complete copy/);
 });
 
+const JAMES_NODE = 'james-node';
+
 void test('repeated shard indices require distinct placement acknowledgements and transfer evidence', async () => {
   const survivors = await read(held([0, 1]), held([2, 3]));
   const placement = { stripes, survivors };
@@ -145,19 +148,36 @@ void test('repeated shard indices require distinct placement acknowledgements an
   check();
   rows[19].shard_cid = rows[3].shard_cid;
   assert.throws(check, /stripe 4 shard 3/);
+  const identity = { peerId: 'James', irohNodeId: JAMES_NODE };
   const receipts: Record<string, string>[] = stripes.map(s => ({
     message: 'share-blob received',
     source_peer: 'James',
+    source_node: JAMES_NODE,
     transport: s.index === 4 ? 'iroh' : 'libp2p',
     blob_cid: s.shards[2].cid,
   }));
-  assert.equal(transferEvidence(placement, receipts, 'James').length, 5);
+  assert.equal(transferEvidence(placement, receipts, identity).length, 5);
   receipts[4].source_peer = 'other';
-  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+  assert.throws(() => transferEvidence(placement, receipts, identity), /stripe 4 lacks/);
   receipts[4].source_peer = 'James';
   receipts[4].transport = 'unknown';
-  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+  assert.throws(() => transferEvidence(placement, receipts, identity), /stripe 4 lacks/);
   receipts[4].transport = 'iroh';
   receipts[4].blob_cid = stripes[4].shards[0].cid;
-  assert.throws(() => transferEvidence(placement, receipts, 'James'), /stripe 4 lacks/);
+  assert.throws(() => transferEvidence(placement, receipts, identity), /stripe 4 lacks/);
+});
+
+void test('iroh-only evidence follows the endpoint even with a retained routing label', () => {
+  const source = { peerId: JAMES_NODE, irohNodeId: JAMES_NODE };
+  const receipt = {
+    message: 'share-blob received',
+    transport: 'iroh',
+    source_peer: 'cached-label',
+    source_node: JAMES_NODE,
+  };
+  assert.ok(receivedFrom(receipt, source));
+  assert.ok(!receivedFrom({ ...receipt, source_node: 'other' }, source));
+  assert.ok(!receivedFrom({ ...receipt, source_node: undefined }, source));
+  assert.ok(!receivedFrom(receipt, { peerId: 'cached-label' }));
+  assert.ok(!receivedFrom({ ...receipt, transport: 'libp2p' }, source));
 });

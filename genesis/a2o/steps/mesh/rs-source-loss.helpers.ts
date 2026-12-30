@@ -125,19 +125,36 @@ export function requirePlacement(
   );
 }
 
+export interface TransferSource {
+  peerId: string;
+  irohNodeId?: string;
+}
+
+/** The dialed endpoint identifies the iroh sender. In iroh-only mode the
+ * book can retain a libp2p routing label even when status exposes only the node ID. */
+export function receivedFrom(row: LogRow, source: TransferSource): boolean {
+  if (
+    row.message !== 'share-blob received' ||
+    !source.peerId ||
+    typeof row.source_peer !== 'string' ||
+    !row.source_peer
+  )
+    return false;
+  if (row.transport === 'libp2p') return row.source_peer === source.peerId;
+  if (row.transport !== 'iroh' || !source.irohNodeId || row.source_node !== source.irohNodeId)
+    return false;
+  return source.peerId === source.irohNodeId || row.source_peer === source.peerId;
+}
+
 export function transferEvidence(
   { stripes, survivors }: Placement,
   fields: LogRow[],
-  peerId: string
+  source: TransferSource
 ) {
   return stripes.map(({ index, shards }) => {
     const missing = survivors.james[index].filter(i => !survivors.jessica[index].includes(i));
     const sourceLine = fields.find(
-      row =>
-        row.message === 'share-blob received' &&
-        row.source_peer === peerId &&
-        (row.transport === 'libp2p' || row.transport === 'iroh') &&
-        missing.some(i => row.blob_cid === shards[i].cid)
+      row => receivedFrom(row, source) && missing.some(i => row.blob_cid === shards[i].cid)
     );
     assert.ok(sourceLine, `stripe ${index} lacks verified transfer from James of a missing shard`);
     return { stripe: index, sourceLine };
