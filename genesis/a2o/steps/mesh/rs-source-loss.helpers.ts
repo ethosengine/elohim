@@ -3,6 +3,29 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { assertByteCid, mintByteCid } from '../../src/framework/byte-address.js';
 
+import type { PeerStatusView } from '@elohim/storage-client';
+
+// Same projection and eligibility as PeerSelection::select. A connected
+// transport and a live pledge alone do not establish current availability.
+export function missingPlacementPeers(
+  projected: Pick<PeerStatusView, 'peerId' | 'status' | 'generalPoolMember' | 'timestamp'>[],
+  required: string[],
+  staleSeconds: number,
+  nowMs = Date.now()
+) {
+  const eligible = projected.filter(row => {
+    const at = Number(row.timestamp);
+    return (
+      row.generalPoolMember === true &&
+      (row.status === 'online' || row.status === 'degraded') &&
+      Number.isSafeInteger(at) &&
+      at > 0 &&
+      (staleSeconds <= 0 || at >= (nowMs - staleSeconds * 1000) * 1000)
+    );
+  });
+  return required.filter(id => !eligible.some(row => row.peerId === id));
+}
+
 const MIB = 1024 * 1024;
 const DATA = 4;
 const TOTAL = 7;

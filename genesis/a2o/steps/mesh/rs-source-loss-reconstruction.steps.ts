@@ -48,12 +48,15 @@ import {
   concurrentHouseholdRead,
   fixtureStripes,
   inventory,
+  missingPlacementPeers,
   requirePlacement,
   transferEvidence,
   type ManifestWire,
   type Placement,
   type TransferSource,
 } from './rs-source-loss.helpers.js';
+
+import type { PeerStatusView } from '@elohim/storage-client';
 
 const HOUSEHOLD_PEERS = ['matthew', 'jessica', 'james'] as const;
 type HouseholdPeerName = (typeof HOUSEHOLD_PEERS)[number];
@@ -276,10 +279,40 @@ Given(
   }
 );
 
+async function waitForPlacementProjection(): Promise<void> {
+  const url = peerUrl(INGEST_PEER);
+  const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(url).port));
+  assert.ok(pid && processAlive(pid), 'Matthew has no uniquely owned storage process');
+  const env = (await readFile(`/proc/${pid}/environ`, 'utf8')).split('\0');
+  // Match distribute_shards and peer_status_fanout in this owned process.
+  const seconds = (key: string, fallback: number) => {
+    const value = env.find(item => item.startsWith(`${key}=`))?.split('=')[1];
+    return value && /^-?\d+$/.test(value) ? Number(value) : fallback;
+  };
+  const stale = seconds('PEER_STATUS_STALENESS_SECS', 900);
+  const fanout = seconds('PEER_STATUS_FANOUT_SECS', 300);
+  const required = HOUSEHOLD_PEERS.map(holderIdentity);
+  // Allow a refresh after restart. This is setup time, outside the read budget.
+  const deadline = Date.now() + (fanout > 0 ? Math.min(fanout + 45, 345) * 1000 : 0);
+  for (;;) {
+    const projected = await jsonAt<PeerStatusView[]>(url, '/api/v1/peer-statuses');
+    const missing = missingPlacementPeers(projected, required, stale);
+    if (!missing.length) return;
+    if (Date.now() >= deadline) {
+      const names = HOUSEHOLD_PEERS.filter(name => missing.includes(holderIdentity(name)));
+      throw new Error(
+        `NEEDS_ELIGIBLE_REMOTE_CUSTODY: Matthew lacks fresh accepting peer status for ${names.join(', ')} before ingest`
+      );
+    }
+    await new Promise(resolve => setTimeout(resolve, 5000));
+  }
+}
+
 Given(
   'Jessica and James have active commons consent commitments and are eligible for public-artifact placement',
-  { timeout: 60_000 },
+  { timeout: 420_000 },
   async function (this: E2EWorld): Promise<void> {
+    await waitForPlacementProjection();
     const peers = await jsonAt<DeliveryPeerWire[]>(peerUrl(INGEST_PEER), '/api/v1/peers/delivery');
     const status = await jsonAt<Record<string, unknown>>(peerUrl(INGEST_PEER), '/p2p/status');
     const selfPeerId = String(status['peerId'] ?? '');

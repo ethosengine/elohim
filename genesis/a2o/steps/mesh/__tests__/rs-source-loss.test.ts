@@ -6,6 +6,7 @@ import {
   coldSurvivors,
   concurrentHouseholdRead,
   fixtureStripes,
+  missingPlacementPeers,
   requirePlacement,
   receivedFrom,
   transferEvidence,
@@ -220,5 +221,20 @@ void test('generic shedding, wrong CID, excessive delay or one corrupt reply can
       concurrentHouseholdRead(hash, () => (++calls === 1 ? bad : new Response(Uint8Array.of(255))))
     );
     assert.equal(calls, 2);
+  }
+});
+
+void test('placement checks heartbeat age in microseconds independently of connection and consent', () => {
+  const row = { peerId: 'one', timestamp: '1000000', status: 'degraded', generalPoolMember: true };
+  const required = ['one', 'two'];
+  assert.deepEqual(missingPlacementPeers([row], required, 5, 6000), ['two']);
+  assert.deepEqual(missingPlacementPeers([row], required, 5, 6001), required);
+  assert.deepEqual(missingPlacementPeers([row], required, 0, 6001), ['two']);
+  for (const override of [
+    { status: 'offline' },
+    { generalPoolMember: false },
+    { timestamp: 'bad' },
+  ]) {
+    assert.deepEqual(missingPlacementPeers([{ ...row, ...override }], required, 5, 6000), required);
   }
 });
