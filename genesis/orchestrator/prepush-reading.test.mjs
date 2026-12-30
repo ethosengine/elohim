@@ -148,8 +148,8 @@ gate_step_reading
   const rows = readFileSync(fx.rows, 'utf8').trim().split('\n').map(line => JSON.parse(line));
   const steps = rows.map(row => row.step);
   const outcomes = rows.map(row => row.outcome);
-  assert.equal(steps.length, 31); // ark-release joined the legs (a device follows ark, 2026-12-22)
-  assert.equal(new Set(steps).size, 31);
+  assert.equal(steps.length, 32); // audited-pins joined the legs (row 226, 2026-12-30)
+  assert.equal(new Set(steps).size, 32);
   assert.equal(steps.filter(step => step === 'leg:submodules').length, 1);
   assert.equal(outcomes.filter(outcome => outcome === 'ran').length, 1);
   assert.equal(outcomes.filter(outcome => outcome === 'skipped').length, 30);

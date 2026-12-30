@@ -846,6 +846,12 @@ function reviewedTextsMarkHonoured(env) {
   try { return readFileSync(env.GATE_REVIEWED_TEXTS_MARK, 'utf8') === env.GATE_PUSH_REFS; } catch { return false; }
 }
 
+/** Whether the hook's early `--audited-pins` already compared the pins of exactly this push's ref list. */
+function auditedPinsMarkHonoured(env) {
+  if (!env.GATE_AUDITED_PINS_MARK || !env.GATE_PUSH_REFS) return false;
+  try { return readFileSync(env.GATE_AUDITED_PINS_MARK, 'utf8') === env.GATE_PUSH_REFS; } catch { return false; }
+}
+
 export function runPreflight({ root = ROOT, projects, env = process.env, spawn = spawnSync, registry = loadGateRegistry(root), changed = changedFromEnv(env), hostTriple = hostTripleOf(), onRow = () => {}, fleet = {}, docCut = {}, stationTick = {}, stationCheck = {} }) {
   const read = memoRead(readSet);
   let reuse = [];
@@ -885,7 +891,8 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
     // On a push to dev or main pre-push runs this one alone first (`--reviewed-texts`), with a mark like the checks below.
     ...(reviewedTextsMarkHonoured(env) ? [] : timed(() => checkReviewedTexts({ root, changed: exact }))),
-    ...timed(() => auditedPinRows({ root, env, changed: exact, projects, spawn })),
+    // pre-push runs this one alone first (`--audited-pins`), since some pinned files select no project.
+    ...(auditedPinsMarkHonoured(env) ? [] : timed(() => auditedPinRows({ root, env, changed: exact, projects, spawn }))),
     // pre-push runs this one alone before its early passes (`--fleet-roll`); it is skipped here only
     // when that run's mark file holds exactly this push's ref list.
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),
@@ -1122,6 +1129,18 @@ export function main(argv, env = process.env) {
     emitLive(rows);
     if (process.env.GATE_DOC_CUT_MARK && process.env.GATE_PUSH_REFS) {
       try { writeFileSync(process.env.GATE_DOC_CUT_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
+    }
+    return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
+  }
+  if (argv.includes('--audited-pins')) {
+    // As --doc-cut: project-independent, exit 3 when red. It reads the pushed ranges itself, before the hook's list is made.
+    const rows = [].concat(auditedPinRows({ root: ROOT, env, changed: decisionChanges([], { env, newRefs: true }) }) ?? []);
+    for (const r of rows) process.stdout.write(`${formatRow(r)}\n`);
+    emitLive(rows, env);
+    // Marked only when the pins were compared, for one ref. Otherwise the later preflight asks again: with a
+    // project that holds the pins selected, it also names a pin that was stale before this push.
+    if (rows.length && env.GATE_AUDITED_PINS_MARK && env.GATE_PUSH_REFS && !env.GATE_PUSH_REFS.trim().includes('\n')) {
+      try { writeFileSync(env.GATE_AUDITED_PINS_MARK, env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
     }
     return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
   }

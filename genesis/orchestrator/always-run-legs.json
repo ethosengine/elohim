@@ -48,6 +48,12 @@
       "owner": "habit:careless-reds-cost-seconds",
       "retire_when": "when the hook runs it only when the pushed changed paths name a .md, .feature or .yaml document, making it a path leg"
     },
+    "audited-pins": {
+      "class": "always",
+      "reason": "Compares the reviewed digests of the gate machinery with the pushed tip; some pinned files (.npmrc, .claude/settings.json) select no gate project, so it cannot sit behind selection. A push that touches none of them costs a node start and a few git reads.",
+      "owner": "habit:careless-reds-cost-seconds",
+      "retire_when": "when every pinned file selects a gate project, so that the preflight asks for each of them, or when the pins are no longer kept as text in the repository"
+    },
     "station-check": {
       "class": "always",
       "reason": "A push that changes only a stations file selects no gate project, so the check of a stations file's history cannot sit behind selection; it asks epr once and takes seconds.",

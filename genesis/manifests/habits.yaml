@@ -2732,10 +2732,10 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-30 (no status change; a forgotten digest pin is now a seconds check): `audited-pins` joins the preflight (`gate-audited-pins.mjs`). It compares every pin in `gate-bootstrap-inventory.json` and `gate-recipe-key.mjs` with the bytes of the pushed tip and refuses a push to dev or main that leaves one stale, naming the file and the pin. Replayed on `e2e4b0d3f7`, whose landing was refused after 3,017 s, it names both stale pins in 69 ms. Recipe-body pins only warn where no admitted `just` is on PATH. Not covered: a push whose files select no gate, because the hook then runs no preflight (arrival backlog row 226, delta 2). Checks: gate-preflight 76/76.
-    evidence-fingerprint: sha256:b082935b08ecb386
-    evidence-bytes: 20584
-    evidence-entries: 23
+      DELTA 2026-12-30b (no status change; the pin check no longer depends on gate selection): pre-push asks `gate-preflight.mjs --audited-pins` as a leg of its own beside `doc-cut`, so a stale pin of a file that selects no gate project (`.npmrc`, `.claude/settings.json` and 11 more) is refused too. A push that touches no pinned file prints nothing there, and the later preflight still asks.
+    evidence-fingerprint: sha256:61e4ccf8c9e1a908
+    evidence-bytes: 20972
+    evidence-entries: 24
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.
