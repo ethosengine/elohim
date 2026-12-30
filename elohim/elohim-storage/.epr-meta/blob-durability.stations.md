@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 69
+version: 70
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -331,3 +331,7 @@ version: 69
 - **Path-delivery** — A reader sizes each transfer using recent verified deliveries on that path
 
   Verify: Compare a fast NAS, a constrained uplink, an intermittent peer, a slow archive and an unknown path. Separate transport, sample age, size and confidence from the pledge. Exercise saturation, expiry, exploration, the configured floor and cap. Check that bad bytes never improve the estimate and a slow contribution never loses custody credit for its speed.
+
+- **Device-capacity** — A steward sees how much this device can still carry safely
+
+  Verify: Compare device, volume and runtime limits with live available bytes. Protect runtime headroom. A stale observation cannot increase supply. Measure upload, memory, compute and slots independently.
