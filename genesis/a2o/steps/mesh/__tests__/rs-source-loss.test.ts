@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { mintByteCid } from '../../../src/framework/byte-address.js';
 import {
   coldSurvivors,
+  concurrentHouseholdRead,
   fixtureStripes,
   requirePlacement,
   receivedFrom,
@@ -180,4 +181,44 @@ void test('iroh-only evidence follows the endpoint even with a retained routing 
   assert.ok(!receivedFrom({ ...receipt, source_node: undefined }, source));
   assert.ok(!receivedFrom(receipt, { peerId: 'cached-label' }));
   assert.ok(!receivedFrom({ ...receipt, transport: 'libp2p' }, source));
+});
+
+void test('concurrent household trial verifies each client and honors one delayed retry', async () => {
+  let calls = 0;
+  const clients = await concurrentHouseholdRead(hash, () => {
+    if (++calls === 1)
+      return Response.json(
+        { status: 'syncing', blobCid: hash },
+        { status: 503, headers: { 'retry-after': '1' } }
+      );
+    return new Response(Uint8Array.of(255));
+  });
+  assert.equal(calls, 3);
+  assert.deepEqual(
+    clients.map(c => c.retryDelayMs),
+    [1000, 0]
+  );
+  assert.ok(clients[0].verifiedMs >= 1000);
+});
+
+void test('generic shedding, wrong CID, excessive delay or one corrupt reply cannot pass', async () => {
+  for (const bad of [
+    new Response('Busy', { status: 503 }),
+    Response.json(
+      { status: 'syncing', blobCid: 'other' },
+      { status: 503, headers: { 'retry-after': '1' } }
+    ),
+    Response.json(
+      { status: 'syncing', blobCid: hash },
+      { status: 503, headers: { 'retry-after': '60' } }
+    ),
+    Response.json({ status: 'syncing', blobCid: hash }, { status: 503 }),
+    new Response(Uint8Array.of(0)),
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      concurrentHouseholdRead(hash, () => (++calls === 1 ? bad : new Response(Uint8Array.of(255))))
+    );
+    assert.equal(calls, 2);
+  }
 });

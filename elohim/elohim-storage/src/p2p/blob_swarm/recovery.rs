@@ -2,10 +2,14 @@
 //! authority. Each reopens the verified unit after the prior writer finishes.
 use elohim_epr::address::ByteCid;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc, Mutex, Weak,
+};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, Semaphore, SemaphorePermit};
 
 pub(crate) struct Recovery {
+    draws: AtomicU32,
     slots: Semaphore,
     background: Semaphore,
     active: Mutex<HashMap<ByteCid, Weak<AsyncMutex<()>>>>,
@@ -21,11 +25,19 @@ impl Recovery {
     pub(crate) fn new(limit: usize) -> Self {
         let limit = limit.clamp(1, Semaphore::MAX_PERMITS);
         Self {
+            draws: AtomicU32::new(0),
             slots: Semaphore::new(limit),
             // Leave one lane for a draw where the device supports parallelism.
             background: Semaphore::new(limit.saturating_sub(1).max(1)),
             active: Mutex::default(),
         }
+    }
+
+    pub(super) fn explore(&self) -> bool {
+        self.draws
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1)
+            .is_multiple_of(crate::p2p::transport_paths::EXPLORE_EVERY)
     }
 
     pub(super) async fn admit(&self, cid: ByteCid, background: bool) -> Admission<'_> {
@@ -46,8 +58,21 @@ impl Recovery {
                 lock
             })
         };
+        // A waiter on the same CID must not occupy the last draw slot.
+        // Register new keys only under admission so the table stays bounded.
+        let (guard, slot) = match unit.clone().try_lock_owned() {
+            Ok(guard) => (guard, slot),
+            Err(_) => {
+                drop(slot);
+                let guard = unit.lock_owned().await;
+                (
+                    guard,
+                    self.slots.acquire().await.expect("private semaphore"),
+                )
+            }
+        };
         Admission {
-            _unit: unit.lock_owned().await,
+            _unit: guard,
             _slot: slot,
             _background: background,
         }
@@ -67,8 +92,11 @@ mod tests {
         let b = compute_bytes_cid(b"b");
         let first = admission.admit(a, true).await;
         assert!(admission.admit(b, true).now_or_never().is_none());
-        assert!(admission.admit(a, false).now_or_never().is_none());
-        assert!(admission.admit(b, false).now_or_never().is_some());
+        {
+            let mut waiter = std::pin::pin!(admission.admit(a, false));
+            assert!(waiter.as_mut().now_or_never().is_none());
+            assert!(admission.admit(b, false).now_or_never().is_some());
+        }
         drop(first);
         assert!(admission.admit(a, true).now_or_never().is_some());
         let one = Recovery::new(1);
@@ -184,7 +212,7 @@ mod restore {
             assert_eq!(bytes, payload);
             assert_eq!(compute_bytes_cid(&bytes), *cid);
         }
-        reader.store(&payload).await.unwrap();
+        assert_eq!(&reader.get(cid).await.unwrap()[..], &payload);
         assert_eq!(
             &reader.get_range(cid, 8, 26).await.unwrap()[..],
             &payload[8..26]

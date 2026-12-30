@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 68
+version: 69
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -320,7 +320,7 @@ version: 68
 
   After: Shard-cold-restore, Path-delivery
 
-  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry within 60 seconds total. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass.
+  Verify: Compare an idle 68 MiB read with overlapping foreground requests and background head adoption on the same cold CID after publisher loss. Keep the publisher down through the last retry. Verify survivor inventories and receipts per stripe. Record first response, retry count, repeated shard transfers, peak in-flight bytes and time to verified completion against declared limits. Require bounded work and either verified bytes or a CID-specific syncing response with a retry delay followed by verified completion within budget. Only the controlled 68 MiB household contention profile allows one retry per client within a shared 60 seconds. For other profiles use the declared budget and leave performance open if it is missing. A warm reader, a generic 503 or background completion alone cannot pass.
 
 - **Parent-recheck** — After repairing a chunk the peer rechecks every affected file and offers verified files again
 

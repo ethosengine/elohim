@@ -320,7 +320,7 @@ async fn fetch_units(
         .recovery
         .get_or_init(|| recovery::Recovery::new(params.total_inflight));
     let mut races = ShardRaces::new(manifest, &fetched);
-    let mut completed_network_races = 0usize;
+    let mut scheduled_units = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
     let mut results = FuturesUnordered::new();
     let cmd_tx = params.cmd_tx;
@@ -337,7 +337,7 @@ async fn fetch_units(
     } else {
         manifest.shards().map(|(_, s)| u64::from(s.len)).collect()
     };
-    let make_race = |index: usize, shard_cid: ByteCid, mut candidates: Vec<String>| {
+    let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
         let size = sizes[index];
         async move {
             let queued = Instant::now();
@@ -360,11 +360,11 @@ async fn fetch_units(
                 MAX_PER_SHARD_TIMEOUT,
             );
             let per_peer_timeout = crate::p2p::transport_paths::global().plan_delivery(
-                &mut candidates,
+                &candidates,
                 size,
                 floor,
                 MAX_PER_SHARD_TIMEOUT,
-                (index + 1).is_multiple_of(crate::p2p::transport_paths::EXPLORE_EVERY as usize),
+                admission.explore(),
             );
             // Q11 atomic timing budget: ONE shard's race, not the surrounding
             // swarm fan-out.
@@ -396,6 +396,7 @@ async fn fetch_units(
                 break;
             };
             let (cid, candidates) = &mut plan[index];
+            scheduled_units += 1;
             results.push(make_race(index, *cid, std::mem::take(candidates)));
         }
         let Some((index, shard_cid, outcome, _permit)) = results.next().await else {
@@ -409,7 +410,6 @@ async fn fetch_units(
             }
             Err(outcome) => outcome,
         };
-        completed_network_races += 1;
         match outcome {
             FetchOutcome::Hit { bytes, source_peer } => {
                 if let Err(e) = finalize_fetch_success(
@@ -461,7 +461,7 @@ async fn fetch_units(
     let parity_skipped = if manifest.stripes.is_empty() {
         0
     } else {
-        network_race_count.saturating_sub(completed_network_races)
+        network_race_count.saturating_sub(scheduled_units)
     };
     for _ in 0..parity_skipped {
         crate::metrics::inc_blob_swarm_shard_fetched("parity_skipped");
@@ -633,10 +633,21 @@ async fn fetch_composite(
             landed: swarm_outcome.shards_fetched,
             missing: swarm_outcome.shards_failed,
         },
-        Some(bytes) => SwarmRaceOutcome::Hit {
-            bytes,
-            source_peer: "swarm".to_string(),
-        },
+        Some(bytes) => {
+            // Stripes can be served directly from their local quorum. An
+            // ordered layout needs a parent in the payload store before a
+            // caller may advertise it or answer an offline range read.
+            if manifest.stripes.is_empty() {
+                if let Err(error) = params.blob_store.store(&bytes).await {
+                    warn!(%blob_cid, %error, "could not publish recovered payload");
+                    return SwarmRaceOutcome::Miss;
+                }
+            }
+            SwarmRaceOutcome::Hit {
+                bytes,
+                source_peer: "swarm".to_string(),
+            }
+        }
         None => SwarmRaceOutcome::ManifestPersistedIncomplete {
             manifest,
             missing_shards: swarm_outcome.shards_failed,

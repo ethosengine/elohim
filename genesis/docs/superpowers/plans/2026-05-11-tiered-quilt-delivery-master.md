@@ -100,7 +100,9 @@ writer in Salvage-activation. Count possession and an active promise separately.
 A household NAS can serve interactive reads while a second household contributes
 a trickle of archive capacity. Keep both contributions useful. The steward
 chooses what to offer and when. The storage tier describes the service.
-A reader estimates delivery on its current connection from verified payloads.
+A reader estimates delivery from recent verified payloads for each peer
+and transport. After a reconnect those samples can still guide the reader
+until they expire after five minutes without a qualifying delivery.
 A fast transfer never grants permission to draw more.
 
 Before the trial, record the offered tier, availability, byte and concurrency
@@ -114,11 +116,14 @@ Unknown performance stays open. A slow transfer alone says nothing about
 independent custody.
 
 Only the controlled 68 MiB household contention trial uses a 60-second
-completion budget. Start the clock at the first cold request with the
-publisher down. Allow one retry after a CID-specific syncing reply and its
-advertised delay. Require matching bytes before the original deadline.
+completion budget. Start both clients together with the publisher down and
+no complete local copy. Each client may retry once after a syncing reply
+names the requested CID and the advertised delay has passed. Both clients
+must verify their bytes before the original deadline.
 Record the concurrent repair, distinct transfers and peak bytes in flight.
-A read without observed overlap is a baseline. Carry these measurements to
+The two-reader drill counts background unit races that finish in its log
+window. A race may finish without dialing anyone. A read without observed
+overlap with head adoption is a baseline. Carry these measurements to
 `dataplane-convergence/Peer-performance` for each runtime.
 
 - [ ] **Whole-restore** — A cold reader retrieves a whole object after its publisher stops (serves blob-durability)

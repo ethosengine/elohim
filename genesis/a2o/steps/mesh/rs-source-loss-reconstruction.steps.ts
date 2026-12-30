@@ -45,6 +45,7 @@ import { meshControl } from '../dataplane/epr-app-deliverability.helpers.js';
 import { artifact, byteAddress, type OversizedArtifact } from './oversized-blob-ingest.steps.js';
 import {
   coldSurvivors,
+  concurrentHouseholdRead,
   fixtureStripes,
   inventory,
   requirePlacement,
@@ -76,13 +77,17 @@ interface DrillState {
   transferLog?: string;
   reconstructedBy?: HouseholdPeerName;
   reconstructedHash?: string;
+  clients?: Awaited<ReturnType<typeof concurrentHouseholdRead>>;
   cleanup?: () => Promise<void>;
 }
 
 const states = new WeakMap<E2EWorld, DrillState>();
 
 After(
-  { tags: '@rs-source-loss or @rs-insufficient or @whole-peer-repair', timeout: 360_000 },
+  {
+    tags: '@rs-source-loss or @rs-concurrent or @rs-insufficient or @whole-peer-repair',
+    timeout: 360_000,
+  },
   async function (this: E2EWorld) {
     // Cucumber must see restoration failures; world.runCleanup intentionally
     // swallows callback errors and cannot certify a process-fault drill.
@@ -491,39 +496,97 @@ Then(
   }
 );
 
+async function readAfterLoss(this: E2EWorld, concurrent: boolean): Promise<void> {
+  const state = stateFor(this);
+  const art = artifact(this);
+  assert.ok(state.placement, 'no RS placement witness was recorded');
+  const target = 'jessica';
+  const cold = await coldSurvivors(
+    state.placement.stripes,
+    art.hash,
+    localHead(target),
+    localHead('james')
+  );
+  assert.deepEqual(cold, state.placement.survivors, 'survivor inventory changed after placement');
+  const before = await readFile(peerLogPath(target), 'utf8');
+  if (concurrent) {
+    state.clients = await concurrentHouseholdRead(art.hash, async signal =>
+      fetch(`${peerUrl(target)}/blob/${encodeURIComponent(art.hash)}`, {
+        redirect: 'error',
+        signal,
+      })
+    );
+  } else {
+    state.reconstructedHash = byteAddress(await directBlob(peerUrl(target), art.hash));
+  }
+  const after = await readFile(peerLogPath(target), 'utf8');
+  assert.ok(
+    after.startsWith(before),
+    'Receiver log rotated during the read; source evidence is incomplete'
+  );
+  state.transferLog = after.slice(before.length);
+  const sourceStillDown = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
+    signal: AbortSignal.timeout(2_000),
+  }).catch(() => undefined);
+  assert.ok(
+    !sourceStillDown &&
+      !findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(INGEST_PEER)).port)),
+    'the ingest peer came back during the direct reconstruction; source loss was not observed'
+  );
+  state.reconstructedBy = target;
+}
+
 When(
   "with Matthew stopped the harness repeats both survivors' local-only checks immediately before the client requests the artifact directly from Jessica",
   { timeout: 300_000 },
   async function (this: E2EWorld): Promise<void> {
+    await readAfterLoss.call(this, false);
+  }
+);
+
+When(
+  "with Matthew stopped the harness repeats both survivors' local-only checks immediately before two clients request the artifact together from Jessica",
+  { timeout: 300_000 },
+  async function (this: E2EWorld): Promise<void> {
+    await readAfterLoss.call(this, true);
+  }
+);
+
+Then(
+  'both clients verify the original hash within 60 seconds total with at most one delayed retry each',
+  function (this: E2EWorld) {
+    assert.equal(stateFor(this).clients?.length, 2);
+  }
+);
+
+Then(
+  'the harness records how many background searches for these shards Jessica logged as finished during the reads',
+  function (this: E2EWorld) {
     const state = stateFor(this);
+    assert.ok(state.clients && state.transferLog && state.placement);
     const art = artifact(this);
-    assert.ok(state.placement, 'no RS placement witness was recorded');
-    const target = 'jessica';
-    const cold = await coldSurvivors(
-      state.placement.stripes,
-      art.hash,
-      localHead(target),
-      localHead('james')
+    const units = new Set(
+      state.placement.stripes.flatMap(stripe => stripe.shards.map(shard => shard.cid))
     );
-    assert.deepEqual(cold, state.placement.survivors, 'survivor inventory changed after placement');
-    const before = await readFile(peerLogPath(target), 'utf8');
-    const bytes = await directBlob(peerUrl(target), art.hash);
-    const after = await readFile(peerLogPath(target), 'utf8');
-    assert.ok(
-      after.startsWith(before),
-      'Receiver log rotated during the read; source evidence is incomplete'
+    const fields = logFields(state.transferLog);
+    const races = fields.filter(
+      row => row.message === 'unit race completed' && units.has(String(row.shard_cid))
     );
-    state.transferLog = after.slice(before.length);
-    state.reconstructedHash = byteAddress(bytes);
-    const sourceStillDown = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
-      signal: AbortSignal.timeout(2_000),
-    }).catch(() => undefined);
-    assert.ok(
-      !sourceStillDown &&
-        !findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(INGEST_PEER)).port)),
-      'the ingest peer came back during the direct reconstruction; source loss was not observed'
+    const received = fields.filter(
+      row => row.message === 'share-blob received' && units.has(String(row.blob_cid))
     );
-    state.reconstructedBy = target;
+    assert.ok(races.length > 0, 'missing recovery timing evidence');
+    this.attach(
+      JSON.stringify({
+        artifactHash: art.hash,
+        clients: state.clients,
+        backgroundRacesCompletedInWindow: races.filter(row => row.background === true).length,
+        races,
+        transfers: received.length,
+        distinctUnits: new Set(received.map(row => row.blob_cid)).size,
+      }),
+      'application/json'
+    );
   }
 );
 

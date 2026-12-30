@@ -177,7 +177,11 @@ pub(super) async fn race_planned(
     budget: &FetchBudget,
     window: &super::transport_paths::DeliveryWindow,
 ) -> FetchOutcome {
-    let connected: Vec<String> = candidates.into_iter().filter(|p| is_connected(p)).collect();
+    let mut connected: Vec<String> = candidates.into_iter().filter(|p| is_connected(p)).collect();
+    window.order_batches(
+        &mut connected,
+        parallelism.max(1).saturating_mul(budget.retries.max(1)),
+    );
     if connected.is_empty() {
         return FetchOutcome::NoCandidates;
     }

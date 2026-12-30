@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
+import { setTimeout as delay } from 'node:timers/promises';
 
-import { assertByteCid } from '../../src/framework/byte-address.js';
+import { assertByteCid, mintByteCid } from '../../src/framework/byte-address.js';
 
 const MIB = 1024 * 1024;
 const DATA = 4;
@@ -158,5 +159,53 @@ export function transferEvidence(
     );
     assert.ok(sourceLine, `stripe ${index} lacks verified transfer from James of a missing shard`);
     return { stripe: index, sourceLine };
+  });
+}
+
+// This clock belongs to the owned 68 MiB concurrent drill alone.
+export async function concurrentHouseholdRead(
+  hash: string,
+  request: (signal: AbortSignal) => Promise<Response> | Response
+) {
+  const started = performance.now();
+  const limitMs = 60_000;
+  const signal = AbortSignal.timeout(limitMs);
+  const read = async () => {
+    let response = await request(signal);
+    const firstStatus = response.status;
+    const firstResponseMs = performance.now() - started;
+    let retryDelayMs = 0;
+    if (firstStatus === 503) {
+      const body = (await response.json()) as { status?: string; blobCid?: string };
+      assert.equal(body.status, 'syncing');
+      assert.equal(body.blobCid, hash);
+      const retry = response.headers.get('retry-after') ?? '';
+      assert.match(retry, /^[1-9]\d*$/);
+      retryDelayMs = Number(retry) * 1000;
+      assert.ok(performance.now() - started + retryDelayMs < limitMs, 'retry outside trial budget');
+      await delay(retryDelayMs, undefined, { signal });
+      response = await request(signal);
+    }
+    assert.equal(response.status, 200, 'reader needs a complete response');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const receivedMs = performance.now() - started;
+    assert.equal(mintByteCid(bytes), hash, 'reader received different bytes');
+    const verifiedMs = performance.now() - started;
+    assert.ok(verifiedMs <= limitMs, 'verification exceeded the shared household budget');
+    return {
+      firstStatus,
+      firstResponseMs,
+      retryDelayMs,
+      receivedMs,
+      verifiedMs,
+      bytes: bytes.length,
+    };
+  };
+
+  // Wait for both clients before fault cleanup can restart the publisher.
+  const results = await Promise.allSettled([read(), read()]);
+  return results.map(result => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
   });
 }

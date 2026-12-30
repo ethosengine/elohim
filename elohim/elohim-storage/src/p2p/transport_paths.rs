@@ -364,6 +364,7 @@ const DELIVERY_FRESH: Duration = Duration::from_secs(300);
 pub(super) struct DeliveryWindow {
     floor: Duration,
     extensions: HashMap<(String, Transport), Duration>,
+    batch_rates: HashMap<String, (bool, std::cmp::Reverse<Option<u64>>)>,
 }
 
 impl DeliveryWindow {
@@ -371,6 +372,7 @@ impl DeliveryWindow {
         Self {
             floor,
             extensions: HashMap::new(),
+            batch_rates: HashMap::new(),
         }
     }
     pub(super) fn for_path(&self, peer: &str, transport: Transport) -> Duration {
@@ -378,6 +380,16 @@ impl DeliveryWindow {
             .get(&(peer.to_owned(), transport))
             .copied()
             .unwrap_or(self.floor)
+    }
+    /// Only libp2p retries multiple batches. Rank within its original
+    /// connected candidate budget. The independent iroh race keeps its
+    /// full rotated first batch, even if another peer has a faster path.
+    pub(super) fn order_batches(&self, connected: &mut [String], capacity: usize) {
+        if !self.batch_rates.is_empty() {
+            let eligible = connected.len().min(capacity);
+            connected[..eligible]
+                .sort_by_key(|peer| self.batch_rates.get(peer).copied().unwrap_or_default());
+        }
     }
     pub(super) fn longest(&self) -> Duration {
         self.extensions
@@ -422,7 +434,7 @@ impl PathObservations {
     /// may extend the timeout for this unit, never shrink an operator floor.
     pub(super) fn plan_delivery(
         &self,
-        candidates: &mut [String],
+        candidates: &[String],
         bytes: u64,
         floor: Duration,
         cap: Duration,
@@ -430,10 +442,8 @@ impl PathObservations {
     ) -> DeliveryWindow {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut window = DeliveryWindow::fixed(floor);
-        let mut estimates = HashMap::new();
-        for peer in candidates.iter() {
-            let mut best = None;
-            let mut degraded = false;
+        let rank = !explore && selection_enabled();
+        for peer in candidates {
             for transport in [Transport::Iroh, Transport::Libp2p] {
                 let Some(path) = inner.get(&(peer.clone(), transport, OpClass::Bulk)) else {
                     continue;
@@ -452,25 +462,16 @@ impl PathObservations {
                         .extensions
                         .insert((peer.clone(), transport), allowance);
                 }
-                // The existing dual-plane byte race records failures under
-                // Small. A fresh throughput estimate must not hide them.
-                let raced = inner.get(&(peer.clone(), transport, OpClass::Small));
-                if path.state() == PathState::Degraded
-                    || raced.is_some_and(|r| r.state() == PathState::Degraded)
-                {
-                    degraded = true;
-                } else {
-                    best = best.max(Some(rate));
+                if rank && transport == Transport::Libp2p {
+                    // The dual-plane byte race records failures under Small.
+                    let raced = inner.get(&(peer.clone(), transport, OpClass::Small));
+                    let degraded = path.state() == PathState::Degraded
+                        || raced.is_some_and(|r| r.state() == PathState::Degraded);
+                    window
+                        .batch_rates
+                        .insert(peer.clone(), (degraded, std::cmp::Reverse(Some(rate))));
                 }
             }
-            estimates.insert(
-                peer.clone(),
-                (best.is_none() && degraded, std::cmp::Reverse(best)),
-            );
-        }
-        drop(inner);
-        if !explore && selection_enabled() {
-            candidates.sort_by_key(|peer| estimates[peer]);
         }
         window
     }
@@ -918,14 +919,42 @@ mod delivery_tests {
     use super::*;
 
     #[test]
+    fn fast_non_holder_cannot_displace_the_only_holder_from_a_one_peer_budget() {
+        let paths = PathObservations::default();
+        let mut peers = ["only-holder", "fast"].map(String::from);
+        for _ in 0..MIN_SAMPLES_FOR_DEGRADED {
+            for t in [Transport::Libp2p, Transport::Iroh] {
+                paths.delivered("fast", t, 1 << 20, Duration::from_millis(20));
+            }
+        }
+        let window = paths.plan_delivery(
+            &peers,
+            4 << 20,
+            Duration::from_secs(5),
+            Duration::from_secs(100),
+            false,
+        );
+        // iroh takes one address from inventory order. The libp2p lane
+        // takes a separate connected list and must also keep its first.
+        assert_eq!(peers[0], "only-holder");
+        window.order_batches(&mut peers, 1);
+        assert_eq!(peers[0], "only-holder");
+    }
+
+    #[test]
     fn constrained_draws_respect_caps_and_yield_when_saturated() {
         let paths = PathObservations::default();
         let mut peers = ["busy", "new", "limited"].map(String::from);
         let floor = Duration::from_secs(9);
         let cap = Duration::from_secs(120);
-        let plan = |peers: &mut [String]| paths.plan_delivery(peers, 8 << 20, floor, cap, false);
+        let plan = |peers: &[String]| paths.plan_delivery(peers, 8 << 20, floor, cap, false);
         for _ in 0..MIN_SAMPLES_FOR_DEGRADED {
-            paths.delivered("busy", Transport::Iroh, 2 << 20, Duration::from_millis(20));
+            paths.delivered(
+                "busy",
+                Transport::Libp2p,
+                2 << 20,
+                Duration::from_millis(20),
+            );
             paths.delivered(
                 "limited",
                 Transport::Libp2p,
@@ -933,8 +962,9 @@ mod delivery_tests {
                 Duration::from_secs(5),
             );
         }
-        paths.record("busy", Transport::Iroh, OpClass::Bulk, None, false, true);
-        let window = plan(&mut peers);
+        paths.record("busy", Transport::Libp2p, OpClass::Bulk, None, false, true);
+        let window = plan(&peers);
+        window.order_batches(&mut peers, 8);
         assert_eq!(window.for_path("limited", Transport::Libp2p), cap);
         assert_eq!(window.for_path("limited", Transport::Iroh), floor);
         assert_eq!(window.for_path("new", Transport::Libp2p), floor);
@@ -948,7 +978,7 @@ mod delivery_tests {
     fn a_slow_archive_gets_time_only_while_its_own_samples_are_fresh() {
         let paths = PathObservations::default();
         let mut candidates = vec!["archive".to_owned(), "nas".to_owned()];
-        let plan = |peers: &mut [String], explore| {
+        let plan = |peers: &[String], explore| {
             paths.plan_delivery(
                 peers,
                 4 << 20,
@@ -964,25 +994,22 @@ mod delivery_tests {
             paths.delivered("nas", Transport::Libp2p, 1 << 20, Duration::from_millis(10));
         }
         assert_eq!(
-            plan(&mut candidates, true).for_path("archive", Transport::Iroh),
+            plan(&candidates, true).for_path("archive", Transport::Iroh),
             Duration::from_secs(80)
         );
         assert_eq!(candidates[0], "archive");
         assert_eq!(
-            plan(&mut candidates, false).for_path("nas", Transport::Libp2p),
+            plan(&candidates, false).for_path("nas", Transport::Libp2p),
             Duration::from_secs(5)
         );
-        plan(&mut candidates, false);
+        plan(&candidates, false).order_batches(&mut candidates, 8);
         if selection_enabled() {
             assert_eq!(candidates[0], "nas");
         }
         for path in paths.inner.lock().unwrap().values_mut() {
             path.delivery.as_mut().unwrap().1 -= DELIVERY_FRESH;
         }
-        assert_eq!(
-            plan(&mut candidates, false).longest(),
-            Duration::from_secs(5)
-        );
+        assert_eq!(plan(&candidates, false).longest(), Duration::from_secs(5));
         assert!(paths
             .view()
             .iter()
