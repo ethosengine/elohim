@@ -850,8 +850,9 @@ fn crossing_after(
     args: &[String],
     verb: fn(&[String]) -> FlowResult<ExitCode>,
 ) -> FlowResult<ExitCode> {
-    // A preview writes nothing, so it crosses nothing (review of 592cddbc25, finding 6).
-    if args.iter().any(|arg| arg == "--dry-run") {
+    // A preview writes nothing, so it crosses nothing (review of 592cddbc25, finding 6). Nor does
+    // a question about usage.
+    if wants_help(args) || args.iter().any(|arg| arg == "--dry-run") {
         return verb(args);
     }
     let before = parse_global(args)
@@ -864,7 +865,20 @@ fn crossing_after(
     result
 }
 
+const CLAIM_USAGE: &str =
+    "usage: epr flow claim --on <habit/station|intent-cid|gap-id|path> [--brief <path>] \
+     [--serves <habit-id|gitlink-path#habit-id>] [--supersede] [--session <id>] \
+     [--as agent:<role>@<model>] [--json] [--root DIR]\n\n  \
+     Takes one piece of work for this session. A standing claim on the same work is refused by \
+     name unless --supersede. --serves checks that the habit is declared here, or in the named \
+     submodule at its committed revision. An explicit --as names a provider without binding the \
+     session's registered actor.";
+
 fn run_claim(args: &[String]) -> FlowResult<ExitCode> {
+    if wants_help(args) {
+        println!("{CLAIM_USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
     let (opts, rest) = parse_global(args)?;
     // Only `epr flow note` is relayed out of a sandbox; this write refuses there, first.
     if let Some(refusal) = plane::store_refusal(&opts.root) {
@@ -1884,6 +1898,16 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
     Ok(ExitCode::SUCCESS)
 }
 
+const FULFILL_USAGE: &str =
+    "usage: epr flow fulfill --on <habit/station|commitment-cid|gap-id> --report <path> \
+     --status DONE|DONE_WITH_CONCERNS [--commit <sha>]... [--session <id>] \
+     [--as agent:<role>@<model>] [--defer-planning-tick] [--json] [--root DIR]\n       \
+     epr flow fulfill <report.json> [--dry-run] [--surface-prefix genesis/a2o] [--json] \
+     [--root DIR]\n\n  \
+     The first form finishes work that was claimed, from its written report. NEEDS_CONTEXT, \
+     BLOCKED and HOLD are refused: record those with `epr flow note --kind observation`. The \
+     second form reads an a2o sprint report.";
+
 /// `epr flow fulfill` — ONE verb, two arms, branched on whether the first argument is a flag.
 ///
 /// The positional arm (`fulfill <report.json>`) reads an a2o sprint report and is byte-compatible
@@ -1892,6 +1916,10 @@ fn run_intend_carry(opts: &GlobalOpts, rest: &[String], mode: &str) -> FlowResul
 /// second subcommand keeps "discharge a promise" one word in the surface, which is what it is in
 /// the ledger.
 fn run_fulfill(args: &[String]) -> FlowResult<ExitCode> {
+    if wants_help(args) {
+        println!("{FULFILL_USAGE}");
+        return Ok(ExitCode::SUCCESS);
+    }
     if args.first().is_some_and(|first| first.starts_with("--")) {
         return run_fulfill_on(args);
     }
