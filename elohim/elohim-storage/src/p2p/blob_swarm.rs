@@ -382,6 +382,7 @@ async fn fetch_units(
     });
     let mut scheduled_units = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
+    let pool = db.pool().cloned();
     let mut results = FuturesUnordered::new();
     let cmd_tx = params.cmd_tx;
     let connected = params.connected;
@@ -397,7 +398,6 @@ async fn fetch_units(
     } else {
         manifest.shards().map(|(_, s)| u64::from(s.len)).collect()
     };
-    let pool = db.pool().cloned();
     let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
         let size = sizes[index];
         let pool = pool.as_ref();
