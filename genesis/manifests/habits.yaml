@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-29 (Store-integrity, local evidence, status unchanged). The ten one_copy tests pass with all features. A one-bit fault in a middle chunk shared by two 9 MiB payloads used to leave both offers live. Direct and shared range reads now withdraw both, failed shared repair stays visible and each payload must verify again. Separate store roots supplied verified replacements for a whole object, the shared unit, a truncated tail and a pinned parity unit. A missing tail and a legacy inline fallback also reproduced stale offers before the fix. Network repair, independent custody and station acceptance remain open.
-    evidence-fingerprint: sha256:383910592965d79c
-    evidence-bytes: 40816
-    evidence-entries: 36
+      DELTA 2026-12-30 (Whole-restore, household evidence, status unchanged). Run 20261230T004145Z-78fffb6b passed 14 steps against the rebuilt store. With Matthew offline Jessica retrieved a fresh 32 KiB artifact from James via libp2p in 13 ms, quarantined a one-bit fault and returned the verified replacement on the same request in 11 ms. Two stopped sources gave a 3 ms 404 for a second uncached CID. Both restarted and all three health checks passed. Run with A2O_RUN_WIP=1 just test mesh @whole-peer-repair. Blind reviews (correctness/interpretability/preference) 1/1/0, 1/0/0, 0/0/0 READY. Resolved response verification, explicit copies and the two-source stop check. Single-host process loss only.
+    evidence-fingerprint: sha256:24ddbb17f2e2acef
+    evidence-bytes: 41518
+    evidence-entries: 37
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"

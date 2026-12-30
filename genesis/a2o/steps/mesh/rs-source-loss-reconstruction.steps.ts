@@ -81,7 +81,7 @@ interface DrillState {
 const states = new WeakMap<E2EWorld, DrillState>();
 
 After(
-  { tags: '@rs-source-loss or @rs-insufficient', timeout: 360_000 },
+  { tags: '@rs-source-loss or @rs-insufficient or @whole-peer-repair', timeout: 360_000 },
   async function (this: E2EWorld) {
     // Cucumber must see restoration failures; world.runCleanup intentionally
     // swallows callback errors and cannot certify a process-fault drill.
@@ -89,7 +89,7 @@ After(
   }
 );
 
-function logFields(log: string): Record<string, unknown>[] {
+export function logFields(log: string): Record<string, unknown>[] {
   return log.split(/\r?\n/).flatMap(line => {
     try {
       const record = JSON.parse(stripVTControlCharacters(line)) as {
@@ -115,11 +115,11 @@ function fixture(): HouseholdMeshFixture {
   return loadHouseholdMeshFixture();
 }
 
-function peerUrl(name: HouseholdPeerName): string {
+export function peerUrl(name: HouseholdPeerName): string {
   return requireFixtureStoragePeer(fixture(), name).url;
 }
 
-function peerLogPath(name: HouseholdPeerName): string {
+export function peerLogPath(name: HouseholdPeerName): string {
   const peer = requireFixtureStoragePeer(fixture(), name) as { logPath?: string };
   assert.ok(peer.logPath, `${name} has no owned log path for P2P source evidence`);
   return peer.logPath;
@@ -191,7 +191,7 @@ async function restoreStopped(state: DrillState): Promise<void> {
   state.jamesDown = false;
 }
 
-async function assertStopped(name: HouseholdPeerName): Promise<void> {
+export async function assertStopped(name: HouseholdPeerName): Promise<void> {
   const url = peerUrl(name);
   const response = await fetch(`${url}/health`, {
     signal: AbortSignal.timeout(2_000),
@@ -426,31 +426,35 @@ Then(
   }
 );
 
+/** Both source-loss drills register cleanup before the process can disappear. */
+export async function stopOwnedSource(world: E2EWorld, name: 'matthew' | 'james'): Promise<void> {
+  const state = stateFor(world);
+  assert.ok(
+    state.lock && state.cleanup && destructiveAllowed(),
+    'An owned fault lock and destructive scope are required'
+  );
+  if (name === 'james') {
+    assert.ok(state.sourceDown);
+    await assertStopped(INGEST_PEER);
+  }
+  const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl(name)).port));
+  assert.ok(pid && processAlive(pid), `No unique live storage process for ${name}`);
+  if (name === 'james') state.jamesDown = true;
+  else state.sourceDown = true;
+  await meshControl('storage-stop', name);
+  assert.ok(!processAlive(pid), `${name} is still running`);
+  await assertStopped(name);
+}
+
 When(
   'the harness stops Matthew after placement is proven',
   { timeout: 180_000 },
   async function (this: E2EWorld): Promise<void> {
-    const state = stateFor(this);
-    assert.ok(state.placement, 'placement precondition was not proven; refusing to fault the mesh');
     assert.ok(
-      destructiveAllowed(),
-      'NEEDS_OWNED_SUBSTRATE: A2O_ALLOW_DESTRUCTIVE=1 is required before storage-stop'
+      stateFor(this).placement,
+      'placement precondition was not proven; refusing to fault the mesh'
     );
-    const port = new URL(peerUrl(INGEST_PEER)).port;
-    const pid = findSinglePidByArgv(storagePeerArgvMatch(port));
-    assert.ok(
-      pid && processAlive(pid),
-      `NEEDS_OWNED_SUBSTRATE: no unique live ingest peer on ${port}`
-    );
-    state.sourceDown = true;
-    await meshControl('storage-stop', INGEST_PEER);
-    const response = await fetch(`${peerUrl(INGEST_PEER)}/health`, {
-      signal: AbortSignal.timeout(2_000),
-    }).catch(() => undefined);
-    assert.ok(
-      !response && !processAlive(pid),
-      'storage-stop returned but the ingest peer still answers /health'
-    );
+    await stopOwnedSource(this, INGEST_PEER);
   }
 );
 
@@ -591,14 +595,8 @@ When(
   'the harness also stops James before Jessica receives a read request',
   { timeout: 180_000 },
   async function (this: E2EWorld) {
-    const state = stateFor(this);
-    assert.ok(destructiveAllowed() && state.sourceDown && state.placement && state.lock);
-    await assertStopped(INGEST_PEER);
-    const pid = findSinglePidByArgv(storagePeerArgvMatch(new URL(peerUrl('james')).port));
-    assert.ok(pid && processAlive(pid), 'no unique live storage process for James');
-    state.jamesDown = true;
-    await meshControl('storage-stop', 'james');
-    await assertStopped('james');
+    assert.ok(stateFor(this).placement);
+    await stopOwnedSource(this, 'james');
   }
 );
 
