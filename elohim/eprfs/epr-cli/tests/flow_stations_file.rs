@@ -754,7 +754,7 @@ fn error_format_version_missing() {
 
 #[test]
 fn error_format_version_unknown() {
-    for value in ["2", "0", "\"1\"", "01", "one"] {
+    for value in ["3", "0", "\"1\"", "01", "one"] {
         let text = format!("---\nepr-stations-version: {value}\nhabit: h\nversion: 1\n---\n");
         assert_eq!(errors(&text), [(2, Rule::FormatVersionUnknown)], "{value}");
     }
@@ -1195,7 +1195,7 @@ fn error_checks_reserved() {
 
 #[test]
 fn every_error_is_returned_in_file_order_with_no_partial_result() {
-    let text = "---\nepr-stations-version: 2\nhabit: other\nversion: 0\n---\n\
+    let text = "---\nepr-stations-version: 3\nhabit: other\nversion: 0\n---\n\
         - **red** — t.\n\n  After: Nowhere\n\n* **B** — u.\n\n## retired\n";
     assert_eq!(
         errors(text),
@@ -1282,4 +1282,51 @@ fn layout_places_each_block_and_paragraph_as_the_parser_read_them() {
     assert_eq!((b.line, b.declaring_end, b.end), (19, 20, 23));
     assert_eq!(b.typed.get(&Typed::After), Some(&(21, 22)));
     assert_eq!(layout.retired_heading, None);
+}
+
+#[test]
+fn backlog_links_are_v2_metadata_outside_words_and_process() {
+    let text = "---\nepr-stations-version: 1\nhabit: h\nversion: 1\n---\n\n- **A** — work\n\n  Verify: proof\n";
+    let bare = parse("h", text).unwrap();
+    let linked = format!("{text}\n  Satisfies: backlog:a,\n    backlog:b/row-2\n");
+    let v1 = parse("h", &linked).unwrap();
+    assert_eq!(v1, bare, "v1 reads Satisfies as prose");
+    let v2 = parse(
+        "h",
+        &linked.replace("stations-version: 1", "stations-version: 2"),
+    )
+    .unwrap();
+    assert_eq!(v2.stations[0].satisfies, ["backlog:a", "backlog:b/row-2"]);
+    assert_eq!(v2.stations[0].wording(), bare.stations[0].wording());
+    assert_eq!(spec_cid(&v2).unwrap(), spec_cid(&bare).unwrap());
+}
+
+#[test]
+fn v2_refuses_ambiguous_or_misplaced_backlog_links() {
+    let header = "---\nepr-stations-version: 2\nhabit: h\nversion: 1\n---\n\n";
+    for entry in [
+        "backlog:",
+        "other:a",
+        "backlog:a/row-01",
+        "backlog:a/b/row-1",
+        "backlog:a/row-",
+        "backlog:a b",
+    ] {
+        assert_eq!(
+            errors(&format!("{header}- **A** — work\n\n  Satisfies: {entry}\n")),
+            [(9, Rule::SatisfiesMalformed)]
+        );
+    }
+    assert_eq!(
+        errors(&format!(
+            "{header}- **A** — work\n\n  Satisfies: backlog:a, backlog:a\n"
+        )),
+        [(9, Rule::EntryDuplicate)]
+    );
+    assert_eq!(
+        errors(&format!(
+            "{header}## Retired\n\n- **A** — withdrawn\n\n  Satisfies: backlog:a\n"
+        )),
+        [(11, Rule::RetiredTypedParagraph)]
+    );
 }

@@ -644,6 +644,20 @@ impl Registry {
             .collect()
     }
 
+    /// A compound reading needs the exact rows it consumes, including procedure
+    /// and authority. Refuse ambiguous pins instead of depending on row order.
+    pub(super) fn pinned_row(&self, section: &str, pin: &str) -> FlowResult<&Value> {
+        let want = MeasureRef::parse(pin, &self.path)?;
+        let mut found = rows(&self.doc, section).filter(|row| {
+            row["id"].as_str() == Some(want.id.as_str())
+                && row["version"].as_u64() == Some(want.version)
+        });
+        let row = found.next().filter(|_| found.next().is_none());
+        row.ok_or_else(|| {
+            FlowError::InvalidArguments(format!("expected one {section} row for {pin}"))
+        })
+    }
+
     /// Whether the registry declares this exact pin.
     pub fn declares(&self, want: &MeasureRef) -> bool {
         self.measure_pins().iter().any(|pin| pin == want)

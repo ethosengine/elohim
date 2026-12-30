@@ -38,7 +38,12 @@ def completed(runtime, path, *, canary_root=None):
             if event.get('type') == 'result':
                 terminal = event.get('is_error') is False and event.get('subtype', 'success') == 'success'
                 marker |= 'SHIFT_CANARY_OK' in event.get('result', '')
-            for item in event.get('message', {}).get('content', []):
+            # Permission notices carry plain text in message. Only structured
+            # content can witness a canary command and its matching result.
+            message = event.get('message')
+            if canary_root is None or not isinstance(message, dict):
+                continue
+            for item in message.get('content', []):
                 if not isinstance(item, dict):
                     continue
                 if item.get('type') == 'tool_use' and item.get('name') == 'Bash' and item.get('input', {}).get('command') == 'pwd':

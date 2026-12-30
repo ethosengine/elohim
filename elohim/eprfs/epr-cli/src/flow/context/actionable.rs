@@ -237,6 +237,13 @@ pub fn derive(
         if !owners.is_empty() {
             reasons.push("existing owners retain their claims; resume with owner or contribute/review without replacing them".into());
         }
+        // Order informs the choice of work without withdrawing a claim opportunity.
+        if let Some(order) = station
+            .and_then(|s| s.waiting.as_ref())
+            .filter(|w| w.waiting)
+        {
+            reasons.push(order.line());
+        }
         reasons.extend(assertion.issues.iter().cloned());
         reasons.extend(
             assertion

@@ -6,6 +6,8 @@ class: substrate
 domain: doorway projection (T4) × peer-hoster dataplane (T2) × delegates-compute (3.4) × confidentiality/recovery (3.13)
 sprint: proposed (Lane 0 in flight 2026-08-23; Lanes A/B/T are schedulable; Lane C opens with a design-gate session)
 habits: [doorway-failover, blob-durability, dataplane-convergence]
+relatedNodeIds:
+  - genesis/docs/superpowers/plans/2026-12-26-doorway-naming-plan.md
 cites:
   - "doorway-federation-failover-sprint-plan | the 2026-07-31 sprint this roadmap extends — its WS2 (JWKS, HostedAgentBinding, fork guard) is landed and its WS3 read-path anycast tasks are this roadmap Lane A | sha256:c66fd04c3b4f16e2 | path: genesis/docs/superpowers/plans/2026-07-31-doorway-federation-failover-sprint-plan.md"
   - "dual-wan-utility-plane-failover | the three anycast horizons (multi-A+client retry / Cloudflare LB / BGP) this roadmap grades Lane A against; only 3a is built | sha256:86f425b0045ce6d0 | path: genesis/docs/superpowers/specs/2026-07-16-dual-wan-utility-plane-failover-design.md"

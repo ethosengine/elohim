@@ -145,6 +145,15 @@ impl CrossingAllowList {
             .is_some_and(|s| s.validator.is_some() && !s.kinds.is_empty())
     }
 
+    /// Whether this kind has a registered validator and is in the shaped
+    /// policy. A particular event must still pass `admits`.
+    #[must_use]
+    pub fn shaped_kind_enabled(&self, measure: &str, kind: &str) -> bool {
+        self.shaped
+            .get(measure)
+            .is_some_and(|s| s.validator.is_some() && s.kinds.contains(kind))
+    }
+
     /// This list with `measure` crossing shaped: its `kinds` cross only when the event holds the
     /// `shape` this list's registry validates. A shape the registry does not hold admits nothing.
     #[must_use]

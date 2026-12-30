@@ -4015,14 +4015,9 @@ fn the_station_record_measure_is_shaped_and_never_listed_under_crosses() {
         none.missing_shapes(),
         vec![
             ("feedback-claim@1".into(), "feedback-claim@1".into()),
-            (
-                "station-record@1".to_string(),
-                "station-record@1".to_string()
-            ),
-            (
-                "station-record@2".to_string(),
-                "station-record@2".to_string()
-            )
+            ("meaning@1".into(), "meaning@1".into()),
+            ("station-record@1".into(), "station-record@1".into()),
+            ("station-record@2".into(), "station-record@2".into()),
         ]
     );
 }
@@ -6306,4 +6301,232 @@ fn a_seat_pins_the_fulfilment_it_judged_by_chain_order_not_arrival() {
         crossing::repair_at(b.checkout.path(), &b.key.did_key(), crossing::Mode::Write).unwrap();
     assert_eq!((again.appended, again.divergent), (0, 0), "{again:?}");
     assert_eq!(evidence(), Some(second));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn meaning_qualification_returns_over_iroh_and_reconnect_is_idempotent() {
+    use serde_json::{json, Value};
+
+    fn meaning(device: &Device, args: &[&str]) -> Value {
+        let out = device
+            .command()
+            .current_dir(device.root())
+            .args(["flow", "meaning"])
+            .args(args)
+            .args(["--root", device.root(), "--json"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    async fn transfer(a: &Device, from: &Device, to: &Device, policy: &Path, expected: usize) {
+        let (daemon, address, _) = serve_b(a, from, policy).await;
+        let mut receiver = serve_command(to, policy)
+            .args(["--peer", &address])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        let ready = wait_for_serving(&mut receiver);
+        let start = Instant::now();
+        let mut observed = 0;
+        while ready.starts_with(elohim_epr_cli::peer::SERVING_LINE)
+            && start.elapsed() < Duration::from_secs(45)
+        {
+            observed = meaning(to, &["inbox"])["historical"]
+                .as_array()
+                .unwrap()
+                .len();
+            if observed >= expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        signal_and_wait(&mut receiver, libc::SIGTERM);
+        daemon.shutdown().await;
+        assert_eq!(observed, expected, "{ready}");
+    }
+
+    let (keys, a, b) = household();
+    let policy = policy(keys.path());
+    std::fs::write(
+        &policy,
+        json!({"berth":{"channel":{"crosses":{},"shaped":{
+            "meaning@1":{"shape":"meaning@1","kinds":["proposal","qualification"]}
+        }}}})
+        .to_string(),
+    )
+    .unwrap();
+    // Establish each device's own served store before using its local CLI.
+    for device in [&a, &b] {
+        let mut child = spawn_serve(device, &policy);
+        let ready = wait_for_serving(&mut child);
+        signal_and_wait(&mut child, libc::SIGTERM);
+        assert!(ready.starts_with(elohim_epr_cli::peer::SERVING_LINE));
+    }
+    // Use the real historical pair when a frozen checkout is supplied. Ordinary
+    // runs use only the quoted passages and pin the reduced sources separately.
+    let plan = "genesis/docs/superpowers/plans/2026-07-25-resiliency-saga-valueflow-plan.md";
+    let feature =
+        "genesis/a2o/features/dataplane/resiliency-saga/12-custody-admission-is-scoped.feature";
+    let mut proposal: Value =
+        serde_json::from_str(include_str!("../../fixtures/meaning-resiliency.json")).unwrap();
+    let frozen = std::env::var_os("EPR_MEANING_REPLAY_ROOT").map(PathBuf::from);
+    for (side, path) in [("left", plan), ("right", feature)] {
+        let source = if let Some(root) = &frozen {
+            std::fs::read_to_string(root.join(path)).unwrap()
+        } else {
+            let mut text = proposal[side]["passage"].as_str().unwrap().to_string();
+            if side == "left" {
+                text = format!("---\ntitle: Fixture\ntier: plan\nserves: [work]\n---\n{text}\n\n- [ ] **A** — work together (serves work)\n");
+            }
+            proposal[side]["sourceCid"] =
+                json!(elohim_epr::cid::compute_raw_cid(text.as_bytes()).to_string());
+            text
+        };
+        for device in [&a, &b] {
+            let target = device.checkout.path().join(path);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(target, &source).unwrap();
+        }
+    }
+    proposal["evidence"] = json!([proposal["left"]["sourceCid"]]);
+    let adjacent = format!("{plan}.meaning.json");
+    let file = adjacent.as_str();
+    std::fs::write(a.checkout.path().join(file), proposal.to_string()).unwrap();
+    let original = meaning(&a, &["compare", file]);
+    let cid = original["proposalCid"].as_str().unwrap();
+    assert_eq!(original["comparison"]["leftToRight"], "broader");
+    assert_eq!(
+        meaning(&a, &["share", file, cid, "proposal"])["alreadyRecorded"],
+        false
+    );
+    transfer(&a, &a, &b, &policy, 1).await;
+    let received = meaning(&b, &["inbox"]);
+    assert_eq!(received["historical"][0]["reading"], original);
+
+    // B qualifies the interpretation without claiming that the missing check passed.
+    let mut revised = received["historical"][0]["reading"]["proposal"].clone();
+    std::fs::write(b.checkout.path().join(file), revised.to_string()).unwrap();
+    let located = meaning(&b, &["explain", file, plan, feature]);
+    assert_eq!(located["sourcesLocated"], json!([true, true]));
+    assert_eq!(located["proposalCid"], cid);
+    revised["supersedes"] = json!(cid);
+    revised["right"]["scope"] =
+        json!("Trusted and higher scopes require separate custody evidence");
+    std::fs::write(b.checkout.path().join(file), revised.to_string()).unwrap();
+    let reply = meaning(&b, &["compare", file]);
+    let child = reply["proposalCid"].as_str().unwrap();
+    assert_ne!(child, cid);
+    for prior in [false, true] {
+        assert_eq!(
+            meaning(&b, &["share", file, child, "qualification"])["alreadyRecorded"],
+            prior
+        );
+    }
+    transfer(&a, &b, &a, &policy, 1).await;
+    let history = meaning(&a, &["inbox"]);
+    assert_eq!(history["historical"][0]["reading"], reply);
+    assert_eq!(reply["authority"], "unverified");
+    assert_eq!(
+        reply["comparison"]["rightOnly"],
+        original["comparison"]["rightOnly"]
+    );
+    // A fresh reply proves the restarted channel actually exchanged data.
+    // It qualifies the child, so it must not inflate the original's count.
+    revised["supersedes"] = json!(child);
+    std::fs::write(b.checkout.path().join(file), revised.to_string()).unwrap();
+    let next = meaning(&b, &["compare", file]);
+    meaning(
+        &b,
+        &[
+            "share",
+            file,
+            next["proposalCid"].as_str().unwrap(),
+            "qualification",
+        ],
+    );
+    transfer(&a, &b, &a, &policy, 2).await;
+    let lineage = meaning(&a, &["lineage", cid, "--file", file]);
+    assert_eq!(lineage["peerHistory"], "available");
+    assert_eq!(lineage["total"], 2);
+    assert_eq!(lineage["items"][1]["proposalCid"], child);
+    assert_eq!(lineage["items"][1]["relation"], "child");
+    let reconnected = meaning(&a, &["inbox"]);
+    let rows = reconnected["historical"].as_array().unwrap();
+    for expected in [&reply, &next] {
+        assert_eq!(
+            rows.iter()
+                .filter(|row| &row["reading"] == expected)
+                .count(),
+            1
+        );
+    }
+    let registry = ".claude/epr-meta/measures.yaml";
+    let target = a.checkout.path().join(registry);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(
+        target,
+        include_str!("../../../../.claude/epr-meta/measures.yaml"),
+    )
+    .unwrap();
+    if let Some(root) = &frozen {
+        std::fs::write(
+            a.checkout.path().join(".claude/epr-meta/recipes.yaml"),
+            include_str!("../../../../.claude/epr-meta/recipes.yaml"),
+        )
+        .unwrap();
+        for stem in [
+            "genesis/agentic/.epr-meta/planning-converges",
+            "elohim/elohim-storage/.epr-meta/dataplane-convergence",
+        ] {
+            for suffix in ["habit", "stations"] {
+                let path = format!("{stem}.{suffix}.md");
+                let target = a.checkout.path().join(&path);
+                std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+                std::fs::copy(root.join(path), target).unwrap();
+            }
+        }
+    } else {
+        declare_work_station(a.checkout.path());
+    }
+    let planning = || {
+        let out = a
+            .command()
+            .current_dir(a.root())
+            .args([
+                "flow",
+                "planning",
+                "--on",
+                plan,
+                "--convergence",
+                "--root",
+                a.root(),
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["convergence"]["meaning"]["peerHistory"].clone()
+    };
+    assert_eq!(
+        planning(),
+        json!({"proposalDevices":0,"qualificationDevices":0,"directQualificationDevices":1})
+    );
+    std::fs::write(&policy, r#"{"berth":{"channel":{"crosses":{}}}}"#).unwrap();
+    assert!(planning().is_null());
+    let local = meaning(&a, &["lineage", cid, "--file", file]);
+    assert_eq!(local["peerHistory"], "unavailable");
+    assert_eq!(local["total"], 1);
+    assert_eq!(meaning(&a, &["compare", file]), original);
 }

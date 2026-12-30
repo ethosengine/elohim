@@ -15,6 +15,7 @@ import struct
 import subprocess
 import sys
 import time
+import tempfile
 import traceback
 import uuid
 
@@ -23,7 +24,7 @@ from shift_evidence import binary_observation
 from shift_lease import host_berth, host_session, host_session_id, lease_budget, resources
 from shift_state import (Refused, alive, atomic, authority, checkpoint, digest,
                          incarnation, load, lock, native_context, read, revision,
-                         run, signal_handle)
+                         run, signal_handle, context_command, planning_read_timeout, validate_context)
 
 
 HEARTBEAT = 15
@@ -250,6 +251,11 @@ def _guard(directory):
     server.settimeout(0.2)
     ark_declarations(directory, contract, advertised, token)
     wrapper = None
+    # A planning ledger read can outlast many controller heartbeats. Keep serving
+    # the socket until the exact scoped read finishes. An anonymous file avoids
+    # blocking the child on a full pipe or retaining a second copy of the ledger.
+    probe = None
+    probe_output = None
     worker = None
     active_step = None
     held_resources = []
@@ -263,7 +269,7 @@ def _guard(directory):
     guardian_handle = incarnation(os.getpid())
     termination_requested = False
     def kill_children():
-        for process in (worker, wrapper):
+        for process in (worker, wrapper, probe):
             try:
                 if process is not None and process.poll() is None:
                     process.kill()
@@ -376,9 +382,36 @@ def _guard(directory):
                     # Touch the host guardian's mooring; never reset the lease's original TTL.
                     host_berth(contract, 'touch', '--session', host_session_id(contract), '--pid', str(os.getpid()))
                     lease_touched = time.monotonic()
-            if worker is not None or not tick:
+            if worker is not None:
                 continue
-            native_context(contract)  # original intent/commitment must still resolve before every dispatch
+            if 'planning' in contract:
+                if probe is None:
+                    if not tick:
+                        continue
+                    probe_owner = controller_handle
+                    probe_deadline = time.monotonic() + planning_read_timeout(contract)
+                    probe_output = tempfile.TemporaryFile()
+                    probe = spawn_owned(context_command(contract), cwd=contract['worktree'],
+                                        stdin=subprocess.DEVNULL, stdout=probe_output)
+                    check_termination()
+                    continue
+                if time.monotonic() >= probe_deadline:
+                    raise Refused('planning context read exceeded its original budget')
+                if probe.poll() is None:
+                    continue
+                with probe_output:
+                    if probe.returncode:
+                        raise Refused(f'planning context read exited {probe.returncode}')
+                    probe_output.seek(0)
+                    validate_context(contract, json.load(probe_output))
+                probe = probe_output = None
+                if (controller_handle != probe_owner or status in {'T', 't'}
+                        or time.monotonic() - last_heartbeat >= 2 * HEARTBEAT):
+                    continue
+            elif tick:
+                native_context(contract)
+            else:
+                continue
             if not alive(controller_handle):
                 continue
             results = receipts(directory, contract)
@@ -437,10 +470,12 @@ def _guard(directory):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         kill_children()
-        for process in (worker, wrapper):
+        for process in (worker, wrapper, probe):
             if process is not None:
                 # These are Popen handles owned by this guardian, never namespace-local PIDs.
                 process.wait()
         if held_resources:
             lease(contract, held_resources, release=True)
+        if probe_output is not None:
+            probe_output.close()
         server.close()

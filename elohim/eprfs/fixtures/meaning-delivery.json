@@ -1,0 +1,35 @@
+{
+  "purpose": "Count delivery reports only",
+  "collectives": [
+    "fixture:growers",
+    "fixture:kitchen"
+  ],
+  "left": {
+    "term": "contribution",
+    "scope": "report",
+    "sourceCid": "bafkreigxuv7ftjpggxmmsqk5qx5zjejvur56a6acthgpwukdkveoyqn7vq",
+    "passage": "Growers record a reported delivery.",
+    "requires": {
+      "bafkreicwfs6yp6urg3bopdyzaqtzjyuhtn5xpqsxb5ogq6fc4mnecn6gnq": true
+    }
+  },
+  "right": {
+    "term": "contribution",
+    "scope": "stronger proof",
+    "sourceCid": "bafkreieqee4otlequ7ubeidt44vnzguehl6is3mhd2ym4kl2rnzup5e6ba",
+    "passage": "The kitchen requires acceptance as well as a delivery report.",
+    "requires": {
+      "bafkreicwfs6yp6urg3bopdyzaqtzjyuhtn5xpqsxb5ogq6fc4mnecn6gnq": true,
+      "bafkreifzqi3vjfeks5viyfj7tkzoalkg76iv3qfp4bs5j6ezuhnwapumsy": true
+    }
+  },
+  "predicates": {
+    "bafkreicwfs6yp6urg3bopdyzaqtzjyuhtn5xpqsxb5ogq6fc4mnecn6gnq": "A delivery was reported",
+    "bafkreifzqi3vjfeks5viyfj7tkzoalkg76iv3qfp4bs5j6ezuhnwapumsy": "The kitchen accepted the delivery"
+  },
+  "evidence": [
+    "bafkreigxuv7ftjpggxmmsqk5qx5zjejvur56a6acthgpwukdkveoyqn7vq"
+  ],
+  "counterexamples": [],
+  "supersedes": null
+}

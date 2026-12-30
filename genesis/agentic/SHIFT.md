@@ -274,6 +274,98 @@ ark and namespace support and fails explicitly if either is unavailable. Process
 tests use deterministic adapter executables; readiness canaries exercise the
 authenticated real CLIs. Keep both forms of evidence distinct in sprint reports.
 
+## Local planning pilots
+
+Use one contract per capability. Set `mode` to `local-delivery`, `habit` to
+`planning-converges` and `baseline_revision` to the full starting commit.
+Add a `planning` object with the following fields.
+
+| Field | Value |
+| --- | --- |
+| `plan` | Repository-relative pilot plan path |
+| `sourceRevision` | Full commit ID of the original plan before repair. Required for every new shift. Previously frozen contracts default to their starting revision. |
+| `station` | `planning-converges/Resiliency` or `planning-converges/Lenses` |
+| `methodCid`, `authorityCid` | Pins from the authorized focus read |
+| `coordinator` | Registered actor claim CID of the delegated appointing seat |
+| `reader`, `replay` | IDs of two separate read-only agent operations |
+
+Copy `planning`, `commitment`, `scope_cid`, `baseline_revision` and `deadline` into
+the original authorization. Omit landing and household grants. Inspect
+`epr flow planning --on <plan> --perspective focus --dependencies --station <station> --convergence --json`.
+The launcher checks the newest commitment and the evidence required by that
+station at selection and again before commitment, fulfillment, replay and closure.
+If evidence regresses, preserve the receipts and inspect the failed dependency.
+Other product stations can remain open.
+
+Start from a clean retained checkout. A changed baseline needs a new
+declaration under current authority. Preserve the earlier initialization.
+Use the runtime that owns the registered implementer session. Each writing
+step, including repairs and reporting, resumes that session. A clean
+unchanged baseline gets a no-change receipt and no empty commit. Run all
+verification steps even when the author found no changes.
+
+The host gives the isolated Claude reader the plan text and a fixed question
+without author tools or shift history. The writer stays on its own runtime.
+Inspect the answer and ensure the reader registers its own distinct native
+session before acceptance. A lost or unverifiable identity leaves review open.
+Only the reader and replay can be read-only agents in a planning contract.
+
+Fulfill with a single native step using `--session` of the bound implementer,
+without `--as`, and set `commit_revision: true`. The host adds
+`--defer-planning-tick` for the two pilot stations so the native record
+preserves the reviewed revision. After recording the exact dispatch, the
+host pauses. The registered writer runs `just dev shift fulfill <id>`
+from the retained checkout in its own live session. This checks ownership,
+the report, the revision, dependencies, gates and measurements again.
+Read fulfillment from the ledger. If the writer lost its session or the
+result is uncertain, inspect the pending operation and the ledger before
+recovery. Never repeat a dispatched write on the strength of a missing receipt.
+Use `just dev shift resume <id>` after the independent decision to run replay.
+The reviewer starts the technical
+verdict reason with `revision=<full SHA> fulfillment=<event CID>` followed by
+the findings. The coordinator appoints an independent acceptor on that commitment.
+
+The acceptor checks the original concern, both directions of the comparison,
+the exact revision, the technical verdict, the gates and current dependencies.
+Keep the acceptance report inside the shift directory. Run appointment and
+acceptance against the main checkout. Use paths relative to that checkout,
+including the retained worktree prefix. In addition to the fulfillment, pin
+the latest reader, gate and objective receipt files in the report's `evidence`.
+Add `planning` to the native acceptance report. Carry forward `sourceRevision`
+when declared. Include the original `plan`,
+`station`, `methodCid`, `authorityCid`, `commitment` and `baseline_revision`.
+Record the source-to-result and result-to-source comparisons in nonempty
+`forward` and `reverse` arrays of strings. Record `fitness` as `retain`, `revise`,
+`suspend` or `retire`. In `sessions`, give the native session IDs for
+`coordinator`, `implementer`, `reviewer`, `acceptor` and `reader`. The launcher
+checks five distinct identities against their native claims and the reader's
+operation receipt. A missing seat leaves acceptance outstanding.
+
+End with a fresh read-only replay of the first authoring prompt. The host
+compares the original and delivered plans with the current projection.
+The answer must account for every station by address before ending with
+`UNCHANGED`. When the plan has a meaning comparison, check both dated definitions. Include
+`MEANING <proposalCid> <left.sourceCid> <right.sourceCid>` on its own line.
+Start a separate line with each unmatched, excluded or conflicting predicate
+CID and describe its disposition. Missing pages or changed sources hold replay.
+The host rechecks the approval CID, scope, prerequisite seals,
+validator evidence and clean revision. A superseding approval, changed
+evidence or request for another edit prevents closure. On interruption, inspect
+`just dev shift status <id>` and resume the original shift. Keep the original
+deadline. A local planning decision grants no product or wider method approval.
+
+### Optional planning comparison for a shared review
+
+Keep the original report private. The existing prose arrays remain valid. When sharing is authorized, publish just the reviewed planning fields as a JSON report under `genesis/docs/superpowers/sprints/`. Link its repository path from `planningReview` in plan frontmatter before measuring. Read `epr flow planning --on <path> --convergence --explain --json`. This gives the current scope and method even while the expected report is missing.
+
+The report's `planning` object carries `plan`, the full original `sourceRevision`, distinct `sessions.implementer` and `sessions.reader` references approved for disclosure, and a `comparison` object. Keep the private report's focus method separate. Copy `convergence.method.cid` into `comparison.methodCid` and `convergence.scopeCid` into `comparison.scopeCid`.
+
+- `sources` maps one to 64 governed Markdown paths to raw file CIDs. Include the plan itself at `sourceRevision` and trace at least one original assertion to it. For other sources, pin durable passages in docs, timeline records or habit atoms. Keep each source and the report within 2 MiB. Exclude private logs, symlinks and personal memory.
+- `forward` lists the reader's original assertions. Each has a unique `id`, `source` path, verbatim `passage`, `disposition`, `home` and `reason`. For an original checklist item, quote the complete line or its full task wording. Use `lines` for the current nonstation candidate line numbers reported by the explanation. Keep a task under its governing station. The surviving home is a station address or verified backlog address. Give unscheduled backlog work a concrete `next` action or an owner and reason to revisit.
+- Use `mapped`, `subsumed`, `duplicate` with a `survivor` assertion ID, `partial` with a `residual` assertion ID mapped, subsumed or deferred at a different home, or `deferred` with a backlog address. For `reference`, `retired` and `superseded`, cite the exact `decision` passage in a pinned source and the surviving home or source path. A steward verifies authority. Keep `contested` and `abandoned` open for a ruling.
+- `reverse` maps each home back to the array of original IDs. List `counterexamples`, `missingDependencies` and `decisions` as arrays of outstanding questions. If a meaning comparison applies, include its `meaningCid` and list the relevant predicate CIDs in each assertion's `predicates`. Check both definitions and preserve every extra condition.
+- Reopen the feature after publishing. Match the source passages, evidence heads and review findings. Never use a favorable reading as an appointment, an acceptance receipt or permission to disclose more material.
+
 ## Notes from a sandboxed step
 
 An agent step's sandbox admits its worktree and not the device's flow store, which

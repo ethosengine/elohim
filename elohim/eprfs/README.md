@@ -48,8 +48,8 @@ epr doctor
 
 `setup` only points this clone's local Git configuration at the checked-in
 `.husky/pre-push` gate. It does not publish, install global state, or change the
-working tree. The remaining commands are `doctor`, `explain <path>`, `check`,
-and `ready [--target <ref>] [--deep]`; every report is also available as JSON.
+working tree. Other onboarding commands include `doctor`, `explain <path>`, `check`,
+and `ready [--target <ref>] [--deep]`. Each report is available as JSON.
 
 ## Native feature entry and repository attribution
 
@@ -172,3 +172,167 @@ overlay = local changes relative to that truth
 ## Design Rule
 
 `eprfs` knows how EPR-governed data collapses into a filesystem tree on this machine. It does not know what that tree means. A repository, household archive, learning path bundle, or application source tree should all be able to use the same projection contract.
+
+## Compare two meanings
+
+On December 16, a peer discovered work without a cue during the F4 handover. A live
+session still answered. On December 25 the stronger test called for execution
+under a grant without an answering session. Read both passages from the
+checkout root with a current build of `epr`.
+
+```sh
+plan=genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
+habit=genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md
+epr flow meaning explain "$plan.meaning.json" "$plan" "$habit" --json
+epr flow planning --on "$plan" --limit 2
+epr flow context "$plan"
+```
+
+The adjacent file pins both sources by their full byte content. A changed
+source needs review. The passage helps a person locate the claim. A matching
+passage alone cannot prove that the interpretation is sound. A household agent
+can propose predicates and look for counterexamples locally. A reader still
+has to check the proposed scope, supporting evidence and omissions.
+
+A predicate is addressed by the raw CID of its exact UTF-8 wording. Each
+definition is a conjunction. An omitted predicate leaves a question open.
+An explicit false conflicts with a true requirement. The comparison reports
+which reading is broader and retains every condition unique to either side.
+A proposal's DAG-CBOR CID changes with its purpose, parties, terms, source
+versions, references or predecessor. A new CID needs its own votes.
+
+`epr flow meaning compare <file> --json` shows the full disclosure and
+`proposalCid`. To send those passages and their references to the steward's
+admitted devices, use `epr flow meaning share <file> <proposalCid> proposal`.
+A peer can return a revised file with its own CID, the original CID in
+`supersedes`, and `qualification` as the last argument. Both ends need the
+`meaning@1` validator and active channel policy. Check `epr flow meaning inbox`
+for historical reports. Queuing does not establish receipt or agreement.
+Source files and local planning records stay on the device.
+
+The governance verbs `propose`, `respond`, `ratify`, `withdraw` and `reading`
+prepare local Holochain calls. They print `submitted: false`. Running the calls requires separate
+coordinator and storage changes. This release only prepares the calls.
+A prepared call cannot establish acceptance, transfer resources or grant rights.
+
+### Follow a qualification back to the original proposal
+
+In `flow planning --on <plan> --convergence --json`, read
+`convergence.meaning.peerHistory`. The proposal and qualification counts
+describe the exact CID. A revised qualification has its own CID.
+`directQualificationDevices` counts distinct admitted devices whose
+qualification names the original in `supersedes`. Two revisions from one
+device count once. A reply to a revision belongs to that revision.
+A null history means the reader could not establish the channel view
+for both kinds. A partial policy still permits exchange of its enabled kind.
+None of these counts establishes agreement.
+
+The Resiliency fixture pins the July plan and Chapter 12 feature as they
+stood at `3384b5be45`. The historical run covered eleven chapters. Finding
+the missing chapter still leaves its custody policy to check. To replay
+the exchange from the eprfs workspace, set `EPR_MEANING_REPLAY_ROOT` to the
+absolute path of a checkout of that revision. Run the following command
+with the native Cargo pool and toolchain configured.
+
+```sh
+cargo test --locked -p elohim-epr-cli --test peer meaning_qualification_returns
+```
+
+Without that variable, the test pins the two quoted passages as reduced
+sources in temporary checkouts. Both modes use isolated identities and
+loopback iroh. The test reads the original proposal after reconnecting,
+checks the count in planning and then removes the channel permission.
+
+### Find and challenge an interpretation locally
+
+Start at the repository root. This example uses two small passages so you
+can inspect each draft before sharing anything. Choose the lines after
+reading the sources. The words in the example are proposed conditions.
+
+```sh
+plan=genesis/docs/superpowers/plans/2026-10-29-native-dev-tooling-over-peers-plan.md
+habit=genesis/orchestrator/.epr-meta/sprint-lands-each-closure-once.habit.md
+epr flow meaning discover --on "$plan" --source "$habit" --limit 5 --json
+```
+
+Continue with `--offset` set to `nextOffset`. Discovery lists headings,
+bullets, numbered items, ticks and scenario markers. It can miss prose.
+Use `--against` with a planning review JSON under
+`genesis/docs/superpowers/sprints/` to compare its forward quotes with
+the selected files. Review mode includes other nonblank lines as
+`context`. Check `quotedPassages` for excerpts contained in each line.
+A quote match can cover only part of a line or span several lines.
+`noExactQuote` asks for inspection. `stale` means the file changed.
+Neither finding settles the obligation. When the review pins an earlier
+plan, pass its full commit hash with `--revision`. This reads the plan
+from that commit and reports the working copy's CID separately. Additional
+`--source` files still come from the working copy.
+
+```sh
+draft=$(mktemp -d)
+epr flow meaning propose-mapping --from handover-readers --to grant-reviewers --purpose handoff \
+  --left "$plan" --left-lines 936 --left-term discovery --left-scope handover \
+  --right "$habit" --right-lines 26 --right-term execution --right-scope grant \
+  --shared 'find the work' --right-only 'execute without a live session' \
+  --out "$draft/base.json" --json
+```
+
+Check the one-based lines at your revision. The plan at line 936 records
+a live acknowledgement. Habit line 26 describes execution with nobody
+asked. Habit line 342 raises an unanswered proposal. Ranges like `12-14` work
+too. Each command checks the preceding draft against its proposal CID.
+The examples use `jq` to extract that CID from the local comparison.
+
+```sh
+base=$(epr flow meaning compare "$draft/base.json" --json | jq -r .proposalCid)
+epr flow meaning challenge "$base" --file "$draft/base.json" \
+  --source "$habit" --lines 342 --out "$draft/child.json" --json
+child=$(epr flow meaning compare "$draft/child.json" --json | jq -r .proposalCid)
+epr flow meaning revise "$child" --file "$draft/child.json" --side right \
+  --source "$habit" --lines 26 --scope 'explicitly granted execution' \
+  --out "$draft/revision.json" --json
+epr flow meaning lineage "$child" --file "$draft/base.json" \
+  --file "$draft/child.json" --file "$draft/revision.json" --json
+```
+
+A challenge pins both the source and the quoted passage. Keep the source
+and command output for inspection. Revision retains counterexamples and
+clears supporting evidence. Lineage follows one hop in each direction.
+When peer history is unavailable, the files you provide still work.
+A local file cannot establish that a peer received it. To check delivery,
+compare the receiver's inbox before and after an explicit share and check
+the sending device and proposal CID. No command above publishes or votes.
+
+### Ask another session to check the reading
+
+Add `--assist --json` to discovery to prepare a local review request.
+The `assistance` object includes an `inputCid` and a packet containing the
+**whole** selected texts and matching review excerpts, even outside the
+displayed page. Inspect this material before sharing it. For a blind
+reading, leave out `--against` and give the reader only the assistance
+object. Keep later revisions and expected findings private until the
+reader has frozen their observations. No inference service is required.
+
+A packet can contain up to 64 KiB. The plan and habit in the walkthrough
+each exceed that limit. Use the smaller scenario for this example. The
+first command prepares a blind reading. After the reader has frozen it,
+the second includes the comparison for a challenge.
+
+```sh
+scenario=genesis/a2o/features/devflow/carry-under-steward-grant.feature
+epr flow meaning discover --on "$scenario" --assist --json | jq .assistance
+epr flow meaning challenge "$base" --file "$draft/base.json" \
+  --source "$scenario" --assist --json | jq .assistance
+```
+
+The reviewer returns a JSON object with the request's `inputCid`, their
+`session` and up to 20 `findings`. Each finding supplies a `sourceCid`,
+a verbatim `passage` from that source and a `question`. Save the blind
+reader’s response as `answer.json` and check the full result with
+`epr flow meaning discover --on "$scenario" --assist --findings answer.json --json`.
+For a response to the challenge, add `--findings answer.json` to the
+challenge command instead. The CLI checks the packet CID and every quote. A changed source requires a new reading.
+The session name is self-reported. Check the sender through the peer
+channel separately. A question remains a suggestion until a participant
+chooses what to do with it. To draft a challenge, select the lines and
+run the ordinary challenge without `--assist`.

@@ -202,6 +202,24 @@ class ContractFixture(unittest.TestCase):
             log.write_text('{"type":"turn.started"}\n')
             self.assertFalse(runtime.completed(name, log))
 
+    def test_permission_notice_is_neither_a_tool_result_nor_a_terminal_event(self):
+        log = self.directory / 'denial.jsonl'
+        notice = {'type': 'system', 'subtype': 'permission_denied', 'message': 'SHIFT_CANARY_OK'}
+        result = {'type': 'result', 'is_error': False, 'result': 'SHIFT_CANARY_OK'}
+        call = {'type': 'tool_use', 'name': 'Bash', 'id': 'pwd-1', 'input': {'command': 'pwd'}}
+        reply = {'type': 'tool_result', 'tool_use_id': 'pwd-1', 'content': str(self.root)}
+        def record(*events):
+            log.write_text(''.join(json.dumps(event) + '\n' for event in events))
+        record(notice)
+        self.assertFalse(runtime.completed('claude', log))
+        record(notice, result)
+        self.assertTrue(runtime.completed('claude', log))
+        self.assertFalse(runtime.completed('claude', log, canary_root=self.root))
+        record(notice, dict(result, is_error=True))
+        self.assertFalse(runtime.completed('claude', log))
+        record({'message': {'content': [call]}}, notice, {'message': {'content': [reply]}}, result)
+        self.assertTrue(runtime.completed('claude', log, canary_root=self.root))
+
     def test_saved_session_recovers_before_checkpoint_for_both_adapters(self):
         session = '11111111-1111-4111-8111-111111111111'
         for name in ['codex', 'claude']:
@@ -570,6 +588,30 @@ print(json.dumps({'record_cid':'bafyfixturenote','appended':True}))
             ops.execute(self.directory, step['id'])
         operation = self.directory / 'operations' / step['id']
         return operation, pending, state.read(operation / 'receipt.json')
+
+    def test_planning_author_receipt_binds_exact_session_and_reader_stays_isolated(self):
+        self.contract.update(mode='local-delivery', planning={'reader': 'blind', 'replay': 'again'})
+        commit = {'id': 'commit', 'kind': 'commit', 'message': 'scoped repair'}
+        reader = {'id': 'blind', 'kind': 'agent', 'readonly': True, 'prompt': 'inspect'}
+        self.contract['steps'].extend([commit, reader, {'kind': 'native', 'id': 'finish',
+            'argv': ['epr', 'flow', 'fulfill', '--session', self.THREAD]}])
+        self.fixture.freeze()
+        _, pending, receipt = self.run_agent([])
+        self.assertEqual(pending['resume_session'], self.THREAD)
+        self.assertEqual(receipt['runtime'], 'codex')
+        self.assertEqual(receipt['session'], self.THREAD)
+        ops.shift_planning.check_writers(self.directory, self.contract)
+        ops.prepare(self.directory, self.contract, self.fixture.checkpoint, commit)
+        with patch.object(ops.shift_planning, 'projection', return_value={}):
+            ops.execute(self.directory, commit['id'])
+        saved, = ops.receipt_history(self.directory, self.contract, commit)
+        self.assertTrue(saved['unchanged'])
+        self.assertEqual(saved['revision'], self.contract['baseline_revision'])
+        read = ops.prepare(self.directory, self.contract, self.fixture.checkpoint, reader)
+        self.assertEqual(read['runtime'], 'claude')
+        self.assertIsNone(read['resume_session'])
+        self.assertNotEqual(read['session'], self.THREAD)
+        self.assertEqual(self.fixture.checkpoint['runtime'], 'codex')
 
     def crash_before_drain(self, requests):
         """The step ends and leaves its requests; the launcher dies before it drains them."""

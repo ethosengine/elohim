@@ -74,6 +74,36 @@
 
 measures-version: 1
 measures:
+  - id: planning-structural-coverage
+    version: 1
+    family: planning-convergence
+    unit: obligation
+    procedure: "Count distinct reviewed obligations with a resolved station, backlog intent or evidenced disposition. Show checklist candidates separately."
+    env-sensitivity: [workspace, evidence, scope]
+    default-authority: observation
+    status: active
+    established_by: planning-convergence-design
+    why: "A participant needs to recover the work without relying on the original conversation."
+  - id: planning-scope-fidelity
+    version: 1
+    family: planning-convergence
+    unit: assertion
+    procedure: "Compare original assertions with surviving work in both directions. Preserve unmapped conditions, contested meanings and invented obligations."
+    env-sensitivity: [workspace, evidence, scope]
+    default-authority: observation
+    status: active
+    established_by: planning-convergence-design
+    why: "A participant needs to recover the work without relying on the original conversation."
+  - id: planning-progress-legibility
+    version: 1
+    family: planning-convergence
+    unit: station
+    procedure: "Count surviving stations whose state, evidence basis and next step are readable from this device. Report household evidence separately."
+    env-sensitivity: [workspace, evidence, scope]
+    default-authority: observation
+    status: active
+    established_by: planning-convergence-design
+    why: "A participant needs to recover the work without relying on the original conversation."
   - id: feedback-retained-bytes
     version: 1
     family: feedback-capacity
@@ -2013,6 +2043,16 @@ measures:
       because the cursor jumps to the newest one seen.
 
 lenses:
+  - id: planning-convergence
+    version: 1
+    binding: observation
+    class: measure
+    consumes: [planning-structural-coverage@1, planning-scope-fidelity@1, planning-progress-legibility@1]
+    context: planning-review
+    concern: planning-converges
+    status: active
+    established_by: planning-convergence-design
+    why: "Advise and challenge one reviewed scope. A finding cannot accept work or change participant priority."
   # The carrying device's steward reads the latest recorded exception at session start.
   # These are event readings: silence after an exception does not clear it.
   - id: carry-unanswered-trigger

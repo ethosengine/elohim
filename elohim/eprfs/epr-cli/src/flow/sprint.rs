@@ -16,6 +16,22 @@ use readings::Readings;
 
 const STATES: [&str; 4] = ["no claim", "claimed", "fulfilled", "accepted"];
 
+/// The ledger coverage view counts a shared station once, with the same
+/// local evidence and lineage rules as the scoped sprint read.
+pub(super) fn local_coverage(
+    root: &Path,
+    declared: &stations::Declared,
+    records: &[(cid::Cid, FlowRecord)],
+) -> BTreeMap<&'static str, usize> {
+    let readings = Readings::new(root, records);
+    let mut counts = BTreeMap::new();
+    for station in &declared.stations {
+        let state = readings.state(station);
+        *counts.entry(device_state(&state)).or_default() += 1;
+    }
+    counts
+}
+
 pub(crate) fn device_state(local: &str) -> &'static str {
     let base = local.split(',').next().unwrap_or_default();
     STATES.into_iter().find(|s| *s == base).unwrap_or(STATES[0])
@@ -128,6 +144,7 @@ impl Scope {
         on: &str,
         declared: &stations::Declared,
         habits: &[registers::HabitEntry],
+        include_legacy: bool,
     ) -> FlowResult<Self> {
         let root = root.canonicalize()?;
         let file = super::confine_under(&root, &root.join(on))?;
@@ -178,6 +195,22 @@ impl Scope {
                     .collisions_in(&path)
                     .map(|c| format!("collision: {}", c.address)),
             );
+            if include_legacy
+                && members.is_empty()
+                && issues.is_empty()
+                && path.ends_with(".md")
+                && [
+                    "genesis/docs/superpowers/plans/",
+                    "genesis/docs/superpowers/specs/",
+                    "genesis/docs/plans/",
+                ]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+            {
+                issues.push(
+                    "No station references found. Check legacy assertions in flow context.".into(),
+                );
+            }
             if members.is_empty() && issues.is_empty() {
                 return Err(FlowError::InvalidArguments(format!(
                     "expected a declared habit atom or plan with stations: {path}"
@@ -193,12 +226,27 @@ impl Scope {
 }
 
 pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<ExitCode> {
+    run_view(root, as_json, on, None)
+}
+
+pub(super) fn run_view(
+    root: &Path,
+    as_json: bool,
+    on: Option<&str>,
+    page: Option<super::planning::Query>,
+) -> FlowResult<ExitCode> {
     let _read = timing::read();
     let ledger = ledger_root(root)?;
     // These inputs are independent. In particular, the bounded berth query must
     // not add its timeout to the history walk on a busy device.
     let (declared, activity, ledger_read) = std::thread::scope(|threads| {
-        let contacts = threads.spawn(presence::activity);
+        let contacts = threads.spawn(|| {
+            if page.is_some() {
+                None
+            } else {
+                presence::activity()
+            }
+        });
         let raw = threads.spawn(|| presence::raw(&ledger, false));
         let declarations = stations::declared(root);
         (declarations, contacts.join().ok().flatten(), raw.join())
@@ -206,7 +254,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     stations::require_complete(&declared)?;
     let habits = timing::time("habits", || registers::read_habits(root))?;
     let scope = on
-        .map(|path| Scope::read(root, path, &declared, &habits))
+        .map(|path| Scope::read(root, path, &declared, &habits, page.is_some()))
         .transpose()?;
     let mut skipped = 0usize;
     let (raw, end) = ledger_read
@@ -214,16 +262,21 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     let mut peer_reviews = std::collections::BTreeMap::new();
     let (peers, reports) = crossing::sprint_reports(&ledger, &raw, &declared, &mut peer_reviews);
     let fresh = crossing::fresh_claims(&ledger, &peers, end, arrival::now());
+    let meaning = scope
+        .as_ref()
+        .filter(|_| page.as_ref().is_some_and(|p| p.convergence))
+        .and_then(|q| super::meaning::for_planning(root, &q.path, &ledger, &raw));
     let records = timing::time("ledger.local-records", || crossing::local_records(raw));
     // Gate draws and landing history are unrelated to a single plan or habit.
-    let requests = if scope.is_none() {
+    let global_sprint = scope.is_none() && page.is_none();
+    let requests = if global_sprint {
         timing::time("sprint.requests", || {
             misses::requests_with_reports(&ledger, &records, || reports)
         })
     } else {
         Vec::new()
     };
-    let draws = if scope.is_none() {
+    let draws = if global_sprint {
         timing::time("sprint.draws", || {
             super::sprint_draws::summary(&ledger, &records)
         })
@@ -231,7 +284,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
         serde_json::Value::Null
     };
     #[cfg(feature = "peer")]
-    let landings = if scope.is_none() {
+    let landings = if global_sprint {
         timing::time("sprint.landings", || {
             super::sprint_draws::landings(&records, &requests)
         })
@@ -256,7 +309,7 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     let mut highlights = Vec::new();
     let mut counts = std::collections::BTreeMap::new();
     let render = timing::leg("render");
-    if !as_json && scope.is_none() {
+    if !as_json && global_sprint {
         println!(
             "Sprint · {} declarations · {} ledger",
             root.display(),
@@ -288,6 +341,8 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     drop(render);
     let stations_leg = timing::leg("sprint.stations");
     let readings = Readings::new(&ledger, &records);
+    let inventory = (scope.is_none() && page.is_some())
+        .then(|| super::planning::inventory_members(root, &declared));
     for s in &declared.stations {
         if scope
             .as_ref()
@@ -295,11 +350,18 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
         {
             continue;
         }
-        let tick = scope.as_ref().and_then(|q| q.members[&s.address]);
+        let tick = if let Some(members) = &inventory {
+            let Some(tick) = members.get(&s.address) else {
+                continue;
+            };
+            Some(*tick)
+        } else {
+            scope.as_ref().and_then(|q| q.members[&s.address])
+        };
         let claims = timing::time("sprint.stations.claims", || readings.claims(s));
         let contacts: Vec<_> = peers.iter().filter(|p| p.address == s.address).collect();
         let active = habits.iter().any(|h| h.id == s.habit && h.active);
-        if scope.is_none()
+        if global_sprint
             && !active
             && !matches!(
                 s.habit.as_str(),
@@ -347,6 +409,16 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
             contacts.iter().any(|p| p.bound),
         );
         *counts.entry(next).or_insert(0usize) += 1;
+        if page.is_some() {
+            rows.push(
+                json!({"address":s.address, "device":device, "household":household,
+                "intent":s.intent,"state":state,"activeHabit":active,"specCid":s.declaration.as_ref().and_then(|d|d.spec_cid.as_deref()),
+                "team": !intentions.is_empty() || fresh.contains(&s.address),
+                "action":next, "waiting":waiting.len(), "unsupportedTick":unsupported_tick,
+                "commitment":claims.last().map(|(id,_)|id.to_string())}),
+            );
+            continue;
+        }
         let mut history = Vec::new();
         let mut owner = String::new();
         for (index, (id, c)) in claims.iter().enumerate() {
@@ -457,6 +529,60 @@ pub(super) fn run(root: &Path, as_json: bool, on: Option<&str>) -> FlowResult<Ex
     drop(stations_leg);
     let _render = timing::leg("render");
     let basis = "Sibling fulfilments and acceptances are as recorded there, checked there only. This device's notes only. Crossed record ages and records not yet folded are unknown.";
+    if let Some(page) = page {
+        let mut view = super::planning::View {
+            meaning,
+            rows,
+            summary: json!({"observer":here,"device":total.device_counts,"household":total.household_counts,
+                "differences":total.differ.len(),"peerHeads":heads.len(),
+                "freshCompleteHeads":heads.values().filter(|h|h["fresh"]==true && h["incomplete"]==false && h["disclosure"]==true).count(),
+                "basis":basis}),
+            issues: scope.as_ref().map(|q| q.issues.clone()).unwrap_or_default(),
+            peer_warnings: warnings,
+        };
+        if page.convergence {
+            // Peer age changes on every read. Pin the actual disclosed heads and
+            // freshness class, without copying peer identities into the roll-up.
+            let pins: BTreeMap<_, _> = heads
+                .iter()
+                .map(|(device, h)| {
+                    (
+                        device,
+                        (
+                            &h["root"],
+                            &h["foldedSeq"],
+                            &h["fresh"],
+                            &h["incomplete"],
+                            &h["disclosure"],
+                        ),
+                    )
+                })
+                .collect();
+            view.summary["peerBasisCid"] = json!(eprfs_core::BlobCid::compute_raw(
+                &serde_json::to_vec(&pins)?
+            )
+            .as_cid()
+            .to_string());
+        }
+        return match scope.as_ref() {
+            Some(q) => {
+                super::planning::render(root, &q.path, &declared, page, as_json, view, &records)
+            }
+            None => {
+                // Use the same validator and prerequisite walk as a feature. This
+                // pass needs no navigation links and runs once for the population.
+                super::planning::relations::project(
+                    root,
+                    &declared,
+                    &records,
+                    &page,
+                    &mut view.rows,
+                    "",
+                )?;
+                super::planning::inventory_view(root, page.page, as_json, &declared, Some(&view))
+            }
+        };
+    }
     if as_json {
         println!(
             "{}",

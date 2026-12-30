@@ -4,6 +4,7 @@
 Run: python3 -m unittest genesis.agentic.berth_test
 """
 import contextlib
+import errno
 import io
 import json
 import os
@@ -1058,6 +1059,16 @@ class EnrolledPolicyTest(unittest.TestCase):
         # ownership check refused every lookup ("dubious ownership"), so every claim refused.
         self.enroll()
         other = 4242
+        run = subprocess.run
+
+        def challenge_owner(argv, **kwargs):
+            # Shift workers map a single UID. Ask Git itself to exercise its
+            # ownership check in both the control and the real resolver calls.
+            if argv[0] == "git":
+                kwargs["env"] = {**kwargs["env"], "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+            return run(argv, **kwargs)
+
+        ownership = contextlib.nullcontext()
         try:
             for directory, _, files in os.walk(self.main):
                 os.chown(directory, other, other)
@@ -1065,9 +1076,16 @@ class EnrolledPolicyTest(unittest.TestCase):
                     os.chown(os.path.join(directory, name), other, other, follow_symlinks=False)
         except PermissionError as error:
             self.skipTest(f"chown to another uid is not permitted here: {error}")
+        except OSError as error:
+            if error.errno != errno.EINVAL or not sys.platform.startswith("linux"):
+                raise
+            mappings = Path("/proc/self/uid_map").read_text().split()
+            if len(mappings) != 3 or mappings[2] != "1":
+                raise
+            ownership = mock.patch.object(subprocess, "run", side_effect=challenge_owner)
         # Git accepts the sudo caller's ownership when it runs as root, so neither the control
         # below nor berth may see SUDO_UID.
-        with mock.patch.dict(os.environ):
+        with ownership, mock.patch.dict(os.environ):
             os.environ.pop("SUDO_UID", None)
             # Negative control: the same fixture and the same isolated environment, without the
             # trust entry, is refused, so the challenge is real on this device.

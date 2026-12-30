@@ -69,6 +69,10 @@ sys.exit(int(os.environ.get('CARGO_EXIT', '0')))
                     'CARGO_TARGET_POOL_FAMILY': 'test-family',
                     'CARGO_GUARD_PROC_DIR': str(self.proc_dir),
                     'RUSTUP_TOOLCHAIN': 'inherited-pin', 'RUSTUP_AUTO_INSTALL': '1', 'RUSTFLAGS': '--cfg unwanted-native-flag'}
+        # The stub compiler and temporary BERTH_DIR exercise their own lease
+        # ledger. Keep the enclosing shift's guardian on the parent only.
+        for key in ('ELOHIM_SHIFT_BERTH_ADDRESS', 'ELOHIM_SHIFT_BERTH_TOKEN'):
+            self.env.pop(key, None)
         self.saved = self.package('crates/demo')
         self.flycheck = BIN / 'lsp-flycheck'
 

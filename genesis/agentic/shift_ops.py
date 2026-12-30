@@ -11,6 +11,7 @@ import subprocess
 import time
 import uuid
 
+import shift_planning
 from shift_runtime import command, completed, prompt, session_from
 from shift_lease import lease_budget, resources
 from shift_evidence import oracle_proof, require_binary_evidence, require_measurements, satisfies
@@ -96,6 +97,7 @@ def validate_steps(spec):
             raise Refused('household operation requires an oracle and built/running binary binding')
     if not spec['steps']:
         raise Refused('no operations declared')
+    shift_planning.validate(spec)
 
 
 def op_dir(directory, step):
@@ -250,9 +252,11 @@ def require_delivery_evidence(directory, contract, delivered, *, published=False
             raise Refused('local delivery requires the exact clean committed revision')
         if not contract['verification']:
             raise Refused('local delivery requires declared owner gates')
-    require_acceptance(contract, delivered)
+    context = require_acceptance(contract, delivered)
     evidence = [r for r in receipts(directory, contract)
                 if r['exit'] == 0 and r['revision'] == delivered and r['clean']]
+    if 'planning' in contract:
+        shift_planning.completion(contract, evidence, context['readerSession'], context['examined'], context['acceptanceCid'])
     projects = {r.get('project') for r in evidence if r['kind'] == 'gate'}
     if not set(contract['verification']) <= projects:
         raise Refused('required gate receipts missing for exact delivered revision')
@@ -317,7 +321,7 @@ def host_argv(directory, contract, state, step):
     if kind == 'measure' and step.get('objective') is True:
         return ['sh', '-c', contract['objective']['measure']['run']]
     if kind == 'native':
-        return native_argv(step, revision(root))
+        return native_argv(step, revision(root), planning='planning' in contract)
     if kind == 'commit':
         paths = scoped_changes(contract)
         if not paths:
@@ -391,6 +395,9 @@ def reconcile_operation(directory, contract, step, checkpoint=None):
         raise Refused('agent dispatch uncertain with no durable session id; inspect runtime records')
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
     dispatch = read(dispatch_path)
+    if (step['kind'] == 'native' and 'planning' in contract and dispatch.get('writerHandoff')
+            and not (operation / f"host-{pending['attempt']}.log").exists()):
+        raise Refused(f"registered implementer must run just dev shift fulfill {contract['id']} in its own session")
     if dispatch.get('repair_for') != pending.get('repair_for'):
         raise Refused('repair dispatch identity conflicts with its prepared failure reference')
     if step['kind'] not in {'commit', 'land', 'push'} and not (
@@ -888,6 +895,70 @@ def relay_sessions(operation, pending, attempt):
     return record['runtime'], record.get('session'), observed or record.get('resume_session')
 
 
+def fulfill_planning(directory):
+    """Run one prepared native step from its registered writer's process tree."""
+    with lock(directory / 'execution.lock', blocking=False):
+        contract, state = load(directory)
+        if 'planning' not in contract or contract['mode'] != 'local-delivery':
+            raise Refused('writer handoff requires a local planning shift')
+        pins = contract.get('driver', {})
+        if not {'shift.py', 'shift_ops.py', 'shift_planning.py'} <= pins.keys() or any(
+                digest(directory / 'driver' / name) != pin or digest(Path(__file__).parent / name) != pin
+                for name, pin in pins.items()):
+            raise Refused('writer handoff requires the original frozen launcher bytes')
+        authority(directory, contract, state)
+        shift_planning.validate(contract)
+        step = next(s for s in contract['steps'] if s['kind'] == 'native')
+        operation = op_dir(directory, step)
+        pending = read(operation / 'pending.json')
+        dispatch = read(operation / f"dispatch-{pending['attempt']}.json")
+        root = contract['worktree']
+        delivered = revision(root)
+        if (dispatch.get('writerHandoff') is not True or pending['operation'] != step['id']
+                or pending['contract_sha256'] != digest(directory / 'contract.json')
+                or pending['revision'] != delivered or pending.get('repair_for')
+                or any(dispatch.get(k) != pending[k] for k in ('operation', 'revision', 'contract_sha256', 'attempt'))
+                or receipt_history(directory, contract, step)):
+            raise Refused('no current unfulfilled writer dispatch')
+        run(['epr', 'session', 'validate', '--session', shift_planning.implementer(contract)], root)
+        shift_planning.check_writers(directory, contract)
+        shift_planning.projection(contract)
+        gates = set()
+        for previous in contract['steps']:
+            if previous == step:
+                break
+            history = receipt_history(directory, contract, previous)
+            if not history or history[-1]['exit'] != 0:
+                raise Refused('writer handoff lacks a successful prerequisite')
+            if previous['kind'] == 'gate' or previous['id'] == contract['planning']['reader']:
+                if not history[-1]['clean'] or history[-1]['revision'] != delivered:
+                    raise Refused('writer handoff has stale verification')
+                if previous['kind'] == 'gate':
+                    gates.add(previous['project'])
+        if not contract['verification'] or not set(contract['verification']) <= gates:
+            raise Refused('writer handoff requires all owner gates')
+        require_measurements(contract, objective_history(directory, contract), delivered)
+        _, promise = native_context(contract)
+        if promise.get('fulfillments') != []:
+            raise Refused('inspect existing fulfillment before recovery')
+        argv = native_argv(step, delivered, planning=True)
+        binding = dispatch_binding(contract, step, argv)
+        if (dispatch['argv'] != argv or dispatch['native_binding'] != binding
+                or not clean(root, contract, include_submodules=True) or revision(root) != delivered
+                or digest(under(root, binding['report']['path'])) != binding['report']['sha256']):
+            raise Refused('writer handoff changed after verification')
+        # Exclusive creation also fences an interrupted attempt. On recovery only
+        # the existing native observation path may establish that the effect ran.
+        if pending['log'] != f"host-{pending['attempt']}.log":
+            raise Refused('writer handoff log does not match this attempt')
+        with (operation / pending['log']).open('xb') as log:
+            remaining = authority(directory, contract, state)
+            subprocess.run(argv, cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                           timeout=remaining, check=True)
+        reconcile_operation(directory, contract, step, state)
+        return {'shift': contract['id'], 'operation': step['id'], 'observed': True}
+
+
 def execute(directory, step_id):
     """Run as a guardian-owned worker, independent of the controller's lifetime."""
     contract, state = load(directory)
@@ -903,11 +974,41 @@ def execute(directory, step_id):
             raise Refused('pending repair is not the current authorized failure response')
     before = revision(contract['worktree'])
     is_clean = clean(contract['worktree'], contract)
-    if step['kind'] == 'agent':
+    planning = contract.get('planning', {})
+    replay = step_id == planning.get('replay')
+    reader = step_id == planning.get('reader')
+    if planning and (step['kind'] in {'native', 'commit'} or reader or replay):
+        view = shift_planning.projection(contract)
+        if step['kind'] == 'native':
+            shift_planning.check_writers(directory, contract)
+            if not is_clean or before != pending['revision']:
+                raise Refused('planning fulfillment requires the clean verified revision')
+        authority(directory, contract, state)
+    if planning and step['kind'] == 'commit' and is_clean and before == pending['revision'] == contract['baseline_revision']:
+        # The author may have found the source already reconciled. No mutation
+        # is dispatched, so an interruption before save can safely recheck HEAD.
+        if not scoped_changes(contract):
+            save_receipt(operation, {**pending, 'kind': 'commit', 'clean': True, 'exit': 0,
+                                     'unchanged': True, 'started': pending['prepared_at'],
+                                     'finished': time.time(), 'evidence': []})
+            return
+    if replay:
+        acceptance_cid = require_acceptance(contract, before)['acceptanceCid']
+        if not is_clean or before != pending['revision']:
+            raise Refused('planning replay needs the unchanged clean revision')
+        ledger = shift_planning.replay_baseline(contract, operation, pending, view, acceptance_cid)
+        authority(directory, contract, state)
+    if reader or replay:
+        argv, text = shift_planning.assessment(contract, pending, step, view, reader)
+    elif step['kind'] == 'agent':
         argv = command(pending['runtime'], session=pending.get('resume_session'),
                        fresh_id=pending.get('session'), tools=contract['allowed_tools'],
                        readonly=step.get('readonly', False))
         text = prompt(contract, step, directory)
+        if (planning and 'sourceRevision' in contract['planning']
+                and step['id'] == next(s['id'] for s in contract['steps']
+                                      if s['kind'] == 'agent' and not s.get('readonly'))):
+            text += '\nOriginal plan (historical evidence only)\n' + shift_planning.original_plan(contract)
         if pending.get('repair_for'):
             text += '\n\nFrozen repair instruction: ' + contract['repair']['prompt']
             text += '\nInspect this failed verification receipt and its raw evidence: ' + json.dumps(pending['repair_for'])
@@ -921,8 +1022,15 @@ def execute(directory, step_id):
         'native_binding': dispatch_binding(contract, step, argv),
         'repair_for': pending.get('repair_for'),
     }
+    if replay:
+        dispatch['scopedFlowDigest'] = ledger
+        dispatch['acceptanceCid'] = acceptance_cid
     dispatch_path = operation / f"dispatch-{pending['attempt']}.json"
+    if planning and step['kind'] == 'native':
+        dispatch['writerHandoff'] = True
     atomic(dispatch_path, dispatch, exclusive=True)
+    if dispatch.get('writerHandoff'):
+        raise Refused(f"registered implementer must run just dev shift fulfill {contract['id']} in its own session")
     relay = note_relay_dir(operation, pending['attempt'])
     with open(operation / pending['log'], 'ab', buffering=0) as output:
         from shift_supervisor import spawn_owned
@@ -930,8 +1038,8 @@ def execute(directory, step_id):
                        'SHIFT_OPERATION': step_id, 'SHIFT_ATTEMPT': str(pending['attempt']),
                        'SHIFT_PREPARED_AT': str(pending['prepared_at']), 'SHIFT_REVISION': before}
         environment.pop(NOTE_RELAY_ENV, None)
-        if step['kind'] == 'agent':
-            # Every runtime gets the relay; only a step the device store refuses uses it. A
+        if step['kind'] == 'agent' and not (reader or replay):
+            # Each writing runtime gets the relay; only a step the device store refuses uses it. A
             # recovered re-dispatch of the same attempt keeps its earlier requests; none reruns.
             relay.mkdir(mode=0o700, exist_ok=True)
             environment[NOTE_RELAY_ENV] = str(relay)
@@ -963,6 +1071,7 @@ def execute(directory, step_id):
     if lease_expired:
         result['refusal'] = 'operation lease expired before completion'
     if step['kind'] == 'agent':
+        result['runtime'] = pending['runtime']
         # Only this attempt's own drain runs requests and names every refusal beside them. Draining
         # an earlier relay runs nothing and carries its requests and outcomes into this receipt;
         # what an earlier attempt was refused for counts against that attempt. A request found
@@ -984,6 +1093,18 @@ def execute(directory, step_id):
             result.update(exit=125, refusal=refusal)
         elif refusal:
             result['refusal'] = '; '.join(filter(None, [result.get('refusal'), refusal]))
+    if planning and step['kind'] == 'agent' and not step.get('readonly') and session != shift_planning.implementer(contract):
+        result.update(exit=125, refusal='planning author did not resume the bound session')
+    if (reader or replay) and result['exit'] == 0:
+        result['evidence'].append({'path': str(dispatch_path.relative_to(contract['worktree'])),
+                                   'sha256': digest(dispatch_path)})
+        answer = shift_planning.terminal(pending['runtime'], operation / pending['log'])
+        marker = 'UNCHANGED' if replay else 'READER_PASS'
+        if (not result['clean'] or not session or not shift_planning.assessment_passed(answer, reader, view)
+                or (replay and ledger != shift_planning.flow_snapshot(contract, view))):
+            result.update(exit=125, refusal=f'planning {step_id} lacks clean {marker} evidence')
+        else:
+            result['unchanged' if replay else 'readerPassed'] = True
     if pending.get('repair_for'):
         result['repair_for'] = pending['repair_for']
         if step['kind'] == 'agent':
@@ -1042,6 +1163,7 @@ def prepare(directory, contract, state, step):
     operation.mkdir(parents=True, exist_ok=True)
     pending_file = operation / 'pending.json'
     prior = read(pending_file) if pending_file.exists() else None
+    runtime = 'claude' if step['id'] == contract.get('planning', {}).get('reader') else state['runtime']
     session = None
     attempt = 1
     if prior:
@@ -1051,7 +1173,7 @@ def prepare(directory, contract, state, step):
         if not (operation / f"dispatch-{prior['attempt']}.json").exists():
             # Preparation is not dispatch. A controller can die before a worker ever
             # reaches Popen; do not resume a Claude UUID that was only reserved locally.
-            if prior['runtime'] == state['runtime']:
+            if prior['runtime'] == runtime:
                 if prior.get('repair_for') != repair_target:
                     raise Refused('pending repair identity differs from selected edge')
                 if prior['attempt'] > 1:
@@ -1083,12 +1205,12 @@ def prepare(directory, contract, state, step):
             raise Refused('operation reconciled; select the next operation without dispatching it again')
         if step['kind'] == 'agent':
             previous_session = reconcile_operation(directory, contract, step, state)
-            if prior['runtime'] == state['runtime']:
+            if prior['runtime'] == runtime:
                 session = previous_session
         # Cross-runtime recovery deliberately starts a fresh conversation, same evidence.
     if attempt > 1:
         retry_budget(contract, attempt)
-    runtime = state['runtime']
+    session = shift_planning.writer_session(contract, step, session)
     pending = {
         'operation': step['id'], 'contract_sha256': digest(directory / 'contract.json'),
         'attempt': attempt, 'runtime': runtime, 'resume_session': session,

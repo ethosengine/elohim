@@ -37,6 +37,8 @@
           "elohim/epr-index/**",
           "elohim/Cargo.toml",
           ".cargo/config.toml",
+          ".epr-meta/elohim/algorithms/planning-focus.json",
+          ".epr-meta/elohim/planning-pilots.json",
           "bridges/did/Cargo.toml",
           "bridges/did/did-bridge/**",
           "bridges/did/did-types/**",

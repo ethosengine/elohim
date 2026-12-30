@@ -39,6 +39,7 @@ pub mod error;
 pub mod generated;
 pub mod head;
 pub mod kind;
+pub mod meaning;
 pub mod measure;
 pub mod profile;
 pub mod proof;

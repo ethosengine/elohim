@@ -3202,3 +3202,42 @@ fn order_a_plan_naming_only_b_reads_a_renamed_predecessor_as_stale() {
     fx.commit("v2: A renamed A1");
     assert_plan_reads_the_predecessor_as_the_atom(&fx, "A1");
 }
+
+#[test]
+fn planning_fulfillment_can_preserve_the_exact_reviewed_revision() {
+    let text =
+        plan(&[&line("Lenses", "scope")]).replace("serves alpha", "serves planning-converges");
+    let fx = Fixture::new(&text);
+    fx.put(
+        ".epr-meta/planning-converges.habit.md",
+        &habit_atom("planning-converges"),
+    );
+    fx.put(
+        ".epr-meta/planning-converges.stations.md",
+        &file(1, &station("Lenses", "scope")).replace("habit: alpha", "habit: planning-converges"),
+    );
+    fx.put("reports/r.md", "# Report");
+    let revision = fx.commit("reviewed");
+    let on = "planning-converges/Lenses";
+    fx.claim(on);
+    let out = fx.ok(&[
+        "flow",
+        "fulfill",
+        "--on",
+        on,
+        "--report",
+        "reports/r.md",
+        "--status",
+        "DONE",
+        "--session",
+        SESSION,
+        "--commit",
+        &revision,
+        "--defer-planning-tick",
+        "--json",
+    ]);
+    assert_eq!(out["appended"], true, "{out}");
+    assert!(out["tick_missing"].as_str().unwrap().contains("deferred"));
+    assert_eq!(std::fs::read_to_string(fx.root.join(PLAN)).unwrap(), text);
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), revision);
+}

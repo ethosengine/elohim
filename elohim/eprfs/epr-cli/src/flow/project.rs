@@ -545,7 +545,7 @@ fn git_removals(root: &Path, pathspecs: &[String]) -> Vec<Removal> {
 }
 
 /// `git show <rev>:<path>` — the artifact's bytes at the revision before it left.
-fn git_show(root: &Path, spec: &str) -> Option<String> {
+pub(super) fn git_show(root: &Path, spec: &str) -> Option<String> {
     let out = crate::process::build_command("git", &["show", spec], root, &[])
         .output()
         .ok()?;
