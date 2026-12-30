@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: blob-durability
-version: 74
+version: 75
 ---
 
 - **Steward-account** — A peer can distinguish the steward behind a delivery from the people modeled by a simulation
@@ -359,3 +359,9 @@ version: 74
   After: Pool-stock
 
   Verify: Compare stock and replenishment with declared bounds. Check one transient, sustained depletion, immediate loss, recovery margin, cooldown and stale inputs. Show a demand only within authorized scope.
+
+- **Pool-balance** — A collective can ask another to restore a deficit within existing authority
+
+  After: Pool-pressure
+
+  Verify: Race two requests against one allocation. Respect both floors, device limits and receiver scope. Reject a cycle, a replay and an expired grant. Leave unmet demand as an intent.
