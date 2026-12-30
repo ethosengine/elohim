@@ -885,7 +885,7 @@ export function runPreflight({ root = ROOT, projects, env = process.env, spawn =
     ...timed(() => checkEvidenceRecordable({ root, projects, env, reuse, read })),
     // On a push to dev or main pre-push runs this one alone first (`--reviewed-texts`), with a mark like the checks below.
     ...(reviewedTextsMarkHonoured(env) ? [] : timed(() => checkReviewedTexts({ root, changed: exact }))),
-    ...timed(() => auditedPinRows({ root, env, changed: exact, spawn })),
+    ...timed(() => auditedPinRows({ root, env, changed: exact, projects, spawn })),
     // pre-push runs this one alone before its early passes (`--fleet-roll`); it is skipped here only
     // when that run's mark file holds exactly this push's ref list.
     ...(fleetGuard?.fleetRollMarkHonoured(env) ? [] : timed(() => fleetRollRows(env, changed, fleet))),

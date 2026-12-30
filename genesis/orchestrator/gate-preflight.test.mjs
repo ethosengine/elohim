@@ -769,8 +769,8 @@ function pinnedRepo(t) {
   const commit = () => { git('add', '-A'); git('commit', '--quiet', '--allow-empty', '-m', 'x'); return git('rev-parse', 'HEAD'); };
   const base = commit();
   const push = (tip, ref = 'refs/heads/dev') => ({ GATE_PUSH_REFS: `${ref} ${tip} ${base}` });
-  const ask = (env = {}, changed = null) => checkAuditedPins({ root: dir, env, changed, spawn });
-  return { dir, spawn, just, write, commit, base, push, ask, key, texts };
+  const ask = (env = {}, changed = null, projects = []) => checkAuditedPins({ root: dir, env, changed, projects, spawn });
+  return { dir, git, spawn, just, write, commit, base, push, ask, key, texts };
 }
 
 test('audited-pins: one stale pin of any kind, in either file, refuses a dev push and is named with its file', t => {
@@ -827,9 +827,44 @@ test('audited-pins: the pushed commit is judged, not the working files, and only
   // A push that touches no pinned file and neither pin file is not asked; an unknown range is.
   assert.equal(ask(push(tip), ['docs/a.md']), null);
   assert.deepEqual(ask(push(tip), null).map(r => r.level), ['REFUSED']);
+  // Nor is a pin that was stale before passed over when a gate that holds the pins will run.
+  assert.equal(ask(push(tip), ['docs/a.md'], [{ name: 'elohim-app' }]), null);
+  assert.deepEqual(ask(push(tip), ['docs/a.md'], [{ name: 'orchestrator' }]).map(r => r.level), ['REFUSED']);
   // And it is a row of the preflight, before any gate.
   const rows = runPreflight({ root: dir, projects: [], env: push(tip), spawn, registry: new Map(), changed: ['bin/tool.py'], fleet: { root: dir, spawn } });
   assert.equal(rows.find(r => r.check === 'audited-pins')?.level, 'REFUSED', JSON.stringify(rows));
+});
+
+test('audited-pins: a pin that is missing or mistyped is a stale one', t => {
+  const { dir, commit, push, ask, key, write } = pinnedRepo(t);
+  const why = edit => { write(edit); const [r] = ask(push(commit())); assert.equal(r.level, 'REFUSED', r.why); return r.why; };
+  assert.match(why(d => { delete d.programs['bin/tool.py'].sha256; }), /^1 stale pin: \S+ programs\["bin\/tool\.py"\]\.sha256 \(pinned nothing,/);
+  assert.match(why(d => { delete d.programs['bin/tool.py'].mode; }), /^1 stale pin: \S+ programs\["bin\/tool\.py"\]\.mode \(pinned nothing,/);
+  assert.match(why(d => { delete d.cargoSteps.body.bodySha256; }), /^1 stale pin: \S+ cargoSteps\["body"\]\.fileSha256 \(pinned nothing,/);
+  for (const [digest, name] of [[hex('reach\n'), 'REACH_SHA256'], [hex('run\n'), 'NAMED_SUITE runner']]) {
+    const short = key.replace(digest, digest.slice(1));
+    put(dir, PIN_FILES.key, short);
+    assert.ok(why(d => { d.programs[PIN_FILES.key].sha256 = hex(short); }).startsWith(`1 stale pin: ${PIN_FILES.key} ${name} (`));
+  }
+});
+
+test('audited-pins: a pushed commit is read as it is, and no import of its justfile is followed', t => {
+  const { dir, git, spawn, commit, push, texts } = pinnedRepo(t);
+  // The fixture's own spawn drops the environment, which is what is under test here.
+  const calls = [];
+  const asGiven = (cmd, args, options) => { calls.push(cmd); return (cmd === 'just' ? spawn : spawnSync)(cmd, args, options); };
+  const ask = env => checkAuditedPins({ root: dir, env, spawn: asGiven });
+  const tip = commit();
+  put(dir, 'other', 'other\n');
+  git('replace', git('rev-parse', `${tip}:bin/tool.py`), git('hash-object', '-w', 'other'));
+  assert.deepEqual(ask(push(tip)).map(r => r.level), ['ok']);
+  put(dir, 'justfile', `import '/etc/hostname'\n${texts.justfile}`);
+  const next = commit();
+  calls.length = 0;
+  const [r] = ask(push(next));
+  assert.equal(r.level, 'WARN');
+  assert.match(r.why, /the justfile has an import or module/);
+  assert.ok(!calls.includes('just'));
 });
 
 test('audited-pins: what could not be compared is said, never passed over', t => {
@@ -838,6 +873,7 @@ test('audited-pins: what could not be compared is said, never passed over', t =>
   const [other] = ask(push(commit()));
   assert.equal(other.level, 'WARN');
   assert.match(other.why, /cargoSteps\["body"\]\.bodySha256 not compared: just 9\.9\.9 is not an admitted version/);
+  assert.match(other.cure, /^put an admitted just first on PATH/);
   just.version = 'just 1.58.0';
   const odd = `${key}const ODD = '${'b'.repeat(64)}';\n`;
   put(dir, PIN_FILES.key, odd);

@@ -8,7 +8,7 @@
 // A digest in either file in a form not known here is named in a WARN, so a new kind of pin
 // cannot be passed over in silence; a test holds the two real files to the known forms.
 //
-// Under a push each pushed commit is judged by its own bytes, REFUSED for dev or main and WARN for
+// Under a push the tip of each pushed ref is judged by its own bytes, REFUSED for dev or main and WARN for
 // any other ref. Without a push the working files are read, and it only warns. It rewrites nothing.
 //
 // Not seen here: the digests in other programs (installed packages, jars, suite probes, the
@@ -22,19 +22,23 @@ import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gitEnv } from './suite-inventory.mjs';
 
 export const INVENTORY = 'genesis/orchestrator/gate-bootstrap-inventory.json';
 export const RECIPE_KEY = 'genesis/orchestrator/gate-recipe-key.mjs';
 const CHECK = 'audited-pins';
 const HEX = /^[0-9a-f]{64}$/;
 const JUST_TIMEOUT = 10_000;
+/** The gate projects whose tests hold these pins: they go red on a stale one whatever the push changed. */
+const PIN_PROJECTS = ['orchestrator', 'orchestrator-tree', 'agentic-tools'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const row = (level, why = '', cure = '') => ({ check: CHECK, level, why, cure });
 
 /**
  * Every pin of the two texts, `{ file, pin, path, sha256, mode? }`, or with `recipe` in place of a
  * whole-file digest for a recipe body of the root justfile; and `unknown`, each digest not understood.
- * Throws when the inventory is not JSON.
+ * A pin that is missing, or no digest at all, is held too and so never matches. Throws when the
+ * inventory is not JSON.
  */
 export function heldPins(inventoryText, keyText) {
   const pins = [];
@@ -48,7 +52,7 @@ export function heldPins(inventoryText, keyText) {
   const named = (table, prefix) => {
     for (const [path, value] of Object.entries(table ?? {})) {
       const at = `${prefix}[${JSON.stringify(path)}]`;
-      if (value.sha256 !== undefined) hold(`${at}.sha256`, path, value.sha256, { mode: value.mode });
+      hold(`${at}.sha256`, path, value.sha256, { mode: value.mode ?? 'nothing' });
       named(value.fixtureInputs, `${at}.fixtureInputs`);
     }
   };
@@ -56,12 +60,12 @@ export function heldPins(inventoryText, keyText) {
   named(inventory.recipes, 'recipes');
   for (const [project, step] of Object.entries(inventory.cargoSteps ?? {})) {
     const at = `cargoSteps[${JSON.stringify(project)}]`;
-    if (step.fileSha256 !== undefined) hold(`${at}.fileSha256`, `${step.dir}/justfile`, step.fileSha256);
+    if (step.fileSha256 !== undefined || step.bodySha256 === undefined) hold(`${at}.fileSha256`, `${step.dir}/justfile`, step.fileSha256);
     if (step.bodySha256 !== undefined) hold(`${at}.bodySha256`, 'justfile', step.bodySha256, { recipe: `_gate-${project}` });
     named(step.fixtureInputs, `${at}.fixtureInputs`);
   }
   for (const [cwd, config] of Object.entries(inventory.lookup?.cargo?.workspaceConfigs ?? {})) {
-    hold(`lookup.cargo.workspaceConfigs[${JSON.stringify(cwd)}].sha256`, `${config.directory ?? cwd}/.cargo/config.toml`, config.sha256, { mode: config.mode });
+    hold(`lookup.cargo.workspaceConfigs[${JSON.stringify(cwd)}].sha256`, `${config.directory ?? cwd}/.cargo/config.toml`, config.sha256, { mode: config.mode ?? 'nothing' });
   }
   const walk = (value, at) => {
     if (value && typeof value === 'object') {
@@ -81,14 +85,15 @@ export function heldPins(inventoryText, keyText) {
   const suite = /^const NAMED_SUITE = \{\n([\s\S]*?)^\};$/m.exec(keyText)?.[1] ?? '';
   const suitePath = { runner: 'path', list: 'list', file: 'file' };
   keyText.split('\n').forEach((line, i) => {
-    for (const [quoted, sha256] of line.matchAll(/['"`]([0-9a-f]{64})['"`]/g)) {
-      const program = /^const (\w+)_SHA256 = /.exec(line)?.[1];
-      const suiteName = /sha\(sources\.get\((runner|list|file)\) \?\? ''\) [!=]== $/.exec(line.slice(0, line.indexOf(quoted)))?.[1];
-      const path = program ? constant(`${program}_PROGRAM`)
-        : suiteName && new RegExp(`^\\s+${suitePath[suiteName]}: '([^']+)'`, 'm').exec(suite)?.[1];
-      if (path) pins.push({ file: RECIPE_KEY, pin: program ? `${program}_SHA256` : `NAMED_SUITE ${suiteName}`, path, sha256 });
-      else unknown.push(`${RECIPE_KEY} line ${i + 1}`);
+    // A pin is found by where it stands, so a mistyped value is a pin that does not match.
+    const known = new Set();
+    const keep = (pin, path, sha256) => { if (path) { known.add(sha256); pins.push({ file: RECIPE_KEY, pin, path, sha256 }); } };
+    const program = /^const (\w+)_SHA256 = (['"`])(.*?)\2/.exec(line);
+    if (program) keep(`${program[1]}_SHA256`, constant(`${program[1]}_PROGRAM`), program[3]);
+    for (const [, name, , sha256] of line.matchAll(/sha\(sources\.get\((runner|list|file)\) \?\? ''\) [!=]== (['"`])(.*?)\2/g)) {
+      keep(`NAMED_SUITE ${name}`, new RegExp(`^\\s+${suitePath[name]}: '([^']+)'`, 'm').exec(suite)?.[1], sha256);
     }
+    for (const [, digest] of line.matchAll(/['"`]([0-9a-f]{64})['"`]/g)) if (!known.has(digest)) unknown.push(`${RECIPE_KEY} line ${i + 1}`);
   });
   return { pins, unknown };
 }
@@ -107,8 +112,10 @@ const workingFiles = root => paths => paths.map(path => {
 
 /** The same of one commit, in two processes for all paths. */
 const committedFiles = (root, commit, spawn) => paths => {
+  // As gate-bootstrap-inventory.mjs reads: no replacement object, graft or fetch stands in for the commit.
+  const env = { ...gitEnv(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_GRAFT_FILE: '/dev/null', GIT_ALLOW_PROTOCOL: '' };
   const git = (args, options) => {
-    const r = spawn('git', ['--literal-pathspecs', '-C', root, ...args], { maxBuffer: 256 * 1024 * 1024, ...options });
+    const r = spawn('git', ['--literal-pathspecs', '-C', root, ...args], { maxBuffer: 256 * 1024 * 1024, env, ...options });
     if (r.status !== 0) throw new Error(`git ${args[0]}: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n')[0]}`);
     return r.stdout;
   };
@@ -138,6 +145,8 @@ const canonical = value => (Array.isArray(value) ? value.map(canonical)
 
 /** The recipes of a root justfile as `just` dumps them, or why they cannot be compared. */
 function dumpedRecipes(text, keyText, { env, spawn }) {
+  // As gate-recipe-key.mjs: `just` would read an imported file, from anywhere on this device.
+  if (/^(?:import|mod)\??[ \t]/m.test(text)) return { why: 'the justfile has an import or module, which no recipe key accepts' };
   const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('JUST_')));
   const options = { encoding: 'utf8', env: clean, timeout: JUST_TIMEOUT, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024 };
   const failed = r => r.error?.message || String(r.stderr || '').trim().split('\n')[0] || `exit ${r.status}`;
@@ -155,7 +164,7 @@ function dumpedRecipes(text, keyText, { env, spawn }) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-function judge({ read, changed, red, env, spawn }) {
+function judge({ read, changed, projects, red, env, spawn }) {
   const [inventory, key] = read([INVENTORY, RECIPE_KEY]);
   if (!inventory) return null; // a tree without the gate machinery
   const keyText = key?.bytes.toString('utf8') ?? '';
@@ -165,7 +174,7 @@ function judge({ read, changed, red, env, spawn }) {
   }
   const { pins, unknown } = held;
   const own = new Set([INVENTORY, RECIPE_KEY, ...pins.map(pin => pin.path)]);
-  if (changed && !changed.some(path => own.has(path))) return null;
+  if (changed && !changed.some(path => own.has(path)) && !projects.some(project => PIN_PROJECTS.includes(project.name))) return null;
   const paths = [...own];
   const files = new Map(read(paths).map((file, i) => [paths[i], file]));
   const stale = [];
@@ -182,7 +191,7 @@ function judge({ read, changed, red, env, spawn }) {
     }
     const gone = pin.recipe && file ? `the recipe ${pin.recipe} is gone` : 'the file is gone';
     if (now !== pin.sha256) {
-      stale.push({ ...pin, says: `${pin.file} ${pin.pin} (pinned ${String(pin.sha256).slice(0, 12)}, ${now ? `now ${now.slice(0, 12)}` : gone})`, now });
+      stale.push({ ...pin, says: `${pin.file} ${pin.pin} (pinned ${String(pin.sha256 ?? 'nothing').slice(0, 12)}, ${now ? `now ${now.slice(0, 12)}` : gone})`, now });
     }
     if (file && pin.mode && file.mode !== pin.mode) {
       const name = pin.pin.replace(/\.sha256$/, '.mode');
@@ -190,7 +199,10 @@ function judge({ read, changed, red, env, spawn }) {
     }
   }
   if (!stale.length && !notes.length) return row('ok', `${pins.length} pins`);
-  if (!stale.length) return row('WARN', notes.join('; '), 'compare those by hand, or bring gate-audited-pins.mjs into step with the new form');
+  if (!stale.length) {
+    return row('WARN', notes.join('; '), [dumped?.why && 'put an admitted just first on PATH and ask again, or let a device that has one compare the recipe bodies',
+      unknown.length && 'bring gate-audited-pins.mjs into step with the new form'].filter(Boolean).join('; '));
+  }
   const moves = stale.map(({ file, pin, path, now }) => `${file} ${pin} → ${now ?? `remove it, or restore ${path}`}`);
   const chain = stale.some(pin => pin.file === RECIPE_KEY) ? `. ${RECIPE_KEY} is pinned in ${INVENTORY}: set its own pins first, then ask again` : '';
   return row(red, [`${stale.length} stale pin${stale.length === 1 ? '' : 's'}: ${stale.map(pin => pin.says).join('; ')}`, ...notes].join('; '),
@@ -198,10 +210,10 @@ function judge({ read, changed, red, env, spawn }) {
 }
 
 /** The rows of this push, or of the working files without one; null when nothing here was touched. */
-export function checkAuditedPins({ root, env = process.env, changed = null, spawn = spawnSync }) {
+export function checkAuditedPins({ root, env = process.env, changed = null, projects = [], spawn = spawnSync }) {
   const refs = String(env.GATE_PUSH_REFS ?? '').split('\n').map(line => line.trim().split(/\s+/)).filter(fields => fields.length === 3);
   if (!refs.length) {
-    const found = judge({ read: workingFiles(root), changed, red: 'WARN', env, spawn });
+    const found = judge({ read: workingFiles(root), changed, projects, red: 'WARN', env, spawn });
     return found && [found];
   }
   const commits = new Map();
@@ -211,7 +223,7 @@ export function checkAuditedPins({ root, env = process.env, changed = null, spaw
     else if (!commits.has(commit)) commits.set(commit, 'WARN');
   }
   const rows = [...commits].map(([commit, red]) => {
-    try { return judge({ read: committedFiles(root, commit, spawn), changed, red, env, spawn }); } catch (error) {
+    try { return judge({ read: committedFiles(root, commit, spawn), changed, projects, red, env, spawn }); } catch (error) {
       return row(red, `the pins of ${commit.slice(0, 12)} could not be compared: ${String(error?.message || error).split('\n')[0]}`,
         'node genesis/orchestrator/gate-audited-pins.mjs compares the working files');
     }

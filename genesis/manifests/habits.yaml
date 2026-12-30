@@ -2732,9 +2732,9 @@ habits:
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-30 (no status change; a forgotten digest pin is now a seconds check): `audited-pins` joins the preflight (`gate-audited-pins.mjs`). It compares every pin in `gate-bootstrap-inventory.json` and `gate-recipe-key.mjs` with the pushed commit's bytes and refuses a push to dev or main that leaves one stale, naming the file and the pin. Replayed on `e2e4b0d3f7`, whose landing was refused after 3,017 s, it names both stale pins in 69 ms. Not covered: a push whose files select no gate, because the hook then runs no preflight (arrival backlog row 226, delta 2). Checks: gate-preflight 73/73.
-    evidence-fingerprint: sha256:86672717e3b911c5
-    evidence-bytes: 20518
+      DELTA 2026-12-30 (no status change; a forgotten digest pin is now a seconds check): `audited-pins` joins the preflight (`gate-audited-pins.mjs`). It compares every pin in `gate-bootstrap-inventory.json` and `gate-recipe-key.mjs` with the bytes of the pushed tip and refuses a push to dev or main that leaves one stale, naming the file and the pin. Replayed on `e2e4b0d3f7`, whose landing was refused after 3,017 s, it names both stale pins in 69 ms. Recipe-body pins only warn where no admitted `just` is on PATH. Not covered: a push whose files select no gate, because the hook then runs no preflight (arrival backlog row 226, delta 2). Checks: gate-preflight 75/75.
+    evidence-fingerprint: sha256:b5fed428bc787e6b
+    evidence-bytes: 20584
     evidence-entries: 23
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
