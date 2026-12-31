@@ -125,10 +125,23 @@ copy_text_font() {
         [[ "$block" == *"$want"* ]] \
           || fail "package $package: $sheet has no usable block for $name (no \"$want\"). Did the package's CSS change shape?"
       done
-      echo "$block" >> "$dir/google-fonts.css"
+      echo "$block" >> "$dir/text-fonts.css"
     done
   done
   echo "$family: done"
+}
+
+# ── The page's links ────────────────────────────────────────────────
+# A peer refuses a release whose page links a path that is not a file in it, and it looks
+# the path up as written, ?v= included. Stop the build here instead.
+check_page_links() {
+  local page="$APP_DIR/src/index.html" links link
+  links="$(grep -o 'href="assets/fonts/[^"]*"' "$page")" || fail "src/index.html links no bundled font"
+  while IFS= read -r link; do
+    link="${link#href=\"assets/fonts/}"
+    link="${link%\"}"
+    [ -s "$NEW/$link" ] || fail "src/index.html links assets/fonts/$link, which is not one of the font files"
+  done <<< "$links"
 }
 
 # ── Main ────────────────────────────────────────────────────────────
@@ -137,6 +150,7 @@ copy_material_icons
 copy_fontawesome
 copy_text_font noto-sans 'Noto Sans'
 copy_text_font source-sans-3 'Source Sans 3'
+check_page_links
 
 # One run at a time from here on: of two at once, one would move its fonts inside the other's.
 # The lock ends with the script. Without flock (macOS) runs are not kept apart.

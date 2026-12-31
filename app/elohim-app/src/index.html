@@ -37,8 +37,9 @@
     <!-- Bundled fonts for offline capability -->
     <link rel="stylesheet" href="assets/fonts/fontawesome/all.min.css" />
     <link rel="stylesheet" href="assets/fonts/material-icons/material-icons.css" />
-    <!-- ?v changes when the font files get new names: a cached sheet would ask for the old ones -->
-    <link rel="stylesheet" href="assets/fonts/google/google-fonts.css?v=2" />
+    <!-- Give this sheet a new name when its font files get new names: a cached sheet would ask for
+         the old ones. No ?v= here: peers look every linked path up in the release exactly as written. -->
+    <link rel="stylesheet" href="assets/fonts/google/text-fonts.css" />
   </head>
   <body>
     <app-root></app-root>
