@@ -1817,10 +1817,10 @@ habits:
       - "cargo test -p elohim-epr-cli --test feedback (owning eprfs gate/pool environment)"
       - "cargo test -p elohim-epr-cli --test feedback_store_lives (owning eprfs gate/pool environment)"
     evidence: >
-      DELTA 2026-12-18 UTC (status unchanged) — [Brit 0.4.0](../../../genesis/docs/superpowers/sprints/2026-11-27-feedback-contract/next-brit-sprint.md#brit-040) published at 4ebfdbee52c4 with 74 Nexus versions, a clean install and three verified archives. Local pin f52e76b39 passed just gate brit. Resume BR1-land for Edge evidence before BR2-live. The Linux smoke run reported a recorder refusal.
-    evidence-fingerprint: sha256:24bcca1d9ed3f456
-    evidence-bytes: 34775
-    evidence-entries: 36
+      DELTA 2026-12-31 (standing consent for the Brit harvest; status unchanged) — The steward, told that a sibling session needed their OK to read other sessions' logs on its device for Brit problems and would send only counts and short descriptions, answered: "There should be standing consent for that for our peers". So a session on one of the steward's own devices may read that device's Brit feedback store and session logs for Brit problems, and share counts and short descriptions with the steward's other devices, without asking each time. Raw records, session text and secrets stay on their device, and nothing here covers another person's device or any wider audience. This is a rule for sessions. The policy field `sharing: separately-authorized` and the recorder are unchanged.
+    evidence-fingerprint: sha256:b8db8ae4d8a2d907
+    evidence-bytes: 35563
+    evidence-entries: 37
     guard: >
       An aggregate count is not a set of individually witnessed occurrences. A proposal,
       validation attestation, available release and experienced recovery are distinct acts.
