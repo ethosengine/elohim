@@ -6,8 +6,10 @@
 //!   - `derive_source`       — authenticated agent key or IP fallback
 //!   - `EdgeClock`           — wall-clock `Clock` impl for the runtime
 //!   - `EdgeGuardStore`      — evicting in-memory `GuardStore` for the edge
-//!   - `is_static_asset`     — exempts static files from membrane scoring
+//!   - `is_page_file`        — the files a page brings with it, counted on their own budget
+//!   - `assess_request`      — the verdict, on the budget the request belongs to
 //!   - `edge_guard_config`   — interim edge `GuardConfig` with env overrides
+//!   - `page_file_guard_config` — the larger thresholds for page files
 //!
 //! `apply_membrane` lives in `http.rs` where `to_boxed`, `resolve_agent_cid_from_request`,
 //! and `admission_exempt` are already in scope.
@@ -15,7 +17,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 
-use elohim_peer_fabric::guard::{Clock, GuardConfig, GuardStore};
+use elohim_peer_fabric::guard::{assess, Clock, GuardConfig, GuardStore, Verdict};
 
 // ─── Clock ────────────────────────────────────────────────────────────────────
 
@@ -189,57 +191,16 @@ pub fn derive_source(human_id: Option<&str>, client_ip: &str) -> String {
     }
 }
 
-// ─── Static asset exemption ───────────────────────────────────────────────────
-
-/// Returns `true` for paths that should skip the membrane stage entirely.
-///
-/// Static assets are a very-high-request-rate class (every page load fetches
-/// ~dozens of JS/CSS chunks), browser-driven rather than adversarial. But the
-/// exemption is decided BEFORE routing, so it must NOT be a bare-extension match
-/// on any path: appending `.svg`/`.js`/`.map` to an arbitrary dynamic path
-/// (`/lamad/x.svg`, `/api/v1/content/x.js`) would otherwise bypass the membrane
-/// entirely — a rate-limit-evasion vector. We exempt only (a) dedicated asset
-/// directories and (b) recognized Angular bundle basenames. The high edge
-/// thresholds (shape 300/window) are the PRIMARY protection for legit loads; this
-/// exemption is a secondary optimization, deliberately conservative.
-///
-/// # TODO(calibrate): measure real page-load request count + asset names before deploy
-pub fn is_static_asset(path: &str) -> bool {
-    // (a) Dedicated static-asset directories — never route to dynamic content.
-    if path.starts_with("/assets/") || path.starts_with("/fonts/") {
-        return true;
-    }
-    // (b) Angular bundle files: recognized BASENAME + a static extension. NOT a
-    // bare-extension match (see doc above — that is the evasion vector).
-    let basename = path.rsplit('/').next().unwrap_or("");
-    let is_bundle = basename.starts_with("main.")
-        || basename.starts_with("polyfills.")
-        || basename.starts_with("runtime.")
-        || basename.starts_with("styles.")
-        || basename.starts_with("scripts.")
-        || basename.starts_with("vendor.")
-        || basename.starts_with("chunk-")
-        || basename == "favicon.ico";
-    if !is_bundle {
-        return false;
-    }
-    let ext_start = path.rfind('.').map(|i| i + 1).unwrap_or(path.len());
-    matches!(
-        &path[ext_start..],
-        "js" | "css" | "woff2" | "woff" | "png" | "ico" | "svg" | "map"
-    )
-}
-
 // ─── Edge GuardConfig ─────────────────────────────────────────────────────────
 
 /// Build the edge `GuardConfig` from environment overrides with calibrated defaults.
 ///
 /// Thresholds — window 60s, shape 300, challenge 600, ban 1200, ban_secs 900, shape_delay 250ms.
 ///
-/// CALIBRATED 2026-06-20 against the live alpha landing (`pnpm look https://doorway-alpha.elohim.host`):
-/// a real first page-load makes only ~3-5 NON-static (membrane-counted) requests (the `/version.json`,
-/// `/api/v1/epr/.../nav-context`, `/db/content/manifesto` calls — the JS/CSS/wasm chunks are
-/// static-asset-exempt), so `shape=300` carries a ~60-100x margin and cannot shape a legitimate load.
+/// CALIBRATED 2026-12-31 against live alpha. The landing makes 3 to 5 page requests. One signed-out
+/// opening of a Lamad lesson that holds a game makes 177, of which 142 are files the page brings
+/// with it. Those are counted apart (`is_page_file`), which leaves 35: eight openings in a window
+/// before `shape`, seventeen before `challenge`.
 /// Re-confirm with the `membrane-rate-limit` a2o scenario + the alert on `doorway_membrane_bans_active`.
 pub fn edge_guard_config() -> GuardConfig {
     fn env_u64(key: &str, default: u64) -> u64 {
@@ -261,6 +222,141 @@ pub fn edge_guard_config() -> GuardConfig {
         ban_threshold: env_u32("DOORWAY_MEMBRANE_BAN_THRESHOLD", 1200),
         ban_secs: env_u64("DOORWAY_MEMBRANE_BAN_SECS", 900),
         shape_delay_ms: env_u64("DOORWAY_MEMBRANE_SHAPE_DELAY_MS", 250),
+    }
+}
+
+// ─── Page files ───────────────────────────────────────────────────────────────
+
+/// How many times larger the page-file thresholds are than the page thresholds.
+///
+/// The heaviest lesson measured brings 142 files. Ten times `challenge` (6000) leaves room for
+/// some forty openings of it in a window from one address, which can be a whole classroom.
+const PAGE_FILE_FACTOR: u32 = 10;
+
+/// Returns `true` for a file that a page brings with it: a script, style, font, image or an
+/// embedded app's own file. One reader opening one page asks for a hundred or more at once.
+///
+/// This chooses which budget counts the request. Nothing is exempt: a flood of page files is
+/// still refused, at `PAGE_FILE_FACTOR` times the page thresholds, and one that finds nothing is
+/// charged as a page. The choice is made before routing, on the shape of the path alone, so a
+/// static extension by itself is not enough: `/api/v1/content/x.js` and `/lamad/x.svg` stay page
+/// requests. So do a page of an embedded app (`/apps/<id>/`, `index.html`, a route without an
+/// extension) and `/apps/<id>/_capability`, which the doorway works out.
+pub fn is_page_file(path: &str) -> bool {
+    if ["/assets/", "/fonts/", "/chrome/"]
+        .iter()
+        .any(|directory| path.starts_with(directory))
+    {
+        return true;
+    }
+    let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let name = segments.last().copied().unwrap_or_default();
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    if stem.is_empty() || ext.is_empty() {
+        return false;
+    }
+    match segments.as_slice() {
+        ["apps", id, _, ..] => !id.is_empty() && !matches!(ext, "html" | "htm"),
+        // A built bundle's fonts and images: `/lamad/media/dm-sans-latin-X7UMQEPN.woff2`.
+        ["media", _] | [_, "media", _] => {
+            stem.rsplit_once('-')
+                .is_some_and(|(base, hash)| !base.is_empty() && is_build_hash(hash))
+                && matches!(
+                    ext,
+                    "woff2" | "woff" | "ttf" | "svg" | "png" | "jpg" | "webp"
+                )
+        }
+        // A built bundle, at the root or one mount below it: `/main-XRBLJSW3.js`,
+        // `/lamad/styles-FWGI2WKS.css`, `/lamad/chunk-B3TF6hCD.js`.
+        [_] | [_, _] => {
+            name == "favicon.ico"
+                || (is_bundle_stem(stem) && matches!(ext, "js" | "css" | "map" | "woff2" | "woff"))
+        }
+        _ => false,
+    }
+}
+
+/// The hash a build puts in a file's name: `XRBLJSW3`.
+fn is_build_hash(hash: &str) -> bool {
+    hash.len() == 8
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+}
+
+/// The names a build gives its own files: `chunk-…`, or an entry such as `main`, `main.<hash>`
+/// or `main-<hash>`.
+fn is_bundle_stem(stem: &str) -> bool {
+    const ENTRIES: [&str; 6] = [
+        "main",
+        "polyfills",
+        "runtime",
+        "styles",
+        "scripts",
+        "vendor",
+    ];
+    stem.starts_with("chunk-")
+        || ENTRIES.iter().any(|entry| {
+            stem.strip_prefix(entry).is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.starts_with('.')
+                    || rest.strip_prefix('-').is_some_and(is_build_hash)
+            })
+        })
+}
+
+/// The page thresholds, `PAGE_FILE_FACTOR` times larger. Window, ban length and delay are the same.
+pub fn page_file_guard_config(page: &GuardConfig) -> GuardConfig {
+    GuardConfig {
+        shape_threshold: page.shape_threshold.saturating_mul(PAGE_FILE_FACTOR),
+        challenge_threshold: page.challenge_threshold.saturating_mul(PAGE_FILE_FACTOR),
+        ban_threshold: page.ban_threshold.saturating_mul(PAGE_FILE_FACTOR),
+        ..page.clone()
+    }
+}
+
+/// The key a source's page files are counted under, beside the source's own key.
+fn page_file_key(source: &str) -> String {
+    format!("files:{source}")
+}
+
+/// Judge one request from `source`, on the page-file budget when it is a read of a page file and
+/// on the page budget otherwise.
+///
+/// The budgets are apart, so a reader's files never use up their pages. A ban is not: a source
+/// banned on either budget is refused on both.
+pub fn assess_request<C: Clock>(
+    store: &mut EdgeGuardStore,
+    clock: &C,
+    page: &GuardConfig,
+    is_read: bool,
+    path: &str,
+    source: &str,
+) -> Verdict {
+    let files = page_file_key(source);
+    let now = clock.now_secs();
+    if store.is_banned(source, now) || store.is_banned(&files, now) {
+        return Verdict::Deny;
+    }
+    if is_read && is_page_file(path) {
+        assess(store, clock, &page_file_guard_config(page), &files)
+    } else {
+        assess(store, clock, page, source)
+    }
+}
+
+/// Charge a page-file read that found nothing (404) as much as a page.
+///
+/// The larger budget is for files that exist. Counting a miss `PAGE_FILE_FACTOR` times refuses a
+/// run of misses where it was refused before page files had their own budget.
+pub fn charge_page_file_miss<C: Clock>(store: &mut EdgeGuardStore, clock: &C, source: &str) {
+    let files = page_file_key(source);
+    let now = clock.now_secs();
+    // The request itself was already counted once.
+    for _ in 1..PAGE_FILE_FACTOR {
+        store.record(&files, now);
     }
 }
 
@@ -345,36 +441,180 @@ mod tests {
         assert_eq!(derive_source(Some(""), "5.6.7.8"), "ip:5.6.7.8");
     }
 
-    // ── is_static_asset ─────────────────────────────────────────────────────
+    // ── page files ──────────────────────────────────────────────────────────
 
     #[test]
-    fn static_asset_js_css_woff2_exempted() {
-        assert!(is_static_asset("/main.abc123.js"));
-        assert!(is_static_asset("/styles.css"));
-        assert!(is_static_asset("/fonts/inter.woff2"));
-        assert!(is_static_asset("/assets/logo.png"));
+    fn scripts_styles_and_asset_directories_are_page_files() {
+        assert!(is_page_file("/main.abc123.js"));
+        assert!(is_page_file("/styles.css"));
+        assert!(is_page_file("/fonts/inter.woff2"));
+        assert!(is_page_file("/assets/logo.png"));
     }
 
     #[test]
-    fn api_and_html_not_exempted() {
-        assert!(!is_static_asset("/api/v1/content"));
-        assert!(!is_static_asset("/lamad"));
-        assert!(!is_static_asset("/health"));
-        assert!(!is_static_asset("/index.html"));
+    fn api_and_html_are_not_page_files() {
+        assert!(!is_page_file("/api/v1/content"));
+        assert!(!is_page_file("/lamad"));
+        assert!(!is_page_file("/health"));
+        assert!(!is_page_file("/index.html"));
     }
 
     #[test]
-    fn evasion_dynamic_path_with_static_ext_not_exempted() {
-        // Appending a static extension to a dynamic/EPR path MUST NOT bypass the
-        // membrane (the rate-limit-evasion vector the whole-change review caught).
-        assert!(!is_static_asset("/lamad/whatever.svg"));
-        assert!(!is_static_asset("/api/v1/content/x.js"));
-        assert!(!is_static_asset("/lamad/x.map"));
-        assert!(!is_static_asset("/anything.css")); // root, but not a recognized bundle name
-                                                    // But genuine bundles + asset dirs stay exempt:
-        assert!(is_static_asset("/lamad/main.abc123.js")); // nested bundle, recognized basename
-        assert!(is_static_asset("/chunk-9f.js"));
-        assert!(is_static_asset("/assets/img/logo.png"));
+    fn a_static_extension_alone_does_not_make_a_page_file() {
+        // Appending a static extension to a dynamic/EPR path must not buy the larger budget.
+        assert!(!is_page_file("/lamad/whatever.svg"));
+        assert!(!is_page_file("/api/v1/content/x.js"));
+        assert!(!is_page_file("/lamad/x.map"));
+        assert!(!is_page_file("/anything.css"));
+        assert!(!is_page_file("/api/v1/content/main.js"));
+        assert!(!is_page_file("/db/content/chunk-1.js"));
+        assert!(is_page_file("/lamad/main.abc123.js"));
+        assert!(is_page_file("/chunk-9f.js"));
+        assert!(is_page_file("/assets/img/logo.png"));
+    }
+
+    /// Names copied from the app and Lamad builds that alpha served on 2026-12-31.
+    const BUILT: [&str; 7] = [
+        "/main-T5SIFEAU.js",
+        "/styles-C5IFY25U.css",
+        "/lamad/main-XRBLJSW3.js",
+        "/lamad/polyfills-X2TQPNDQ.js",
+        "/lamad/styles-FWGI2WKS.css",
+        "/lamad/chunk-B3TF6hCD.js",
+        "/lamad/media/dm-sans-latin-wght-normal-X7UMQEPN.woff2",
+    ];
+
+    #[test]
+    fn a_real_builds_files_are_page_files() {
+        for path in BUILT {
+            assert!(is_page_file(path), "{path}");
+        }
+        assert!(is_page_file("/apps/evolution-of-trust/js/main.js"));
+        assert!(is_page_file("/apps/evolution-of-trust/assets/ui/sound.png"));
+        assert!(is_page_file("/chrome/omni-element.9135624a.js"));
+    }
+
+    #[test]
+    fn a_page_or_an_answer_is_not_a_page_file() {
+        for path in [
+            "/",
+            "/lamad",
+            "/lamad/path/foundations/step/32",
+            "/db/content/evolution-of-trust",
+            "/api/v1/cache/Content/x-ABCDEFGH.js",
+            "/api/v1/content/main-ABCDEFGH.js",
+            "/lamad/anything-ABCDEFGH.js",
+            "/lamad/main-abcdefgh.js",
+            "/lamad/main-ABC.js",
+            "/lamad/media/x.woff2",
+            "/lamad/media/x-ABCDEFGH.html",
+            "/apps/evolution-of-trust",
+            "/apps/evolution-of-trust/",
+            "/apps/evolution-of-trust/index.html",
+            "/apps/evolution-of-trust/some/route",
+            "/apps//x.js",
+            "/apps/some-app/_capability",
+        ] {
+            assert!(!is_page_file(path), "{path}");
+        }
+    }
+
+    struct At(u64);
+    impl Clock for At {
+        fn now_secs(&self) -> u64 {
+            self.0
+        }
+    }
+
+    fn page_cfg() -> GuardConfig {
+        GuardConfig {
+            window_secs: 60,
+            shape_threshold: 300,
+            challenge_threshold: 600,
+            ban_threshold: 1200,
+            ban_secs: 900,
+            shape_delay_ms: 250,
+        }
+    }
+
+    fn ask(store: &mut EdgeGuardStore, is_read: bool, path: &str) -> Verdict {
+        assess_request(store, &At(1000), &page_cfg(), is_read, path, "ip:1.2.3.4")
+    }
+
+    #[test]
+    fn ten_openings_of_the_heaviest_lesson_in_a_minute_are_all_answered() {
+        let mut store = EdgeGuardStore::new(60);
+        for _ in 0..10 {
+            for _ in 0..136 {
+                let verdict = ask(&mut store, true, "/apps/evolution-of-trust/js/main.js");
+                assert_eq!(verdict, Verdict::Allow);
+            }
+            for path in BUILT {
+                assert_eq!(ask(&mut store, true, path), Verdict::Allow);
+            }
+            for _ in 0..35 {
+                let verdict = ask(&mut store, true, "/api/v1/cache/Content/x");
+                assert!(matches!(verdict, Verdict::Allow | Verdict::Shape { .. }));
+            }
+        }
+    }
+
+    const APP_FILE: &str = "/apps/evolution-of-trust/js/main.js";
+
+    #[test]
+    fn a_flood_of_page_files_is_refused_before_it_costs_the_reader_a_page() {
+        let mut store = EdgeGuardStore::new(60);
+        let verdicts: Vec<Verdict> = (0..6_001)
+            .map(|_| ask(&mut store, true, APP_FILE))
+            .collect();
+        assert_eq!(verdicts[2_999], Verdict::Allow);
+        assert_eq!(verdicts[5_999], Verdict::Shape { delay_ms: 250 });
+        assert_eq!(verdicts[6_000], Verdict::Challenge);
+        assert_eq!(ask(&mut store, true, "/lamad"), Verdict::Allow);
+    }
+
+    #[test]
+    fn a_ban_on_either_budget_refuses_both() {
+        let mut store = EdgeGuardStore::new(60);
+        for _ in 0..12_001 {
+            ask(&mut store, true, APP_FILE);
+        }
+        assert_eq!(ask(&mut store, true, "/lamad"), Verdict::Deny);
+
+        let mut store = EdgeGuardStore::new(60);
+        for _ in 0..1_201 {
+            ask(&mut store, true, "/lamad");
+        }
+        assert_eq!(ask(&mut store, true, APP_FILE), Verdict::Deny);
+    }
+
+    #[test]
+    fn a_run_of_files_that_do_not_exist_is_refused_as_early_as_a_run_of_pages() {
+        let mut store = EdgeGuardStore::new(60);
+        let refused_at = (0..2_000).position(|_| {
+            let verdict = ask(&mut store, true, "/apps/evolution-of-trust/nothing.js");
+            charge_page_file_miss(&mut store, &At(1000), "ip:1.2.3.4");
+            verdict == Verdict::Challenge
+        });
+        assert_eq!(refused_at, Some(600));
+    }
+
+    #[test]
+    fn a_flood_of_pages_is_refused_where_it_was() {
+        let mut store = EdgeGuardStore::new(60);
+        let verdicts: Vec<Verdict> = (0..1_201)
+            .map(|_| ask(&mut store, true, "/lamad"))
+            .collect();
+        assert_eq!(verdicts[299], Verdict::Allow);
+        assert_eq!(verdicts[600], Verdict::Challenge);
+        assert_eq!(verdicts[1_200], Verdict::Deny);
+    }
+
+    #[test]
+    fn a_write_to_a_page_file_path_stays_on_the_page_budget() {
+        let mut store = EdgeGuardStore::new(60);
+        let verdicts: Vec<Verdict> = (0..601).map(|_| ask(&mut store, false, APP_FILE)).collect();
+        assert_eq!(verdicts[600], Verdict::Challenge);
     }
 
     // ── EdgeGuardStore ──────────────────────────────────────────────────────

@@ -8221,7 +8221,21 @@ async fn handle_request_under_names(
                 .map(|_| self_doorway_id(&state.args))
         }
     };
-    let mut response = handle_request(state, addr, req, method_class).await?;
+    let page_file_source = (method_class.is_read()
+        && crate::server::membrane::is_page_file(req.uri().path()))
+    .then(|| membrane_source(&state, &req, &addr));
+    let mut response = handle_request(Arc::clone(&state), addr, req, method_class).await?;
+    if let Some(source) = page_file_source.filter(|_| response.status() == StatusCode::NOT_FOUND) {
+        let mut guard = match state.membrane_guard.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(), // fail-open on poison
+        };
+        crate::server::membrane::charge_page_file_miss(
+            &mut guard,
+            &crate::server::membrane::EdgeClock,
+            &source,
+        );
+    }
     if let Some(self_id) = public_name_served_by {
         let served_by =
             crate::services::name_routing::standing::served_by_for_response(&response, &self_id);
@@ -8288,8 +8302,8 @@ async fn handle_request(
 
     // ── Pillar 2 / layer 3: membrane rate-limit policy ────────────────────────
     // Placed AFTER the wisdom gate and BEFORE the admission semaphore. Health,
-    // /metrics, and WebSocket upgrades are already short-circuited above or
-    // handled by `is_static_asset` inside `apply_membrane`. The membrane only
+    // /metrics, and WebSocket upgrades are already short-circuited above. A page's
+    // own files are counted too, on a larger budget (`is_page_file`). The membrane only
     // fires when the caller SHOULD have reached routing — it doesn't replace the
     // semaphore but it sheds bad actors before they consume a slot.
     {
@@ -10643,6 +10657,19 @@ fn catching_up_response(wants_html: bool, retry_after_secs: u64) -> Response<Ful
 
 // ─── Membrane policy stage ────────────────────────────────────────────────────
 
+/// Who the membrane counts this request against: the signed-in person, or the client address.
+fn membrane_source(state: &AppState, req: &Request<Incoming>, addr: &SocketAddr) -> String {
+    use crate::server::membrane::{client_ip_from_xff, derive_source};
+
+    let xff = req
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok());
+    let client_ip = client_ip_from_xff(xff, addr, state.trusted_proxy_hops);
+    let human_id = resolve_agent_cid_from_request(state, req);
+    derive_source(human_id.as_deref(), &client_ip)
+}
+
 /// Apply the membrane rate-limit policy for one inbound request.
 ///
 /// Returns `Some(response)` when the request must be short-circuited (Challenge
@@ -10660,21 +10687,11 @@ async fn apply_membrane(
     addr: &SocketAddr,
     path: &str,
 ) -> Option<Response<BoxBody>> {
-    use crate::server::membrane::{client_ip_from_xff, derive_source, is_static_asset, EdgeClock};
-    use elohim_peer_fabric::guard::{assess, Clock, Verdict};
+    use crate::server::membrane::{assess_request, EdgeClock};
+    use elohim_peer_fabric::guard::{Clock, Verdict};
 
-    // Static assets are high-frequency browser traffic — exempt from scoring.
-    if is_static_asset(path) {
-        return None;
-    }
-
-    let xff = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok());
-    let client_ip = client_ip_from_xff(xff, addr, state.trusted_proxy_hops);
-    let human_id = resolve_agent_cid_from_request(state, req);
-    let source = derive_source(human_id.as_deref(), &client_ip);
+    let source = membrane_source(state, req, addr);
+    let is_read = matches!(*req.method(), Method::GET | Method::HEAD);
 
     // ── Assess under lock; drop lock before any await ─────────────────────
     let verdict = {
@@ -10685,7 +10702,14 @@ async fn apply_membrane(
         let clk = EdgeClock;
         let now = clk.now_secs();
         guard.maybe_sweep(now);
-        assess(&mut *guard, &clk, &state.membrane_cfg, &source)
+        assess_request(
+            &mut guard,
+            &clk,
+            &state.membrane_cfg,
+            is_read,
+            path,
+            &source,
+        )
     };
 
     match verdict {
@@ -10700,7 +10724,8 @@ async fn apply_membrane(
         }
         Verdict::Challenge => {
             crate::metrics::inc_membrane_verdict("challenge");
-            let retry_after = state.membrane_cfg.ban_secs;
+            // No ban is in force: the count is over the last window, so that is how long it can hold.
+            let retry_after = state.membrane_cfg.window_secs;
             Some(to_boxed(
                 Response::builder()
                     .status(StatusCode::TOO_MANY_REQUESTS)
