@@ -281,6 +281,22 @@ describe('CommunityDirectoryComponent', () => {
     expect(words()).not.toContain('uhCAk');
   });
 
+  it('reads every group when there are more than one page of them', () => {
+    createAndInit();
+    const group = (n: number) => ({ ...MOCK_GROUP, id: `group-${n}`, name: `Group ${n}` });
+
+    httpMock.expectOne('/db/humans').flush({ items: MOCK_HUMANS, count: 3 });
+    httpMock
+      .expectOne('/api/v1/collectives')
+      .flush({ items: Array.from({ length: 100 }, (_, n) => group(n)), count: 100 });
+    httpMock
+      .expectOne('/api/v1/collectives?limit=1000&offset=100')
+      .flush({ items: [group(100)], count: 1 });
+
+    expect(component.groups()).toHaveLength(101);
+    httpMock.match(() => true);
+  });
+
   it('should handle empty collectives response', () => {
     createAndInit();
 

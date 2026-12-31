@@ -129,6 +129,19 @@ describe('StorageApiService', () => {
       expect((await stories).at(-1)).toEqual({ id: 's-139' });
     });
 
+    it('reads on when everything on the first page was held back', async () => {
+      const stories = firstValueFrom(service.getContents({ contentType: 'work-story' }));
+      httpMock.expectOne(() => true).flush({ items: [], count: 0, limit: 100 });
+      httpMock
+        .expectOne(r => r.params.get('offset') === '100')
+        .flush({ items: [{ id: 'older' }], count: 1, limit: 1000 });
+      httpMock
+        .expectOne(r => r.params.get('offset') === '1100')
+        .flush({ items: [], count: 0, limit: 1000 });
+
+      expect(await stories).toEqual([{ id: 'older' }]);
+    });
+
     it('a failed later page fails the whole read', async () => {
       const read = firstValueFrom(service.getContents());
       httpMock

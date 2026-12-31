@@ -356,6 +356,12 @@ export class DataLoaderService {
       catchError((err: unknown) => {
         const errMsg = err instanceof Error ? err.message : String(err);
 
+        // Held is the peer's answer: a saved copy would show the path to someone it is
+        // not open to.
+        if (errMsg.startsWith('Path held at')) {
+          throw err;
+        }
+
         // "Not found" is a data issue, not connectivity — don't try cache
         if (errMsg.includes('Path not found')) {
           this.logger.warn('Path not found (may be stale reference)', { pathId });
@@ -464,6 +470,7 @@ export class DataLoaderService {
         if (held) {
           // Held, not missing: never served from a cache the reader has no standing for.
           this.logger.info('Content held at reach', { resourceId, reach: held.requiredReach });
+          this.forgetSavedCopies(resourceId);
           return of(this.createHeldPlaceholder(held));
         }
         const errMsg = err instanceof Error ? err.message : String(err);
@@ -486,6 +493,21 @@ export class DataLoaderService {
         );
       })
     );
+  }
+
+  /**
+   * Delete what this browser saved of a record that is now held, so that it cannot come
+   * back later when the peer is out of reach.
+   */
+  private forgetSavedCopies(resourceId: string): void {
+    this.idbCache
+      .init()
+      .then(async () =>
+        Promise.all([this.idbCache.removeContent(resourceId), this.idbCache.removePath(resourceId)])
+      )
+      .catch(() => {
+        // The cache swallows its own errors; there is nothing more to do here.
+      });
   }
 
   /**

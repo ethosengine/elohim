@@ -60,6 +60,8 @@ export interface ReadAllOptions {
   /**
    * The node drops what this person may not see after it has cut the page, so a
    * short page does not mean the last page: read on until a page comes back empty.
+   * An empty first page may only mean its rows were held back, so one full-sized
+   * page has to come back empty too.
    */
   filteredAfterPaging?: boolean;
 }
@@ -82,11 +84,10 @@ export function readWholeList<T>(
   const step = (answer: unknown, at: number, asked: number): Step => {
     const page = readListPage<T>(answer);
     const size = page.limit ?? asked;
-    const last =
-      !page.paged ||
-      page.items.length === 0 ||
-      size <= 0 ||
-      (!filteredAfterPaging && page.items.length < size);
+    const ended = filteredAfterPaging
+      ? page.items.length === 0 && asked >= FOLLOWING_LIMIT
+      : page.items.length < size;
+    const last = !page.paged || size <= 0 || ended;
     return { items: page.items, next: last ? null : { limit: FOLLOWING_LIMIT, offset: at + size } };
   };
 

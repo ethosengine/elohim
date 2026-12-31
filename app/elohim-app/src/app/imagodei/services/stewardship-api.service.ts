@@ -6,12 +6,14 @@
  * logic lives behind the Rust API boundary.
  */
 
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 
 import { catchError, map } from 'rxjs/operators';
 
 import { firstValueFrom, of } from 'rxjs';
+
+import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
 
 import type { IStewardshipPolicy } from '../interfaces/stewardship-policy.interface';
 import type {
@@ -31,6 +33,13 @@ import type {
 @Injectable({ providedIn: 'root' })
 export class StewardshipApiService implements IStewardshipPolicy {
   private readonly http = inject(HttpClient);
+  private readonly signedIn = inject(SignedInPersonService);
+
+  /** These routes answer about the person named in `agentId`, and refuse a request that names nobody. */
+  private aboutMe(): { params: HttpParams } {
+    const agentId = this.signedIn.humanId();
+    return { params: agentId ? new HttpParams({ fromObject: { agentId } }) : new HttpParams() };
+  }
 
   async checkContentAccess(
     contentHash: string,
@@ -71,7 +80,9 @@ export class StewardshipApiService implements IStewardshipPolicy {
 
   async getMyPolicy(): Promise<ComputedPolicy | null> {
     return firstValueFrom(
-      this.http.get<ComputedPolicy>('/api/v1/stewardship/policy').pipe(catchError(() => of(null)))
+      this.http
+        .get<ComputedPolicy>('/api/v1/stewardship/policy', this.aboutMe())
+        .pipe(catchError(() => of(null)))
     );
   }
 
@@ -100,12 +111,9 @@ export class StewardshipApiService implements IStewardshipPolicy {
     );
   }
 
+  /** Rejects when it could not be read: an empty list would say they look after nobody. */
   async getMySubjects(): Promise<StewardshipGrant[]> {
-    return firstValueFrom(
-      this.http
-        .get<StewardshipGrant[]>('/api/v1/stewardship/subjects')
-        .pipe(catchError(() => of([])))
-    );
+    return firstValueFrom(this.http.get<StewardshipGrant[]>('/api/v1/stewardship/subjects'));
   }
 
   async getMyStewards(): Promise<StewardshipGrant[]> {
@@ -135,7 +143,7 @@ export class StewardshipApiService implements IStewardshipPolicy {
   async checkTimeAccess(): Promise<TimeAccessDecision> {
     return firstValueFrom(
       this.http
-        .get<TimeAccessDecision>('/api/v1/stewardship/access/time')
+        .get<TimeAccessDecision>('/api/v1/stewardship/access/time', this.aboutMe())
         .pipe(catchError(() => of({ status: 'allowed' as const })))
     );
   }
@@ -172,7 +180,7 @@ export class StewardshipApiService implements IStewardshipPolicy {
   async getMyPolicyChain(): Promise<PolicyChainLink[]> {
     return firstValueFrom(
       this.http
-        .get<PolicyChainLink[]>('/api/v1/stewardship/policies/me/chain')
+        .get<PolicyChainLink[]>('/api/v1/stewardship/policies/me/chain', this.aboutMe())
         .pipe(catchError(() => of([])))
     );
   }

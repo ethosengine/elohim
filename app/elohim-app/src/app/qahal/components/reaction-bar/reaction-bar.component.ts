@@ -91,7 +91,7 @@ export class ReactionBarComponent {
   private readonly recorder = inject(ResponseRecorderService);
   private readonly onThisDevice = inject(GovernanceSignalService);
 
-  private readonly signals = signal<GovernanceSignalView[]>([]);
+  private readonly signals = signal<Pick<GovernanceSignalView, 'humanId' | 'signalValue'>[]>([]);
   readonly message = signal('');
   private sending = false;
 
@@ -151,6 +151,10 @@ export class ReactionBarComponent {
         participationType: 'reaction',
       });
       this.recorded.emit();
+      // The node has it, so it shows as theirs even when the list cannot be read again.
+      if (this.entityId() === entityId) {
+        this.signals.update(all => [...all, { humanId, signalValue: type }]);
+      }
       await this.load(entityType, entityId);
       this.message.set('Your reaction is kept, under your name.');
     } catch {

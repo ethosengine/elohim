@@ -142,6 +142,11 @@
         @case ('identity') {
           @if (profile(); as p) {
             <app-profile-identity-section [profile]="p" />
+          } @else if (!profileFailed()) {
+            <elohim-state-panel state="empty">
+              <h2 slot="heading">You have no profile here yet</h2>
+              <p>Nothing has been written about you here.</p>
+            </elohim-state-panel>
           } @else {
             <elohim-state-panel state="could-not-load" (retry)="loadProfile()">
               <h2 slot="heading">We couldn't load your profile</h2>

@@ -15,7 +15,7 @@ import { RouterLink } from '@angular/router';
 
 import 'elohim-core/register';
 import * as maplibregl from 'maplibre-gl';
-import { Subject, map as mapAnswer, takeUntil } from 'rxjs';
+import { Subject, Subscription, map as mapAnswer, takeUntil } from 'rxjs';
 
 import { PlacesApiService } from '../../services/places-api.service';
 import { SpatialDashboardApiService } from '../../services/spatial-dashboard-api.service';
@@ -75,6 +75,9 @@ export class SpatialMapComponent implements OnDestroy {
   private mapReady = false;
   /** What to draw once the map can be drawn on. Only the latest request matters. */
   private pendingDraw?: () => void;
+  /** The list or risk request on its way, and the open place's. A newer one replaces it. */
+  private listRequest?: Subscription;
+  private placeRequest?: Subscription;
 
   selectedPlace = signal<PlaceView | null>(null);
   dashboardMode = signal(false);
@@ -115,8 +118,7 @@ export class SpatialMapComponent implements OnDestroy {
   }
 
   toggleDashboardMode(): void {
-    this.selectedPlace.set(null);
-    this.placeFailed.set(null);
+    this.showAllPlaces();
     this.dashboardMode.update(v => !v);
     if (this.dashboardMode()) {
       this.loadDashboard();
@@ -138,8 +140,9 @@ export class SpatialMapComponent implements OnDestroy {
   }
 
   openPlace(id: string): void {
+    this.placeRequest?.unsubscribe();
     this.placeFailed.set(null);
-    this.placesApi
+    this.placeRequest = this.placesApi
       .getById(id)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
@@ -149,6 +152,19 @@ export class SpatialMapComponent implements OnDestroy {
           this.placeFailed.set(id);
         },
       });
+  }
+
+  /** Show a place already in hand. */
+  showPlace(place: PlaceView): void {
+    this.placeRequest?.unsubscribe();
+    this.selectedPlace.set(place);
+  }
+
+  /** Back to the list, from a place that opened or one that did not. */
+  showAllPlaces(): void {
+    this.placeRequest?.unsubscribe();
+    this.selectedPlace.set(null);
+    this.placeFailed.set(null);
   }
 
   retryPlace(): void {
@@ -217,6 +233,12 @@ export class SpatialMapComponent implements OnDestroy {
     const color = globalThis.getComputedStyle?.(probe).color;
     probe.style.color = '';
     return color || 'gray';
+  }
+
+  /** Drop the older list request, and whatever it was waiting to draw. */
+  private dropListRequest(): void {
+    this.listRequest?.unsubscribe();
+    this.pendingDraw = undefined;
   }
 
   /** Run now if the map can be drawn on, or as soon as it can. */
@@ -309,8 +331,9 @@ export class SpatialMapComponent implements OnDestroy {
   }
 
   private loadPlaces(): void {
+    this.dropListRequest();
     this.placesState.set('loading');
-    this.placesApi
+    this.listRequest = this.placesApi
       .list({ status: 'active' })
       .pipe(
         mapAnswer(answer => readList<PlaceView>(answer)),
@@ -380,12 +403,13 @@ export class SpatialMapComponent implements OnDestroy {
   }
 
   loadDashboard(): void {
+    this.dropListRequest();
     this.loading.set(true);
     this.dashboardFailure.set(null);
     const layer = this.selectedLayer();
     const query = layer ? { constitutionalLayer: layer } : undefined;
 
-    this.dashboardApi
+    this.listRequest = this.dashboardApi
       .getDashboard(query)
       .pipe(takeUntil(this.destroy$))
       .subscribe({

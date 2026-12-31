@@ -12,6 +12,8 @@ import {
   inject,
   signal,
   computed,
+  effect,
+  untracked,
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -66,6 +68,9 @@ import { ProfileIdentitySectionComponent } from './sections/profile-identity-sec
 import { ProfileNetworkSectionComponent } from './sections/profile-network-section/profile-network-section.component';
 
 export type ProfileTab = 'identity' | 'network' | 'data';
+
+const SOMEONE_ELSE =
+  'Someone else has signed in on this device, so the form was closed and nothing was saved.';
 
 const NOT_SAVED = 'Your profile was not saved. What you wrote is still here, so you can try again.';
 
@@ -146,6 +151,9 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readonly doorwayCheck = signal<DoorwayCheck>({ state: 'idle' });
   readonly exportState = signal<ExportState>('idle');
 
+  /** Whose words are in the form. */
+  private editingFor: string | null = null;
+
   form = {
     displayName: '',
     bio: '',
@@ -166,6 +174,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readonly isLoading = this.identityService.isLoading;
   readonly did = this.identityService.did;
   readonly identityState = this.identityService.identity;
+  readonly profileFailed = computed(() => this.identityService.error() !== null);
 
   // ==========================================================================
   // Agency Signals
@@ -265,6 +274,19 @@ export class ProfileComponent implements OnInit, OnDestroy {
     },
   ];
 
+  constructor() {
+    // Another tab may sign someone else in. What the first person wrote must
+    // not be saved as the second.
+    effect(() => {
+      const humanId = this.authService.humanId();
+      untracked(() => {
+        if (!this.isEditing() || !humanId || humanId === this.editingFor) return;
+        this.isEditing.set(false);
+        this.error.set(SOMEONE_ELSE);
+      });
+    });
+  }
+
   // ==========================================================================
   // Lifecycle
   // ==========================================================================
@@ -338,6 +360,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
         profileReach: profile.profileReach ?? 'community',
       };
     }
+    this.editingFor = this.authService.humanId();
     this.isEditing.set(true);
     this.error.set(null);
     this.successMessage.set(null);
@@ -360,9 +383,10 @@ export class ProfileComponent implements OnInit, OnDestroy {
     try {
       const request: UpdateProfileRequest = {
         displayName: this.form.displayName.trim(),
-        bio: this.form.bio.trim() || undefined,
+        // An empty field is sent as empty; left out, the server keeps the old words.
+        bio: this.form.bio.trim(),
         affinities: this.parseAffinities(this.form.affinities),
-        location: this.form.location.trim() || undefined,
+        location: this.form.location.trim(),
         profileReach: this.form.profileReach,
       };
 

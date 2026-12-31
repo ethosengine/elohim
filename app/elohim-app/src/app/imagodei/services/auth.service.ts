@@ -39,11 +39,16 @@
  * letting someone in or sending them away.
  */
 
-import { Injectable, signal, computed, inject } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
+import { DestroyRef, Injectable, PLATFORM_ID, signal, computed, inject } from '@angular/core';
 
 // @coverage: 93.5% (2026-02-24)
 
-import { DoorwaySessionClient, DoorwaySessionError } from '@elohim/identity';
+import {
+  DoorwaySessionClient,
+  DoorwaySessionError,
+  InMemorySessionTokenStore,
+} from '@elohim/identity';
 
 import { workspaceDoorwayUrl } from '@workspace/runtime';
 
@@ -198,6 +203,7 @@ export class AuthService {
   constructor() {
     // Attempt to restore session on service init
     this.restoreSession();
+    this.followOtherTabs();
   }
 
   // ==========================================================================
@@ -283,10 +289,16 @@ export class AuthService {
   // service only ever receives the session that comes back.
 
   /**
-   * Logout and clear authentication state.
+   * Sign out. This device forgets the sign-in at once, before anything is asked
+   * of the doorway: whoever closes the page now must not stay signed in.
    */
   async logout(): Promise<void> {
-    const provider = this.provider();
+    const { provider, token } = this.authSignal();
+
+    this.clearTimers();
+    if (token) this.tellDoorwayOfSignOut(token);
+    this.sessionStore.clear();
+    this.updateState(INITIAL_AUTH_STATE);
 
     // Call provider logout if available
     if (provider) {
@@ -299,25 +311,25 @@ export class AuthService {
         }
       }
     }
+  }
 
-    this.clearTimers();
-
-    // Clear the doorway's public browser projection through the same session
-    // client before removing the bearer. HTTP failure must never trap a local
-    // session or revoke the human, native key, or another device.
-    if (this.token()) {
-      try {
-        await this.getSessionClient(this.deriveAuthBaseUrl()).logout();
-      } catch {
-        // Local logout still completes when the doorway is unavailable.
-      }
-    }
-
-    // The client also clears in finally; retain this for signed-out/local paths.
-    this.sessionStore.clear();
-
-    // Reset state
-    this.updateState(INITIAL_AUTH_STATE);
+  /**
+   * Have the doorway clear its public browser projection of this sign-in.
+   * Nobody waits for the answer, and it may arrive after the next person has
+   * signed in, so this client holds the ended sign-in in a store of its own.
+   */
+  private tellDoorwayOfSignOut(token: string): void {
+    const tokenStore = new InMemorySessionTokenStore();
+    tokenStore.set({ token, humanId: '', agentPubKey: '', identifier: '', expiresAt: 0 });
+    const client = new DoorwaySessionClient({
+      baseUrl: this.deriveAuthBaseUrl(),
+      // The page may be closed or left at once; the request still goes out.
+      fetchImpl: async (input, init) => this.askDoorway(input, { ...init, keepalive: true }),
+      tokenStore,
+    });
+    client.logout().catch(() => {
+      // The person is signed out here whether or not the doorway answered.
+    });
   }
 
   /**
@@ -395,15 +407,17 @@ export class AuthService {
   /**
    * A server answered 401 to a request made with `token`. One server's word is
    * not enough: another doorway may simply not know this sign-in. So the
-   * doorway is asked to renew it, and when it does not, the sign-in is over.
-   * Resolves once that is settled, and never rejects.
+   * doorway is asked to renew it, and when it refuses, the sign-in is over. A
+   * doorway that did not answer has refused nothing. Resolves once that is
+   * settled, and never rejects.
    */
   async signInRefused(token: string): Promise<void> {
     if (token !== this.token() || !this.stillSignedIn()) return;
     if (Date.now() - this.renewedAt < VOUCHED_FOR_MS) return;
 
     const renewed = await this.refreshToken();
-    if (!renewed.success && token === this.token()) this.endSignIn();
+    if (renewed.success || renewed.code === 'NETWORK_ERROR') return;
+    if (token === this.token()) this.endSignIn();
   }
 
   /**
@@ -416,6 +430,44 @@ export class AuthService {
     if (stored && stored.token !== this.token() && this.restoreSession()) return;
     this.sessionStore.clear();
     this.updateState(INITIAL_AUTH_STATE);
+  }
+
+  /**
+   * Another tab may sign out, or sign someone else in. This tab follows, so that
+   * what it shows and what it sends are always the same person's.
+   */
+  private followOtherTabs(): void {
+    if (!isPlatformBrowser(inject(PLATFORM_ID))) return;
+    const follow = (): void => this.takeUpStoredSignIn();
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: guarded by isPlatformBrowser
+    globalThis.addEventListener('storage', follow);
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: guarded by isPlatformBrowser
+    inject(DestroyRef).onDestroy(() => globalThis.removeEventListener('storage', follow));
+  }
+
+  private takeUpStoredSignIn(): void {
+    const { token, humanId, expiresAt } = this.authSignal();
+    // A person's own node signs them in without a token, and stores nothing.
+    if (this.isAuthenticated() && !token) return;
+
+    const stored = this.sessionStore.get();
+    if (!stored) {
+      if (!token) return;
+      this.clearTimers();
+      this.updateState(INITIAL_AUTH_STATE);
+      return;
+    }
+
+    const heldUntil = expiresAt ? Math.floor(expiresAt.getTime() / 1000) : 0;
+    const sameSignIn =
+      stored.token === token &&
+      (stored.humanId || null) === humanId &&
+      stored.expiresAt === heldUntil;
+    // The other tab writes one entry at a time and an event follows each, so a
+    // sign-in that is not whole yet is left for the next event. Restoring it
+    // now would find it run out, and clear it for both tabs.
+    const isWhole = stored.expiresAt * 1000 > Date.now() && this.sessionStore.getProviderType();
+    if (!sameSignIn && isWhole) this.restoreSession();
   }
 
   /** Make the stored sign-in agree with the one this service holds. */
@@ -479,6 +531,23 @@ export class AuthService {
       return true;
     } catch {
       // Session restore failure is non-critical - user can login again
+      return false;
+    }
+  }
+
+  /**
+   * Whether the current sign-in names this address as the doorway that issued it.
+   * Only that doorway may be handed the sign-in. Choosing another doorway does
+   * not change who issued it, so the choice is not asked here.
+   */
+  wasIssuedBy(doorwayUrl: string): boolean {
+    try {
+      const payload = this.token()?.split('.')[1] ?? '';
+      const claims = JSON.parse(atob(payload.replaceAll('-', '+').replaceAll('_', '/'))) as {
+        doorway_url?: string;
+      };
+      return new URL(claims.doorway_url ?? '').origin === new URL(doorwayUrl).origin;
+    } catch {
       return false;
     }
   }
@@ -614,13 +683,16 @@ export class AuthService {
       this.sessionClient = new DoorwaySessionClient({
         baseUrl,
         // Late-bound platform fetch (browser and SSR Node both provide it)
-        fetchImpl: async (input, init) =>
-          globalThis.fetch(input, { ...init, signal: AbortSignal.timeout(DOORWAY_TIMEOUT_MS) }),
+        fetchImpl: async (input, init) => this.askDoorway(input, init),
         tokenStore: this.sessionStore,
       });
       this.sessionClientBaseUrl = baseUrl;
     }
     return this.sessionClient;
+  }
+
+  private async askDoorway(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    return globalThis.fetch(input, { ...init, signal: AbortSignal.timeout(DOORWAY_TIMEOUT_MS) });
   }
 
   /**

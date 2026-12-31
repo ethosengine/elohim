@@ -14,7 +14,7 @@ import { Injectable, inject } from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
-import { BrowserSessionTokenStore } from './browser-session-token.store';
+import { AuthService } from './auth.service';
 
 import type { IIdentityApi } from '../interfaces/identity.interface';
 import type {
@@ -81,20 +81,20 @@ function toUpdateResult(response: HumanApiResponse): HumanUpdateResult {
 @Injectable({ providedIn: 'root' })
 export class IdentityApiService implements IIdentityApi {
   private readonly http = inject(HttpClient);
-  private readonly sessionStore = inject(BrowserSessionTokenStore);
+  private readonly auth = inject(AuthService);
 
   /**
    * The session bearer, or null when nobody is signed in.
    *
    * `/api/v1/identity/*` is an identity-scoped read: the doorway resolves the
    * caller from this bearer's claims and tells storage who is asking. Without
-   * it the request is anonymous by construction and storage answers 401. Read from the same token
-   * store AuthService hydrates from, so there is one source of session truth
-   * and no service-level cycle back through AuthService.
+   * it the request is anonymous by construction and storage answers 401. It is the sign-in this
+   * page holds, not the stored one, which another tab may have replaced: a request always goes
+   * out as the person the page shows.
    */
   // eslint-disable-next-line sonarjs/function-return-type -- intentional `string | null`; the rule misfires on nullable unions in this toolchain
   private bearer(): string | null {
-    return this.sessionStore.get()?.token ?? null;
+    return this.auth.token();
   }
 
   private authHeaders(token: string): { headers: HttpHeaders } {

@@ -5,7 +5,7 @@ import { catchError, map, mergeMap } from 'rxjs/operators';
 
 import { Subscription, forkJoin, from, of } from 'rxjs';
 
-import { failureKind, readList, type FailureKind } from '@app/elohim/utils';
+import { failureKind, readList, readWholeList, type FailureKind } from '@app/elohim/utils';
 
 import { shownName } from '../utils/shown-name';
 
@@ -93,12 +93,14 @@ export class CommunityRecordsService implements OnDestroy {
 
     this.request = forkJoin({
       humans: this.http.get('/db/humans'),
-      collectives: this.http.get('/api/v1/collectives'),
+      collectives: readWholeList<CollectiveEntry>(page =>
+        this.http.get('/api/v1/collectives', { params: { ...page } })
+      ),
     })
       .pipe(
         map(answer => ({
           humans: readList<HumanEntry>(answer.humans),
-          collectives: readList<CollectiveEntry>(answer.collectives),
+          collectives: answer.collectives,
         }))
       )
       .subscribe({

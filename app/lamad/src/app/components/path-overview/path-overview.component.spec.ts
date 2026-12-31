@@ -196,14 +196,21 @@ describe('PathOverviewComponent', () => {
 
   it('carries on from the step last opened, and never past the end of the path', () => {
     agent.getProgressForPath.mockReturnValue(of(progressWith([0, 1])));
-    localStorage.setItem('lamad-resume-fct', '1');
+    localStorage.setItem('lamad-resume:test-agent:fct', '1');
     fixture.detectChanges();
     expect(href('overview-continue-journey')).toBe('/path/fct/step/1');
 
-    localStorage.setItem('lamad-resume-fct', '40');
+    localStorage.setItem('lamad-resume:test-agent:fct', '40');
     params.next({ pathId: 'fct' });
     fixture.detectChanges();
     expect(href('overview-continue-journey')).toBe('/path/fct/step/3');
+  });
+
+  it("does not offer another person's place, nor one kept without saying whose it was", () => {
+    localStorage.setItem('lamad-resume:someone-else:fct', '2');
+    localStorage.setItem('lamad-resume-fct', '2');
+    fixture.detectChanges();
+    expect(href('overview-begin-journey')).toBe('/path/fct/step/0');
   });
 
   it('opens the path even when what was read could not be loaded', () => {
@@ -249,7 +256,7 @@ describe('PathOverviewComponent', () => {
       of(id === 'church-dilemma-quiz' ? held(id) : node({ id, title: id }))
     );
     agent.getProgressForPath.mockReturnValue(of(progressWith([0, 1, 3])));
-    localStorage.setItem('lamad-resume-fct', '0');
+    localStorage.setItem('lamad-resume:test-agent:fct', '0');
     fixture.detectChanges();
     expect(page().textContent).toContain('You have read every step open to you.');
   });

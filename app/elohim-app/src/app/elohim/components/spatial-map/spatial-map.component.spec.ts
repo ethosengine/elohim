@@ -5,7 +5,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import * as maplibregl from 'maplibre-gl';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 
 import { SpatialMapComponent } from './spatial-map.component';
 import { PlacesApiService } from '../../services/places-api.service';
@@ -383,6 +383,59 @@ describe('SpatialMapComponent', () => {
       component.retryPlaces();
       await show();
       expect(panel()).toBe('could-not-load');
+    });
+
+    it('keeps to the scale chosen last when an older answer arrives late', async () => {
+      const older = new Subject<SpatialDashboardView>();
+      const newer = new Subject<SpatialDashboardView>();
+      dashboardApiMock.getDashboard.mockReturnValueOnce(older).mockReturnValueOnce(newer);
+      await show();
+      component.toggleDashboardMode();
+      component.onLayerChange({ target: { value: 'community' } } as unknown as Event);
+
+      newer.next(makeDashboardView([makeDashboardEntry({ name: 'Upper field' })]));
+      older.next(makeDashboardView([makeDashboardEntry({ name: 'Whole world' })]));
+      expect(component.sortedPlaces().map(({ name }) => name)).toEqual(['Upper field']);
+    });
+
+    it('draws no risk over the places when risk and alerts is off before it answers', async () => {
+      const late = new Subject<SpatialDashboardView>();
+      dashboardApiMock.getDashboard.mockReturnValue(late);
+      await show();
+      component.toggleDashboardMode();
+      component.toggleDashboardMode();
+
+      late.next(makeDashboardView([makeDashboardEntry()]));
+      expect(component.dashboardData()).toBeNull();
+    });
+
+    it('opens the place asked for last, and none once the person went back', async () => {
+      const [a, b, c] = [new Subject(), new Subject(), new Subject()];
+      placesApiMock.getById.mockReturnValueOnce(a).mockReturnValueOnce(b).mockReturnValueOnce(c);
+      await show();
+      component.openPlace('a');
+      component.openPlace('b');
+      b.next({ ...river, name: 'B' });
+      a.next({ ...river, name: 'A' });
+      expect(component.selectedPlace()?.name).toBe('B');
+
+      component.openPlace('c');
+      component.showAllPlaces();
+      c.next({ ...river, name: 'C' });
+      expect(component.selectedPlace()).toBeNull();
+    });
+
+    it('leads back to the list from a place that did not load', async () => {
+      placesApiMock.list.mockReturnValue(of([river]));
+      placesApiMock.getById.mockReturnValue(throwError(() => ({ status: 503 })));
+      await show();
+      component.openPlace('p9');
+      await show();
+      expect(panel()).toBe('could-not-load');
+
+      byId('leave-failed-place')!.click();
+      await show();
+      expect(byId('place-list-item')?.textContent).toContain('River meadow');
     });
 
     it('says so when risk and alerts do not arrive', async () => {

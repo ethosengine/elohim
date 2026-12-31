@@ -169,11 +169,9 @@ export class AgentService implements OnDestroy {
         if (!key?.startsWith(`lamad-progress-${agentId}-`)) continue;
         try {
           // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
-          const data = localStorage.getItem(key);
-          if (data) {
-            const progress = JSON.parse(data) as AgentProgress;
-            byPath.set(progress.pathId, progress);
-          }
+          const progress = JSON.parse(localStorage.getItem(key) ?? 'null') as AgentProgress | null;
+          // One id can be the beginning of another, so the key alone does not say whose it is.
+          if (progress?.agentId === agentId) byPath.set(progress.pathId, progress);
         } catch {
           // Skip malformed entries
         }

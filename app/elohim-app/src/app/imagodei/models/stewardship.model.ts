@@ -418,7 +418,7 @@ export type PolicyDecision = { type: 'allow' } | { type: 'block'; reason: string
  * Time access decision
  */
 export type TimeAccessDecision =
-  | { status: 'allowed'; remainingSession?: number; remainingDaily?: number }
+  | { status: 'allowed'; remainingSession?: number | null; remainingDaily?: number | null }
   | { status: 'outside_window' }
   | { status: 'session_limit' }
   | { status: 'daily_limit' };

@@ -39,7 +39,7 @@
           type="button"
           class="back"
           data-testid="close-place-panel"
-          (click)="selectedPlace.set(null)"
+          (click)="showAllPlaces()"
         >
           <elohim-icon name="arrow_back"></elohim-icon>
           All places
@@ -77,6 +77,15 @@
           </ul>
         }
       } @else if (placeFailed()) {
+        <button
+          type="button"
+          class="back"
+          data-testid="leave-failed-place"
+          (click)="showAllPlaces()"
+        >
+          <elohim-icon name="arrow_back"></elohim-icon>
+          All places
+        </button>
         <elohim-state-panel compact state="could-not-load" (retry)="retryPlace()">
           <h2 slot="heading">We couldn't load that place</h2>
         </elohim-state-panel>
@@ -193,7 +202,7 @@
                   <button
                     type="button"
                     data-testid="place-list-item"
-                    (click)="flyToPlace(place); selectedPlace.set(place)"
+                    (click)="flyToPlace(place); showPlace(place)"
                   >
                     <span>{{ place.name }}</span>
                     <small>{{ words(place.placeType) }}</small>

@@ -11,39 +11,26 @@
  */
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
-import { vi } from 'vitest';
-
-import { BrowserSessionTokenStore } from './browser-session-token.store';
+import { AuthService } from './auth.service';
 import { IdentityApiService } from './identity-api.service';
 
-import type { StoredSession } from '../models/auth.model';
-
 const IDENTITY_ME = '/api/v1/identity/me';
-
-const storedSession = (token: string): StoredSession => ({
-  token,
-  humanId: 'human-matthew-manager',
-  agentPubKey: 'uhCAkIaML',
-  identifier: 'matthew.dowell@localhost',
-  expiresAt: Math.floor(Date.now() / 1000) + 3600,
-});
 
 describe('IdentityApiService', () => {
   let service: IdentityApiService;
   let httpMock: HttpTestingController;
-  let get: ReturnType<typeof vi.fn>;
 
-  const configure = (session: StoredSession | null): void => {
-    get = vi.fn().mockReturnValue(session);
+  const configure = (token: string | null): void => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       providers: [
         IdentityApiService,
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: BrowserSessionTokenStore, useValue: { get } },
+        { provide: AuthService, useValue: { token: signal(token) } },
       ],
     });
     service = TestBed.inject(IdentityApiService);
@@ -55,7 +42,7 @@ describe('IdentityApiService', () => {
   });
 
   it('presents the session bearer when a human is signed in', async () => {
-    configure(storedSession('jwt-abc'));
+    configure('jwt-abc');
 
     const pending = service.getMyHuman();
     const req = httpMock.expectOne(IDENTITY_ME);
@@ -79,6 +66,19 @@ describe('IdentityApiService', () => {
     expect(result?.human.id).toBe('human-matthew-manager');
   });
 
+  it('asks as the person this page holds, not one another tab has stored', async () => {
+    localStorage.setItem('elohim-auth-token', 'token-of-eve');
+    configure('token-of-adam');
+
+    const pending = service.updateHuman({ bio: 'I am Adam' });
+    const req = httpMock.expectOne(IDENTITY_ME);
+    expect(req.request.headers.get('Authorization')).toBe('Bearer token-of-adam');
+
+    req.flush({ id: 'human-adam', displayName: 'Adam' });
+    await pending;
+    localStorage.removeItem('elohim-auth-token');
+  });
+
   it('asks nobody "who am I" without a session — no request, no guaranteed 401', async () => {
     configure(null);
 
@@ -88,7 +88,7 @@ describe('IdentityApiService', () => {
   });
 
   it('tells "you have no profile yet" apart from "we could not ask"', async () => {
-    configure(storedSession('jwt-abc'));
+    configure('jwt-abc');
 
     const absent = service.getMyHuman();
     httpMock.expectOne(IDENTITY_ME).flush({}, { status: 404, statusText: 'Not Found' });

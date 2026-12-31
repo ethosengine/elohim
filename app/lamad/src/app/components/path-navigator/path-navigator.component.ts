@@ -37,6 +37,7 @@ import { LearningPath } from '../../models/learning-path.model';
 import { RendererCompletionEvent } from '../../renderers/renderer-registry.service';
 import { ContentMasteryService } from '../../services/content-mastery.service';
 import { DataLoaderService } from '../../services/data-loader.service';
+import { MasteryStatsService } from '../../services/mastery-stats.service';
 import { PathContextService } from '../../services/path-context.service';
 import { PathService } from '../../services/path.service';
 import { SeoService } from '../../shared/services/seo.service';
@@ -141,12 +142,17 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
 
   private readonly FOCUSED_VIEW_MODE_CLASS = 'focused-view-mode';
   private readonly PATH_ROUTE = '/path';
-  private readonly RESUME_KEY_PREFIX = 'lamad-resume-';
-  private readonly PLACE_KEY_PREFIX = 'lamad-place-';
+  /** Kept per person; path-overview reads the same resume key. */
+  private readonly RESUME_KEY_PREFIX = 'lamad-resume:';
+  private readonly PLACE_KEY_PREFIX = 'lamad-place:';
+  /** Earlier keys did not say whose place they held, so they are deleted, never read. */
+  private readonly UNOWNED_KEY_PREFIXES = ['lamad-resume-', 'lamad-place-'];
 
   private readonly destroy$ = new Subject<void>();
   private readonly seoService = inject(SeoService);
   private readonly contentMasteryService = inject(ContentMasteryService);
+  /** Injected here so that it is listening when a lesson raises a level. */
+  private readonly masteryStats = inject(MasteryStatsService);
   private readonly dataLoader = inject(DataLoaderService);
   private readonly records = inject(StepRecordsService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -174,6 +180,7 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    this.dropUnownedPlaces();
     this.document.defaultView?.addEventListener('scrollend', this.keepPlace, { passive: true });
     this.document.defaultView?.addEventListener('scroll', this.noteDepth, { passive: true });
 
@@ -421,7 +428,7 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
     return this.path?.steps.length ?? 0;
   }
 
-  /** The loader keeps a failed read for as long as the page lives, so asking again is a reload. */
+  /** Asking again is a reload, so the path, its records and what was read all start afresh. */
   tryAgain(): void {
     this.document.defaultView?.location.reload();
   }
@@ -459,8 +466,12 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
     saved$.pipe(takeUntil(this.destroy$)).subscribe({
       next: () => {
         this.savingRead = false;
-        if (read) this.readSteps.add(index);
-        else this.readSteps.delete(index);
+        if (read) {
+          this.readSteps.add(index);
+          this.masteryStats.recordDailyEngagement('step_read');
+        } else {
+          this.readSteps.delete(index);
+        }
         this.cdr.markForCheck();
       },
       error: (err: unknown) => {
@@ -648,9 +659,19 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
   // Keeping the reader's place
   // =========================================================================
 
-  /** Where this step's place is kept in this browser. */
+  /** Where this person's place in this step is kept in this browser. */
   private get placeKey(): string {
-    return `${this.PLACE_KEY_PREFIX}${this.pathId}-${this.stepIndex}`;
+    return `${this.PLACE_KEY_PREFIX}${this.agentService.getCurrentAgentId()}:${this.pathId}:${this.stepIndex}`;
+  }
+
+  private dropUnownedPlaces(): void {
+    try {
+      Object.keys(localStorage)
+        .filter(key => this.UNOWNED_KEY_PREFIXES.some(prefix => key.startsWith(prefix)))
+        .forEach(key => localStorage.removeItem(key));
+    } catch {
+      // Without storage there is nothing to delete.
+    }
   }
 
   goToWhereILeftOff(): void {
@@ -685,7 +706,8 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
 
   private saveResumePosition(): void {
     try {
-      localStorage.setItem(this.RESUME_KEY_PREFIX + this.pathId, String(this.stepIndex));
+      const key = `${this.RESUME_KEY_PREFIX}${this.agentService.getCurrentAgentId()}:${this.pathId}`;
+      localStorage.setItem(key, String(this.stepIndex));
     } catch {
       // Without storage the path starts from its first unread step.
     }

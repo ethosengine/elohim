@@ -971,6 +971,24 @@ describe('AgentService', () => {
       }));
   });
 
+  it("leaves out a person whose id only begins with the current person's id", () => {
+    signedInHuman = 'human-sam';
+    const save = (agentId: string, pathId: string): void =>
+      localStorage.setItem(
+        `lamad-progress-${agentId}-${pathId}`,
+        JSON.stringify({ agentId, pathId, completedStepIndices: [0] })
+      );
+    save('human-sam', 'own-path');
+    save('human-sam-shipper', 'other-path');
+
+    let paths: string[] = [];
+    service.getAgentProgress().subscribe(all => (paths = all.map(p => p.pathId)));
+    localStorage.removeItem('lamad-progress-human-sam-own-path');
+    localStorage.removeItem('lamad-progress-human-sam-shipper-other-path');
+
+    expect(paths).toEqual(['own-path']);
+  });
+
   describe('clearProgressCache', () => {
     it('should clear progress cache', () => {
       service.clearProgressCache();

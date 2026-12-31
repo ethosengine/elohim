@@ -92,6 +92,14 @@ describe('CapabilitiesDashboardComponent', () => {
     expect(component).toBeTruthy();
   });
 
+  it('says nothing about time when the server sets no limit', () => {
+    component.timeAccess.set({ status: 'allowed', remainingSession: null, remainingDaily: null });
+
+    expect(component.sessionRemaining()).toBeNull();
+    expect(component.dailyRemaining()).toBeNull();
+    expect(component.timeStatus()).toBeNull();
+  });
+
   describe('Data Loading', () => {
     it('should load policy, stewards, and time access on init', async () => {
       await component.loadData();

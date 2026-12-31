@@ -7,7 +7,7 @@ import { PathContext } from '../../models/exploration-context.model';
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { ExplorationSidebarComponent } from '../exploration-sidebar/exploration-sidebar.component';
 import { LAMAD_EPR_RESOLVER, LAMAD_EPR_NAV } from '../../interfaces/cross-pillar.interface';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { GovernanceApiService } from '@elohim/service';
 import { vi, Mock } from 'vitest';
 
@@ -932,6 +932,23 @@ describe('LessonViewComponent', () => {
       );
       expect(panel).toBeTruthy();
     }));
+
+    it("ignores the last lesson's relationships when they arrive after the reader moved on", () => {
+      const slow = new Subject<unknown>();
+      const resolver = TestBed.inject(LAMAD_EPR_RESOLVER);
+      (resolver.resolveEprHead as Mock).mockReturnValueOnce(slow).mockReturnValue(of(null));
+
+      fixture.componentRef.setInput('content', mockContent);
+      fixture.detectChanges();
+      fixture.componentRef.setInput('content', { ...mockContent, id: 'next-lesson' });
+      fixture.detectChanges();
+      slow.next({ relationships: [{ type: 'TEACHES', target: 'bar' }] });
+      fixture.detectChanges();
+
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="lesson-relationships-panel"]')
+      ).toBeNull();
+    });
 
     it('does not render the panel when there are no relationships', fakeAsync(() => {
       const eprResolverSpy = TestBed.inject(LAMAD_EPR_RESOLVER);

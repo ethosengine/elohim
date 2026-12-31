@@ -18,13 +18,17 @@ import { ContentNode, ContentType } from '@app/lamad/models/content-node.model';
 import { HumanAffinity } from '@app/qahal/models/human-affinity.model';
 
 import { AffinityTrackingService } from './affinity-tracking.service';
+import { SignedInPersonService } from './signed-in-person.service';
+import { signal } from '@angular/core';
 import { vi } from 'vitest';
 
 describe('AffinityTrackingService', () => {
   let service: AffinityTrackingService;
   let mockSessionHumanService: any;
+  const signedInId = signal<string | null>(null);
 
   beforeEach(() => {
+    signedInId.set(null);
     // Create mock SessionHumanService
     const mockSession: SessionHuman = {
       sessionId: 'test-session-id',
@@ -60,6 +64,7 @@ describe('AffinityTrackingService', () => {
       providers: [
         AffinityTrackingService,
         { provide: SessionHumanService, useValue: mockSessionHumanService },
+        { provide: SignedInPersonService, useValue: { humanId: signedInId } },
       ],
     });
 
@@ -72,6 +77,39 @@ describe('AffinityTrackingService', () => {
   afterEach(() => {
     localStorage.clear();
     service.ngOnDestroy();
+  });
+
+  describe('whose marks they are', () => {
+    it("keeps each person's marks apart on one browser", async () => {
+      signedInId.set('human-ana');
+      TestBed.tick();
+      service.setAffinity('x', 0.9);
+
+      signedInId.set(null);
+      TestBed.tick();
+      expect(service.getAffinity('x')).toBe(0);
+
+      signedInId.set('human-ben');
+      TestBed.tick();
+      expect((await firstValueFrom(service.affinity$)).affinity).toEqual({});
+      service.setAffinity('x', 0.3);
+
+      signedInId.set('human-ana');
+      TestBed.tick();
+      expect((await firstValueFrom(service.affinity$)).affinity).toEqual({ x: 0.9 });
+    });
+
+    it('neither shows nor saves the last marks before the change of person has settled', () => {
+      service.setAffinity('x', 0.9);
+      signedInId.set('human-ben');
+      expect(service.getAffinity('x')).toBe(0);
+      service.setAffinity('y', 0.5);
+      expect(JSON.parse(localStorage.getItem('lamad-person-human-ben-affinity')!)).toMatchObject({
+        humanId: 'human-ben',
+        affinity: { y: 0.5 },
+      });
+      expect(service.getAffinity('x')).toBe(0);
+    });
   });
 
   // ==========================================================================

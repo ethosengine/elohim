@@ -25,7 +25,11 @@ export interface MediatedReaction {
   type: EmotionalReactionType;
   constitutionalReasoning: string;
   suggestedAlternatives?: EmotionalReactionType[];
-  proceedBehavior: { visibleToOthers: boolean };
+  proceedBehavior: {
+    visibleToOthers: boolean;
+    /** What going ahead will do, said before the person chooses. */
+    consequenceExplanation?: string;
+  };
 }
 
 export interface ReactionCount {
@@ -436,6 +440,13 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
         <div class="mediation-dialog" part="mediation-dialog" data-testid="mediation-dialog">
           <h3 id="mediation-title">A moment of reflection</h3>
           <p>${config.constitutionalReasoning}</p>
+          ${config.proceedBehavior.consequenceExplanation
+            ? html`
+                <p data-testid="mediation-consequence">
+                  If you go ahead: ${config.proceedBehavior.consequenceExplanation}
+                </p>
+              `
+            : nothing}
           <div class="mediation-actions">
             ${config.suggestedAlternatives?.length
               ? html`

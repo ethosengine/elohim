@@ -12,6 +12,7 @@ import { parsePathView } from '../../models/learning-path.model';
 import { RendererCompletionEvent } from '../../renderers/renderer-registry.service';
 import { ContentMasteryService } from '../../services/content-mastery.service';
 import { DataLoaderService } from '../../services/data-loader.service';
+import { MasteryStatsService } from '../../services/mastery-stats.service';
 import { PathContextService } from '../../services/path-context.service';
 import { PathService } from '../../services/path.service';
 import { SeoService } from '../../shared/services/seo.service';
@@ -116,7 +117,9 @@ describe('PathNavigatorComponent', () => {
     completeStep: vi.fn(),
     markContentSeen: vi.fn(),
     updateContentMastery: vi.fn(),
+    getCurrentAgentId: vi.fn(),
   };
+  const stats = { recordDailyEngagement: vi.fn() };
   const mastery = { recordView: vi.fn(), recordAssessment: vi.fn(), getMasteryLevelSync: vi.fn() };
   const loader = { saveAgentProgress: vi.fn() };
   const context = { enterPath: vi.fn(), exitPath: vi.fn(), startDetour: vi.fn() };
@@ -165,6 +168,7 @@ describe('PathNavigatorComponent', () => {
     );
     agent.getProgressForPath.mockImplementation(() => of(progress));
     agent.completeStep.mockReturnValue(of(undefined));
+    agent.getCurrentAgentId.mockReturnValue('ana');
     agent.markContentSeen.mockReturnValue(of(undefined));
     agent.updateContentMastery.mockReturnValue(of(undefined));
     mastery.recordAssessment.mockReturnValue('remember');
@@ -180,6 +184,7 @@ describe('PathNavigatorComponent', () => {
         { provide: LAMAD_AGENT, useValue: agent },
         { provide: ContentMasteryService, useValue: mastery },
         { provide: DataLoaderService, useValue: loader },
+        { provide: MasteryStatsService, useValue: stats },
         { provide: PathContextService, useValue: context },
         { provide: SeoService, useValue: seo },
         { provide: ObservationEmitterService, useValue: attention },
@@ -316,13 +321,33 @@ describe('PathNavigatorComponent', () => {
 
     it('keeps the step someone is on, so that the path can carry on from it', () => {
       open('2');
-      expect(localStorage.getItem('lamad-resume-test-path')).toBe('2');
+      expect(localStorage.getItem('lamad-resume:ana:test-path')).toBe('2');
+    });
+
+    it('counts a day of learning when a step is marked as read, not when it is unmarked', () => {
+      fixture.detectChanges();
+      expect(stats.recordDailyEngagement).not.toHaveBeenCalled();
+      click('path-nav-mark-complete');
+      expect(stats.recordDailyEngagement).toHaveBeenCalledTimes(1);
+      click('path-nav-mark-complete');
+      expect(stats.recordDailyEngagement).toHaveBeenCalledTimes(1);
+    });
+
+    it("offers nobody else's place, and deletes places kept without saying whose they were", () => {
+      localStorage.setItem('lamad-place:ben:test-path:0', '0.5');
+      localStorage.setItem('lamad-place-test-path-0', '0.5');
+      localStorage.setItem('lamad-resume-test-path', '3');
+      fixture.detectChanges();
+      expect(page().querySelector('.step-strip .link-button')).toBeNull();
+      expect(localStorage.getItem('lamad-place-test-path-0')).toBeNull();
+      expect(localStorage.getItem('lamad-resume-test-path')).toBeNull();
+      expect(localStorage.getItem('lamad-place:ben:test-path:0')).toBe('0.5');
     });
 
     it('offers the place someone had reached in a long lesson, but not its very end', () => {
       const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
-      localStorage.setItem('lamad-place-test-path-0', '0.5');
-      localStorage.setItem('lamad-place-test-path-1', '0.99');
+      localStorage.setItem('lamad-place:ana:test-path:0', '0.5');
+      localStorage.setItem('lamad-place:ana:test-path:1', '0.99');
       const offer = (): HTMLElement | null => page().querySelector('.step-strip .link-button');
       fixture.detectChanges();
       offer()!.click();

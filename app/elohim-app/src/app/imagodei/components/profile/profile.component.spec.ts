@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, ActivatedRoute } from '@angular/router';
-import { signal } from '@angular/core';
+import { signal, type WritableSignal } from '@angular/core';
 
 import { EMPTY, of } from 'rxjs';
 
@@ -30,6 +30,7 @@ describe('ProfileComponent', () => {
   let mockEprNav: any;
   let mockAccountPackage: any;
   let mockRegistry: any;
+  let signedInAs: WritableSignal<string | null>;
 
   const mockProfile: HumanProfile = {
     id: 'human-123',
@@ -43,6 +44,7 @@ describe('ProfileComponent', () => {
   };
 
   beforeEach(async () => {
+    signedInAs = signal('human-123');
     mockIdentityService = {
       getCurrentHuman: vi.fn(),
       updateProfile: vi.fn(),
@@ -52,6 +54,7 @@ describe('ProfileComponent', () => {
       isAuthenticated: signal(true),
       attestations: signal([]),
       isLoading: signal(false),
+      error: signal<string | null>(null),
       did: signal('did:web:hosted.elohim.host:humans:human-123'),
       identity: signal({
         mode: 'hosted',
@@ -122,6 +125,7 @@ describe('ProfileComponent', () => {
       toggleFeatured: vi.fn(),
       getBadgeDisplay: vi.fn(),
       featuredResults: signal([]),
+      results: signal([]),
     };
     mockDiscoveryService.getBadgeDisplay.mockReturnValue({
       label: 'ISTP',
@@ -156,7 +160,7 @@ describe('ProfileComponent', () => {
         { provide: AccountPackageService, useValue: mockAccountPackage },
         {
           provide: AuthService,
-          useValue: { isAuthenticated: vi.fn().mockReturnValue(true) },
+          useValue: { isAuthenticated: vi.fn().mockReturnValue(true), humanId: signedInAs },
         },
         {
           provide: SessionHumanService,
@@ -195,6 +199,19 @@ describe('ProfileComponent', () => {
 
     fixture = TestBed.createComponent(ProfileComponent);
     component = fixture.componentInstance;
+  });
+
+  it('tells "no profile yet" apart from "could not be loaded"', () => {
+    const heading = (): string =>
+      fixture.nativeElement.querySelector('#profile-panel elohim-state-panel h2').textContent;
+    mockIdentityService.profile.set(null);
+
+    fixture.detectChanges();
+    expect(heading()).toContain('You have no profile here yet');
+
+    mockIdentityService.error.set('We could not load your profile.');
+    fixture.detectChanges();
+    expect(heading()).toContain("couldn't load");
   });
 
   it('should create', () => {
@@ -276,6 +293,32 @@ describe('ProfileComponent', () => {
       );
       expect(component.isEditing()).toBe(false);
       expect(component.successMessage()).toContain('saved');
+    });
+
+    it('sends a cleared field as empty, so that the old words are removed', async () => {
+      component.startEditing();
+      component.form.bio = ' ';
+      component.form.location = '';
+
+      await component.saveProfile();
+
+      expect(mockIdentityService.updateProfile).toHaveBeenCalledWith(
+        expect.objectContaining({ bio: '', location: '' })
+      );
+    });
+
+    it('closes the form when someone else signs in, but not when the sign-in ends', () => {
+      component.startEditing();
+      TestBed.tick();
+
+      signedInAs.set(null);
+      TestBed.tick();
+      expect(component.isEditing()).toBe(true);
+
+      signedInAs.set('human-eve');
+      TestBed.tick();
+      expect(component.isEditing()).toBe(false);
+      expect(component.error()).toContain('nothing was saved');
     });
 
     it('should handle save error', async () => {

@@ -118,6 +118,35 @@ describe('<elohim-reaction-bar>', () => {
     expect(dialog?.textContent).to.contain('Consider context carefully.');
   });
 
+  it('says what going ahead will do before the choice, when the rule says it', async () => {
+    const el = await fixture<ElohimReactionBar>(html`
+      <elohim-reaction-bar
+        .constraints=${{
+          permittedTypes: ['uncomfortable'],
+          mediatedTypes: [
+            {
+              type: 'uncomfortable',
+              constitutionalReasoning: 'Reflect.',
+              proceedBehavior: {
+                visibleToOthers: false,
+                consequenceExplanation: 'Your reaction will not be shown to anyone.',
+              },
+            },
+          ],
+        }}
+      ></elohim-reaction-bar>
+    `);
+    el.shadowRoot
+      ?.querySelector<HTMLButtonElement>('[data-testid="reaction-uncomfortable"]')
+      ?.click();
+    await elementUpdated(el);
+
+    const said = el.shadowRoot?.querySelector('[data-testid="mediation-consequence"]');
+    const proceed = el.shadowRoot?.querySelector('[data-testid="mediation-proceed-btn"]');
+    expect(said?.textContent).to.contain('Your reaction will not be shown to anyone.');
+    expect(said!.compareDocumentPosition(proceed!) & Node.DOCUMENT_POSITION_FOLLOWING).to.be.ok;
+  });
+
   it('closes mediation dialog on cancel', async () => {
     const el = await fixture<ElohimReactionBar>(html`
       <elohim-reaction-bar

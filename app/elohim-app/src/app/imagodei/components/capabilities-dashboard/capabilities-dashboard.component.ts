@@ -107,7 +107,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
   /** Time remaining in session (formatted) */
   readonly sessionRemaining = computed(() => {
     const ta = this.timeAccess();
-    if (ta?.status !== 'allowed' || ta.remainingSession === undefined) {
+    if (ta?.status !== 'allowed' || ta.remainingSession == null) {
       return null;
     }
     return this.formatMinutes(ta.remainingSession);
@@ -116,7 +116,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
   /** Time remaining today (formatted) */
   readonly dailyRemaining = computed(() => {
     const ta = this.timeAccess();
-    if (ta?.status !== 'allowed' || ta.remainingDaily === undefined) {
+    if (ta?.status !== 'allowed' || ta.remainingDaily == null) {
       return null;
     }
     return this.formatMinutes(ta.remainingDaily);
@@ -132,7 +132,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
 
     switch (ta.status) {
       case 'allowed':
-        return ta.remainingSession === undefined && ta.remainingDaily === undefined
+        return ta.remainingSession == null && ta.remainingDaily == null
           ? null
           : { status: 'ok', message: 'You have time left.' };
       case 'outside_window':

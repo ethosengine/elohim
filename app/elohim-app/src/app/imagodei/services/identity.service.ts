@@ -807,6 +807,8 @@ export class IdentityService {
         return profile;
       }
 
+      // The answer is "none". An earlier failure no longer says anything true.
+      this.updateState({ error: null });
       return null;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

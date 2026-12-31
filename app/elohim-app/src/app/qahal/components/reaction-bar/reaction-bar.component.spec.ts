@@ -88,6 +88,16 @@ describe('ReactionBarComponent', () => {
     expect(reaction('moved').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('shows a kept reaction as yours even when the list cannot be read again', async () => {
+    await mount();
+    governanceApi['getSignals'].mockRejectedValue(new Error('down'));
+    reaction('moved').click();
+    await settle();
+
+    expect(words()).toContain('Your reaction is kept');
+    expect(reaction('moved').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('does not show a reaction as yours when the node did not keep it', async () => {
     governanceApi['recordSignal'].mockRejectedValue(new Error('refused'));
     await mount();

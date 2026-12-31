@@ -206,10 +206,35 @@ describe('Avodah pages', () => {
     expect(at<HTMLInputElement>('add-story-input')?.value).toBe('Sow the peas');
     expect(notice()).toContain('not added');
 
-    storage.createContent.mockReturnValue(of(story('peas', 'Sow the peas', { status: 'backlog' })));
+    const peas = of(story('peas', 'Sow the peas', { status: 'backlog' }));
+    storage.createContent.mockReturnValue(peas);
+    storage.getContent.mockReturnValue(peas);
     await send();
+    expect(storage.getContent).toHaveBeenLastCalledWith('peas');
     expect(laneOf('Sow the peas')).toBe('Backlog');
+    expect(notice()).toContain('was added');
     expect(document.activeElement).toBe(at('add-story-btn'));
+  });
+
+  it.each([
+    ['is held back', () => of(null)],
+    ['cannot be read', () => throwError(() => new RequestFailure('down', 503))],
+  ])('does not call a new story added when it %s afterwards', async (_why, answer) => {
+    await open('/projects/garden/board');
+    at('add-story-btn')?.click();
+    await settle();
+    const box = at<HTMLInputElement>('add-story-input');
+    if (box) box.value = 'Sow the peas';
+    storage.createContent.mockReturnValue(of(story('peas', 'Sow the peas', { status: 'backlog' })));
+    storage.getContent.mockImplementation(answer);
+    box?.form?.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+
+    expect(notice()).toContain('was sent, but it cannot be shown here yet');
+    expect(notice()).not.toContain('added');
+    expect(laneOf('Sow the peas')).toBeUndefined();
+    // It was taken, so the box closes: sending it again would make a second one.
+    expect(at('add-story-input')).toBeNull();
   });
 
   it('narrows the backlog, and offers every story again when nothing matches', async () => {

@@ -719,6 +719,7 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
       .resolveEprHead(contentId)
       .pipe(takeUntil(this.destroy$))
       .subscribe(head => {
+        if (this.content?.id !== contentId) return; // navigated on
         this.eprRelationships = (head?.relationships ?? []) as EprRelationship[];
         this.cdr.markForCheck();
       });

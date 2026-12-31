@@ -1,4 +1,4 @@
-import { Injectable, OnDestroy, inject } from '@angular/core';
+import { Injectable, OnDestroy, effect, inject, untracked } from '@angular/core';
 
 // @coverage: 90.8% (2026-02-24)
 
@@ -17,15 +17,19 @@ import {
 
 import { SessionHumanService } from '@elohim/identity';
 
+import { SignedInPersonService } from './signed-in-person.service';
+
 /**
  * Service for tracking human affinity (relationship strength) to content nodes.
  *
- * Integrates with SessionHumanService for session-scoped storage.
- * Falls back to default storage key if no session.
+ * A signed-in person's marks are kept under their own id. A visitor's are kept under
+ * this browser's session, or a default key when there is none. The session outlives a
+ * sign-out, so whoever used it last is unknown: its marks are never copied to the next
+ * person who signs in.
  * Affinity values range from 0.0 (no connection) to 1.0 (strong connection).
  *
  * Holochain migration:
- * - Session: localStorage with session-specific key
+ * - Now: localStorage, keyed by person or session
  * - Holochain: Agent's private source chain
  */
 @Injectable({
@@ -37,6 +41,11 @@ export class AffinityTrackingService implements OnDestroy {
   private readonly AUTO_INCREMENT_DELTA = 0.2; // Bump on first view
   private readonly AUTO_INCREMENT_THRESHOLD = 0.01; // Only auto-increment if below this
 
+  private readonly sessionHumanService = inject(SessionHumanService, { optional: true });
+  private readonly signedIn = inject(SignedInPersonService);
+
+  /** The storage key the marks in `affinitySubject` were read from. */
+  private loadedKey = this.getStorageKey();
   private readonly affinitySubject = new BehaviorSubject<HumanAffinity>(this.loadFromStorage());
   private readonly changeSubject = new BehaviorSubject<AffinityChangeEvent | null>(null);
 
@@ -44,15 +53,20 @@ export class AffinityTrackingService implements OnDestroy {
   public readonly changes$: Observable<AffinityChangeEvent | null> =
     this.changeSubject.asObservable();
 
-  private readonly sessionHumanService = inject(SessionHumanService, { optional: true });
-
   constructor() {
+    // Show the marks of whoever is signed in now
+    effect(() => {
+      this.signedIn.humanId();
+      untracked(() => {
+        if (this.loadedKey !== this.getStorageKey()) this.reload();
+      });
+    });
+
     // Re-load if session changes
     if (this.sessionHumanService) {
       this.sessionHumanService.session$.pipe(takeUntil(this.destroy$)).subscribe(session => {
         if (session) {
-          const loaded = this.loadFromStorage();
-          this.affinitySubject.next(loaded);
+          this.reload();
         }
       });
     }
@@ -63,20 +77,35 @@ export class AffinityTrackingService implements OnDestroy {
     this.destroy$.complete();
   }
 
+  private reload(): void {
+    this.loadedKey = this.getStorageKey();
+    this.affinitySubject.next(this.loadFromStorage());
+  }
+
   /**
-   * Get the storage key based on session context.
+   * The marks of whoever is here now. Between a sign-in and the reload that follows it,
+   * `affinitySubject` still holds the last person's, which must be neither shown nor saved.
    */
+  private ownMarks(): HumanAffinity {
+    return this.loadedKey === this.getStorageKey()
+      ? this.affinitySubject.value
+      : this.loadFromStorage();
+  }
+
+  /** Where the marks of whoever is here now are kept. */
   private getStorageKey(): string {
+    const humanId = this.signedIn.humanId();
+    if (humanId) return `lamad-person-${humanId}-affinity`;
     if (this.sessionHumanService) {
       return this.sessionHumanService.getAffinityStorageKey();
     }
     return this.DEFAULT_STORAGE_KEY;
   }
 
-  /**
-   * Get the human ID based on session context.
-   */
+  /** The signed-in person's id, or the visitor's session id. */
   private getHumanId(): string {
+    const humanId = this.signedIn.humanId();
+    if (humanId) return humanId;
     if (this.sessionHumanService) {
       return this.sessionHumanService.getSessionId() || 'anonymous';
     }
@@ -89,7 +118,7 @@ export class AffinityTrackingService implements OnDestroy {
    * @returns Affinity value (0.0 to 1.0), defaults to 0.0
    */
   getAffinity(nodeId: string): number {
-    return this.affinitySubject.value.affinity[nodeId] ?? 0;
+    return this.ownMarks().affinity[nodeId] ?? 0;
   }
 
   /**
@@ -106,7 +135,7 @@ export class AffinityTrackingService implements OnDestroy {
       return; // No change
     }
 
-    const current = this.affinitySubject.value;
+    const current = this.ownMarks();
     const updated: HumanAffinity = {
       ...current,
       affinity: {
@@ -116,6 +145,7 @@ export class AffinityTrackingService implements OnDestroy {
       lastUpdated: new Date().toISOString(),
     };
 
+    this.loadedKey = this.getStorageKey();
     this.affinitySubject.next(updated);
     this.saveToStorage(updated);
 
@@ -159,7 +189,7 @@ export class AffinityTrackingService implements OnDestroy {
    * @param nodes All content nodes in the system
    */
   getStats(nodes: ContentNode[]): AffinityStats {
-    const affinity = this.affinitySubject.value.affinity;
+    const affinity = this.ownMarks().affinity;
     const totalNodes = nodes.length;
     let engagedNodes = 0;
     let totalAffinity = 0;
@@ -254,6 +284,7 @@ export class AffinityTrackingService implements OnDestroy {
       affinity: {},
       lastUpdated: new Date().toISOString(),
     };
+    this.loadedKey = this.getStorageKey();
     this.affinitySubject.next(fresh);
     this.saveToStorage(fresh);
   }

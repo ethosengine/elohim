@@ -91,12 +91,13 @@ export class ProfileDoorwaysSectionComponent {
 
   /**
    * Navigate to doorway-app with a session transfer token so the person
-   * doesn't have to log in again. Falls back to plain URL if token
-   * fetch fails.
+   * doesn't have to log in again. Only the doorway that issued the sign-in is
+   * asked for one: no other can use it, and it must not learn it. Any other
+   * doorway, or a failed fetch, opens as a plain page.
    */
   async visitDoorway(doorwayUrl: string): Promise<void> {
     const token = this.authService.token();
-    if (token) {
+    if (token && this.authService.wasIssuedBy(doorwayUrl)) {
       try {
         const res = await fetch(`${doorwayUrl}/auth/session-token`, {
           headers: { Authorization: `Bearer ${token}` },

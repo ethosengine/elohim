@@ -193,7 +193,12 @@ describe('ContentBackendService getContent — held by reach', () => {
       ],
     });
 
-    expect(await firstValueFrom(TestBed.inject(ContentBackendService).getContent('x'))).toBeNull();
+    const backend = TestBed.inject(ContentBackendService);
+    expect(await firstValueFrom(backend.getContent('x'))).toBeNull();
+
+    // The failure is not kept: once the peer is back, asking again finds the record.
+    get.mockResolvedValue({ id: 'x', title: 'X', contentType: 'concept', contentBody: 'Text' });
+    expect((await firstValueFrom(backend.getContent('x')))?.id).toBe('x');
   });
 });
 

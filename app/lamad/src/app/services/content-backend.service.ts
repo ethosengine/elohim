@@ -15,7 +15,7 @@ import { pendingUntilEvent } from '@angular/core/rxjs-interop';
 
 // @coverage: 83.2% (2026-02-24)
 
-import { map, catchError, shareReplay, switchMap } from 'rxjs/operators';
+import { map, catchError, shareReplay, switchMap, tap } from 'rxjs/operators';
 
 import { Observable, from, of, throwError } from 'rxjs';
 
@@ -377,6 +377,13 @@ export class ContentBackendService {
         // A reach hold is an answer, not an absence: surface it so the reader is told the truth.
         const held = contentHeldFrom(id, err);
         return held ? throwError(() => held) : of(null);
+      }),
+      // Only a record is kept. After any other answer, asking again asks the peer again.
+      tap({
+        next: node => {
+          if (!node) this.contentCache.delete(id);
+        },
+        error: () => this.contentCache.delete(id),
       }),
       shareReplay(1)
     );

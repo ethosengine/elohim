@@ -82,6 +82,8 @@ describe('DataLoaderService', () => {
       setContentBatch: vi.fn(),
       getStats: vi.fn(),
       clearAll: vi.fn(),
+      removeContent: vi.fn().mockResolvedValue(undefined),
+      removePath: vi.fn().mockResolvedValue(undefined),
     };
 
     mockProjectionApi = {
@@ -346,6 +348,24 @@ describe('DataLoaderService', () => {
           done();
         });
       }));
+  });
+
+  it('never serves a held path from the saved copy, and deletes that copy', async () => {
+    mockIndexedDBCache.init.mockResolvedValue(true);
+    mockIndexedDBCache.getPath.mockResolvedValue({ id: 'private-path', title: 'Private' });
+    mockContentService.getContent.mockReturnValue(
+      throwError(() => new ContentHeldError('private-path', 'private'))
+    );
+    (service as unknown as { idbInitialized: boolean }).idbInitialized = true;
+
+    await expect(firstValueFrom(service.getPath('private-path'))).rejects.toThrow(
+      'Path held at private reach: private-path'
+    );
+    expect(mockIndexedDBCache.getPath).not.toHaveBeenCalled();
+    await vi.waitFor(() => {
+      expect(mockIndexedDBCache.removePath).toHaveBeenCalledWith('private-path');
+      expect(mockIndexedDBCache.removeContent).toHaveBeenCalledWith('private-path');
+    });
   });
 
   describe('getPathIndex', () => {

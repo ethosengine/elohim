@@ -132,8 +132,8 @@ export class PathOverviewComponent implements OnInit, OnDestroy {
   private readonly agentService: ILamadAgent = inject(LAMAD_AGENT);
   private readonly records = inject(StepRecordsService);
 
-  /** localStorage key for resume position */
-  private readonly RESUME_KEY_PREFIX = 'lamad-resume-';
+  /** Where path-navigator keeps the step this person was last on. */
+  private readonly RESUME_KEY_PREFIX = 'lamad-resume:';
 
   readonly chapterKicker = chapterKicker;
   readonly moduleHeading = moduleHeading;
@@ -204,7 +204,7 @@ export class PathOverviewComponent implements OnInit, OnDestroy {
     this.adaptationService.dismissRecommendation(this.pathId, humanId, contentId);
   }
 
-  /** The loader keeps a failed read for as long as the page lives, so asking again is a reload. */
+  /** Asking again is a reload, so the path, its records and what was read all start afresh. */
   tryAgain(): void {
     globalThis.location.reload();
   }
@@ -326,10 +326,8 @@ export class PathOverviewComponent implements OnInit, OnDestroy {
 
   private getResumePosition(): number | null {
     try {
-      const stored = Number.parseInt(
-        localStorage.getItem(this.RESUME_KEY_PREFIX + this.pathId) ?? '',
-        10
-      );
+      const key = `${this.RESUME_KEY_PREFIX}${this.agentService.getCurrentAgentId()}:${this.pathId}`;
+      const stored = Number.parseInt(localStorage.getItem(key) ?? '', 10);
       return stored >= 0 ? stored : null;
     } catch {
       return null;

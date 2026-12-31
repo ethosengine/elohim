@@ -14,6 +14,7 @@ import {
   AUTH_PROVIDER_KEY,
   AUTH_EXPIRY_KEY,
   AUTH_IDENTIFIER_KEY,
+  AUTH_HUMAN_ID_KEY,
 } from '../models/auth.model';
 import { vi, Mock } from 'vitest';
 
@@ -51,6 +52,16 @@ describe('AuthService', () => {
     ),
     ...overrides,
   });
+
+  const signInAs = (name: string, token = `token-of-${name}`): void =>
+    service.setAuthFromResult({
+      success: true,
+      token,
+      humanId: `human-${name}`,
+      agentPubKey: `key-${name}`,
+      expiresAt: Date.now() + 3600_000,
+      identifier: `${name}@localhost`,
+    });
 
   beforeEach(() => {
     // Setup localStorage mock using Storage.prototype (works reliably in jsdom/vitest)
@@ -342,6 +353,31 @@ describe('AuthService', () => {
       expect(localStorageMock[AUTH_TOKEN_KEY]).toBeUndefined();
       expect(localStorageMock[AUTH_PROVIDER_KEY]).toBeUndefined();
     });
+
+    it('forgets the sign-in on this device without waiting for the doorway', () => {
+      vi.mocked(globalThis.fetch).mockReturnValue(new Promise(() => {}));
+      signInAs('adam');
+
+      void service.logout();
+
+      expect(service.isAuthenticated()).toBe(false);
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBeUndefined();
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the next sign-in alone when the doorway answers the sign-out late', async () => {
+      let answer!: (value: Response) => void;
+      vi.mocked(globalThis.fetch).mockReturnValue(new Promise(resolve => (answer = resolve)));
+      signInAs('adam');
+      await service.logout();
+      signInAs('eve');
+
+      answer({ ok: true, json: async () => ({ success: true }) } as Response);
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBe('token-of-eve');
+    });
+
     it('should clear authentication state', async () => {
       // First login
       const provider = createMockProvider('password');
@@ -622,6 +658,16 @@ describe('AuthService', () => {
       expect(doorway).toHaveBeenCalledTimes(1);
     });
 
+    it('stays signed in when a server refuses it and the doorway does not answer', async () => {
+      doorway.mockRejectedValue(new TypeError('offline'));
+      signIn();
+
+      await service.signInRefused('adams-token');
+
+      expect(service.stillSignedIn()).toBe(true);
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBe('adams-token');
+    });
+
     it('ignores a late refusal of a sign-in that is no longer the current one', async () => {
       signIn('current');
 
@@ -644,6 +690,52 @@ describe('AuthService', () => {
       expect(service.isAuthenticated()).toBe(false);
       expect(localStorageMock[AUTH_TOKEN_KEY]).toBeUndefined();
     });
+  });
+
+  describe('when another tab changes who is signed in', () => {
+    const tellTabs = (): boolean => globalThis.dispatchEvent(new StorageEvent('storage'));
+
+    it('takes up the person who signed in there', () => {
+      signInAs('adam');
+      localStorageMock[AUTH_TOKEN_KEY] = 'token-of-eve';
+      localStorageMock[AUTH_HUMAN_ID_KEY] = 'human-eve';
+
+      tellTabs();
+
+      expect(service.token()).toBe('token-of-eve');
+      expect(service.humanId()).toBe('human-eve');
+    });
+
+    it('signs out here when they signed out there', () => {
+      signInAs('adam');
+      localStorageMock = {};
+
+      tellTabs();
+
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.token()).toBeNull();
+    });
+
+    it('does not clear a sign-in the other tab is still writing', () => {
+      localStorageMock[AUTH_TOKEN_KEY] = 'token-of-eve';
+
+      tellTabs();
+
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBe('token-of-eve');
+      expect(service.isAuthenticated()).toBe(false);
+    });
+  });
+
+  it('knows which doorway issued the sign-in, whichever one is selected', () => {
+    const claims = btoa(JSON.stringify({ doorway_url: 'https://a.example' }));
+    signInAs('adam', `head.${claims}.signature`);
+    mockDoorwayRegistry.selectedUrl.mockReturnValue('https://b.example');
+
+    expect(service.wasIssuedBy('https://a.example/')).toBe(true);
+    expect(service.wasIssuedBy('https://b.example')).toBe(false);
+
+    signInAs('adam', 'names-nobody');
+    expect(service.wasIssuedBy('https://a.example')).toBe(false);
   });
 
   // ==========================================================================

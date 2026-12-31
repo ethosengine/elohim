@@ -111,16 +111,34 @@ export class ProjectWorkStore {
     this.notice.set(column?.isTerminal ? `${moved} ${await this.recordWork(story)}` : moved);
   }
 
-  /** Add a story to this project. False when it was not saved. */
+  /**
+   * Add a story to this project. False when the node did not take it.
+   *
+   * It joins the board only once it has been read back: the node can take a story
+   * and still hold it from this person, and then it would be gone on the next visit.
+   */
   async add(title: string, status: string): Promise<boolean> {
+    let sent: ContentNode;
     try {
-      const story = await this.api.createStory(this.projectId, title, status);
-      this.stories.update(all => [...all, story]);
-      this.notice.set(`“${title}” was added.`);
-      return true;
+      sent = await this.api.createStory(this.projectId, title, status);
     } catch (error) {
       this.notice.set(this.notSaved(error, 'The story was not added.'));
       return false;
+    }
+    const story = await this.readBack(sent.id);
+    if (story) this.stories.update(all => [...all, story]);
+    this.notice.set(
+      story ? `“${title}” was added.` : `“${title}” was sent, but it cannot be shown here yet.`
+    );
+    return true;
+  }
+
+  private async readBack(storyId: string): Promise<ContentNode | null> {
+    try {
+      const [story] = await this.api.getContentByIds([storyId]);
+      return story ?? null;
+    } catch {
+      return null;
     }
   }
 
