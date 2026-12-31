@@ -264,15 +264,32 @@ function verifiedRaces(fields: LogRow[], units: Set<string>, source: TransferSou
   return finished;
 }
 
-export function verifiedOverlap(fields: LogRow[], units: Set<string>, source: TransferSource) {
-  const finished = verifiedRaces(fields, units, source);
+export function verifiedOverlap(
+  fields: LogRow[],
+  units: Set<string>,
+  source: TransferSource,
+  paths?: ReturnType<typeof pathEvidence>
+) {
+  const finished = verifiedRaces(fields, units, source).flatMap(race => {
+    if (!paths) return [{ ...race, from: race.start, to: race.verified }];
+    const receipt = fields[race.verified];
+    const path = paths.attempts
+      .filter(
+        p =>
+          p.cid === race.cid &&
+          p.peer === receipt.source_peer &&
+          p.transport === receipt.transport &&
+          p.start > race.start &&
+          p.end < race.verified
+      )
+      .at(-1);
+    return path && paths.served.includes(race.cid)
+      ? [{ ...race, from: path.start, to: path.end }]
+      : [];
+  });
   for (const repair of finished.filter(r => r.background)) {
     const read = finished.find(
-      r =>
-        !r.background &&
-        r.cid !== repair.cid &&
-        r.start < repair.verified &&
-        repair.start < r.verified
+      r => !r.background && r.cid !== repair.cid && r.from < repair.to && repair.from < r.to
     );
     if (read) return { repair, read };
   }
@@ -297,4 +314,44 @@ export function recoveryPeaks(fields: LogRow[]) {
     bytes = Math.max(bytes, sample);
   }
   return { races, bytes };
+}
+
+// Count local path waiters separately from logical race admissions. The
+// sender log also catches a reply that outlived its cancelled local waiter.
+export function pathEvidence(fields: LogRow[], sender: LogRow[], units: Set<string>) {
+  const active = new Map<string, { transport: string; start: number }>();
+  const attempts: { cid: string; peer: string; transport: string; start: number; end: number }[] =
+    [];
+  let peak = 0;
+  for (const [index, row] of fields.entries()) {
+    const cid = String(row.blob_cid);
+    if (!units.has(cid)) continue;
+    if (row.message !== 'blob path started' && row.message !== 'blob path finished') continue;
+    const { source_peer: peer, transport } = row;
+    assert.ok(typeof peer === 'string' && peer);
+    assert.ok(transport === 'libp2p' || transport === 'iroh');
+    const key = `${peer}/${cid}`;
+    if (row.message === 'blob path started') {
+      assert.ok(!active.has(key), `parallel paths to one holder for ${cid}`);
+      active.set(key, { transport, start: index });
+      peak = Math.max(peak, active.size);
+    } else {
+      const path = active.get(key);
+      assert.ok(path?.transport === transport, `unmatched path finish for ${cid}`);
+      attempts.push({ cid, peer, ...path, end: index });
+      active.delete(key);
+    }
+  }
+  assert.equal(active.size, 0, 'path still active after both clients finished');
+  const served = sender
+    .filter(row => row.message === 'Serving shard' && units.has(String(row.cid)))
+    .map(row => String(row.cid));
+  assert.equal(new Set(served).size, served.length, 'James served a shard more than once');
+  for (const cid of served) {
+    assert.ok(
+      attempts.some(path => path.cid === cid),
+      `no path witness for ${cid}`
+    );
+  }
+  return { attempts, served, peak };
 }

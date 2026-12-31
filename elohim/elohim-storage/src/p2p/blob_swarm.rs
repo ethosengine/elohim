@@ -26,6 +26,8 @@
 //! - the reassembled payload is verified against the manifest's byte CID before it
 //!   is returned (every unit is also checked against its own CID as it lands).
 
+#[cfg(feature = "p2p-iroh")]
+mod paths;
 pub(crate) mod recovery;
 
 use super::transport_paths::DeliveryWindow;
@@ -517,6 +519,12 @@ async fn fetch_units(
                     crate::metrics::inc_blob_swarm_shard_fetched("hit");
                 }
             }
+            FetchOutcome::Busy => {
+                // Extra parity requests would put more work on the same
+                // saturated holder. Leave the gap for the next draw.
+                crate::metrics::inc_blob_swarm_shard_fetched("busy");
+                continue;
+            }
             // A unit is never itself a composite — a Manifest reply here means a
             // misbehaving or confused peer; treat as a miss.
             FetchOutcome::Manifest { .. } | FetchOutcome::Miss | FetchOutcome::BudgetExhausted => {
@@ -710,7 +718,9 @@ async fn fetch_composite(
             FetchOutcome::Miss | FetchOutcome::NoCandidates if local.is_some() => {
                 Box::new(local.expect("guarded local layout"))
             }
-            FetchOutcome::Miss | FetchOutcome::BudgetExhausted => return SwarmRaceOutcome::Miss,
+            FetchOutcome::Busy | FetchOutcome::Miss | FetchOutcome::BudgetExhausted => {
+                return SwarmRaceOutcome::Miss
+            }
             FetchOutcome::NoCandidates => return SwarmRaceOutcome::NoCandidates,
         }
     };
@@ -755,10 +765,8 @@ async fn fetch_composite(
 // T2 — dual-plane heal-on-read
 //
 // `race_fetch` (libp2p) owns the libp2p wire and the verify-then-serve rule.
-// This section adds a SECOND leg over the iroh shard ALPN (served from the same
-// `BlobStore`, never an iroh-blobs copy) for the peers the iroh peer book can
-// dial, races the two, and returns the first VERIFIED bytes: both legs terminate
-// in `blob_fetch::verify_fetched_bytes` on the requested byte CID.
+// The iroh shard ALPN serves the same store. Race distinct holders,
+// select one path per holder and verify every reply against the requested CID.
 // ────────────────────────────────────────────────────────────────
 
 /// Which transport legs a heal-on-read race should construct.
@@ -839,22 +847,18 @@ pub fn enrich_candidates(
         .collect()
 }
 
-/// `race_fetch`, raced against the iroh plane when one is registered.
+/// Fetch via the eligible paths, including iroh when registered.
 ///
 /// Drop-in for `race_fetch` (identical signature and `FetchOutcome`), so the
 /// heal-on-read call sites change by one identifier. On a libp2p-only node it
 /// IS `race_fetch` — same call, no wrapper future, no allocation.
 ///
-/// Bound: one shot. Each leg gets one dial per candidate, capped at the
-/// existing `parallelism` knob; no new retry loop, no queue, no second
-/// concurrency dial.
+/// Bound: the admitted width covers both transports together. A holder
+/// gets one active path and at most one alternate on failure.
 pub async fn race_fetch_dual(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
-    // `Sync` (not just `Fn`) because the dual path boxes the libp2p leg into a
-    // `Send` future alongside the iroh legs; every call site's closure borrows
-    // an immutable `HashSet`, which already satisfies it.
     is_connected: impl Fn(&str) -> bool + Sync,
     parallelism: usize,
     per_peer_timeout: Duration,
@@ -874,16 +878,13 @@ async fn race_unit(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
-    // `Sync` (not just `Fn`) because the dual path boxes the libp2p leg into a
-    // `Send` future alongside the iroh legs; every call site's closure borrows
-    // an immutable `HashSet`, which already satisfies it.
     is_connected: impl Fn(&str) -> bool + Sync,
     parallelism: usize,
     window: &DeliveryWindow,
 ) -> FetchOutcome {
     #[cfg(feature = "p2p-iroh")]
     if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
-        return race_both_planes(
+        return paths::race_holders(
             leg,
             blob_cid,
             candidates,
@@ -905,270 +906,6 @@ async fn race_unit(
         window,
     )
     .await
-}
-
-/// The dual-plane race itself. Both legs run inside ONE `FuturesUnordered`,
-/// so the first leg to produce a terminal-good outcome (verified bytes, or a
-/// hash-matched manifest from the libp2p leg) returns and the losers are
-/// dropped — for the iroh futures, which are plain async blocks rather than
-/// `tokio::spawn`, drop IS cancellation.
-///
-/// Returning on the first `Manifest` as well as the first `Hit` preserves
-/// today's latency to the Q3/Q4 swarm pivot exactly: waiting for the iroh leg
-/// to settle before honoring a manifest would add up to `per_peer_timeout` to
-/// every sharded composite read.
-#[cfg(feature = "p2p-iroh")]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the two planes' legs, the candidate set, the libp2p command channel, the connectedness probe and the two fetch budgets are each supplied by a different caller-side source; a bundling struct would only rename them"
-)]
-async fn race_both_planes(
-    leg: &'static crate::p2p_iroh::IrohFetchLeg,
-    blob_cid: &ByteCid,
-    candidates: Vec<String>,
-    cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
-    is_connected: &(impl Fn(&str) -> bool + Sync),
-    parallelism: usize,
-    window: &DeliveryWindow,
-) -> FetchOutcome {
-    use futures::future::FutureExt;
-
-    let wire_addr = *blob_cid;
-
-    // iroh reachability is INDEPENDENT of libp2p connectedness: a peer we are
-    // not libp2p-connected to may still be dialable over QUIC. So enrich over
-    // the full candidate list, not the connected subset.
-    let iroh_targets: Vec<(String, iroh::EndpointAddr)> =
-        enrich_candidates(&candidates, &leg.book().snapshot(None))
-            .into_iter()
-            .filter_map(|c| c.iroh_addr.map(|addr| (c.peer_id, addr)))
-            .take(parallelism)
-            .collect();
-
-    let libp2p_candidates = candidates.iter().filter(|p| is_connected(p)).count();
-    let legs = plan_race_legs(iroh_targets.len(), libp2p_candidates);
-    if legs == RaceLegs::Libp2pOnly {
-        return race_planned(
-            blob_cid,
-            candidates,
-            cmd_tx,
-            is_connected,
-            parallelism,
-            &FetchBudget::for_stall(window.longest()),
-            window,
-        )
-        .await;
-    }
-
-    let budget = FetchBudget::for_stall(window.longest());
-    let mut in_flight: FuturesUnordered<futures::future::BoxFuture<'_, FetchOutcome>> =
-        FuturesUnordered::new();
-
-    if legs == RaceLegs::Both {
-        in_flight.push(
-            race_planned(
-                blob_cid,
-                candidates.clone(),
-                cmd_tx,
-                is_connected,
-                parallelism,
-                &budget,
-                window,
-            )
-            .boxed(),
-        );
-    }
-
-    for (peer_id, addr) in iroh_targets.iter().cloned() {
-        let wire = wire_addr;
-        let per_peer_timeout = window.for_path(&peer_id, super::transport_paths::Transport::Iroh);
-        in_flight.push(
-            async move {
-                // The iroh leg may ride a relay locally (no direct address in the
-                // book entry) — a 1.8 MB landing bundle timed out at the 5 s
-                // per-peer budget 171× on 2026-08-29 while the responder served it
-                // 456×. Bytes in flight get a size-tolerant bound; the HTTP request
-                // budget still returns `syncing` and the heal lands in the background.
-                let iroh_timeout = per_peer_timeout.max(Duration::from_secs(60));
-                let started = std::time::Instant::now();
-                match tokio::time::timeout(iroh_timeout, leg.fetch(addr.clone(), &wire)).await {
-                    Err(_) => {
-                        crate::metrics::inc_iroh_blob_fetch("timeout");
-                        crate::p2p::transport_paths::global().record(
-                            &peer_id,
-                            crate::p2p::transport_paths::Transport::Iroh,
-                            crate::p2p::transport_paths::OpClass::Small,
-                            Some(started.elapsed()),
-                            false,
-                            false,
-                        );
-                        tracing::warn!(
-                            target: "elohim_storage::blob_fetch",
-                            blob_cid = %wire,
-                            source_peer = %peer_id,
-                            transport = "iroh",
-                            after_s = started.elapsed().as_secs(),
-                            "iroh blob fetch timed out"
-                        );
-                        FetchOutcome::Miss
-                    }
-                    Ok(Err(crate::p2p_iroh::IrohBlobFetchError::NotFound(_))) => {
-                        crate::metrics::inc_iroh_blob_fetch("not_found");
-                        crate::p2p::transport_paths::global().record(
-                            &peer_id,
-                            crate::p2p::transport_paths::Transport::Iroh,
-                            crate::p2p::transport_paths::OpClass::Small,
-                            Some(started.elapsed()),
-                            true,
-                            false,
-                        );
-                        // Composite pivot (parity with the libp2p leg): an honest
-                        // whole-bytes miss may still be a peer holding the blob as
-                        // RS shards — ask for the manifest over the same ALPN.
-                        let req =
-                            crate::p2p::shard_protocol::ShardRequest::GetManifest { cid: wire };
-                        let client = crate::p2p_iroh::IrohShardClient::new(leg.endpoint());
-                        match tokio::time::timeout(per_peer_timeout, client.request(addr, &req))
-                            .await
-                        {
-                            Ok(Ok(crate::p2p::shard_protocol::ShardResponse::Manifest(
-                                manifest,
-                            ))) if manifest.blob_cid == wire => {
-                                tracing::debug!(
-                                    target: "recovery::transport",
-                                    blob_cid = %wire,
-                                    source_peer = %peer_id,
-                                    transport = "iroh",
-                                    units = manifest.custody_units().len(),
-                                    "peer answered with a shard manifest instead of bytes"
-                                );
-                                FetchOutcome::Manifest {
-                                    manifest,
-                                    source_peer: peer_id,
-                                }
-                            }
-                            _ => FetchOutcome::Miss,
-                        }
-                    }
-                    Ok(Err(e)) => {
-                        crate::metrics::inc_iroh_blob_fetch(e.metric_result());
-                        crate::p2p::transport_paths::global().record(
-                            &peer_id,
-                            crate::p2p::transport_paths::Transport::Iroh,
-                            crate::p2p::transport_paths::OpClass::Small,
-                            Some(started.elapsed()),
-                            false,
-                            false,
-                        );
-                        tracing::warn!(
-                            target: "elohim_storage::blob_fetch",
-                            blob_cid = %wire,
-                            source_peer = %peer_id,
-                            transport = "iroh",
-                            after_ms = started.elapsed().as_millis() as u64,
-                            error = %e,
-                            "iroh blob fetch failed"
-                        );
-                        FetchOutcome::Miss
-                    }
-                    Ok(Ok(bytes)) => {
-                        // Verify parity: the SAME predicate the libp2p leg
-                        // applies to its reply (`blob_fetch::verify_fetched_bytes`
-                        // on the requested address). Unverified iroh bytes are
-                        // discarded here and never reach persistence.
-                        if crate::p2p::blob_fetch::verify_fetched_bytes(&bytes, &wire) {
-                            crate::metrics::inc_iroh_blob_fetch("ok");
-                            crate::p2p::transport_paths::global().record(
-                                &peer_id,
-                                crate::p2p::transport_paths::Transport::Iroh,
-                                crate::p2p::transport_paths::OpClass::Small,
-                                Some(started.elapsed()),
-                                true,
-                                false,
-                            );
-                            crate::p2p::transport_paths::global().delivered(
-                                &peer_id,
-                                crate::p2p::transport_paths::Transport::Iroh,
-                                bytes.len(),
-                                started.elapsed(),
-                            );
-                            tracing::debug!(
-                                target: "recovery::transport",
-                                blob_cid = %wire,
-                                // The book label can be a libp2p ID or agent CID even
-                                // on an iroh-only reader. Also name the endpoint dialed.
-                                source_peer = %peer_id,
-                                source_node = %addr.id,
-                                transport = "iroh",
-                                "share-blob received"
-                            );
-                            FetchOutcome::Hit {
-                                bytes,
-                                source_peer: peer_id,
-                            }
-                        } else {
-                            tracing::warn!(
-                                target: "elohim_storage::blob_fetch",
-                                blob_cid = %wire,
-                                source_peer = %peer_id,
-                                transport = "iroh",
-                                bytes = bytes.len(),
-                                "iroh blob fetch: bytes do not hash to the requested address"
-                            );
-                            crate::metrics::inc_iroh_blob_fetch("verify_failed");
-                            crate::metrics::add_blob_fetch_wasted_bytes(
-                                "hash_failure",
-                                bytes.len(),
-                            );
-                            crate::p2p::transport_paths::global().record(
-                                &peer_id,
-                                crate::p2p::transport_paths::Transport::Iroh,
-                                crate::p2p::transport_paths::OpClass::Small,
-                                Some(started.elapsed()),
-                                false,
-                                false,
-                            );
-                            warn!(
-                                target: "elohim_storage::blob_swarm",
-                                blob_cid = %wire,
-                                source_peer = %peer_id,
-                                "T2: iroh-served bytes failed hash verification — discarded"
-                            );
-                            FetchOutcome::Miss
-                        }
-                    }
-                }
-            }
-            .boxed(),
-        );
-    }
-
-    // Bytes beat a manifest. A peer that only holds the manifest answers in one
-    // round trip while another peer is still streaming the whole blob; returning
-    // the manifest at once sent the heal down the shard path — which fails when
-    // the blob exists only as an aliased whole object (measured 2026-08-28,
-    // re-staged landing: `manifest persisted but swarm shard-fetch incomplete`).
-    // Hold the manifest as the fallback until every leg has spoken.
-    let mut manifest_fallback: Option<FetchOutcome> = None;
-    while let Some(outcome) = in_flight.next().await {
-        match outcome {
-            hit @ FetchOutcome::Hit { .. } => return hit,
-            manifest @ FetchOutcome::Manifest { .. } => {
-                if manifest_fallback.is_none() {
-                    manifest_fallback = Some(manifest);
-                }
-            }
-            // A leg that gave up is just a leg that gave up; keep polling.
-            FetchOutcome::Miss | FetchOutcome::NoCandidates | FetchOutcome::BudgetExhausted => {}
-        }
-    }
-    if let Some(manifest) = manifest_fallback {
-        return manifest;
-    }
-
-    // At least one iroh dial was attempted (legs != Libp2pOnly), so "no
-    // candidates" would be a lie — this is an honest miss.
-    FetchOutcome::Miss
 }
 
 #[cfg(test)]
@@ -1431,9 +1168,9 @@ mod tests {
     }
 
     /// `dual`: book knows an iroh address AND a candidate is libp2p-connected
-    /// → both planes race.
+    /// → both planes are eligible.
     #[test]
-    fn plan_race_legs_dual_races_both_planes() {
+    fn plan_race_legs_dual_keeps_both_routes() {
         assert_eq!(plan_race_legs(2, 3), RaceLegs::Both);
     }
 

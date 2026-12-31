@@ -109,6 +109,8 @@ pub enum FetchOutcome {
         manifest: Box<ShardManifest>,
         source_peer: String,
     },
+    /// At least one holder deferred service. Its inventory is still valid.
+    Busy,
     /// All candidates exhausted; no peer served verified bytes or a manifest.
     Miss,
     /// Inventory had no candidates to try (either empty or none connected).
@@ -178,6 +180,8 @@ pub(super) async fn race_planned(
     window: &super::transport_paths::DeliveryWindow,
 ) -> FetchOutcome {
     let mut connected: Vec<String> = candidates.into_iter().filter(|p| is_connected(p)).collect();
+    let mut seen = std::collections::HashSet::new();
+    connected.retain(|peer| seen.insert(peer.clone()));
     window.order_batches(
         &mut connected,
         parallelism.max(1).saturating_mul(budget.retries.max(1)),
@@ -228,6 +232,33 @@ fn count_losing_replies(in_flight: &mut FuturesUnordered<tokio::task::JoinHandle
     }
 }
 
+/// Observe the lifetime of a local transport request, including cancellation.
+/// A released waiter cannot certify that a remote upload has stopped.
+pub(super) struct PathAttempt<'a> {
+    cid: ByteCid,
+    peer: &'a str,
+    transport: &'static str,
+}
+
+impl<'a> PathAttempt<'a> {
+    pub(super) fn start(cid: ByteCid, peer: &'a str, transport: &'static str) -> Self {
+        tracing::debug!(target: "recovery::transport", blob_cid = %cid,
+            source_peer = %peer, transport, "blob path started");
+        Self {
+            cid,
+            peer,
+            transport,
+        }
+    }
+}
+
+impl Drop for PathAttempt<'_> {
+    fn drop(&mut self) {
+        tracing::debug!(target: "recovery::transport", blob_cid = %self.cid,
+            source_peer = %self.peer, transport = self.transport, "blob path finished");
+    }
+}
+
 type RacerResult = (String, std::time::Instant, Result<BlobFetchReply, String>);
 
 async fn race_batches(
@@ -238,13 +269,14 @@ async fn race_batches(
     budget: &FetchBudget,
     window: &super::transport_paths::DeliveryWindow,
 ) -> FetchOutcome {
+    let mut exhausted = FetchOutcome::Miss;
     let mut iter = connected.into_iter();
     // bounded-work: at most `budget.retries` batches of `parallelism` racers, each
     // racer bounded by `budget.stall_deadline`, the whole under `total_deadline`.
     for _ in 0..budget.retries.max(1) {
         let batch: Vec<String> = iter.by_ref().take(parallelism).collect();
         if batch.is_empty() {
-            return FetchOutcome::Miss;
+            break;
         }
         let mut in_flight: FuturesUnordered<tokio::task::JoinHandle<RacerResult>> =
             FuturesUnordered::new();
@@ -260,24 +292,26 @@ async fn race_batches(
                 .min(budget.stall_deadline);
             let started = std::time::Instant::now();
             let handle = tokio::spawn(async move {
-                let (reply_tx, reply_rx) = oneshot::channel();
-                if cmd_tx
-                    .send(crate::p2p::P2PCommand::FetchBlob {
+                // Count the path only after a queue slot is available. Waiting
+                // for that slot spends the same stall budget as the reply.
+                let request = async {
+                    let slot = cmd_tx
+                        .reserve()
+                        .await
+                        .map_err(|_| "swarm channel closed".to_string())?;
+                    let (reply_tx, reply_rx) = oneshot::channel();
+                    let _attempt = PathAttempt::start(cid, &peer_label, "libp2p");
+                    slot.send(crate::p2p::P2PCommand::FetchBlob {
                         peer_id,
                         cid,
                         reply: reply_tx,
-                    })
+                    });
+                    reply_rx.await.map_err(|_| "oneshot dropped".to_string())?
+                };
+                let reply = tokio::time::timeout(stall, request)
                     .await
-                    .is_err()
-                {
-                    return (peer_label, started, Err("swarm channel closed".to_string()));
-                }
-                match tokio::time::timeout(stall, reply_rx).await {
-                    Ok(Ok(Ok(reply))) => (peer_label, started, Ok(reply)),
-                    Ok(Ok(Err(e))) => (peer_label, started, Err(e)),
-                    Ok(Err(_)) => (peer_label, started, Err("oneshot dropped".to_string())),
-                    Err(_) => (peer_label, started, Err("stalled".to_string())),
-                }
+                    .unwrap_or_else(|_| Err("stalled".to_string()));
+                (peer_label, started, reply)
             });
             aborts.0.push(handle.abort_handle());
             in_flight.push(handle);
@@ -293,12 +327,24 @@ async fn race_batches(
                 crate::p2p::transport_paths::global().record(
                     &peer,
                     crate::p2p::transport_paths::Transport::Libp2p,
-                    crate::p2p::transport_paths::OpClass::Small,
+                    crate::p2p::transport_paths::OpClass::Bulk,
                     ok.then(|| started.elapsed()),
                     ok,
                     false,
                 );
             };
+            if matches!(&reply, Err(msg) if msg == crate::shard_service::BUSY) {
+                super::transport_paths::global().record(
+                    &peer,
+                    super::transport_paths::Transport::Libp2p,
+                    super::transport_paths::OpClass::Bulk,
+                    None,
+                    false,
+                    true,
+                );
+                exhausted = FetchOutcome::Busy;
+                continue;
+            }
             let Ok(reply) = reply else {
                 observe(false);
                 continue;
@@ -374,7 +420,7 @@ async fn race_batches(
         }
         // All in batch failed (stall, error, or a refused reply); try the next batch.
     }
-    FetchOutcome::Miss
+    exhausted
 }
 
 /// Persist verified bytes to the local blob store, record fetch-success in
@@ -666,6 +712,30 @@ mod tests {
         tampered[0] ^= 0x01;
         assert!(!verify_fetched_bytes(&tampered, &cid));
         assert!(!verify_fetched_bytes(&bytes, &compute_bytes_cid(b"other")));
+    }
+
+    #[tokio::test]
+    async fn duplicate_labels_do_not_retry_a_busy_device() {
+        let peer = test_peer_id().to_string();
+        let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(2);
+        let cid = compute_bytes_cid(b"busy");
+        let fetch = race_fetch(
+            &cid,
+            vec![peer.clone(), peer],
+            &tx,
+            |_| true,
+            2,
+            Duration::from_secs(1),
+        );
+        let serve = async {
+            let Some(crate::p2p::P2PCommand::FetchBlob { reply, .. }) = rx.recv().await else {
+                panic!("expected a fetch")
+            };
+            reply.send(Err(crate::shard_service::BUSY.into())).unwrap();
+        };
+        let (outcome, ()) = tokio::join!(fetch, serve);
+        assert!(matches!(outcome, FetchOutcome::Busy));
+        assert!(rx.try_recv().is_err());
     }
 
     /// The first verified reply wins and every other racer in the batch is

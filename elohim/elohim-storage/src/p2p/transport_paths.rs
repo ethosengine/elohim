@@ -2,10 +2,10 @@
 //! (spec `genesis/docs/superpowers/specs/2026-08-24-transport-self-awareness-diversity-harness-design.md` §3.1).
 //!
 //! **Race the cheap operations, select the expensive ones — and the races ARE
-//! the probe.** Small operations (a blob read-miss heal, a head-record fetch)
+//! the probe.** Small operations (such as a head-record fetch)
 //! already fire on both live planes and take the first verified answer; every
 //! such race yields a fresh RTT sample per plane at ~zero marginal cost. Bulk
-//! operations (the acquisition pull of a whole record + blob, a shard push)
+//! operations (including blob reads, shard recovery and shard pushes)
 //! SELECT one plane from those samples, because duplicating a large transfer
 //! is genuinely expensive. An exploration floor keeps the non-preferred live
 //! plane sampled so its recovery is detectable (C3) and a dynamic preference
@@ -382,7 +382,7 @@ impl DeliveryWindow {
             .unwrap_or(self.floor)
     }
     /// Only libp2p retries multiple batches. Rank within its original
-    /// connected candidate budget. The independent iroh race keeps its
+    /// connected candidate budget. The iroh path keeps its
     /// full rotated first batch, even if another peer has a faster path.
     pub(super) fn order_batches(&self, connected: &mut [String], capacity: usize) {
         if !self.batch_rates.is_empty() {
@@ -463,7 +463,7 @@ impl PathObservations {
                         .insert((peer.clone(), transport), allowance);
                 }
                 if rank && transport == Transport::Libp2p {
-                    // The dual-plane byte race records failures under Small.
+                    // A degraded control path also weakens a delivery estimate.
                     let raced = inner.get(&(peer.clone(), transport, OpClass::Small));
                     let degraded = path.state() == PathState::Degraded
                         || raced.is_some_and(|r| r.state() == PathState::Degraded);

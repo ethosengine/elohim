@@ -12,6 +12,7 @@ import {
   transferEvidence,
   verifiedOverlap,
   recoveryPeaks,
+  pathEvidence,
   type ManifestWire,
 } from '../rs-source-loss.helpers.js';
 
@@ -274,4 +275,52 @@ void test('count admissions for unrelated and failed races against the device li
   });
   assert.throws(() => recoveryPeaks([a, a]), /duplicate/);
   assert.throws(() => recoveryPeaks([admitted('a', Number.NaN)]), /missing/);
+});
+
+void test('path witnesses reject duplicate work and allow serial fallback or distinct holders', () => {
+  const units = new Set(['unit']);
+  const path = (transport: string, peer = 'james') =>
+    ['started', 'finished'].map(action => ({
+      message: `blob path ${action}`,
+      blob_cid: 'unit',
+      source_peer: peer,
+      transport,
+    }));
+  const served = { message: 'Serving shard', cid: 'unit' };
+  const a = path('iroh');
+  const b = path('libp2p');
+  const serial = pathEvidence([...a, ...b], [served], units);
+  assert.equal(serial.peak, 1);
+  assert.equal(serial.attempts.length, 2);
+  const other = [a[0], ...path('libp2p', 'other'), a[1]];
+  assert.equal(pathEvidence(other, [served], units).peak, 2);
+  assert.throws(() => pathEvidence([a[0], ...b, a[1]], [], units), /parallel paths/);
+  assert.throws(() => pathEvidence([...a, ...b], [served, served], units), /more than once/);
+  assert.throws(() => pathEvidence([a[0]], [], units), /still active/);
+  assert.throws(() => pathEvidence([], [served], units), /no path witness/);
+});
+
+void test('overlapping reservations cannot hide sequential path attempts', () => {
+  const units = new Set(['a', 'b']);
+  const peer = { peerId: 'james', irohNodeId: 'node' };
+  const leg = (cid: string, background: boolean) => {
+    const receipt = { blob_cid: cid, source_peer: 'james', source_node: 'node', transport: 'iroh' };
+    return [
+      { message: 'admitted unit race', shard_cid: cid, background },
+      { message: 'blob path started', ...receipt },
+      { message: 'blob path finished', ...receipt },
+      { message: 'share-blob received', ...receipt },
+      { message: 'unit race completed', shard_cid: cid, background },
+    ];
+  };
+  const a = leg('a', true);
+  const b = leg('b', false);
+  const sender = [...units].map(cid => ({ message: 'Serving shard', cid }));
+  const serial = [a[0], b[0], ...a.slice(1), ...b.slice(1)];
+  const overlap = [a[0], a[1], ...b, ...a.slice(2)];
+  assert.equal(
+    verifiedOverlap(serial, units, peer, pathEvidence(serial, sender, units)),
+    undefined
+  );
+  assert.ok(verifiedOverlap(overlap, units, peer, pathEvidence(overlap, sender, units)));
 });

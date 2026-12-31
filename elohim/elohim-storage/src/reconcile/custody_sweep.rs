@@ -420,6 +420,10 @@ impl FetchKicker for RaceFetchKicker {
                         );
                     }
                 }
+                FetchOutcome::Busy => {
+                    debug!(target: "elohim_storage::reconcile", hash = %hash_owned,
+                        "holder at capacity, deferring until the next sweep");
+                }
                 FetchOutcome::Miss => {
                     debug!(
                         target: "elohim_storage::reconcile",

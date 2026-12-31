@@ -54,6 +54,7 @@ import {
   transferEvidence,
   verifiedOverlap,
   recoveryPeaks,
+  pathEvidence,
   type ManifestWire,
   type Placement,
   type TransferSource,
@@ -83,6 +84,7 @@ interface DrillState {
   mixedProfile?: boolean;
   adoptionId?: string;
   beforeAdoption?: string;
+  beforeServing?: string;
   transferLog?: string;
   reconstructedBy?: HouseholdPeerName;
   reconstructedHash?: string;
@@ -670,6 +672,7 @@ When(
     const path = peerLogPath('jessica');
     const before = await readFile(path, 'utf8');
     state.beforeAdoption = before;
+    state.beforeServing = await readFile(peerLogPath('james'), 'utf8');
     assert.ok(state.adoptionId);
     const blobCid = artifact(this).hash;
     const revision = await fetch(`${peerUrl('james')}/db/content/${state.adoptionId}`, {
@@ -721,14 +724,19 @@ Then(
       state.placement.stripes.flatMap(stripe => stripe.shards.map(shard => shard.cid))
     );
     const james = await jsonAt<TransferSource>(peerUrl('james'), '/p2p/status');
-    const overlap = verifiedOverlap(fields, units, james);
-    assert.ok(overlap, 'no overlapping verified transfers');
     const peaks = recoveryPeaks(fields);
     assert.ok(
       peaks.races === 2 && peaks.bytes <= 8 * 1024 * 1024,
       'expected two concurrent recovery slots within 8 MiB'
     );
-    this.attach(JSON.stringify({ overlap, peaks }), 'application/json');
+    const sender = await readFile(peerLogPath('james'), 'utf8');
+    const before = state.beforeServing;
+    assert.ok(before !== undefined && sender.startsWith(before), 'holder log rotated');
+    const paths = pathEvidence(fields, logFields(sender.slice(before.length)), units);
+    const overlap = verifiedOverlap(fields, units, james, paths);
+    this.attach(JSON.stringify({ overlap, peaks, paths }), 'application/json');
+    assert.equal(paths.peak, 2, 'expected two active paths across the admitted races');
+    assert.ok(overlap, 'no overlapping verified paths from James');
   }
 );
 
