@@ -160,9 +160,8 @@ pub async fn race_fetch_budgeted(
 ) -> FetchOutcome {
     race_planned(
         cid,
-        candidates,
+        connected_labels(&candidates, is_connected),
         cmd_tx,
-        is_connected,
         parallelism,
         budget,
         &super::transport_paths::DeliveryWindow::fixed(budget.stall_deadline),
@@ -170,18 +169,23 @@ pub async fn race_fetch_budgeted(
     .await
 }
 
+pub(super) fn connected_labels(labels: &[String], connected: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    labels
+        .iter()
+        .filter(|p| connected(p) && seen.insert(p.as_str()))
+        .cloned()
+        .collect()
+}
+
 pub(super) async fn race_planned(
     cid: &ByteCid,
-    candidates: Vec<String>,
+    mut connected: Vec<String>,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
-    is_connected: impl Fn(&str) -> bool,
     parallelism: usize,
     budget: &FetchBudget,
     window: &super::transport_paths::DeliveryWindow,
 ) -> FetchOutcome {
-    let mut connected: Vec<String> = candidates.into_iter().filter(|p| is_connected(p)).collect();
-    let mut seen = std::collections::HashSet::new();
-    connected.retain(|peer| seen.insert(peer.clone()));
     window.order_batches(
         &mut connected,
         parallelism.max(1).saturating_mul(budget.retries.max(1)),

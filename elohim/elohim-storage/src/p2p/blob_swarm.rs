@@ -120,6 +120,8 @@ pub struct SwarmFetchOutcome {
     pub bytes: Option<Vec<u8>>,
     pub shards_fetched: usize,
     pub shards_failed: usize,
+    /// At least one unit was deferred by its holder's service limit.
+    pub busy: bool,
     /// Distinct peers that actually served a shard over the network this
     /// round (excludes shards that were already local) — the number the
     /// exponential-curve measure (plan W4.3) reads.
@@ -281,6 +283,7 @@ async fn fetch_units(
             bytes: None,
             shards_fetched: 0,
             shards_failed: manifest.custody_units().len(),
+            busy: false,
             distinct_source_peers: 0,
             elapsed: started.elapsed(),
         };
@@ -309,6 +312,7 @@ async fn fetch_units(
             bytes: None,
             shards_fetched: 0,
             shards_failed: units.len(),
+            busy: false,
             distinct_source_peers: 0,
             elapsed: started.elapsed(),
         };
@@ -382,6 +386,7 @@ async fn fetch_units(
             .get(&units[index])
             .is_some_and(|hosts| hosts.iter().any(|p| params.connected.contains(p)))
     });
+    let mut busy = false;
     let mut scheduled_units = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
     let pool = db.pool().cloned();
@@ -418,7 +423,13 @@ async fn fetch_units(
             if let Ok(bytes) = held {
                 return (index, shard_cid, Ok(bytes.to_vec()), permit);
             }
-            let fanout = per_shard_parallelism.min(candidates.len());
+            // Reserve for the same reachable holders that will be dispatched.
+            // A disconnected label cannot occupy a second reply's worth of bytes.
+            let targets = Targets::resolve(&candidates, |p| connected.contains(p));
+            let fanout = per_shard_parallelism.min(targets.len());
+            if targets.len() == 0 {
+                return (index, shard_cid, Err(FetchOutcome::NoCandidates), permit);
+            }
             let Some(per_shard_parallelism) = admission.reserve(&mut permit, size, fanout).await
             else {
                 return (index, shard_cid, Err(FetchOutcome::BudgetExhausted), permit);
@@ -450,9 +461,8 @@ async fn fetch_units(
             let shard_fetch_started = Instant::now();
             let outcome = race_unit(
                 &shard_cid,
-                candidates,
+                targets,
                 cmd_tx,
-                |p: &str| connected.contains(p),
                 per_shard_parallelism,
                 &per_peer_timeout,
             )
@@ -522,6 +532,7 @@ async fn fetch_units(
             FetchOutcome::Busy => {
                 // Extra parity requests would put more work on the same
                 // saturated holder. Leave the gap for the next draw.
+                busy = true;
                 crate::metrics::inc_blob_swarm_shard_fetched("busy");
                 continue;
             }
@@ -579,6 +590,7 @@ async fn fetch_units(
         bytes,
         shards_fetched,
         shards_failed,
+        busy,
         distinct_source_peers: source_peers.len(),
         elapsed: started.elapsed(),
     }
@@ -612,6 +624,8 @@ pub enum SwarmRaceOutcome {
         manifest: Box<ShardManifest>,
         missing_shards: usize,
     },
+    /// A holder requested backoff. This does not establish absence.
+    Busy,
     Miss,
     NoCandidates,
 }
@@ -718,9 +732,8 @@ async fn fetch_composite(
             FetchOutcome::Miss | FetchOutcome::NoCandidates if local.is_some() => {
                 Box::new(local.expect("guarded local layout"))
             }
-            FetchOutcome::Busy | FetchOutcome::Miss | FetchOutcome::BudgetExhausted => {
-                return SwarmRaceOutcome::Miss
-            }
+            FetchOutcome::Busy => return SwarmRaceOutcome::Busy,
+            FetchOutcome::Miss | FetchOutcome::BudgetExhausted => return SwarmRaceOutcome::Miss,
             FetchOutcome::NoCandidates => return SwarmRaceOutcome::NoCandidates,
         }
     };
@@ -754,6 +767,7 @@ async fn fetch_composite(
                 source_peer: "swarm".to_string(),
             }
         }
+        None if swarm_outcome.busy => SwarmRaceOutcome::Busy,
         None => SwarmRaceOutcome::ManifestPersistedIncomplete {
             manifest,
             missing_shards: swarm_outcome.shards_failed,
@@ -847,11 +861,34 @@ pub fn enrich_candidates(
         .collect()
 }
 
+enum Targets {
+    Libp2p(Vec<String>),
+    #[cfg(feature = "p2p-iroh")]
+    Dual(&'static crate::p2p_iroh::IrohFetchLeg, Vec<paths::Holder>),
+}
+
+impl Targets {
+    fn resolve(labels: &[String], connected: impl Fn(&str) -> bool) -> Self {
+        #[cfg(feature = "p2p-iroh")]
+        if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
+            let enriched = enrich_candidates(labels, &leg.book().snapshot(None));
+            if enriched.iter().any(|c| c.iroh_addr.is_some()) {
+                return Self::Dual(leg, paths::distinct(enriched, &connected));
+            }
+        }
+        Self::Libp2p(super::blob_fetch::connected_labels(labels, connected))
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Libp2p(peers) => peers.len(),
+            #[cfg(feature = "p2p-iroh")]
+            Self::Dual(_, holders) => holders.len(),
+        }
+    }
+}
+
 /// Fetch via the eligible paths, including iroh when registered.
-///
-/// Drop-in for `race_fetch` (identical signature and `FetchOutcome`), so the
-/// heal-on-read call sites change by one identifier. On a libp2p-only node it
-/// IS `race_fetch` — same call, no wrapper future, no allocation.
 ///
 /// Bound: the admitted width covers both transports together. A holder
 /// gets one active path and at most one alternate on failure.
@@ -865,9 +902,8 @@ pub async fn race_fetch_dual(
 ) -> FetchOutcome {
     race_unit(
         blob_cid,
-        candidates,
+        Targets::resolve(&candidates, is_connected),
         cmd_tx,
-        is_connected,
         parallelism,
         &DeliveryWindow::fixed(per_peer_timeout),
     )
@@ -876,36 +912,28 @@ pub async fn race_fetch_dual(
 
 async fn race_unit(
     blob_cid: &ByteCid,
-    candidates: Vec<String>,
+    targets: Targets,
     cmd_tx: &mpsc::Sender<crate::p2p::P2PCommand>,
-    is_connected: impl Fn(&str) -> bool + Sync,
     parallelism: usize,
     window: &DeliveryWindow,
 ) -> FetchOutcome {
-    #[cfg(feature = "p2p-iroh")]
-    if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
-        return paths::race_holders(
-            leg,
-            blob_cid,
-            candidates,
-            cmd_tx,
-            &is_connected,
-            parallelism,
-            window,
-        )
-        .await;
+    match targets {
+        #[cfg(feature = "p2p-iroh")]
+        Targets::Dual(leg, holders) => {
+            paths::race_holders(leg, blob_cid, holders, cmd_tx, parallelism, window).await
+        }
+        Targets::Libp2p(peers) => {
+            race_planned(
+                blob_cid,
+                peers,
+                cmd_tx,
+                parallelism,
+                &FetchBudget::for_stall(window.longest()),
+                window,
+            )
+            .await
+        }
     }
-
-    race_planned(
-        blob_cid,
-        candidates,
-        cmd_tx,
-        &is_connected,
-        parallelism,
-        &FetchBudget::for_stall(window.longest()),
-        window,
-    )
-    .await
 }
 
 #[cfg(test)]
@@ -1028,6 +1056,74 @@ mod tests {
         }
         assert!(races.ready.is_empty());
         assert_eq!(races.missing, 1);
+    }
+
+    #[tokio::test]
+    async fn busy_defers_the_gap_until_a_new_draw_without_spending_parity() {
+        let (manifest, shards) = rs_4_7(b"first stripe");
+        let store = BlobStore::new_memory();
+        for bytes in &shards[0][..3] {
+            store.store(bytes).await.unwrap();
+        }
+        let pool = crate::test_util::test_pool();
+        crate::db::shard_manifests::record_generated_manifest(
+            &mut pool.get().unwrap(),
+            "busy",
+            "lamad",
+            &manifest,
+        )
+        .unwrap();
+        let peer = libp2p::PeerId::random().to_string();
+        let (tx, mut rx) = mpsc::channel(4);
+        let params = SwarmFetchParams {
+            cmd_tx: &tx,
+            connected: &HashSet::from([peer.clone()]),
+            per_shard_parallelism: 2,
+            total_inflight: 2,
+            per_peer_timeout: Duration::from_secs(2),
+            self_cid: "reader",
+            blob_store: &store,
+        };
+        let whole = compute_bytes_cid(b"another payload");
+        let unit = manifest.stripes[0].shards[3].cid;
+        let responder = tokio::spawn(async move {
+            for (i, expected) in [whole, unit, unit].into_iter().enumerate() {
+                let Some(crate::p2p::P2PCommand::FetchBlob { cid, reply, .. }) = rx.recv().await
+                else {
+                    panic!("expected a fetch");
+                };
+                assert_eq!(cid, expected);
+                let answer = if i == 2 {
+                    Ok(crate::p2p::blob_fetch::BlobFetchReply::Bytes(
+                        shards[0][3].clone(),
+                    ))
+                } else {
+                    Err(crate::shard_service::BUSY.into())
+                };
+                assert!(reply.send(answer).is_ok());
+            }
+        });
+        for (i, cid) in [&whole, &manifest.blob_cid, &manifest.blob_cid]
+            .into_iter()
+            .enumerate()
+        {
+            let result = race_fetch_with_swarm(
+                cid,
+                vec![peer.clone()],
+                &pool,
+                "2020-01-01T00:00:00Z",
+                &params,
+            )
+            .await;
+            if i == 2 {
+                assert!(
+                    matches!(result, SwarmRaceOutcome::Reconstructible { bytes, .. } if bytes == b"first stripe")
+                );
+            } else {
+                assert!(matches!(result, SwarmRaceOutcome::Busy));
+            }
+        }
+        responder.await.unwrap();
     }
 
     #[tokio::test]

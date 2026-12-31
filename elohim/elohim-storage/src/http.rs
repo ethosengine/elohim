@@ -4697,7 +4697,7 @@ impl HttpServer {
                     .unwrap()
             }
             BlobHealOutcome::Syncing { started } => {
-                debug!(hash = %hash, background_fetch = started, "Fix B: heal budget expired — returning syncing 503");
+                debug!(hash = %hash, background_fetch = started, "blob heal deferred — returning syncing 503");
                 // Only the stripe scan observed an individual missing unit.
                 let observed = manifest
                     .zip(local_gap.as_ref())
@@ -5242,6 +5242,11 @@ impl HttpServer {
                                 "blob heal: Q3/Q4 manifest persisted but swarm shard-fetch incomplete; returning 404"
                             );
                             BlobHealOutcome::NotFound
+                        }
+                        crate::p2p::blob_swarm::SwarmRaceOutcome::Busy => {
+                            // The holder explicitly requested backoff. No work
+                            // remains in flight on behalf of this caller.
+                            BlobHealOutcome::Syncing { started: false }
                         }
                         crate::p2p::blob_swarm::SwarmRaceOutcome::Miss => {
                             info!(

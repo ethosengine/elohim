@@ -340,12 +340,13 @@ mod restore {
             ..Default::default()
         });
         let peer = libp2p::PeerId::from(libp2p::identity::Keypair::generate_ed25519().public());
-        let peers = vec![peer.to_string()];
+        // Inventory still includes the stopped publisher and an alias.
+        let peers = vec!["offline".to_string(), peer.to_string(), peer.to_string()];
         let (tx, mut rx) = mpsc::channel(8);
         let params = SwarmFetchParams {
             cmd_tx: &tx,
-            connected: &peers.iter().cloned().collect::<HashSet<_>>(),
-            per_shard_parallelism: 1,
+            connected: &HashSet::from([peer.to_string()]),
+            per_shard_parallelism: 3,
             total_inflight: 4,
             per_peer_timeout: Duration::from_secs(60),
             self_cid: "reader",
@@ -360,6 +361,11 @@ mod restore {
             response = rx.recv() => response.unwrap(),
             _ = &mut repair => panic!("repair completed without a transfer"),
         };
+        assert_eq!(
+            reader.recovery.get().unwrap().active_bytes(),
+            4 * MIB as u32,
+            "one reachable holder costs one reply even with stale inventory"
+        );
         let mut queued = Box::pin(pull());
         assert!(queued.as_mut().now_or_never().is_none());
         let state = pool.state();

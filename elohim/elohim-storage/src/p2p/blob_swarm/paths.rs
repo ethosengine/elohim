@@ -1,8 +1,7 @@
 //! Race holders within the width already reserved by the caller. A second
 //! transport to one holder is a fallback, never another parallel candidate.
 use super::{
-    enrich_candidates, plan_race_legs, ByteCid, DeliveryWindow, FetchBudget, FetchCandidate,
-    FetchOutcome, RaceLegs,
+    plan_race_legs, ByteCid, DeliveryWindow, FetchBudget, FetchCandidate, FetchOutcome, RaceLegs,
 };
 use crate::p2p::{
     blob_fetch::{race_planned, PathAttempt},
@@ -16,7 +15,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::warn;
 
-struct Holder {
+pub(super) struct Holder {
     candidate: FetchCandidate,
     connected: bool,
 }
@@ -24,12 +23,9 @@ struct Holder {
 // A book entry can be reached under a peer id, agent hint or node id.
 // Coalesce aliases for scheduling only. Prefer a connected inventory label
 // so combining the paths cannot discard a usable libp2p fallback.
-fn holders(
+pub(super) fn distinct(
     candidates: Vec<FetchCandidate>,
     is_connected: &impl Fn(&str) -> bool,
-    width: usize,
-    budget: &FetchBudget,
-    window: &DeliveryWindow,
 ) -> Vec<Holder> {
     let mut labels = HashSet::new();
     let mut nodes = HashMap::new();
@@ -58,6 +54,15 @@ fn holders(
             connected,
         });
     }
+    unique
+}
+
+fn holders(
+    unique: Vec<Holder>,
+    width: usize,
+    budget: &FetchBudget,
+    window: &DeliveryWindow,
+) -> Vec<Holder> {
     // Preserve the rotated iroh batch, including iroh-only holders.
     // Rank connected peers inside their existing retry budget.
     let limit = width.saturating_mul(budget.retries.max(1));
@@ -99,28 +104,14 @@ fn holders(
 pub(super) async fn race_holders(
     leg: &IrohFetchLeg,
     cid: &ByteCid,
-    candidates: Vec<String>,
+    candidates: Vec<Holder>,
     cmd_tx: &mpsc::Sender<P2PCommand>,
-    is_connected: &(impl Fn(&str) -> bool + Sync),
     parallelism: usize,
     window: &DeliveryWindow,
 ) -> FetchOutcome {
     let budget = FetchBudget::for_stall(window.longest());
     let width = parallelism.max(1);
-    let enriched = enrich_candidates(&candidates, &leg.book().snapshot(None));
-    if !enriched.iter().any(|c| c.iroh_addr.is_some()) {
-        return race_planned(
-            cid,
-            candidates,
-            cmd_tx,
-            is_connected,
-            width,
-            &budget,
-            window,
-        )
-        .await;
-    }
-    let targets = holders(enriched, is_connected, width, &budget, window);
+    let targets = holders(candidates, width, &budget, window);
     let race = race_targets(targets, width, |holder| async move {
         let FetchCandidate { peer_id, iroh_addr } = holder.candidate;
         let eligible: &[Transport] = match plan_race_legs(
@@ -141,16 +132,7 @@ pub(super) async fn race_holders(
             async move {
                 match transport {
                     Transport::Libp2p => {
-                        race_planned(
-                            cid,
-                            vec![peer_id.clone()],
-                            cmd_tx,
-                            |_| true,
-                            1,
-                            &budget,
-                            window,
-                        )
-                        .await
+                        race_planned(cid, vec![peer_id.clone()], cmd_tx, 1, &budget, window).await
                     }
                     Transport::Iroh => {
                         let addr = iroh_addr.as_ref().expect("eligible iroh route");
@@ -399,8 +381,7 @@ mod tests {
     fn targets(items: Vec<FetchCandidate>, width: usize) -> Vec<Holder> {
         let stall = Duration::from_secs(1);
         holders(
-            items,
-            &|id| id.starts_with("connected"),
+            distinct(items, &|id| id.starts_with("connected")),
             width,
             &FetchBudget::for_stall(stall),
             &DeliveryWindow::fixed(stall),

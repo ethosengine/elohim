@@ -558,6 +558,9 @@ impl BlobPuller for RaceFetchPuller {
                     manifest.blob_cid
                 ),
             },
+            SwarmRaceOutcome::Busy => {
+                PullOutcome::Failed("holder busy, retry on the next sweep".to_string())
+            }
             SwarmRaceOutcome::Miss => PullOutcome::Miss { asked },
             SwarmRaceOutcome::NoCandidates => PullOutcome::NoCandidates,
         }
