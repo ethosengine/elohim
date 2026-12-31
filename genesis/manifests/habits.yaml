@@ -185,10 +185,10 @@ habits:
     checks:
       - "a2o @concern:blob-durability — 9 scenarios across genesis/a2o/features/resilience/ (governed-distribution, salvage-placement, chaos-peer-churn, grandma-photos-survive-node-loss, app-blob-heal-on-read, observable-distribution, resilience-dimensions, household-diversity-dataplane)"
     evidence: >
-      DELTA 2026-12-31 (Path-contention, Repair-contention, status unchanged). On 1bf815e9a8 with Matthew stopped, two slots and 8 MiB each, James at 4 MiB/s, Jessica at 32 MiB/s and her read budget at 15 s, @rs-adoption verified both 68 MiB reads without retries. Libp2p 015615Z took 9.43 and 13.32 s. Dual 015805Z took 9.55 and 13.80 s with two libp2p and three iroh replies. Each run served five distinct shards once, overlapped a verified reader and repair, peaked at two paths and 8 MiB and completed the revised head repair. These are household observations only. The 57 focused Rust tests cover busy deferral, retry and serial fallback under a simulated stall. Live remote cancellation and independent sites remain unproven. Retain earlier 202b1ba168 runs 010235Z (already warm), 010601Z (one reachable holder reserved two replies) and 011132Z (Matthew restore timeout). Default-policy delivery 020016Z and readiness 020439Z passed all 185 steps on the revision. Reports, profiles and transfer logs remain in pantry-paths-1231 despite incomplete feedback capture.
-    evidence-fingerprint: sha256:cb6598eac0a44266
-    evidence-bytes: 49440
-    evidence-entries: 47
+      DELTA 2026-12-31 (Archive-yield, Store-retention, Store-pressure, status unchanged). At b987f5df2f the simulated 4 MiB upload clock measured idle and loaded draws at 1 and 2 s for James, 125 and 250 ms for Jessica. Each admitted two transfers at 8 MiB peak, queued one archive job, paced three, refused one excess reply and completed the last archive job at 3 s and 375 ms respectively. Local leases protected 8 bytes after 5 expired and a 1,148,075-byte shared chunk survived deletion and restart. The temporary 131072-byte fixture peaked at capacity, refused eight writes, served committed reads within 536 microseconds and accepted the retry after reclamation. The reservoir separately withheld repair at its 4096-byte quota and restored after release. These fixtures exercise scheduling, local lease ownership and injected volume limits. They leave durable pledge and pin integration, physical device saturation and live archive throughput open. The elohim-storage, elohim-blob-store, rust-style and gherkin-prepush-lint recipes exited 0. Flow context reported no covering gate for the inspected source paths.
+    evidence-fingerprint: sha256:f41bc3bf3ca56a4f
+    evidence-bytes: 51639
+    evidence-entries: 49
     refs:
       - "genesis/data/timeline/backlog/dataplane-peer-fallback-and-blob-replication.md"
       - "memory: project_dataplane_next_lens_diversity_placement (1a+1b landed; prod join dormant)"
