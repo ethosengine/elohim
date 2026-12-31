@@ -41,22 +41,24 @@ pub fn get_required_permission(operation: &str) -> Option<PermissionLevel> {
         | "storage_info"
         | "dump_network_stats" => Some(PermissionLevel::Public),
 
-        // Authenticated - normal dev workflow
+        // Authenticated - names of what is installed
+        "list_dnas" | "list_cell_ids" | "get_dna_definition" => {
+            Some(PermissionLevel::Authenticated)
+        }
+
+        // Admin - operations that act on a cell the caller names. Hosted sign-in
+        // uses `POST /hc/connect`.
         "generate_agent_pub_key"
         | "grant_zome_call_capability"
         | "revoke_zome_call_capability"
         | "attach_app_interface"
         | "issue_app_authentication_token"
         | "list_capability_grants"
-        | "list_dnas"
-        | "list_cell_ids"
-        | "get_dna_definition"
         | "dump_state"
         | "dump_full_state"
-        | "dump_op_timings" => Some(PermissionLevel::Authenticated),
-
+        | "dump_op_timings"
         // Admin - dangerous/destructive operations
-        "install_app"
+        | "install_app"
         | "enable_app"
         | "disable_app"
         | "uninstall_app"
@@ -133,17 +135,41 @@ mod tests {
     #[test]
     fn test_authenticated_operations() {
         assert!(!is_operation_allowed(
-            "generate_agent_pub_key",
+            "list_cell_ids",
             PermissionLevel::Public
         ));
         assert!(is_operation_allowed(
-            "generate_agent_pub_key",
+            "list_cell_ids",
             PermissionLevel::Authenticated
         ));
         assert!(is_operation_allowed(
-            "generate_agent_pub_key",
+            "list_cell_ids",
             PermissionLevel::Admin
         ));
+    }
+
+    #[test]
+    fn operations_on_a_named_cell_use_the_admin_level() {
+        for operation in [
+            "generate_agent_pub_key",
+            "grant_zome_call_capability",
+            "revoke_zome_call_capability",
+            "attach_app_interface",
+            "issue_app_authentication_token",
+            "list_capability_grants",
+            "dump_state",
+            "dump_full_state",
+            "dump_op_timings",
+        ] {
+            assert!(
+                !is_operation_allowed(operation, PermissionLevel::Authenticated),
+                "{operation} requires the admin level"
+            );
+            assert!(
+                is_operation_allowed(operation, PermissionLevel::Admin),
+                "{operation} is allowed at the admin level"
+            );
+        }
     }
 
     #[test]
@@ -162,7 +188,7 @@ mod tests {
             "dump_op_timings",
             PermissionLevel::Public
         ));
-        assert!(is_operation_allowed(
+        assert!(!is_operation_allowed(
             "dump_op_timings",
             PermissionLevel::Authenticated
         ));

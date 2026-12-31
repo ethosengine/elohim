@@ -114,13 +114,10 @@ pub async fn run_proxy(
                         }
                     }
                 }
-                Ok(Message::Text(text)) => {
-                    // Forward text messages (shouldn't happen with Holochain, but handle it)
-                    let mut sink = conductor_sink_for_client.lock().await;
-                    if let Err(e) = sink.send(Message::Text(text)).await {
-                        error!("Failed to send text to conductor: {}", e);
-                        break;
-                    }
+                Ok(Message::Text(_)) => {
+                    // Holochain speaks binary only, so a text frame is dropped, as
+                    // the pool and NATS admin proxies already do.
+                    warn!("Dropping text frame on the admin interface");
                 }
                 Ok(Message::Ping(data)) => {
                     let mut sink = conductor_sink_for_client.lock().await;
