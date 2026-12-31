@@ -125,7 +125,7 @@ copy_text_font() {
         [[ "$block" == *"$want"* ]] \
           || fail "package $package: $sheet has no usable block for $name (no \"$want\"). Did the package's CSS change shape?"
       done
-      echo "$block" >> "$dir/google-fonts.css"
+      echo "$block" >> "$dir/text-fonts.css"
     done
   done
   echo "$family: done"

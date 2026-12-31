@@ -145,7 +145,7 @@ test('writes the files index.html links, and the fonts they name', t => {
     Object.keys(files).sort(),
     [
       'fontawesome/all.min.css',
-      'google/google-fonts.css',
+      'google/text-fonts.css',
       'material-icons/material-icons.css',
       'material-icons/material-icons.woff2',
       ...Object.keys(LICENSES),
@@ -163,6 +163,16 @@ test('writes the files index.html links, and the fonts they name', t => {
     files['material-icons/material-icons.css'],
     /font-family: 'Material Icons';[\s\S]*\.material-icons \{/
   );
+});
+
+test('index.html links the font sheets by their exact paths', t => {
+  const f = fixture(t);
+  passes(f.run());
+  const html = readFileSync(new URL('../../src/index.html', import.meta.url), 'utf8');
+  const links = [...html.matchAll(/href="assets\/fonts\/([^"]+)"/g)].map(([, path]) => path);
+  const sheets = Object.keys(snapshot(f.fonts)).filter(path => path.endsWith('.css'));
+  // A peer refuses a release whose page links a path that is not a file in it, query included.
+  assert.deepEqual(links.sort(), sheets.sort());
 });
 
 test('each font has its licence beside it, or named in its stylesheet', t => {
@@ -198,7 +208,7 @@ test('a missing licence fails, names it, and leaves no fonts directory', t => {
 test('keeps the family names, weights, styles, subsets and unicode ranges', t => {
   const f = fixture(t);
   passes(f.run());
-  const css = readFileSync(join(f.fonts, 'google/google-fonts.css'), 'utf8');
+  const css = readFileSync(join(f.fonts, 'google/text-fonts.css'), 'utf8');
   const faces = [...css.matchAll(/\/\* (\S+) \*\/\n@font-face \{\n([^}]*)\}/g)].map(
     ([, subset, body]) => ({
       subset,
@@ -295,7 +305,7 @@ test('a second run gives the same files, and an earlier download is replaced', t
   assert.deepEqual(snapshot(f.fonts), first);
   // What the downloading script left behind: hashed names, and files under names still in use.
   put(join(f.fonts, 'google/o-0bIpQlx3QUlC5A4PNB6Ryti20.woff2'), 'old');
-  put(join(f.fonts, 'google/google-fonts.css'), 'old');
+  put(join(f.fonts, 'google/text-fonts.css'), 'old');
   put(join(f.fonts, 'webfonts/fa-solid-900.woff2'), 'old');
   passes(f.run());
   assert.deepEqual(snapshot(f.fonts), first);
