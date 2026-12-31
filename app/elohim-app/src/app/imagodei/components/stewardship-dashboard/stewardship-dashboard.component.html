@@ -1,173 +1,80 @@
-<div class="stewardship-dashboard">
-  <!-- Header -->
-  <div class="dashboard-header">
-    <div class="header-content">
-      <h1>Stewardship Dashboard</h1>
-      <p class="subtitle">Content you steward and recognition you've accumulated</p>
-    </div>
-    <button type="button" class="btn btn-secondary" (click)="refresh()" [disabled]="isLoading()">
-      <span class="material-icons" aria-hidden="true">refresh</span>
-      Refresh
-    </button>
-  </div>
+<div class="page el-page">
+  <elohim-page-header>
+    <h1 slot="heading">Stewardship</h1>
+    <p slot="purpose">
+      The content you look after, and the recognition that comes with caring for it.
+    </p>
+    <a slot="actions" routerLink="/identity/stewardship/capabilities">Limits on your account</a>
+  </elohim-page-header>
 
-  <!-- Loading State -->
-  @if (isLoading()) {
-    <div class="loading-state">
-      <div class="spinner-large"></div>
-      <p>Loading your stewardship portfolio...</p>
-    </div>
-  }
-
-  <!-- Error State -->
-  @if (error() && !isLoading()) {
-    <div class="error-banner" role="alert">
-      <span class="error-icon">!</span>
-      <span>{{ error() }}</span>
-      <button type="button" class="error-dismiss" (click)="clearError()">Dismiss</button>
-    </div>
-  }
-
-  <!-- Main Content -->
-  @if (!isLoading() && !error()) {
-    <!-- Stats Overview -->
-    <div class="stats-grid">
-      <div class="stat-card">
-        <div class="stat-icon">
-          <span class="material-icons" aria-hidden="true">library_books</span>
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ contentCount() }}</span>
-          <span class="stat-label">Content Stewarded</span>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-icon recognition">
-          <span class="material-icons" aria-hidden="true">star</span>
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ formatRecognition(totalRecognition()) }}</span>
-          <span class="stat-label">Recognition Accumulated</span>
-        </div>
-      </div>
-
-      <div class="stat-card" [class.has-disputes]="disputeCount() > 0">
-        <div class="stat-icon disputes">
-          <span class="material-icons" aria-hidden="true">gavel</span>
-        </div>
-        <div class="stat-content">
-          <span class="stat-value">{{ disputeCount() }}</span>
-          <span class="stat-label">Active Disputes</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Allocations List -->
-    <div class="allocations-section">
-      <div class="section-header">
-        <h2>Your Stewardship Allocations</h2>
-        @if (hasAllocations()) {
-          <span class="allocation-count">{{ allocations().length }} items</span>
+  @if (panel(); as state) {
+    <elohim-state-panel [attr.state]="state" (retry)="refresh()">
+      @switch (state) {
+        @case ('loading') {
+          <h2 slot="heading">Reading what you look after</h2>
         }
-      </div>
-
-      @if (!hasAllocations()) {
-        <div class="empty-state">
-          <span class="material-icons empty-icon" aria-hidden="true">inventory_2</span>
-          <h3>No Stewardship Allocations Yet</h3>
-          <p>You haven't been assigned as steward for any content yet.</p>
-          <p class="hint">Stewardship is assigned when you create or contribute to content.</p>
-        </div>
-      } @else {
-        <div class="allocations-table">
-          <div class="table-header">
-            <span class="col-content">Content</span>
-            <span class="col-ratio">Your Share</span>
-            <span class="col-recognition">Recognition</span>
-            <span class="col-state">Status</span>
-            <span class="col-actions">Actions</span>
-          </div>
-
-          @for (item of allocations(); track item.allocation.id) {
-            <div
-              class="allocation-row"
-              [class.disputed]="item.allocation.governanceState === 'disputed'"
-            >
-              <div class="col-content">
-                <a
-                  [routerLink]="['/learn/content', item.allocation.contentId]"
-                  class="content-link"
-                >
-                  {{ item.contentTitle }}
-                </a>
-                <span class="content-id">{{ item.allocation.contentId }}</span>
-              </div>
-
-              <div class="col-ratio">
-                <div class="ratio-bar">
-                  <div
-                    class="ratio-fill"
-                    [style.width.%]="item.allocation.allocationRatio * 100"
-                  ></div>
-                </div>
-                <span class="ratio-text">{{ formatRatio(item.allocation.allocationRatio) }}</span>
-              </div>
-
-              <div class="col-recognition">
-                <span class="recognition-value">
-                  {{ formatRecognition(item.allocation.recognitionAccumulated) }}
-                </span>
-              </div>
-
-              <div class="col-state">
-                <span class="state-badge" [attr.data-state]="item.stateColor">
-                  {{ item.stateLabel }}
-                </span>
-              </div>
-
-              <div class="col-actions">
-                <a
-                  [routerLink]="['/learn/content', item.allocation.contentId]"
-                  class="btn-icon"
-                  title="View content"
-                >
-                  <span class="material-icons" aria-hidden="true">visibility</span>
-                </a>
-                @if (item.allocation.governanceState === 'disputed') {
-                  <button type="button" class="btn-icon warning" title="View dispute">
-                    <span class="material-icons" aria-hidden="true">warning</span>
-                  </button>
-                }
-              </div>
-            </div>
-          }
-        </div>
+        @case ('empty') {
+          <h2 slot="heading">You do not look after any content yet</h2>
+          <p>
+            Content comes into your care when you make it, or when others agree that you should
+            share in it.
+          </p>
+          <a slot="action" [href]="lamadHref">Find something to learn</a>
+        }
+        @default {
+          <h2 slot="heading">We couldn't load what you look after</h2>
+          <p>{{ error() }}</p>
+        }
       }
-    </div>
-
-    <!-- Info Section -->
-    <div class="info-section">
-      <h3>About Stewardship</h3>
+    </elohim-state-panel>
+  } @else {
+    <section class="part" aria-labelledby="care-heading">
+      <h2 id="care-heading">In your care</h2>
       <p>
-        As a steward, you care for content and receive recognition for its value to the community.
-        Stewardship can be shared among multiple contributors based on their relationship to the
-        content.
+        {{ contentCount() }} {{ contentCount() === 1 ? 'item' : 'items' }}, with
+        {{ formatRecognition(totalRecognition()) }} in recognition so far.
+        @if (disputeCount() > 0) {
+          {{ disputeCount() }} {{ disputeCount() === 1 ? 'is' : 'are' }} in dispute:
+          <a routerLink="/community/governance/challenges">see the challenges</a>
+          .
+        }
       </p>
-      <ul>
-        <li>
-          <strong>Allocation Ratio</strong>
-          - Your share of recognition for this content
-        </li>
-        <li>
-          <strong>Recognition</strong>
-          - Value accumulated from community engagement
-        </li>
-        <li>
-          <strong>Disputes</strong>
-          - Challenges to allocation that require Elohim governance
-        </li>
-      </ul>
-    </div>
+      <elohim-card-grid surface style="--elohim-card-grid-min: 18rem">
+        @for (item of allocations(); track item.allocation.id) {
+          <article class="part">
+            <h3>
+              <a [routerLink]="['/epr', item.allocation.contentId]">{{ item.contentTitle }}</a>
+            </h3>
+            <span
+              class="tag"
+              [class.good]="item.stateColor === 'green'"
+              [class.caution]="item.stateColor === 'orange'"
+            >
+              {{ item.stateLabel }}
+            </span>
+            <dl class="facts">
+              <div>
+                <dt>Your share of the care</dt>
+                <dd>{{ formatRatio(item.allocation.allocationRatio) }}</dd>
+              </div>
+              <div>
+                <dt>Recognition</dt>
+                <dd>{{ formatRecognition(item.allocation.recognitionAccumulated) }}</dd>
+              </div>
+            </dl>
+          </article>
+        }
+      </elohim-card-grid>
+    </section>
   }
+
+  <section class="part" aria-labelledby="about-heading">
+    <h2 id="about-heading">How it works</h2>
+    <p>
+      Nobody owns content here, not even the person who made it. Whoever is closest to it looks
+      after it, often several people together. When people value the content, the recognition is
+      shared between them by how much of the care is theirs.
+    </p>
+    <p>If someone thinks a share is wrong they can challenge it, and the community decides.</p>
+  </section>
 </div>

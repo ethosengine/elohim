@@ -147,7 +147,7 @@ export class ElohimImagodeiSettingsPalette extends CapabilityAwareElement(LitEle
       font-weight: 700;
       margin-block: 0 0.75rem;
       margin-inline: 0;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, var(--el-text-strong, CanvasText));
     }
 
     .tier-row {

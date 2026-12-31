@@ -1,65 +1,53 @@
-/* Raw-node inspector — plain, legible, accessible.
- *
- * "Blank-slate" = no PILLAR chrome (no lamad nav/mastery), NOT theme-blind: a
- * self-contained panel in the page's own colours (--el-*, defined in styles.css
- * for both themes), like the page it is the raw side of. */
+/* The raw side of a record's page: the same header, colours and faces as the page
+   itself. Stored keys and values are data, so they are set in the mono face. */
+
+:host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
 
 .epr-raw {
-  max-width: 760px;
-  margin: 24px auto;
-  padding: 24px 24px 48px;
-  background: var(--el-surface);
-  color: var(--el-text-strong);
-  border: 1px solid var(--el-border);
-  border-radius: 12px;
-  font-size: 0.95rem;
-  line-height: 1.55;
+  padding-block: 2rem 3rem;
+  color: var(--el-text);
+  font-family: var(--el-font-ui);
+  font-size: 1rem;
+  line-height: 1.6;
 }
 
-.epr-raw__title {
-  font-size: 1.4rem;
-  font-weight: 700;
-  margin: 0 0 4px;
-  color: var(--el-text-strong);
-}
-
-.epr-raw__subtitle {
-  margin: 0 0 24px;
-  color: var(--el-text-muted);
-}
-
-.epr-raw__status {
-  color: var(--el-text-muted);
+.epr-raw--state {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .epr-raw__section {
-  margin: 0 0 20px;
-  padding: 0 0 16px;
-  border-bottom: 1px solid var(--el-border);
-}
-
-.epr-raw__section:last-of-type {
-  border-bottom: none;
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: 0.75rem 2rem;
+  padding: 1.5rem 0;
+  border-top: 1px solid var(--el-border);
 }
 
 .epr-raw__heading {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--el-text);
-  margin: 0 0 10px;
+  margin: 0;
+  font-family: var(--el-font-display);
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--el-text-strong);
 }
 
 .epr-raw__dl {
   display: grid;
-  grid-template-columns: minmax(120px, max-content) 1fr;
-  gap: 6px 16px;
+  grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  gap: 0.5rem 1.5rem;
   margin: 0;
 }
 
 .epr-raw__dl dt {
-  font-weight: 600;
   color: var(--el-text-muted);
 }
 
@@ -71,45 +59,59 @@
 
 .epr-raw__list {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 1.25rem;
 }
 
-.epr-raw__code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.85em;
+.epr-raw__code,
+.epr-raw__data {
+  font-family: var(--el-font-mono);
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
 .epr-raw__link {
-  color: var(--el-action);
+  color: var(--el-link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
+.epr-raw__link:hover {
+  color: var(--el-link-hover);
+}
+
+.epr-raw__link:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
+}
+
 .epr-raw__muted {
+  margin: 0;
   color: var(--el-text-muted);
-  font-style: italic;
 }
 
 .epr-raw__download {
   display: block;
-  margin-top: 4px;
+  width: fit-content;
+  margin-top: 0.25rem;
+}
+
+@media (width <= 800px) {
+  .epr-raw__section {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (width <= 640px) {
   .epr-raw {
-    margin-inline: 0;
-    padding-inline: 16px;
-    border-inline: 0;
-    border-radius: 0;
+    padding-block: 1.25rem 2rem;
   }
 
   .epr-raw__dl {
-    grid-template-columns: 1fr;
-    gap: 2px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
 
   .epr-raw__dl dd {
-    margin-bottom: 8px;
+    margin-bottom: 0.75rem;
   }
 }

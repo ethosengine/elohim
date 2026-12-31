@@ -336,7 +336,8 @@ describe('<elohim-navigator> bar', () => {
     host.style.cssText = 'position: fixed; inset: 0 0 auto 0; pointer-events: none;';
     host.innerHTML = `
       <style>#elohim-omni .omni-chip { position: absolute; top: 0.45rem; left: 50%;
-        transform: translateX(-50%); display: inline-flex; gap: 6px; padding: 4px 11px; }</style>
+        transform: translateX(-50%); display: inline-flex; gap: 6px; padding: 4px 11px;
+        pointer-events: auto; }</style>
       <button class="omni-chip"><span class="omni-glyph" style="width:14px;height:14px"></span>
       <span class="omni-label">elohim-protocol</span></button>`;
     document.body.append(host);
@@ -369,6 +370,8 @@ describe('<elohim-navigator> bar', () => {
         await elementUpdated(el);
         const row = el.shadowRoot!.querySelector('.row')!;
         expect(row.scrollWidth, 'row overflows').to.be.at.most(row.clientWidth);
+        const home = byTestId(el, 'nav-protocol-link')!.getBoundingClientRect();
+        expect(home.width, 'the way home').to.be.at.least(24);
         const place = byTestId(el, 'nav-app-logo')!;
         expect(place.scrollWidth, 'the place name is cut').to.be.at.most(place.clientWidth + 6);
         const at = chip.getBoundingClientRect();
@@ -392,6 +395,24 @@ describe('<elohim-navigator> bar', () => {
       });
     }
   }
+
+  it('lets an open drawer cover the page-info chip along with the bar', async () => {
+    await setViewportArchetype('phone');
+    const chip = injectChip();
+    const page = await fixture<HTMLElement>(html`
+      <div>
+        <elohim-navigator .contextApps=${FIXTURE_APPS}></elohim-navigator>
+        <div class="drawer" style="position: fixed; inset: 0; z-index: 1000"></div>
+      </div>
+    `);
+    await elementUpdated(page.querySelector('elohim-navigator')!);
+    const at = chip.getBoundingClientRect();
+    const [x, y] = [at.left + at.width / 2, at.top + at.height / 2];
+    const drawer = page.querySelector('.drawer')!;
+    expect(document.elementFromPoint(x, y)).to.equal(drawer);
+    drawer.remove();
+    expect(chip.contains(document.elementFromPoint(x, y)), 'chip above the bar').to.be.true;
+  });
 
   it('keeps both menus on the screen of a small phone', async () => {
     await setViewportArchetype('phone-small');
@@ -432,6 +453,15 @@ describe('<elohim-navigator> bar', () => {
     expect(document.activeElement!.id).to.equal('nav-spec-main');
     expect(location.href).to.equal(before);
   });
+
+  it('stays on the page when there is no main region to skip to', async () => {
+    const el = await fixture<ElohimNavigator>(html`
+      <elohim-navigator skip-to="nav-spec-nowhere"></elohim-navigator>
+    `);
+    const before = location.href;
+    el.shadowRoot!.querySelector<HTMLElement>('.skip-link')!.click();
+    expect(location.href).to.equal(before);
+  });
 });
 
 describe('personName', () => {
@@ -445,10 +475,14 @@ describe('personName', () => {
       'session-1a2b',
       'uhCAkabc',
       'did:key:z6',
+      'agent:uhCAkabc',
+      'human-adam',
     ]) {
       expect(personName(notAName, 'adam@x.org')).to.equal('Adam');
       expect(personName(notAName, null)).to.equal('');
     }
+    expect(personName(null, 'human-adam')).to.equal('');
+    expect(personName('Human-scale Studio', null)).to.equal('Human-scale Studio');
     expect(personName('jo@x.org', null)).to.equal('Jo');
     expect(personName('jo@x.org', '')).to.equal('Jo');
   });

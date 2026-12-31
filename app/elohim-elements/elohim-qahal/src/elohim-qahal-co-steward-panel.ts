@@ -34,7 +34,7 @@ export class ElohimQahalCoStewardPanel extends CapabilityAwareElement(LitElement
     .primary-observation {
       font-size: 1rem;
       font-weight: 500;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
       margin-block: 0 1rem;
       margin-inline: 0;
     }
@@ -42,7 +42,7 @@ export class ElohimQahalCoStewardPanel extends CapabilityAwareElement(LitElement
     .pending-heading {
       font-size: 0.8rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-block: 0 0.5rem;
       margin-inline: 0;
     }
@@ -57,12 +57,12 @@ export class ElohimQahalCoStewardPanel extends CapabilityAwareElement(LitElement
     .pending-list li {
       font-size: 0.875rem;
       margin-block-end: 0.25rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .no-urgency-footer {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
       margin-block: 0;
       margin-inline: 0;

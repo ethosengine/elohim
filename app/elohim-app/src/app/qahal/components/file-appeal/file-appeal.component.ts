@@ -90,7 +90,7 @@ const APPEAL_GROUNDS_OPTIONS = [
       margin: 0 0 0.5rem;
       font-size: 1.125rem;
       font-weight: 600;
-      color: var(--text-primary, #333);
+      color: var(--el-text-strong);
     }
 
     .field {
@@ -102,18 +102,18 @@ const APPEAL_GROUNDS_OPTIONS = [
     .field-label {
       font-size: 0.8125rem;
       font-weight: 500;
-      color: var(--text-secondary, #666);
+      color: var(--el-text);
     }
 
     select,
     textarea {
       padding: 0.5rem;
-      border: 1px solid var(--border-color, #ddd);
-      border-radius: 4px;
+      border: 1px solid var(--el-border-control);
+      border-radius: var(--el-radius-sm);
       font-size: 0.875rem;
       font-family: inherit;
-      background: var(--surface, #fff);
-      color: var(--text-primary, #333);
+      background: var(--el-surface);
+      color: var(--el-text-strong);
     }
 
     textarea {
@@ -123,20 +123,21 @@ const APPEAL_GROUNDS_OPTIONS = [
 
     .form-error {
       padding: 0.5rem 0.75rem;
-      border-radius: 4px;
-      background: var(--error-bg, #fef0f0);
-      color: var(--error, #f56c6c);
+      border-radius: var(--el-radius-sm);
+      background: var(--el-error-soft);
+      color: var(--el-error);
       font-size: 0.8125rem;
     }
 
     .submit-btn {
       align-self: flex-start;
+      min-height: 44px;
       padding: 0.5rem 1.25rem;
       border: none;
-      border-radius: 4px;
-      background: var(--warning, #e6a23c);
+      border-radius: var(--el-radius-md);
+      background: var(--el-action);
       color: var(--el-on-action);
-      font-size: 0.875rem;
+      font-size: 1rem;
       font-weight: 500;
       cursor: pointer;
       transition: opacity 0.2s;

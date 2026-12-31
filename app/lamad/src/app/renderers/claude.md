@@ -2,32 +2,27 @@
 
 Content rendering system using unified plugin architecture.
 
-## Unified Plugin System (Preferred)
+## Which component draws a format
 
-Quiz/assessment content uses the ContentFormatPlugin system in `content-io/`.
+`RendererInitializerService` reads the format to component map generated from the lamad
+manifest and registers each component with `RendererRegistryService`. Quizzes of every kind
+(`sophia-quiz-json`, `sophia`, `perseus-quiz-json`) are drawn by `SophiaRendererComponent`
+in `content-io/plugins/sophia/`.
 
-| Format | Plugin | Renderer |
-|--------|--------|----------|
-| `perseus-quiz-json` | PerseusFormatPlugin | PerseusRendererComponent |
-| `markdown` | MarkdownFormatPlugin | MarkdownRendererComponent |
-| `gherkin` | GherkinFormatPlugin | GherkinRendererComponent |
+`content-io/` holds the plugins that also import, export or edit a format. See
+`content-io.module.ts` for their registration and aliases.
 
-See `content-io.module.ts` for plugin registration and format aliases.
+## What a page tells a renderer
 
-## Legacy Registry (Deprecated)
-
-| Format | Renderer | Priority |
-|--------|----------|----------|
-| `markdown` | MarkdownRendererComponent | 10 |
-| `html5-app` | IframeRendererComponent | 10 |
-| `video-embed` | IframeRendererComponent | 10 |
-| `gherkin` | GherkinRendererComponent | 5 |
+- `titleShown`: the page already shows the record's title as its h1. The renderer drops a
+  heading that repeats it and starts its own headings at h2.
+- `embedded`: the text is one step of a lesson, whose page sets the reading measure.
 
 ## Architecture
 
 ```
-ContentViewerComponent
-    → ContentFormatRegistryService.getRenderer(node)  // Unified system
+EprFocalComponent (/epr/:id) and LessonViewComponent (a path step)
+    → RendererRegistryService.getRenderer(node)
     → ViewContainerRef.createComponent(renderer)
 ```
 
@@ -37,8 +32,8 @@ Use `:host ::ng-deep` for dynamically injected content:
 
 ```css
 :host ::ng-deep .markdown-content p {
-  color: var(--lamad-text-primary);
+  color: var(--el-text-strong);
 }
 ```
 
-Avoid hard-coded colors in `prefers-color-scheme` - let CSS variables handle theming.
+Take every colour from an `--el-*` token; it holds both themes, so no `prefers-color-scheme` block is needed.

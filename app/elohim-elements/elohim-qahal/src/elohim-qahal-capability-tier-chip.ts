@@ -51,15 +51,15 @@ export class ElohimQahalCapabilityTierChip extends CapabilityAwareElement(LitEle
       border-radius: 999px;
       font-size: 0.75rem;
       font-weight: 500;
-      background: var(--elohim-color-surface-2, #eee);
-      color: var(--elohim-color-fg-1, #222);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
+      color: var(--elohim-color-fg-1, CanvasText);
       white-space: nowrap;
     }
 
     :host([protected]) .chip {
-      background: var(--elohim-color-protected-bg, #fef3c7);
-      color: var(--elohim-color-protected-fg, #92400e);
-      border: 1px solid var(--elohim-color-protected-border, #fbbf24);
+      background: var(--elohim-color-protected-bg, color-mix(in oklch, CanvasText 7%, Canvas));
+      color: var(--elohim-color-protected-fg, CanvasText);
+      border: 1px solid var(--elohim-color-protected-border, CanvasText);
     }
   `;
 

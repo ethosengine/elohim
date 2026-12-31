@@ -247,7 +247,10 @@ export class ContentEditorService {
   }
 
   /**
-   * Save content with context assembly and reach negotiation.
+   * Run context assembly and reach negotiation for a draft.
+   *
+   * It stores nothing: the draft stays in memory, whatever `success` and `message` say. No page
+   * may offer this as saving until a real write stands behind it.
    *
    * Assembles the 6-layer context envelope on-device, invokes an elohim-agent
    * to negotiate reach, and returns the result alongside the save confirmation.

@@ -5,7 +5,6 @@ import {
   tick,
   discardPeriodicTasks,
 } from '@angular/core/testing';
-import { DecimalPipe } from '@angular/common';
 
 import { of } from 'rxjs';
 
@@ -88,7 +87,7 @@ describe('DoorwayDashboardComponent', () => {
       custodiedContentGb: 500,
     },
     bandwidth: { totalMbps: 300, activeConnections: 100, avgBandwidthPerConnectionMbps: 3 },
-    cache: { entries: 500, hits: 4500, misses: 500, hitRate: 0.9 },
+    cache: { entries: 500, hits: 4500, misses: 500, hitRate: 90 },
   };
 
   const mockCustodians: CustodianNetwork = {
@@ -108,10 +107,6 @@ describe('DoorwayDashboardComponent', () => {
       getClusterMetrics: vi.fn(),
       getResources: vi.fn(),
       getCustodians: vi.fn(),
-      connect: vi.fn(),
-      disconnect: vi.fn(),
-      connectionState: vi.fn().mockReturnValue('disconnected'),
-      isConnected: vi.fn().mockReturnValue(false),
     };
 
     mockAdminService.getNodes.mockReturnValue(of(mockNodesResponse));
@@ -121,7 +116,7 @@ describe('DoorwayDashboardComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [DoorwayDashboardComponent],
-      providers: [{ provide: DoorwayAdminService, useValue: mockAdminService }, DecimalPipe],
+      providers: [{ provide: DoorwayAdminService, useValue: mockAdminService }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(DoorwayDashboardComponent);
@@ -146,15 +141,6 @@ describe('DoorwayDashboardComponent', () => {
       expect(mockAdminService.getClusterMetrics).toHaveBeenCalled();
       expect(mockAdminService.getResources).toHaveBeenCalled();
       expect(mockAdminService.getCustodians).toHaveBeenCalled();
-
-      discardPeriodicTasks();
-    }));
-
-    it('should connect to WebSocket on init', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      expect(mockAdminService.connect).toHaveBeenCalled();
 
       discardPeriodicTasks();
     }));
@@ -191,34 +177,6 @@ describe('DoorwayDashboardComponent', () => {
       await nextTick();
 
       expect(component.cluster()?.totalNodes).toBe(3);
-    });
-  });
-
-  describe('ngOnDestroy', () => {
-    it('should disconnect WebSocket on destroy', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      fixture.destroy();
-
-      expect(mockAdminService.disconnect).toHaveBeenCalled();
-    }));
-  });
-
-  describe('tab management', () => {
-    it('should have overview as default active tab', () => {
-      expect(component.activeTab()).toBe('overview');
-    });
-
-    it('should change active tab with setTab', () => {
-      component.setTab('nodes');
-      expect(component.activeTab()).toBe('nodes');
-
-      component.setTab('resources');
-      expect(component.activeTab()).toBe('resources');
-
-      component.setTab('overview');
-      expect(component.activeTab()).toBe('overview');
     });
   });
 
@@ -311,27 +269,10 @@ describe('DoorwayDashboardComponent', () => {
       discardPeriodicTasks();
     }));
 
-    it('should compute healthyCount correctly', () => {
-      expect(component.healthyCount()).toBe(2);
-    });
-
-    it('should compute totalCapacity correctly', () => {
-      const capacity = component.totalCapacity();
-      expect(capacity?.cpu).toBe(12);
-      expect(capacity?.memory).toBe(48);
-      expect(capacity?.storage).toBe(3);
-      expect(capacity?.bandwidth).toBe(300);
-    });
-
     it('should compute stewardDistribution correctly', () => {
       const dist = component.stewardDistribution();
       expect(dist.length).toBe(3); // 3 tiers with counts > 0
       expect(dist.find(d => d.tier === 'Pioneer')?.count).toBe(1);
-    });
-
-    it('should return null totalCapacity when no cluster', () => {
-      component.cluster.set(null);
-      expect(component.totalCapacity()).toBeNull();
     });
 
     it('should return empty stewardDistribution when no cluster', () => {
@@ -341,71 +282,33 @@ describe('DoorwayDashboardComponent', () => {
   });
 
   describe('format helpers', () => {
-    it('should format bytes in GB', () => {
-      expect(component.formatBytes(500)).toBe('500.0 GB');
-    });
-
-    it('should format bytes in TB for large values', () => {
-      expect(component.formatBytes(2048)).toBe('2.0 TB');
-    });
-
-    it('should handle null bytes', () => {
-      expect(component.formatBytes(null)).toBe('-');
-    });
-
     it('should format percent', () => {
       expect(component.formatPercent(0.75)).toBe('75.0%');
     });
 
-    it('should handle null percent', () => {
-      expect(component.formatPercent(null)).toBe('-');
+    it('says so when a figure was never measured', () => {
+      expect(component.formatPercent(null)).toBe('Not measured');
+      expect(component.formatShare(0, 0)).toBe('Not measured');
     });
 
     it('should format number with locale', () => {
       expect(component.formatNumber(1000)).toContain('1');
     });
 
-    it('should handle null number', () => {
-      expect(component.formatNumber(null)).toBe('-');
-    });
-
     it('should format time in seconds', () => {
-      expect(component.formatTime(30)).toBe('30s ago');
+      expect(component.formatTime(30)).toBe('Under a minute ago');
     });
 
     it('should format time in minutes', () => {
-      expect(component.formatTime(120)).toBe('2m ago');
+      expect(component.formatTime(120)).toBe('2 min ago');
     });
 
     it('should format time in hours', () => {
-      expect(component.formatTime(7200)).toBe('2h ago');
+      expect(component.formatTime(7200)).toBe('2 h ago');
     });
 
     it('should handle null time', () => {
-      expect(component.formatTime(null)).toBe('Never');
-    });
-  });
-
-  describe('getReachCount', () => {
-    beforeEach(fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-      discardPeriodicTasks();
-    }));
-
-    it('should return count for valid reach level', () => {
-      expect(component.getReachCount(0)).toBe(50); // private
-      expect(component.getReachCount(1)).toBe(100); // invited
-      expect(component.getReachCount(3)).toBe(300); // neighborhood
-    });
-
-    it('should return 0 for invalid reach level', () => {
-      expect(component.getReachCount(99)).toBe(0);
-    });
-
-    it('should return 0 when no cluster', () => {
-      component.cluster.set(null);
-      expect(component.getReachCount(0)).toBe(0);
+      expect(component.formatTime(null)).toBe('Not reported');
     });
   });
 
@@ -425,6 +328,19 @@ describe('DoorwayDashboardComponent', () => {
     }));
   });
 
+  it('reads again every 30 seconds, and stops once the person leaves', fakeAsync(() => {
+    fixture.detectChanges();
+    tick();
+    mockAdminService.getClusterMetrics.mockClear();
+
+    tick(30_000);
+    expect(mockAdminService.getClusterMetrics).toHaveBeenCalledTimes(1);
+
+    fixture.destroy();
+    tick(60_000);
+    expect(mockAdminService.getClusterMetrics).toHaveBeenCalledTimes(1);
+  }));
+
   describe('error handling', () => {
     it('should set error signal on load failure', fakeAsync(() => {
       mockAdminService.getNodes.mockReturnValue(of({ total: 0, byStatus: {} as any, nodes: [] }));
@@ -441,20 +357,106 @@ describe('DoorwayDashboardComponent', () => {
     }));
   });
 
-  describe('helper functions exposure', () => {
-    it('should expose statusColor helper', () => {
-      expect(typeof component.statusColor).toBe('function');
-      expect(component.statusColor('online')).toBe('text-green-600');
+  describe('what the page says', () => {
+    const page = async (): Promise<HTMLElement> => {
+      fixture.detectChanges();
+      for (let i = 0; i < 8; i++) await nextTick();
+      fixture.detectChanges();
+      return fixture.nativeElement as HTMLElement;
+    };
+
+    /** The facts under one heading, as "label: value". */
+    const facts = (element: HTMLElement, heading: string): string[] =>
+      Array.from(element.querySelectorAll(`[aria-labelledby="${heading}"] .facts > div`)).map(
+        fact =>
+          `${fact.querySelector('dt')!.textContent!.trim()}: ${fact.querySelector('dd')!.textContent!.trim()}`
+      );
+
+    it('says how many devices are up and how each one is doing, in words', async () => {
+      const element = await page();
+
+      expect(element.querySelector('.figure')?.textContent).toBe('2 of 3');
+      const states = Array.from(element.querySelectorAll('tbody .tag'));
+      expect(states.map(tag => tag.textContent?.trim())).toEqual(['Up', 'Up', 'Struggling']);
     });
 
-    it('should expose tierColor helper', () => {
-      expect(typeof component.tierColor).toBe('function');
-      expect(component.tierColor('pioneer')).toBe('text-purple-600');
+    it('says what the devices have, and that a 0 was never reported', async () => {
+      mockAdminService.getClusterMetrics.mockReturnValue(
+        of({ ...mockClusterMetrics, totalBandwidthMbps: 0 })
+      );
+
+      expect(facts(await page(), 'capacity-heading')).toEqual([
+        'Processor: 12 cores',
+        'Memory: 48 GB',
+        'Room for content: 3 TB',
+        'Network: Not reported',
+      ]);
     });
 
-    it('should expose reachLevelName helper', () => {
-      expect(typeof component.reachLevelName).toBe('function');
-      expect(component.reachLevelName(0)).toBe('Private');
+    it('puts each reach count beside its own name, and leaves out the empty ones', async () => {
+      expect(facts(await page(), 'reach-heading')).toEqual([
+        'Private: 50',
+        'Invited: 100',
+        'Local: 200',
+        'Neighborhood: 300',
+        'Municipal: 200',
+        'Bioregional: 100',
+        'Regional: 50',
+      ]);
+    });
+
+    it('works the hit rate out from the counts, so a rate sent as 74.4 is never 7440%', async () => {
+      mockAdminService.getResources.mockReturnValue(
+        of({ ...mockResources, cache: { entries: 3, hits: 160, misses: 55, hitRate: 74.4186 } })
+      );
+
+      expect((await page()).querySelector('[data-testid="cache-hit-rate"]')?.textContent).toBe(
+        '74.4%'
+      );
+    });
+
+    it('says a figure is not measured when no device measured it, instead of showing 0', async () => {
+      mockAdminService.getNodes.mockReturnValue(
+        of({
+          ...mockNodesResponse,
+          nodes: [
+            { ...createMockNode('node-1', 'online', 0.5), trustScore: null, impactScore: null },
+          ],
+        })
+      );
+      mockAdminService.getClusterMetrics.mockReturnValue(
+        of({ ...mockClusterMetrics, avgTrustScore: 0 })
+      );
+
+      const element = await page();
+
+      expect(element.querySelector('[data-testid="doorway-unmeasured"]')?.textContent).toContain(
+        'trust'
+      );
+      const shown = Array.from(element.querySelectorAll('dt')).map(dt => dt.textContent);
+      expect(shown).not.toContain('Trust');
+    });
+
+    it('says it could not read the doorway, and shows no zeros', async () => {
+      mockAdminService.getClusterMetrics.mockReturnValue(of(null));
+
+      const element = await page();
+
+      expect(element.querySelector('elohim-state-panel')?.getAttribute('state')).toBe(
+        'could-not-load'
+      );
+      expect(element.querySelector('elohim-card-grid')).toBeNull();
+    });
+
+    it('keeps the last figures when a later read fails, and says how old they are', async () => {
+      await page();
+      mockAdminService.getClusterMetrics.mockReturnValue(of(null));
+      void component.refresh();
+
+      const element = await page();
+
+      expect(element.querySelector('.notice')?.textContent).toContain('These figures are from');
+      expect(element.querySelector('elohim-card-grid')).not.toBeNull();
     });
   });
 });

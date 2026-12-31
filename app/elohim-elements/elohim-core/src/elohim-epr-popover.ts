@@ -44,11 +44,52 @@ export interface EprHead {
 }
 
 /**
+ * The kind of thing a record is, in words. The format says it best, because it
+ * is what the reader will meet; an unknown one falls back to the stored type.
+ */
+const KIND_WORDS: Readonly<Record<string, string>> = {
+  markdown: 'Article',
+  html: 'Article',
+  plaintext: 'Article',
+  'sophia-quiz-json': 'Quiz',
+  sophia: 'Quiz',
+  'perseus-quiz-json': 'Quiz',
+  'html5-app': 'Interactive',
+  'video-embed': 'Video',
+  video: 'Video',
+  audio: 'Audio',
+  gherkin: 'Scenario',
+  'epr-composite': 'Path',
+};
+
+const REACH_WORDS: Readonly<Record<string, string>> = {
+  commons: 'Anyone can reach this',
+  collective: 'Members of its collective can reach this',
+  familiar: 'Households that know each other can reach this',
+  trusted: 'Trusted households can reach this',
+  intimate: 'The household can reach this',
+  household: 'The household can reach this',
+  invited: 'People who were invited can reach this',
+  private: 'Only its steward can reach this',
+  self: 'Only its steward can reach this',
+};
+
+/** A stored word made readable: "learning_path" as "Learning path". */
+function plainWord(stored: string): string {
+  const words = stored.replace(/[_-]+/g, ' ').trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function kindWord({ contentFormat, contentType }: EprLamadContext): string {
+  return KIND_WORDS[contentFormat ?? ''] ?? plainWord(contentType);
+}
+
+/**
  * <elohim-epr-popover> — three-pillar metadata popover primitive.
  *
  * Shows a positioned popover with EPR Head metadata. Displays pillar-specific
  * context from the three protocol pillars:
- * - Lamad: title, content type, format, tags, description
+ * - Lamad: title, kind (from the format, else the stored type), tags, description
  * - Shefa: steward count
  * - Qahal: reach level, constitutional layer
  *
@@ -65,7 +106,7 @@ export interface EprHead {
  *
  * @prop {EprHead | null} head - EPR Head metadata to display
  * @prop {{ top: number; left: number }} position - Position relative to the viewport (px)
- * @prop {string | null} route - Route href for the "Open resource" link (routerLink, in-bundle)
+ * @prop {string | null} route - Route href for the "Open" link (routerLink, in-bundle)
  * @prop {string | null} href - Universal href for cross-bundle navigation (plain anchor fallback)
  * @prop {boolean} visible - Whether the popover is visible
  *
@@ -87,13 +128,13 @@ export interface EprHead {
  * @cssprop --elohim-epr-reach-fg - Reach badge foreground
  * @cssprop --elohim-epr-layer-bg - Layer badge background
  * @cssprop --elohim-epr-layer-fg - Layer badge foreground
- * @cssprop --elohim-epr-link-color - "Open resource" link color
+ * @cssprop --elohim-epr-link-color - "Open" link color
  * @cssprop --elohim-epr-divider-color - Section divider color
+ * @cssprop --elohim-focus-ring - Focus outline color shared by the structure elements (default: Highlight)
  *
  * @csspart popover - The popover container
- * @csspart header - The type + format header row
- * @csspart type-badge - The content type badge
- * @csspart format - The content format label
+ * @csspart header - The row that says what kind of thing it is
+ * @csspart type-badge - The kind, in words
  * @csspart title - The content title heading
  * @csspart description - The description paragraph
  * @csspart tags - The tags container
@@ -102,7 +143,7 @@ export interface EprHead {
  * @csspart qahal-section - The qahal (reach + layer) section
  * @csspart reach-badge - The reach badge
  * @csspart layer-badge - The layer badge
- * @csspart link - The "Open resource" link
+ * @csspart link - The "Open" link
  *
  * @capabilityMaxLens detail
  * @capabilityThemes light, dark
@@ -129,8 +170,10 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
     }
 
     .popover {
-      inline-size: var(--elohim-epr-popover-width, 280px);
-      padding: 0.75rem;
+      box-sizing: border-box;
+      inline-size: var(--elohim-epr-popover-width, 300px);
+      max-inline-size: calc(100vw - 1rem);
+      padding: 1rem;
       background: var(--elohim-epr-popover-bg, Canvas);
       color: var(--elohim-epr-popover-fg, CanvasText);
       border: var(
@@ -139,8 +182,8 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       );
       border-radius: var(--elohim-epr-popover-radius, 0.5rem);
       box-shadow: var(--elohim-epr-popover-shadow, 0 4px 16px rgb(0 0 0 / 12%));
-      font-size: 0.85rem;
-      line-height: 1.4;
+      font-size: 0.875rem;
+      line-height: 1.5;
     }
 
     .header {
@@ -157,25 +200,17 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       border-radius: 0.25rem;
       background: var(--elohim-epr-type-bg, ButtonFace);
       color: var(--elohim-epr-type-fg, ButtonText);
-      font-size: 0.7em;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      font-weight: 600;
-    }
-
-    .format {
-      font-size: 0.75em;
+      font-size: 0.8125rem;
     }
 
     .title {
       margin: 0 0 0.25rem;
-      font-size: 0.95em;
+      font-size: 1rem;
       font-weight: 600;
     }
 
     .description {
       margin: 0 0 0.5rem;
-      font-size: 0.8em;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -195,7 +230,7 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       border-radius: 0.625rem;
       background: var(--elohim-epr-tag-bg, Canvas);
       color: var(--elohim-epr-tag-fg, CanvasText);
-      font-size: 0.75em;
+      font-size: 0.8125rem;
       border: 1px solid color-mix(in oklch, currentcolor 15%, transparent);
     }
 
@@ -204,7 +239,10 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       align-items: center;
       gap: 0.375rem;
       margin-block-end: 0.25rem;
-      font-size: 0.8em;
+    }
+
+    .wrap {
+      flex-wrap: wrap;
     }
 
     .section-value {
@@ -215,7 +253,7 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       padding-block: 1px;
       padding-inline: 0.375rem;
       border-radius: 0.25rem;
-      font-size: 0.75em;
+      font-size: 0.8125rem;
       background: var(--elohim-epr-reach-bg, Canvas);
       color: var(--elohim-epr-reach-fg, CanvasText);
       border: 1px solid color-mix(in oklch, currentcolor 15%, transparent);
@@ -225,7 +263,7 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       padding-block: 1px;
       padding-inline: 0.375rem;
       border-radius: 0.25rem;
-      font-size: 0.75em;
+      font-size: 0.8125rem;
       background: var(--elohim-epr-layer-bg, Canvas);
       color: var(--elohim-epr-layer-fg, CanvasText);
       border: 1px solid color-mix(in oklch, currentcolor 15%, transparent);
@@ -238,23 +276,21 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       border-block-start: 1px solid
         var(--elohim-epr-divider-color, color-mix(in oklch, currentColor 15%, transparent));
       color: var(--elohim-epr-link-color, LinkText);
-      text-decoration: none;
+      text-decoration: underline;
+      text-underline-offset: 2px;
       cursor: pointer;
       background: none;
       border-inline: none;
       border-block-end: none;
       padding-inline: 0;
       font: inherit;
-      font-size: 0.8em;
-    }
-
-    .link:hover {
-      text-decoration: underline;
+      font-weight: 600;
+      text-align: start;
     }
 
     .link:focus-visible {
-      outline: 2px solid Highlight;
-      outline-offset: 1px;
+      outline: 2px solid var(--elohim-focus-ring, Highlight);
+      outline-offset: 2px;
     }
 
     @media (forced-colors: active) {
@@ -297,7 +333,7 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
   @property({ attribute: false })
   position: { top: number; left: number } = { top: 0, left: 0 };
 
-  /** Route href for the "Open resource" link (routerLink, in-bundle) */
+  /** Route href for the "Open" link (routerLink, in-bundle) */
   @property()
   route: string | null = null;
 
@@ -347,7 +383,7 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
       <div
         class="popover"
         part="popover"
-        role="tooltip"
+        role="group"
         aria-labelledby="epr-popover-title"
         data-testid="epr-popover"
         @mouseenter=${this.handleMouseEnter}
@@ -356,18 +392,11 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
           if (e.key === 'Escape') this.dispatchDismiss();
         }}
       >
-        <!-- Header: content type badge + format -->
+        <!-- Header: what kind of thing it is -->
         <div class="header" part="header">
           <span class="type-badge" part="type-badge" data-testid="epr-popover-type">
-            ${lamad.contentType}
+            ${kindWord(lamad)}
           </span>
-          ${lamad.contentFormat
-            ? html`
-                <span class="format" part="format" data-testid="epr-popover-format">
-                  ${lamad.contentFormat}
-                </span>
-              `
-            : nothing}
         </div>
 
         <h4 id="epr-popover-title" class="title" part="title" data-testid="epr-popover-title">
@@ -417,15 +446,17 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
   private renderQahalSection(qahal: EprQahalContext): unknown {
     if (!qahal?.reach && !qahal?.layer) return nothing;
     return html`
-      <div class="section" part="qahal-section" data-testid="epr-popover-qahal">
+      <div class="section wrap" part="qahal-section" data-testid="epr-popover-qahal">
         ${qahal.reach
           ? html`
-              <span class="reach-badge" part="reach-badge">${qahal.reach}</span>
+              <span class="reach-badge" part="reach-badge">
+                ${REACH_WORDS[qahal.reach] ?? plainWord(qahal.reach)}
+              </span>
             `
           : nothing}
         ${qahal.layer
           ? html`
-              <span class="layer-badge" part="layer-badge">${qahal.layer}</span>
+              <span class="layer-badge" part="layer-badge">${plainWord(qahal.layer)}</span>
             `
           : nothing}
       </div>
@@ -442,15 +473,13 @@ export class ElohimEprPopover extends CapabilityAwareElement(LitElement) {
           data-testid="epr-popover-link"
           @click=${this.handleLinkClick}
         >
-          Open resource
+          Open
         </button>
       `;
     }
     if (this.href) {
       return html`
-        <a class="link" part="link" href=${this.href} data-testid="epr-popover-link">
-          Open resource
-        </a>
+        <a class="link" part="link" href=${this.href} data-testid="epr-popover-link">Open</a>
       `;
     }
     return nothing;

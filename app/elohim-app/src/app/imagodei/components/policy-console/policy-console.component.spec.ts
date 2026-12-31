@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute } from '@angular/router';
 
 import { PolicyConsoleComponent } from './policy-console.component';
 import { STEWARDSHIP_POLICY } from '../../interfaces/stewardship-policy.interface';
@@ -14,7 +14,6 @@ describe('PolicyConsoleComponent', () => {
   let component: PolicyConsoleComponent;
   let fixture: ComponentFixture<PolicyConsoleComponent>;
   let mockStewardshipService: any;
-  let mockRouter: any;
   let mockActivatedRoute: Partial<ActivatedRoute>;
 
   const mockPolicy: DevicePolicy = {
@@ -64,8 +63,6 @@ describe('PolicyConsoleComponent', () => {
       upsertPolicy: vi.fn(),
     };
 
-    mockRouter = vi.fn() as any;
-
     mockActivatedRoute = {
       snapshot: {
         paramMap: {
@@ -81,7 +78,6 @@ describe('PolicyConsoleComponent', () => {
       imports: [PolicyConsoleComponent],
       providers: [
         { provide: STEWARDSHIP_POLICY, useValue: mockStewardshipService },
-        { provide: Router, useValue: mockRouter },
         { provide: ActivatedRoute, useValue: mockActivatedRoute },
       ],
     }).compileComponents();
@@ -316,7 +312,7 @@ describe('PolicyConsoleComponent', () => {
 
       await component.loadData();
 
-      expect(component.error()).toContain('Failed to load policy');
+      expect(component.panel()).toBe('could-not-load');
       expect(component.isLoading()).toBe(false);
     });
   });
@@ -381,6 +377,26 @@ describe('PolicyConsoleComponent', () => {
     });
   });
 
+  it('offers no form for a person there is no grant for', async () => {
+    component.currentSubjectId.set('subject-123');
+    mockStewardshipService.getGrantForSubject.mockReturnValue(Promise.resolve(null));
+    mockStewardshipService.getSubjectPolicy.mockReturnValue(Promise.resolve(null));
+    mockStewardshipService.getPolicyChain.mockReturnValue(Promise.resolve([]));
+    mockStewardshipService.getParentPolicy.mockReturnValue(Promise.resolve(null));
+
+    await component.loadData();
+
+    expect(component.panel()).toBe('not-permitted');
+  });
+
+  it('turns a day of the week on and off in a time window', () => {
+    component.addTimeWindow();
+    component.toggleWindowDay(0, 0);
+    component.toggleWindowDay(0, 3);
+
+    expect(component.editingTimeRules().timeWindows[0].daysOfWeek).toEqual([0, 1, 2, 4, 5]);
+  });
+
   describe('Permission Checks', () => {
     it('should allow guardian to edit content', () => {
       component.myTier.set('guardian');
@@ -404,24 +420,6 @@ describe('PolicyConsoleComponent', () => {
       component.myTier.set('self');
 
       expect(component.canEditContent()).toBe(false);
-    });
-
-    it('should allow guide to view monitoring', () => {
-      component.myTier.set('guide');
-
-      expect(component.canViewMonitoring()).toBe(true);
-    });
-
-    it('should not allow guide to edit monitoring', () => {
-      component.myTier.set('guide');
-
-      expect(component.canEditMonitoring()).toBe(false);
-    });
-
-    it('should allow guardian to edit monitoring', () => {
-      component.myTier.set('guardian');
-
-      expect(component.canEditMonitoring()).toBe(true);
     });
   });
 
@@ -542,7 +540,7 @@ describe('PolicyConsoleComponent', () => {
 
   describe('Save Policy', () => {
     beforeEach(() => {
-      mockStewardshipService.upsertPolicy.mockReturnValue(Promise.resolve(null));
+      mockStewardshipService.upsertPolicy.mockReturnValue(Promise.resolve(mockPolicy));
       mockStewardshipService.getMyPolicy.mockReturnValue(Promise.resolve({} as ComputedPolicy));
       mockStewardshipService.getMyPolicyChain.mockReturnValue(Promise.resolve([]));
     });
@@ -590,7 +588,7 @@ describe('PolicyConsoleComponent', () => {
     it('should set success message on successful save', async () => {
       await component.savePolicy();
 
-      expect(component.successMessage()).toContain('Policy saved successfully');
+      expect(component.successMessage()).toBe('Limits saved.');
     });
 
     it('should reload data after successful save', async () => {
@@ -606,8 +604,17 @@ describe('PolicyConsoleComponent', () => {
 
       await component.savePolicy();
 
-      expect(component.error()).toContain('Failed to save policy');
+      expect(component.error()).toContain('could not save');
       expect(component.isSaving()).toBe(false);
+    });
+
+    it('does not say it saved when the service answers with nothing', async () => {
+      mockStewardshipService.upsertPolicy.mockReturnValue(Promise.resolve(null));
+
+      await component.savePolicy();
+
+      expect(component.successMessage()).toBeNull();
+      expect(component.error()).toContain('the old ones still stand');
     });
 
     it('should reset saving state after completion', async () => {
@@ -645,13 +652,13 @@ describe('PolicyConsoleComponent', () => {
   });
 
   describe('Subject Display Name', () => {
-    it('should show "Your Settings" when editing self', () => {
+    it('says whose limits these are when they are your own', () => {
       component.currentSubjectId.set(null);
 
-      expect(component.subjectDisplayName()).toBe('Your Settings');
+      expect(component.subjectDisplayName()).toBe('Your limits');
     });
 
-    it('should show subject ID snippet when editing other', () => {
+    it('never shows an id in place of the name', () => {
       const mockGrant: StewardshipGrant = {
         id: 'grant-1',
         stewardId: 'steward-123',
@@ -678,9 +685,7 @@ describe('PolicyConsoleComponent', () => {
 
       const displayName = component.subjectDisplayName();
 
-      expect(displayName).toContain('Settings for');
-      expect(displayName).toContain('subject-');
-      expect(displayName).toContain('...');
+      expect(displayName).toBe('Limits for someone in your care');
     });
   });
 

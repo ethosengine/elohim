@@ -1,8 +1,7 @@
 <div class="epr-focal" data-testid="epr-focal">
   @if (isLoading) {
     <div class="epr-focal__loading" data-testid="epr-focal-loading">
-      <div class="spinner"></div>
-      <p>Loading content from the protocol network...</p>
+      <elohim-state-panel state="loading"></elohim-state-panel>
     </div>
   }
 
@@ -11,17 +10,20 @@
   @if (node && !isLoading && !hasRegisteredRenderer) {
     @if (node.contentFormat === 'plaintext') {
       <div class="plaintext-content">
-        <pre>{{ getStringContent(node.content) }}</pre>
+        <pre tabindex="0" role="group" aria-label="Text of this record">{{
+          getStringContent(node.content)
+        }}</pre>
       </div>
     } @else if (node.contentFormat === 'html') {
       <div class="html-content" [innerHTML]="node.content"></div>
     } @else {
       <div class="fallback-content">
-        @if (showFallbackTitle) {
-          <h1>{{ node.title }}</h1>
-        }
-        <p class="fallback-meta">{{ node.contentType }} &middot; {{ node.contentFormat }}</p>
-        <pre>{{ getStringContent(node.content) }}</pre>
+        <p class="fallback-meta">
+          This app has no way to show this kind of record yet, so here is its text as stored.
+        </p>
+        <pre tabindex="0" role="group" aria-label="Text of this record">{{
+          getStringContent(node.content)
+        }}</pre>
       </div>
     }
   }

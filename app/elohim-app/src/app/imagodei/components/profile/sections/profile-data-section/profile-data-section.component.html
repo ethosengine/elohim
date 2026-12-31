@@ -1,109 +1,83 @@
-<div class="data-section">
-  <span class="section-title">
-    <span class="material-icons section-title-icon" aria-hidden="true">download</span>
-    Data & Privacy
-  </span>
-
-  <!-- Hosting Economics (for hosted users) -->
-  @if (hostingCost(); as cost) {
-    <div class="hosting-card">
-      <h4 class="subsection-title">
-        <span class="material-icons" aria-hidden="true">cloud</span>
-        Hosting Costs
-      </h4>
-      <div class="metrics-grid">
-        <div class="metric">
-          <span class="metric-label">Monthly Cost</span>
-          <span class="metric-value">{{ cost.monthlyCostDisplay }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Storage Used</span>
-          <span class="metric-value">{{ cost.storageUsedDisplay }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Covered By</span>
-          <span class="metric-value">{{ cost.coveredByName || cost.coverageSource }}</span>
-        </div>
+@if (nodeOperatorIncome(); as income) {
+  <section class="part" aria-labelledby="income-heading">
+    <h2 id="income-heading">Accounts you look after for others</h2>
+    <dl class="facts panel">
+      <div>
+        <dt>People</dt>
+        <dd>{{ income.hostedHumanCount }}</dd>
       </div>
-      @if (cost.migrationRecommended) {
-        <div class="migration-hint">
-          <span class="material-icons" aria-hidden="true">info</span>
-          Consider upgrading to App Steward to reduce hosting costs.
-        </div>
+      <div>
+        <dt>Room you give them</dt>
+        <dd>{{ formatStorageBytes(income.totalStorageProvidedBytes) }}</dd>
+      </div>
+      <div>
+        <dt>Received this month</dt>
+        <dd>{{ income.currentMonthIncome }} {{ income.incomeUnit }}</dd>
+      </div>
+      <div>
+        <dt>Time your device was up</dt>
+        <dd>{{ income.uptimePercentage }}%</dd>
+      </div>
+    </dl>
+  </section>
+}
+
+@if (isAuthenticated() && keyBackup(); as backup) {
+  <section class="part" aria-labelledby="backup-heading">
+    <h2 id="backup-heading">A copy of your keys</h2>
+    @if (backup.isBackedUp) {
+      <p>
+        You have one: {{ formatBackupMethod(backup.method) }}.
+        @if (formatBackupDate(backup.lastVerified); as date) {
+          Last checked {{ date }}.
+        }
+      </p>
+      @if (!backup.recoveryTested) {
+        <p class="notice caution">You have not yet tried getting back in with it.</p>
       }
-    </div>
-  }
+    } @else {
+      <p class="notice caution">
+        You have none. If your device is lost, you could lose your way back in.
+      </p>
+    }
+  </section>
+}
 
-  <!-- Node Operator Income (for node stewards) -->
-  @if (nodeOperatorIncome(); as income) {
-    <div class="hosting-card income-card">
-      <h4 class="subsection-title">
-        <span class="material-icons" aria-hidden="true">dns</span>
-        Hosting Income
-      </h4>
-      <div class="metrics-grid">
-        <div class="metric">
-          <span class="metric-label">Hosted Humans</span>
-          <span class="metric-value">{{ income.hostedHumanCount }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Storage Provided</span>
-          <span class="metric-value">
-            {{ formatStorageBytes(income.totalStorageProvidedBytes) }}
-          </span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">This Month</span>
-          <span class="metric-value">{{ income.currentMonthIncome }} {{ income.incomeUnit }}</span>
-        </div>
-        <div class="metric">
-          <span class="metric-label">Uptime</span>
-          <span class="metric-value">{{ income.uptimePercentage }}%</span>
-        </div>
-      </div>
-    </div>
-  }
-
-  <!-- Key Backup Status -->
-  @if (isAuthenticated() && keyBackup(); as backup) {
-    <div class="backup-card" [class.backed-up]="backup.isBackedUp">
-      <div class="backup-header">
-        <span class="material-icons backup-icon" aria-hidden="true">
-          {{ backup.isBackedUp ? 'verified_user' : 'warning' }}
-        </span>
-        <div class="backup-info">
-          <span class="backup-title">
-            {{ backup.isBackedUp ? 'Keys Backed Up' : 'Keys Not Backed Up' }}
-          </span>
-          @if (backup.isBackedUp) {
-            <span class="backup-detail">
-              {{ formatBackupMethod(backup.method) }}
-              @if (backup.lastVerified) {
-                &middot; Verified {{ formatBackupDate(backup.lastVerified) }}
-              }
-            </span>
-          } @else {
-            <span class="backup-detail">Back up your keys to prevent loss of access.</span>
-          }
-        </div>
-      </div>
-      @if (backup.isBackedUp && !backup.recoveryTested) {
-        <div class="backup-warning">
-          <span class="material-icons" aria-hidden="true">info</span>
-          Recovery has not been tested. Consider verifying your backup.
-        </div>
-      }
-    </div>
-  }
-
-  <!-- Export Data -->
-  <div class="export-section">
-    <p class="section-description">
-      Export your identity and session data. You have full control over your data.
-    </p>
-    <button type="button" class="btn btn-secondary" (click)="exportData.emit()">
-      <span class="material-icons" aria-hidden="true">download</span>
-      Export Data
+<section class="part" aria-labelledby="export-heading">
+  <h2 id="export-heading">Take your record with you</h2>
+  <p>
+    @if (isAuthenticated()) {
+      A file with your profile and your account, as they are kept today. It holds personal details,
+      so keep it somewhere private.
+    } @else {
+      A file with what this browser kept from your visit: the paths you started and what you marked.
+    }
+  </p>
+  <div class="actions">
+    <button
+      type="button"
+      class="button"
+      data-testid="export-own-record"
+      [disabled]="exportState() === 'working'"
+      (click)="exportData.emit()"
+    >
+      <elohim-icon name="download"></elohim-icon>
+      {{ exportLabel() }}
     </button>
   </div>
-</div>
+  <div aria-live="polite">
+    @switch (exportState()) {
+      @case ('done') {
+        <p class="notice good">The file is in your downloads.</p>
+      }
+      @case ('nothing') {
+        <p class="notice">There is nothing from this visit to put in a file yet.</p>
+      }
+      @case ('failed') {
+        <p class="notice problem">
+          We could not read your whole record, so no file was made. Try again.
+        </p>
+      }
+    }
+  </div>
+</section>

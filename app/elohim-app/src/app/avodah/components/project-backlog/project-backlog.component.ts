@@ -1,412 +1,219 @@
-import { Component, OnInit, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { RouterLink, ActivatedRoute, Router } from '@angular/router';
-
-import { ContentNode } from '@app/lamad/models/content-node.model';
+import { Component, computed, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 import { parseWorkStoryMeta } from '../../models/work-story.model';
-import { AvodahApiService } from '../../services/avodah-api.service';
+import {
+  CADENCE_WORDS,
+  pointsWords,
+  PRIORITY_WORDS,
+  statusWords,
+  VISIBILITY_WORDS,
+} from '../../models/work-words';
+import { ProjectWorkStore } from '../../services/project-work.store';
+import { AddStoryComponent } from '../add-story/add-story.component';
+import { ProjectFrameComponent } from '../project-frame/project-frame.component';
+import { StoryBadgesComponent } from '../story-badges/story-badges.component';
 
+/** Every story of a project in one list, with ways to narrow it. */
 @Component({
   selector: 'app-project-backlog',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [RouterLink],
+  imports: [RouterLink, AddStoryComponent, ProjectFrameComponent, StoryBadgesComponent],
+  providers: [ProjectWorkStore],
   template: `
-    <div class="board-shell">
-      <nav class="board-sidebar">
-        <div class="project-name">{{ project?.title ?? 'Project' }}</div>
-        <ul>
-          <li>
-            <a [routerLink]="['../board']" data-testid="nav-board">
-              <elohim-icon name="view_kanban"></elohim-icon>
-              Board
-            </a>
-          </li>
-          <li class="active">
-            <elohim-icon name="format_list_bulleted"></elohim-icon>
-            Backlog
-          </li>
-          <li>
-            <a [routerLink]="['../tasks']" data-testid="nav-tasks">
-              <elohim-icon name="autorenew"></elohim-icon>
-              Tasks
-            </a>
-          </li>
-        </ul>
-        <a routerLink="/avodah/projects" class="new-project" data-testid="nav-projects">
-          + New Project
-        </a>
-      </nav>
-      <div class="backlog-main">
-        <div class="filter-bar">
-          <label for="filter-status" class="sr-only">Filter by status</label>
-          <select
-            id="filter-status"
-            (change)="filterStatus($event)"
-            data-testid="filter-status"
-            aria-label="Filter by status"
-          >
-            <option value="">All Statuses</option>
-            <option value="backlog">Backlog</option>
-            <option value="todo">To Do</option>
-            <option value="in-progress">In Progress</option>
-            <option value="review">Review</option>
-            <option value="done">Done</option>
-          </select>
-          <label for="filter-priority" class="sr-only">Filter by priority</label>
-          <select
-            id="filter-priority"
-            (change)="filterPriority($event)"
-            data-testid="filter-priority"
-            aria-label="Filter by priority"
-          >
-            <option value="">All Priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-          @if (addingStory) {
-            <input
-              class="inline-title-input"
-              placeholder="Story title…"
-              data-testid="new-story-input"
-              (keydown.enter)="submitNewStory($event)"
-              (keydown.escape)="addingStory = false"
-              (blur)="addingStory = false"
-            />
-          } @else {
-            <button class="btn-new" data-testid="btn-new-story" (click)="addingStory = true">
-              + New Story
-            </button>
-          }
+    <app-project-frame purpose="Every story in this project, whatever stage it is at.">
+      @if (rows().length === 0) {
+        <elohim-state-panel state="empty">
+          <h2 slot="heading">No stories yet</h2>
+          <p>A story is one piece of work, small enough for someone to take on.</p>
+        </elohim-state-panel>
+        <app-add-story
+          class="alone"
+          [column]="first().id"
+          [columnName]="first().name"
+          buttonTestid="btn-new-story"
+          boxTestid="new-story-input"
+        />
+      } @else {
+        <div class="bar">
+          <label>
+            Stage
+            <select (change)="status.set(chosen($event))" data-testid="filter-status">
+              <option value="" [selected]="!status()">All stages</option>
+              @for (column of store.columns(); track column.id) {
+                <option [value]="column.id">{{ column.name }}</option>
+              }
+            </select>
+          </label>
+          <label>
+            Priority
+            <select (change)="priority.set(chosen($event))" data-testid="filter-priority">
+              <option value="" [selected]="!priority()">All priorities</option>
+              @for (entry of priorities; track entry[0]) {
+                <option [value]="entry[0]">{{ entry[1] }}</option>
+              }
+            </select>
+          </label>
+          <app-add-story
+            [column]="first().id"
+            [columnName]="first().name"
+            buttonTestid="btn-new-story"
+            boxTestid="new-story-input"
+          />
         </div>
-        <table class="backlog-table">
-          <thead>
-            <tr>
-              <th>Title</th>
-              <th>Status</th>
-              <th>Priority</th>
-              <th>Points</th>
-              <th>Cadence</th>
-              <th>Visibility</th>
-            </tr>
-          </thead>
-          <tbody>
-            @for (story of filteredStories(); track story.id) {
-              <tr
-                data-testid="backlog-row"
-                class="clickable-row"
-                (click)="openStory(story)"
-                (keydown.enter)="openStory(story)"
-                tabindex="0"
-                role="button"
-              >
-                <td class="title-cell">{{ story.title }}</td>
-                <td>
-                  <span class="status-badge status-{{ storyMeta(story).status }}">
-                    {{ storyMeta(story).status }}
-                  </span>
-                </td>
-                <td>
-                  <span class="priority-badge priority-{{ storyMeta(story).priority }}">
-                    {{ storyMeta(story).priority }}
-                  </span>
-                </td>
-                <td class="points-cell">
-                  @if (storyMeta(story).storyPoints !== undefined) {
-                    {{ storyMeta(story).storyPoints }}pt
-                  } @else {
-                    —
-                  }
-                </td>
-                <td class="cadence-cell">
-                  @if (storyMeta(story).cadence) {
-                    <span class="cadence-badge">{{ storyMeta(story).cadence!.interval }}</span>
-                  } @else {
-                    —
-                  }
-                </td>
-                <td>
-                  <span class="vis-badge vis-{{ storyMeta(story).visibility }}">
-                    {{ storyMeta(story).visibility }}
-                  </span>
-                </td>
-              </tr>
-            }
-            @if (filteredStories().length === 0) {
+        <p class="quiet" role="status">{{ showing() }}</p>
+        @if (shown().length > 0) {
+          <table>
+            <thead>
               <tr>
-                <td colspan="6" class="empty">No stories match the current filters.</td>
+                <th scope="col">Story</th>
+                <th scope="col">Stage</th>
+                <th scope="col" class="wide">Priority</th>
+                <th scope="col" class="wide">Points</th>
+                <th scope="col" class="wide">Repeats</th>
+                <th scope="col" class="wide">Meant for</th>
               </tr>
-            }
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </thead>
+            <tbody>
+              @for (row of shown(); track row.story.id) {
+                <tr data-testid="backlog-row">
+                  <td>
+                    <a [routerLink]="['../stories', row.story.id]">{{ row.story.title }}</a>
+                    <app-story-badges class="narrow" [story]="row.story" />
+                  </td>
+                  <td>{{ row.status }}</td>
+                  <td class="wide">{{ row.priority }}</td>
+                  <td class="wide">{{ row.points }}</td>
+                  <td class="wide">{{ row.repeats }}</td>
+                  <td class="wide">{{ row.audience }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        } @else {
+          <button type="button" class="button" (click)="showAll()">Show all stories</button>
+        }
+      }
+    </app-project-frame>
   `,
-  styles: [
-    `
-      :host {
+  host: { class: 'page el-page' },
+  styleUrl: '../../avodah.css',
+  styles: `
+    .alone {
+      display: grid;
+      justify-content: center;
+      margin-block-start: var(--el-space-md);
+    }
+
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: var(--el-space-sm);
+      margin-block-end: var(--el-space-sm);
+    }
+
+    .bar label {
+      display: grid;
+      gap: var(--el-space-2xs);
+      font-size: 0.9375rem;
+    }
+
+    .bar app-add-story {
+      margin-inline-start: auto;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: collapse;
+      background: var(--el-surface);
+    }
+
+    th,
+    td {
+      padding: var(--el-space-sm);
+      border-block-end: 1px solid var(--el-border);
+      text-align: start;
+      vertical-align: top;
+    }
+
+    th {
+      color: var(--el-text-muted);
+      font-size: 0.875rem;
+      font-weight: 500;
+    }
+
+    td a {
+      color: var(--el-link);
+      font-weight: 500;
+      overflow-wrap: anywhere;
+    }
+
+    .narrow {
+      display: none;
+      margin-block-start: var(--el-space-xs);
+    }
+
+    /* On a phone the story's own marks say what the wider columns say. */
+    @media (width < 48rem) {
+      .wide {
+        display: none;
+      }
+
+      .narrow {
         display: flex;
-        flex: 1;
       }
-      .board-shell {
-        display: flex;
-        flex: 1;
-        min-width: 0;
-      }
-      .board-sidebar {
-        width: 200px;
-        flex-shrink: 0;
-        background: rgba(20, 20, 36, 0.95);
-        border-right: 1px solid rgba(99, 102, 241, 0.12);
-        display: flex;
-        flex-direction: column;
-        padding: 1rem 0;
-      }
-      .project-name {
-        padding: 0 1rem 1rem;
-        border-bottom: 1px solid rgba(99, 102, 241, 0.12);
-        font-weight: 600;
-        font-size: 0.9rem;
-      }
-      ul {
-        list-style: none;
-        padding: 0;
-        margin: 0.5rem 0 0;
-        flex: 1;
-      }
-      li {
-        padding: 0.6rem 1rem;
-        font-size: 0.85rem;
-        cursor: pointer;
-        border-radius: 0 6px 6px 0;
-        margin-right: 0.5rem;
-      }
-      li.active {
-        background: var(--lamad-accent-primary, #6366f1);
-        color: var(--el-on-action);
-      }
-      li a {
-        color: var(--lamad-text-secondary, #e2e8f0);
-        text-decoration: none;
-        display: block;
-      }
-      li:not(.active):hover {
-        background: rgba(99, 102, 241, 0.1);
-      }
-      .new-project {
-        padding: 0.75rem 1rem;
-        font-size: 0.8rem;
-        color: var(--lamad-accent-primary, #6366f1);
-        text-decoration: none;
-      }
-      .backlog-main {
-        flex: 1;
-        overflow-y: auto;
-        padding: 1rem 1.5rem;
-      }
-      .filter-bar {
-        display: flex;
-        gap: 0.75rem;
-        align-items: center;
-        margin-bottom: 1rem;
-      }
-      select {
-        background: rgba(15, 15, 26, 0.8);
-        border: 1px solid rgba(99, 102, 241, 0.25);
-        color: var(--lamad-text-secondary, #e2e8f0);
-        border-radius: 6px;
-        padding: 0.4rem 0.75rem;
-        font-size: 0.8rem;
-        cursor: pointer;
-      }
-      .btn-new {
-        margin-left: auto;
-        background: var(--lamad-accent-primary, #6366f1);
-        color: var(--el-on-action);
-        border: none;
-        border-radius: 6px;
-        padding: 0.4rem 1rem;
-        font-size: 0.8rem;
-        cursor: pointer;
-      }
-      .btn-new:hover {
-        opacity: 0.9;
-      }
-      .backlog-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 0.85rem;
-      }
-      .backlog-table th {
-        text-align: left;
-        padding: 0.5rem 0.75rem;
-        color: var(--lamad-text-muted, #64748b);
-        font-weight: 500;
-        border-bottom: 1px solid rgba(99, 102, 241, 0.12);
-        font-size: 0.75rem;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-      }
-      .backlog-table td {
-        padding: 0.6rem 0.75rem;
-        border-bottom: 1px solid rgba(99, 102, 241, 0.06);
-        color: var(--lamad-text-secondary, #e2e8f0);
-        vertical-align: middle;
-      }
-      .backlog-table tr:hover td {
-        background: rgba(99, 102, 241, 0.04);
-      }
-      .title-cell {
-        font-weight: 500;
-      }
-      .points-cell,
-      .cadence-cell {
-        color: var(--lamad-text-muted, #64748b);
-        font-size: 0.8rem;
-      }
-      .empty {
-        text-align: center;
-        color: var(--lamad-text-muted, #64748b);
-        padding: 2rem !important;
-      }
-      .status-badge,
-      .priority-badge,
-      .cadence-badge,
-      .vis-badge {
-        font-size: 0.7rem;
-        padding: 0.15rem 0.5rem;
-        border-radius: 999px;
-        font-weight: 500;
-      }
-      .status-backlog {
-        background: rgba(100, 116, 139, 0.15);
-        color: #94a3b8;
-      }
-      .status-todo {
-        background: rgba(99, 102, 241, 0.15);
-        color: #818cf8;
-      }
-      .status-in-progress {
-        background: rgba(245, 158, 11, 0.15);
-        color: #fbbf24;
-      }
-      .status-review {
-        background: rgba(139, 92, 246, 0.15);
-        color: #a78bfa;
-      }
-      .status-done {
-        background: rgba(16, 185, 129, 0.15);
-        color: #34d399;
-      }
-      .priority-urgent {
-        background: rgba(239, 68, 68, 0.15);
-        color: #f87171;
-      }
-      .priority-high {
-        background: rgba(245, 158, 11, 0.15);
-        color: #fbbf24;
-      }
-      .priority-medium {
-        background: rgba(99, 102, 241, 0.15);
-        color: #818cf8;
-      }
-      .priority-low {
-        background: rgba(71, 85, 105, 0.15);
-        color: #94a3b8;
-      }
-      .cadence-badge {
-        background: rgba(16, 185, 129, 0.15);
-        color: #34d399;
-      }
-      .vis-private {
-        background: rgba(71, 85, 105, 0.15);
-        color: #94a3b8;
-      }
-      .vis-community {
-        background: rgba(59, 130, 246, 0.15);
-        color: #60a5fa;
-      }
-      .vis-exchange {
-        background: rgba(245, 158, 11, 0.15);
-        color: #fbbf24;
-      }
-      .inline-title-input {
-        background: rgba(15, 15, 26, 0.8);
-        border: 1px solid var(--lamad-accent-primary, #6366f1);
-        border-radius: 6px;
-        padding: 0.4rem 0.75rem;
-        font-size: 0.8rem;
-        color: var(--lamad-text-secondary, #e2e8f0);
-        outline: none;
-        min-width: 200px;
-      }
-      .clickable-row {
-        cursor: pointer;
-      }
-      .clickable-row:hover td {
-        background: rgba(99, 102, 241, 0.06);
-      }
-    `,
-  ],
+    }
+  `,
 })
-export class ProjectBacklogComponent implements OnInit {
-  private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
-  private readonly api = inject(AvodahApiService);
+export class ProjectBacklogComponent {
+  readonly store = inject(ProjectWorkStore);
+  readonly priorities = Object.entries(PRIORITY_WORDS);
 
-  addingStory = false;
-  projectId = '';
-  project: ContentNode | null = null;
-  stories: ContentNode[] = [];
+  readonly status = signal('');
+  readonly priority = signal('');
 
-  readonly activeStatusFilter = signal<string>('');
-  readonly activePriorityFilter = signal<string>('');
+  /** Where a new story starts. */
+  readonly first = computed(() => this.store.columns()[0]);
 
-  ngOnInit(): void {
-    void this.load();
+  readonly rows = computed(() =>
+    this.store.stories().map(story => {
+      const meta = parseWorkStoryMeta(story.metadata);
+      return {
+        story,
+        meta,
+        status: statusWords(this.store.columns(), meta.status),
+        priority: PRIORITY_WORDS[meta.priority ?? 'medium'],
+        points: meta.storyPoints === undefined ? 'Not set' : pointsWords(meta.storyPoints),
+        repeats: meta.cadence ? CADENCE_WORDS[meta.cadence.interval ?? 'custom'] : 'No',
+        audience: VISIBILITY_WORDS[meta.visibility ?? 'private'],
+      };
+    })
+  );
+
+  readonly shown = computed(() =>
+    this.rows().filter(
+      ({ meta }) =>
+        (!this.status() || meta.status === this.status()) &&
+        (!this.priority() || meta.priority === this.priority())
+    )
+  );
+
+  readonly showing = computed(() => {
+    const shown = this.shown().length;
+    const all = this.rows().length;
+    if (shown === 0) return 'No stories match these choices.';
+    if (shown < all) return `Showing ${shown} of ${all} stories`;
+    return all === 1 ? '1 story' : `${all} stories`;
+  });
+
+  chosen(event: Event): string {
+    return (event.target as HTMLSelectElement).value;
   }
 
-  private async load(): Promise<void> {
-    this.projectId = this.route.snapshot.params['id'] as string;
-    const projects = await this.api.getProjects();
-    this.project = projects.find(p => p.id === this.projectId) ?? null;
-    this.stories = await this.api.getStoriesForProject(this.projectId);
-  }
-
-  storyMeta(story: ContentNode) {
-    return parseWorkStoryMeta(story.metadata);
-  }
-
-  filteredStories(): ContentNode[] {
-    return this.stories.filter(s => {
-      const meta = this.storyMeta(s);
-      const statusOk = !this.activeStatusFilter() || meta.status === this.activeStatusFilter();
-      const priorityOk =
-        !this.activePriorityFilter() || meta.priority === this.activePriorityFilter();
-      return statusOk && priorityOk;
-    });
-  }
-
-  filterStatus(event: Event): void {
-    this.activeStatusFilter.set((event.target as HTMLSelectElement).value);
-  }
-
-  filterPriority(event: Event): void {
-    this.activePriorityFilter.set((event.target as HTMLSelectElement).value);
-  }
-
-  async submitNewStory(event: Event): Promise<void> {
-    const input = event.target as HTMLInputElement;
-    const title = input.value.trim();
-    if (!title) return;
-    const newStory = await this.api.createStory(this.projectId, title, 'backlog');
-    this.stories = [...this.stories, newStory];
-    this.addingStory = false;
-  }
-
-  openStory(story: ContentNode): void {
-    void this.router.navigate(['/avodah/projects', this.projectId, 'stories', story.id]);
+  showAll(): void {
+    this.status.set('');
+    this.priority.set('');
   }
 }

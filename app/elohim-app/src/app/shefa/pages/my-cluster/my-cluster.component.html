@@ -1,79 +1,82 @@
-<section class="my-cluster" data-testid="my-cluster-page">
-  <header>
-    <h2>Your devices</h2>
-    @if (cluster.loading()) {
-      <span data-testid="my-cluster-loading">…</span>
+<section data-testid="my-cluster-page">
+  <elohim-page-header>
+    <h1 slot="heading">Your devices</h1>
+    <p slot="purpose">The devices that keep your things, and how much room they have left.</p>
+    @if (view()) {
+      <button slot="actions" type="button" [disabled]="cluster.loading()" (click)="refresh()">
+        <elohim-icon name="refresh"></elohim-icon>
+        {{ cluster.loading() ? 'Refreshing' : 'Refresh' }}
+      </button>
     }
-  </header>
+  </elohim-page-header>
 
-  @if (cluster.cluster(); as v) {
-    <div class="summary" data-testid="my-cluster-summary">
-      {{ v.devices.length }} devices · {{ onlineCount(v.devices) }} online ·
-      {{ offlineCount(v.devices) }} sleeping
-    </div>
-
-    <div class="device-list">
-      @for (d of v.devices; track d.peerId) {
-        <app-device-tile [device]="d"></app-device-tile>
+  @if (answer(); as why) {
+    <app-shefa-answer
+      subject="your devices"
+      signedOutWords="A device you add here keeps your things for you: a laptop, a phone, a small server at home."
+      [attr.data-testid]="why === 'loading' ? 'my-cluster-loading' : 'my-cluster-error'"
+      [answer]="why"
+      (retry)="refresh()"
+    ></app-shefa-answer>
+  } @else {
+    @if (view(); as v) {
+      @if (cluster.failure()) {
+        <elohim-state-panel compact state="could-not-load" (retry)="refresh()">
+          <p slot="heading">We couldn't refresh this. You are looking at the last answer.</p>
+        </elohim-state-panel>
       }
-    </div>
 
-    <div
-      class="capacity-bar"
-      data-testid="my-cluster-capacity-bar"
-      role="button"
-      tabindex="0"
-      [attr.aria-expanded]="capacityExpanded()"
-      [attr.aria-label]="
-        'Storage ' +
-        formatBytes(v.totals.storageUsedBytes) +
-        ' of ' +
-        formatBytes(v.totals.storageTotalBytes) +
-        ' used. Activate to ' +
-        (capacityExpanded() ? 'collapse' : 'expand') +
-        ' cluster totals.'
-      "
-      (click)="toggleCapacity()"
-      (keydown.enter)="toggleCapacity()"
-      (keydown.space)="toggleCapacity(); $event.preventDefault()"
-    >
-      <span
-        class="capacity-bar__segment capacity-bar__segment--used"
-        [style.width.%]="usedPct(v.totals)"
-      ></span>
-      <span
-        class="capacity-bar__segment capacity-bar__segment--free"
-        [style.width.%]="freePct(v.totals)"
-      ></span>
-    </div>
+      @if (v.devices.length === 0) {
+        <elohim-state-panel state="empty" data-testid="my-cluster-summary">
+          <h2 slot="heading">No devices yet</h2>
+          <p>
+            None of your own devices keeps your things yet, so the node you signed in through keeps
+            them for you.
+          </p>
+          <a slot="action" routerLink="/identity/profile" fragment="network">
+            See where your account lives
+          </a>
+        </elohim-state-panel>
+      } @else {
+        <p class="summary" data-testid="my-cluster-summary">
+          <strong>{{ summary() }}.</strong>
+          &ngsp;
+          <span data-testid="my-cluster-status">{{ checked() }}</span>
+        </p>
 
-    @if (capacityExpanded()) {
-      <dl class="totals" data-testid="my-cluster-totals">
-        <dt>Storage</dt>
-        <dd>
-          {{ formatBytes(v.totals.storageUsedBytes) }} of
-          {{ formatBytes(v.totals.storageTotalBytes) }} used
-        </dd>
-        <dt>Hosting</dt>
-        <dd>
-          {{ formatBytes(v.totals.externalCommittedBytes) }} for friends · they host
-          {{ formatBytes(reciprocityInBytes(v.totals.reciprocityNetBytes)) }} of mine
-        </dd>
-        <dt>Status</dt>
-        <dd data-testid="my-cluster-status">{{ statusText(v) }}</dd>
-      </dl>
+        <elohim-card-grid surface role="list" style="--elohim-card-grid-min: 18rem">
+          @for (d of v.devices; track d.peerId) {
+            <app-device-tile role="listitem" [device]="d"></app-device-tile>
+          }
+        </elohim-card-grid>
+
+        <div class="totals" data-testid="my-cluster-totals">
+          @if (v.totals.storageTotalBytes > 0) {
+            <app-amount-bar
+              data-testid="my-cluster-capacity-bar"
+              label="Room on all your devices"
+              [amount]="
+                formatBytes(v.totals.storageUsedBytes) +
+                ' of ' +
+                formatBytes(v.totals.storageTotalBytes) +
+                ' used'
+              "
+              [percent]="usedPercent(v.totals)"
+            ></app-amount-bar>
+          } @else {
+            <p>How much room your devices have has not been measured yet.</p>
+          }
+          @if (v.totals.externalCommittedBytes > 0) {
+            <p>
+              You have promised {{ formatBytes(v.totals.externalCommittedBytes) }} of it to other
+              households.
+            </p>
+          }
+          <p>
+            <a routerLink="/shefa/reciprocity">What you and other households keep for each other</a>
+          </p>
+        </div>
+      }
     }
-
-    <button type="button" (click)="toggleDetails()" data-testid="my-cluster-show-details-toggle">
-      [{{ showDetails() ? 'hide' : 'show' }} details]
-    </button>
-
-    @if (showDetails()) {
-      <pre data-testid="my-cluster-detail-json">{{ v | json }}</pre>
-    }
-  }
-
-  @if (cluster.error(); as err) {
-    <div class="error" data-testid="my-cluster-error">{{ err }}</div>
   }
 </section>

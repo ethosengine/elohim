@@ -1,294 +1,245 @@
-/**
- * SensemakingPageComponent - Route wrapper for the sensemaking experience
- *
- * Reads entityType/entityId from query params and composes the three
- * sensemaking sub-components into a full-page experience:
- * 1. ContributeStatementComponent - Polis-style one-at-a-time voting
- * 2. OpinionClusterComponent - 2D opinion landscape visualization
- * 3. Bridging statements + bracket synthesis trigger
- *
- * Navigated to from the FeedbackMechanismGateway when accumulation
- * signals indicate the entity is ready for sensemaking.
- */
+import 'elohim-core/register';
 
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, computed, effect, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
 import { GovernanceApiService } from '@elohim/service';
 
 import { BracketSynthesisService } from '../../services/bracket-synthesis.service';
+import { GovernedItemService, type GovernedItem } from '../../services/governed-item.service';
+import { nameTab } from '../../utils/name-tab';
+import { kindWords } from '../../utils/plain-words';
 import { ContributeStatementComponent } from '../contribute-statement/contribute-statement.component';
 import { OpinionClusterComponent } from '../opinion-cluster/opinion-cluster.component';
 
-import type { SensemakingResultView, StatementView } from '@elohim/storage-client/generated';
+import type { SensemakingResultView } from '@elohim/storage-client/generated';
 
+/**
+ * Where people agree about one thing (`?entityType=content&entityId=…`): answer what
+ * others have said, see who answered alike, and find what they share.
+ */
 @Component({
   selector: 'app-sensemaking-page',
   standalone: true,
-  imports: [ContributeStatementComponent, OpinionClusterComponent, RouterLink],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [RouterLink, ContributeStatementComponent, OpinionClusterComponent],
   template: `
-    <div class="sensemaking-page">
-      <h2>Community Sensemaking</h2>
-      <p class="subtitle">Contribute your perspective and see where opinions cluster</p>
+    <elohim-page-header>
+      @if (item()?.link; as link) {
+        <a slot="back" [routerLink]="link">{{ item()?.title ?? 'Back to it' }}</a>
+      }
+      <h1 slot="heading">Where people agree</h1>
+      <p slot="purpose">
+        @if (item()?.title; as title) {
+          What people think about “{{ title }}”. The aim is to understand each other, not to win.
+        } @else {
+          Answer what others have said, and see what you share. The aim is to understand each other,
+          not to win.
+        }
+      </p>
+    </elohim-page-header>
 
-      @if (entityType() && entityId()) {
-        <!-- Polis-style statement voting -->
-        <section class="contribute-section">
-          <h3>Share & Vote</h3>
-          <app-contribute-statement [entityType]="entityType()!" [entityId]="entityId()!" />
-        </section>
+    @if (!about()) {
+      <elohim-state-panel state="empty">
+        <h2 slot="heading">Start from one group</h2>
+        <p>
+          People talk about one thing at a time here. Open a household or group, and its page leads
+          here.
+        </p>
+        <a slot="action" routerLink="/community/directory" [queryParams]="{ view: 'groups' }">
+          Choose a group
+        </a>
+      </elohim-state-panel>
+    } @else {
+      <section>
+        <elohim-page-header variant="section">
+          <h2 slot="heading">What people have said</h2>
+          <p slot="purpose" data-testid="who-can-tell">
+            No names are shown, but anyone can read this page, and it sends every reader the account
+            id of whoever wrote or answered.
+          </p>
+        </elohim-page-header>
+        <app-contribute-statement
+          [entityType]="about()!.entityType"
+          [entityId]="about()!.entityId"
+          (contributed)="loadResult()"
+        />
+      </section>
 
-        <!-- Opinion cluster visualization -->
-        <section class="clusters-section">
-          <h3>Opinion Landscape</h3>
-          <app-opinion-cluster [entityType]="entityType()!" [entityId]="entityId()!" />
-        </section>
-
-        <!-- Bridging statements + synthesis -->
-        <section class="bridging-section">
-          <h3>Common Ground</h3>
-          @for (statement of bridgingStatements(); track statement.id) {
-            <div class="bridging-card">
-              <span class="badge">Common Ground</span>
-              <p>{{ statement.text }}</p>
-            </div>
-          }
-          @if (bridgingStatements().length > 0) {
-            <button
-              class="synthesize-btn"
-              data-testid="synthesize-bracket"
-              (click)="synthesizeBracket()"
-              [disabled]="synthesizing()"
-            >
-              {{ synthesizing() ? 'Synthesizing...' : 'Synthesize Ranked-Choice Bracket' }}
-            </button>
-          }
-        </section>
-
-        <!-- Divisive statements (need more dialogue) -->
-        @if (divisiveStatements().length > 0) {
-          <section class="divisive-section">
-            <h3>Needs More Dialogue</h3>
-            @for (statement of divisiveStatements(); track statement.id) {
-              <div class="divisive-card">
-                <span class="badge badge-divisive">Divisive</span>
-                <p>{{ statement.text }}</p>
-              </div>
+      <section>
+        <elohim-page-header variant="section">
+          <h2 slot="heading">How the answers sit together</h2>
+        </elohim-page-header>
+        @if (mapState(); as state) {
+          <elohim-state-panel compact [attr.state]="state" (retry)="loadResult()">
+            @switch (state) {
+              @case ('loading') {
+                <h3 slot="heading">Gathering the answers</h3>
+              }
+              @case ('empty') {
+                <h3 slot="heading">Nobody has answered yet</h3>
+                <p>Once a few people have, you see here who answered alike and what they share.</p>
+              }
+              @default {
+                <h3 slot="heading">We couldn't load the answers</h3>
+              }
             }
+          </elohim-state-panel>
+        } @else {
+          <app-opinion-cluster [result]="result()!" />
+        }
+      </section>
+
+      @if (!mapState()) {
+        <section>
+          <elohim-page-header variant="section">
+            <h2 slot="heading">What people share</h2>
+          </elohim-page-header>
+          <ul>
+            @for (statement of result()!.bridgingStatements; track statement.id) {
+              <li>{{ statement.text }}</li>
+            } @empty {
+              <li class="none">Nothing yet that people in different groups agree on.</li>
+            }
+          </ul>
+          @if (result()!.bridgingStatements.length > 0 && me.isSignedIn()) {
+            <elohim-button
+              variant="secondary"
+              data-testid="synthesize-bracket"
+              [attr.disabled]="synthesizing() ? '' : null"
+              (click)="synthesizeBracket()"
+            >
+              {{ synthesizing() ? 'Keeping them' : 'Keep these as a proposal' }}
+            </elohim-button>
+          }
+          <p role="status">{{ message() }}</p>
+        </section>
+
+        @if (result()!.divisiveStatements.length > 0) {
+          <section>
+            <elohim-page-header variant="section">
+              <h2 slot="heading">What needs more talking over</h2>
+            </elohim-page-header>
+            <ul>
+              @for (statement of result()!.divisiveStatements; track statement.id) {
+                <li>{{ statement.text }}</li>
+              }
+            </ul>
           </section>
         }
-      } @else {
-        <div class="missing-context">
-          <p>Missing entity context. Please navigate here from a content item.</p>
-          <a routerLink="/community">Back to Community</a>
-        </div>
       }
-    </div>
+    }
   `,
   styles: `
-    .sensemaking-page {
-      max-width: 800px;
-      margin: 0 auto;
-      padding: 1.5rem 1rem;
-    }
-
-    h2 {
-      margin: 0 0 0.25rem;
-      font-size: 1.5rem;
-      font-weight: 600;
-    }
-
-    .subtitle {
-      margin: 0 0 2rem;
-      color: var(--text-secondary, #666);
-      font-size: 0.9375rem;
-    }
-
-    h3 {
-      margin: 0 0 0.75rem;
-      font-size: 1.125rem;
-      font-weight: 600;
-    }
-
     section {
-      margin-bottom: 2rem;
+      padding-block-end: var(--el-space-xl);
     }
 
-    .bridging-card {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem;
-      margin-bottom: 0.5rem;
-      border: 1px solid var(--border-color, #e0e0e0);
-      border-radius: 0.5rem;
-      background: var(--surface-color, #fff);
-    }
-
-    .bridging-card p {
+    ul {
+      display: grid;
+      gap: var(--el-space-xs);
+      max-inline-size: 65ch;
       margin: 0;
-      line-height: 1.5;
-      font-size: 0.9375rem;
+      padding: 0 0 var(--el-space-sm) var(--el-space-md);
+      color: var(--el-text-strong);
     }
 
-    .badge {
-      flex-shrink: 0;
-      display: inline-block;
-      padding: 0.125rem 0.5rem;
-      font-size: 0.6875rem;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      border-radius: 999px;
-      background: var(--settled-bg, #d1fae5);
-      color: var(--settled-fg, #065f46);
-      white-space: nowrap;
+    .none {
+      color: var(--el-text);
+      list-style: none;
+      margin-inline-start: calc(-1 * var(--el-space-md));
     }
 
-    .synthesize-btn {
-      display: block;
-      margin-top: 1rem;
-      padding: 0.625rem 1.25rem;
-      border: none;
-      border-radius: 0.375rem;
-      background: var(--primary-color, #2196f3);
-      color: var(--el-on-action);
-      font-size: 0.875rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: opacity 0.15s ease;
-    }
-
-    .synthesize-btn:hover:not(:disabled) {
-      opacity: 0.9;
-    }
-
-    .synthesize-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .missing-context {
-      text-align: center;
-      padding: 3rem 1rem;
-      color: var(--text-secondary, #666);
-    }
-
-    .missing-context a {
-      display: inline-block;
-      margin-top: 1rem;
-      color: var(--primary-color, #2196f3);
-      text-decoration: none;
-    }
-
-    .missing-context a:hover {
-      text-decoration: underline;
-    }
-
-    .divisive-card {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem;
-      margin-bottom: 0.5rem;
-      border: 1px solid var(--border-color, #e0e0e0);
-      border-radius: 0.5rem;
-      background: var(--surface-color, #fff);
-    }
-
-    .divisive-card p {
+    p {
       margin: 0;
-      line-height: 1.5;
-      font-size: 0.9375rem;
-    }
-
-    .badge-divisive {
-      background: var(--warning-bg, #fef3c7);
-      color: var(--warning-fg, #92400e);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .bridging-card,
-      .divisive-card {
-        background: var(--surface-color, #1a1a1a);
-        border-color: var(--border-color, #333);
-      }
-
-      .badge {
-        background: var(--settled-bg, #14432a);
-        color: var(--settled-fg, #6ee7b7);
-      }
-
-      .badge-divisive {
-        background: var(--warning-bg, #451a03);
-        color: var(--warning-fg, #fcd34d);
-      }
     }
   `,
 })
-export class SensemakingPageComponent implements OnInit {
-  private readonly route = inject(ActivatedRoute);
+export class SensemakingPageComponent {
   private readonly governanceApi = inject(GovernanceApiService);
   private readonly bracketSynthesis = inject(BracketSynthesisService);
+  private readonly items = inject(GovernedItemService);
+  protected readonly me = inject(SignedInPersonService);
+  private readonly query = toSignal(inject(ActivatedRoute).queryParamMap);
 
-  /** Entity type from query params. */
-  readonly entityType = signal<string | null>(null);
+  /** The thing the address names, or null when it names none. */
+  readonly about = computed(() => {
+    const entityType = this.query()?.get('entityType');
+    const entityId = this.query()?.get('entityId');
+    return entityType && entityId ? { entityType, entityId } : null;
+  });
 
-  /** Entity ID from query params. */
-  readonly entityId = signal<string | null>(null);
-
-  /** Full sensemaking result (clusters + bridging statements). */
-  private readonly sensemakingResult = signal<SensemakingResultView | null>(null);
-
-  /** Bridging statements extracted from the sensemaking result. */
-  readonly bridgingStatements = computed<StatementView[]>(
-    () => this.sensemakingResult()?.bridgingStatements ?? []
-  );
-
-  /** Divisive statements that split clusters. */
-  readonly divisiveStatements = computed<StatementView[]>(
-    () => this.sensemakingResult()?.divisiveStatements ?? []
-  );
-
-  /** Whether bracket synthesis is in progress. */
+  readonly item = signal<GovernedItem | null>(null);
+  readonly result = signal<SensemakingResultView | null>(null);
+  private readonly failed = signal(false);
   readonly synthesizing = signal(false);
+  readonly message = signal('');
 
-  ngOnInit(): void {
-    this.route.queryParamMap.subscribe(params => {
-      const type = params.get('entityType');
-      const id = params.get('entityId');
-      this.entityType.set(type);
-      this.entityId.set(id);
+  /** Why there is no map to draw, or null when there is one. */
+  readonly mapState = computed<'loading' | 'empty' | 'could-not-load' | null>(() => {
+    const result = this.result();
+    if (result) return result.participantPositions.length === 0 ? 'empty' : null;
+    return this.failed() ? 'could-not-load' : 'loading';
+  });
 
-      if (type && id) {
-        void this.loadClusters(type, id);
-      }
+  constructor() {
+    nameTab(() => {
+      const title = this.item()?.title;
+      return title ? `Where people agree about ${title}` : null;
+    });
+    effect(() => {
+      const about = this.about();
+      this.item.set(null);
+      this.result.set(null);
+      this.message.set('');
+      if (!about) return;
+      void this.loadResult();
+      void this.items.describe(about.entityType, about.entityId).then(item => {
+        if (this.about() === about) this.item.set(item);
+      });
     });
   }
 
-  /** Trigger bracket synthesis from bridging statements. */
-  async synthesizeBracket(): Promise<void> {
-    const result = this.sensemakingResult();
-    const type = this.entityType();
-    const id = this.entityId();
-
-    if (!result || !type || !id) return;
-
-    this.synthesizing.set(true);
+  /** The map stays up while newer answers come in, so it does not flicker with each vote. */
+  async loadResult(): Promise<void> {
+    const about = this.about();
+    if (!about) return;
+    this.failed.set(false);
     try {
-      await this.bracketSynthesis.synthesizeBracket(type, id, result);
-    } finally {
-      this.synthesizing.set(false);
+      const result = await this.governanceApi.getClusters(about.entityType, about.entityId);
+      if (this.about() === about) this.result.set(result);
+    } catch {
+      if (this.about() === about) this.failed.set(true);
     }
   }
 
-  private async loadClusters(entityType: string, entityId: string): Promise<void> {
+  /**
+   * Keep what they share as a proposal. The person who asks is the proposer.
+   * It stays open and unvoted: no page takes a vote yet, so none is promised.
+   */
+  async synthesizeBracket(): Promise<void> {
+    const result = this.result();
+    const about = this.about();
+    const proposerId = this.me.humanId();
+    if (!result || !about || !proposerId || this.synthesizing()) return;
+
+    this.synthesizing.set(true);
+    this.message.set('');
     try {
-      const result = await this.governanceApi.getClusters(entityType, entityId);
-      this.sensemakingResult.set(result);
+      await this.bracketSynthesis.synthesizeBracket(about.entityId, result, {
+        proposerId,
+        about: this.item()?.title ?? kindWords(about.entityType),
+      });
+      this.message.set(
+        'They are kept as a proposal, under your account. Nobody can vote on it yet.'
+      );
     } catch {
-      // Clusters may not be available yet — leave empty
-      this.sensemakingResult.set(null);
+      this.message.set('That was not saved. Please try again.');
+    } finally {
+      this.synthesizing.set(false);
     }
   }
 }

@@ -40,7 +40,7 @@ export class ElohimQahalImagodeiBadge extends CapabilityAwareElement(LitElement)
       inline-size: var(--elohim-qahal-imagodei-badge-size, 1.5rem);
       block-size: var(--elohim-qahal-imagodei-badge-size, 1.5rem);
       border-radius: 50%;
-      background: var(--elohim-color-surface-2, #eee);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -69,19 +69,19 @@ export class ElohimQahalImagodeiBadge extends CapabilityAwareElement(LitElement)
     }
 
     .ring[data-tier='visitor'] {
-      background: var(--elohim-tier-visitor, #ccc);
+      background: var(--elohim-tier-visitor, color-mix(in oklch, CanvasText 20%, Canvas));
     }
 
     .ring[data-tier='engaged'] {
-      background: var(--elohim-tier-engaged, #99c);
+      background: var(--elohim-tier-engaged, color-mix(in oklch, Highlight 70%, Canvas));
     }
 
     .ring[data-tier='contributor'] {
-      background: var(--elohim-tier-contributor, #6c9);
+      background: var(--elohim-tier-contributor, color-mix(in oklch, Highlight 40%, Canvas));
     }
 
     .ring[data-tier='steward'] {
-      background: var(--elohim-tier-steward, #c96);
+      background: var(--elohim-tier-steward, Highlight);
     }
   `;
 

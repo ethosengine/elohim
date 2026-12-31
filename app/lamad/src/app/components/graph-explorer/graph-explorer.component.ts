@@ -1,65 +1,58 @@
-import { CommonModule } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import {
+  AfterViewInit,
   ChangeDetectionStrategy,
   Component,
-  inject,
-  Inject,
-  OnInit,
-  OnDestroy,
-  ElementRef,
-  ViewChild,
-  AfterViewInit,
+  computed,
   CUSTOM_ELEMENTS_SCHEMA,
+  effect,
+  ElementRef,
+  inject,
+  OnDestroy,
+  OnInit,
+  signal,
+  viewChild,
 } from '@angular/core';
-import { ActivatedRoute, Router, RouterModule } from '@angular/router';
+import { ActivatedRoute, RouterModule } from '@angular/router';
 
 // @coverage: 84.6% (2026-03-03)
 
-import { takeUntil } from 'rxjs/operators';
+import { catchError, takeUntil } from 'rxjs/operators';
 
 import * as d3 from 'd3';
-import { Subject } from 'rxjs';
+import { Subject, forkJoin, of } from 'rxjs';
 
-import {
-  LAMAD_AFFINITY_TRACKING,
-  LAMAD_EPR_NAV,
-  type ILamadAffinityTracking,
-  type ILamadEprNav,
-} from '../../interfaces/cross-pillar.interface';
-import { DataLoaderService } from '../../services/data-loader.service';
+import { eprToUniversalHref } from '@elohim/service';
 
+import { LAMAD_AGENT, type ILamadAgent } from '../../interfaces/agent.interface';
+import { LearningPath, PathIndexEntry } from '../../models/learning-path.model';
+import { PathService } from '../../services/path.service';
+import { SeoService } from '../../shared/services/seo.service';
 import {
-  ClusterNode,
-  ClusterEdge,
-  ClusterGraphData,
-  CLUSTER_LEVEL_CONFIG,
-  calculateClusterRadius,
-} from '../../models/cluster-graph.model';
-import { HierarchicalGraphService } from '../../services/hierarchical-graph.service';
+  OutlineChapter,
+  OutlineLesson,
+  OutlineStep,
+  pathOutline,
+  stepName,
+} from '../path-navigator/path-outline';
+import { StepRecordsService } from '../path-navigator/step-records.service';
+
+import { type MapMark, type MapNode, placeMap } from './graph-layout';
+
+type PageState = 'ready' | 'choose' | 'loading' | 'empty' | 'not-permitted' | 'could-not-load';
+
+/** Names smaller than this cannot be read, so a large map is scrolled instead of shrunk. */
+const SMALLEST_FIT = 0.7;
+
+/** Too narrow for a map beside its own names; the list says the same things. */
+const MAP_WIDTH = 768;
 
 /**
- * View mode for the graph explorer.
- */
-type ViewMode = 'path-hierarchy' | 'overview';
-
-// Cluster state constants to avoid magic strings
-const STATE_UNSEEN: ClusterNode['state'] = 'unseen';
-const STATE_PROFICIENT: ClusterNode['state'] = 'proficient';
-const STATE_IN_PROGRESS: ClusterNode['state'] = 'in-progress';
-const STATE_RECOMMENDED: ClusterNode['state'] = 'recommended';
-
-// Edge type constants
-const EDGE_TYPE_NEXT: ClusterEdge['type'] = 'NEXT';
-
-/**
- * GraphExplorerComponent - Hierarchical cluster visualization for learning paths.
+ * A learning path drawn as a map: its chapters, their lessons and their steps, with what has
+ * been read. The same map can be read as a list.
  *
- * Features:
- * - D3.js force-directed graph with hierarchical clustering
- * - Lazy loading from elohim-protocol learning path structure
- * - Chapter → Module → Section → Concept drill-down
- * - Color-coded cluster states showing completion progress
- * - Double-click to expand clusters, single-click for info panel
+ * `fromPath` names the path, `focus` the step to open at, `returnStep` the way back. Without
+ * a path the page asks for one.
  *
  * Route: /lamad/explore
  */
@@ -67,920 +60,350 @@ const EDGE_TYPE_NEXT: ClusterEdge['type'] = 'NEXT';
   selector: 'app-graph-explorer',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, RouterModule],
+  imports: [NgTemplateOutlet, RouterModule],
   templateUrl: './graph-explorer.component.html',
   styleUrls: ['./graph-explorer.component.css'],
-  // OnPush-unsafe: ngOnInit subscribe mutation — see backlog-onpush-eager-debt-inventory
-  changeDetection: ChangeDetectionStrategy.Eager,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit {
-  @ViewChild('graphContainer', { static: true })
-  graphContainer!: ElementRef<HTMLDivElement>;
-
-  // View mode
-  viewMode: ViewMode = 'path-hierarchy';
-  currentPathId = 'elohim-protocol';
-
-  // Current graph state
-  graphData: ClusterGraphData | null = null;
-  visibleNodes: ClusterNode[] = [];
-  visibleEdges: ClusterEdge[] = [];
-  breadcrumbs: { id: string; title: string; level: number }[] = [];
-
-  // Cluster state
-  loadingClusters = new Set<string>();
-
-  // UI state
-  isLoading = true;
-  error: string | null = null;
-  selectedNode: ClusterNode | null = null;
-  hoveredNode: ClusterNode | null = null;
-
-  // Path context for return navigation
-  returnContext: { pathId: string; stepIndex: number } | null = null;
-  focusNodeId: string | null = null;
-
-  // D3 elements
-  private svg!: d3.Selection<SVGSVGElement, unknown, null, undefined>;
-  private simulation!: d3.Simulation<ClusterNode, ClusterEdge>;
-  private width = 800;
-  private height = 600;
-  private zoom!: d3.ZoomBehavior<SVGSVGElement, unknown>;
-
+export class GraphExplorerComponent implements OnInit, AfterViewInit, OnDestroy {
+  private readonly route = inject(ActivatedRoute);
+  private readonly pathService = inject(PathService);
+  private readonly agentService: ILamadAgent = inject(LAMAD_AGENT);
+  private readonly records = inject(StepRecordsService);
+  private readonly seoService = inject(SeoService);
   private readonly destroy$ = new Subject<void>();
-  private readonly eprNav: ILamadEprNav = inject(LAMAD_EPR_NAV);
 
-  constructor(
-    private readonly route: ActivatedRoute,
-    private readonly dataLoader: DataLoaderService,
-    private readonly router: Router,
-    @Inject(LAMAD_AFFINITY_TRACKING)
-    private readonly affinityService: ILamadAffinityTracking,
-    private readonly hierarchicalGraph: HierarchicalGraphService
-  ) {}
+  private readonly frame = viewChild<ElementRef<HTMLElement>>('frame');
+  private readonly canvas = viewChild<ElementRef<SVGSVGElement>>('canvas');
+
+  readonly marks: MapMark[] = ['unread', 'part-read', 'read', 'held'];
+
+  readonly state = signal<PageState>('loading');
+  readonly paths = signal<PathIndexEntry[]>([]);
+  readonly path = signal<LearningPath | null>(null);
+  readonly view = signal<'map' | 'list'>('map');
+  readonly selectedKey = signal<string | null>(null);
+  readonly returnStep = signal<number | null>(null);
+
+  /** Where the map has been moved and how far it is zoomed. */
+  readonly transform = signal('');
+
+  private readonly readSteps = signal<ReadonlySet<number>>(new Set());
+  private readonly opened = signal<ReadonlySet<string>>(new Set());
+  private focusId: string | null = null;
+
+  private zoom: d3.ZoomBehavior<SVGSVGElement, unknown> | null = null;
+  private resize: ResizeObserver | null = null;
+
+  /** The address names no path, so the page offers the ones there are. */
+  readonly choosing = signal(false);
+
+  /** Everything on the map, open or not. */
+  readonly root = computed<MapNode | null>(() => {
+    const path = this.path();
+    if (!path) return null;
+    const chapters = pathOutline(path).map(chapter => this.chapterNode(chapter));
+    return this.groupNode('path', path.id, path.title, path.description, chapters);
+  });
+
+  readonly map = computed(() => {
+    const root = this.root();
+    return root ? placeMap(root, node => this.isOpen(node)) : null;
+  });
+
+  readonly selected = computed(
+    () => this.map()?.nodes.find(placed => placed.node.key === this.selectedKey())?.node ?? null
+  );
+
+  constructor() {
+    // The map is drawn only while it is showing, so zooming is set up each time it appears.
+    effect(onCleanup => {
+      const svg = this.canvas()?.nativeElement;
+      const frame = this.frame()?.nativeElement;
+      if (!svg || !frame) return;
+      this.startZoom(svg, frame);
+      onCleanup(() => {
+        this.resize?.disconnect();
+        d3.select(svg).on('.zoom', null);
+      });
+    });
+  }
 
   ngOnInit(): void {
-    // Subscribe to query params for path context
     this.route.queryParams.pipe(takeUntil(this.destroy$)).subscribe(params => {
-      if (params['fromPath']) {
-        this.returnContext = {
-          pathId: params['fromPath'] as string,
-          stepIndex: Number.parseInt((params['returnStep'] as string) ?? '0', 10),
-        };
-      }
+      const step = Number.parseInt((params['returnStep'] as string) ?? '', 10);
+      this.returnStep.set(Number.isNaN(step) ? null : step);
+      this.focusId = (params['focus'] as string) ?? null;
+      if (params['view'] === 'overview') this.view.set('list');
 
-      if (params['focus']) {
-        this.focusNodeId = params['focus'] as string;
-      }
-
-      // Check for view mode override
-      if (params['view'] === 'overview') {
-        this.viewMode = 'overview';
-      }
+      const pathId = params['fromPath'] as string | undefined;
+      if (pathId) this.loadPath(pathId);
+      else this.offerPaths();
     });
-
-    // Load hierarchical graph by default
-    this.loadPathHierarchy(this.currentPathId);
   }
 
   ngAfterViewInit(): void {
-    this.initializeSvg();
+    if (globalThis.innerWidth < MAP_WIDTH) this.view.set('list');
   }
 
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
-    if (this.simulation) {
-      this.simulation.stop();
+  }
+
+  // =========================================================================
+  // Loading
+  // =========================================================================
+
+  private offerPaths(): void {
+    this.choosing.set(true);
+    this.path.set(null);
+    this.state.set('loading');
+    this.pathService
+      .listPaths()
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: index => {
+          this.paths.set(index.paths);
+          this.state.set(index.paths.length > 0 ? 'choose' : 'empty');
+        },
+        error: () => this.state.set('could-not-load'),
+      });
+  }
+
+  private loadPath(pathId: string): void {
+    this.choosing.set(false);
+    this.path.set(null);
+    this.state.set('loading');
+    forkJoin({
+      path: this.pathService.getPath(pathId),
+      progress: this.agentService.getProgressForPath(pathId).pipe(catchError(() => of(null))),
+    })
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: ({ path, progress }) => {
+          this.readSteps.set(new Set(progress?.completedStepIndices));
+          this.path.set(path);
+          this.state.set(path.steps.length > 0 ? 'ready' : 'empty');
+          this.seoService.updateSeo({
+            title: `Map of ${path.title}`,
+            description: path.description ?? '',
+          });
+          this.openAtFocus(path);
+        },
+        error: (err: unknown) => {
+          // The loader reports a held path in the error's text; it has no other mark yet.
+          const held = err instanceof Error && err.message.startsWith('Path held at');
+          this.state.set(held ? 'not-permitted' : 'could-not-load');
+        },
+      });
+  }
+
+  /** Open the way down to the step the person came from, and point it out. */
+  private openAtFocus(path: LearningPath): void {
+    this.selectedKey.set(null);
+    this.opened.set(new Set([`path:${path.id}`]));
+    const root = this.root();
+    const trail = this.focusId && root ? trailTo(root, this.focusId) : [];
+    for (const node of trail) {
+      if (node.kind === 'step') this.selectedKey.set(node.key);
+      else if (!this.isOpen(node)) this.toggle(node);
     }
   }
 
-  /**
-   * Return to the path that launched this exploration.
-   */
-  returnToPath(): void {
-    if (this.returnContext) {
-      void this.router.navigate([
-        '/path',
-        this.returnContext.pathId,
-        'step',
-        this.returnContext.stepIndex,
-      ]);
-    } else {
-      void this.router.navigate(['/']);
-    }
+  /** The loader keeps a failed read for as long as the page lives, so asking again is a reload. */
+  tryAgain(): void {
+    globalThis.location.reload();
   }
 
-  /**
-   * Switch view mode between path hierarchy and flat overview.
-   */
-  setViewMode(mode: ViewMode): void {
-    if (this.viewMode === mode) return;
+  // =========================================================================
+  // What is on the map
+  // =========================================================================
 
-    this.viewMode = mode;
-    this.selectedNode = null;
-    this.hoveredNode = null;
-
-    if (mode === 'path-hierarchy') {
-      this.loadPathHierarchy(this.currentPathId);
-    } else {
-      this.loadOverview();
-    }
+  private chapterNode(chapter: OutlineChapter): MapNode {
+    const children = chapter.lessons.flatMap(lesson =>
+      lesson.isChapter ? this.stepNodes(lesson) : [this.lessonNode(lesson)]
+    );
+    return this.groupNode('chapter', chapter.id, chapter.title, chapter.description, children);
   }
 
-  /**
-   * Initialize the SVG element and zoom behavior.
-   */
-  private initializeSvg(): void {
-    const container = this.graphContainer.nativeElement;
-    this.width = container.clientWidth ?? 800;
-    this.height = container.clientHeight ?? 600;
+  private lessonNode(lesson: OutlineLesson): MapNode {
+    return this.groupNode(
+      'lesson',
+      lesson.id,
+      lesson.title,
+      lesson.description,
+      this.stepNodes(lesson)
+    );
+  }
 
-    // Clear existing
-    d3.select(container).selectAll('*').remove();
+  private stepNodes(lesson: OutlineLesson): MapNode[] {
+    return lesson.steps.map((step, i) => this.stepNode(step, i + 1));
+  }
 
-    // Create SVG
-    this.svg = d3
-      .select(container)
-      .append('svg')
-      .attr('width', '100%')
-      .attr('height', '100%')
-      .attr('viewBox', `${-this.width / 2} ${-this.height / 2} ${this.width} ${this.height}`);
+  private stepNode(step: OutlineStep, position: number): MapNode {
+    const record = this.records.get(step.id);
+    let mark: MapMark = this.readSteps().has(step.index) ? 'read' : 'unread';
+    if (record?.standing === 'held') mark = 'held';
+    return {
+      key: `step:${step.index}`,
+      kind: 'step',
+      name: stepName(step, record, position),
+      facts: '',
+      mark,
+      children: [],
+      stepIndex: step.index,
+      contentId: step.id,
+    };
+  }
 
-    // Add zoom behavior
+  private groupNode(
+    kind: 'path' | 'chapter' | 'lesson',
+    id: string,
+    name: string,
+    description: string | undefined,
+    children: MapNode[]
+  ): MapNode {
+    const steps = stepsIn(children);
+    const read = steps.filter(step => step.mark === 'read').length;
+    let mark: MapMark = 'unread';
+    if (read > 0) mark = read === steps.length ? 'read' : 'part-read';
+    const count = steps.length === 1 ? '1 step' : `${steps.length} steps`;
+    return {
+      key: `${kind}:${id}`,
+      kind,
+      name,
+      description,
+      facts: read > 0 ? `${count}, ${read} read` : count,
+      mark,
+      children,
+    };
+  }
+
+  isOpen(node: MapNode): boolean {
+    return this.opened().has(node.key);
+  }
+
+  markWords(mark: MapMark): string {
+    const words: Record<MapMark, string> = {
+      unread: 'Not read yet',
+      'part-read': 'Partly read',
+      read: 'Read',
+      held: 'Not open to you yet',
+    };
+    return words[mark];
+  }
+
+  /** The same marks, as icons, for the list and the key. */
+  markIcon(mark: MapMark): string {
+    const icons: Record<MapMark, string> = {
+      unread: 'radio_button_unchecked',
+      'part-read': 'radio_button_partial',
+      read: 'check',
+      held: 'lock',
+    };
+    return icons[mark];
+  }
+
+  nodeLabel(node: MapNode): string {
+    return [node.name, node.facts, this.markWords(node.mark)].filter(Boolean).join(', ');
+  }
+
+  // =========================================================================
+  // Using it
+  // =========================================================================
+
+  /** A group opens or closes. A step shows what can be done with it. */
+  choose(node: MapNode): void {
+    this.selectedKey.set(node.key);
+    if (node.children.length > 0) this.toggle(node);
+  }
+
+  onNodeKey(event: KeyboardEvent, node: MapNode): void {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    this.choose(node);
+  }
+
+  toggle(node: MapNode): void {
+    const opened = new Set(this.opened());
+    if (!opened.delete(node.key)) {
+      opened.add(node.key);
+      // A step's record says its name and whether it is open to this person.
+      this.records.read(
+        node.children.filter(child => child.kind === 'step').map(child => child.contentId!)
+      );
+    }
+    this.opened.set(opened);
+  }
+
+  setView(view: 'map' | 'list'): void {
+    this.view.set(view);
+  }
+
+  /** Mint the universal EPR address for a content id (never a literal). */
+  eprHref(id: string): string {
+    return eprToUniversalHref({ id, tier: 'head' });
+  }
+
+  // =========================================================================
+  // Moving the map
+  // =========================================================================
+
+  private startZoom(svg: SVGSVGElement, frame: HTMLElement): void {
     this.zoom = d3
       .zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.3, 3])
       .on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
-        this.svg.select('g.graph-content').attr('transform', event.transform.toString());
+        this.transform.set(event.transform.toString());
       });
+    d3.select(svg).call(this.zoom).on('dblclick.zoom', null);
 
-    this.svg.call(this.zoom);
-
-    // Click on background to deselect
-    this.svg.on('click', () => {
-      this.selectedNode = null;
-    });
-
-    // Add main group for content
-    this.svg.append('g').attr('class', 'graph-content');
-
-    // Add gradient definitions for clusters
-    this.addGradientDefs();
-  }
-
-  /**
-   * Add gradient and marker definitions for cluster visualization.
-   */
-  private addGradientDefs(): void {
-    const defs = this.svg.append('defs');
-
-    // Radial gradient for cluster backgrounds
-    const gradient = defs
-      .append('radialGradient')
-      .attr('id', 'cluster-gradient')
-      .attr('cx', '50%')
-      .attr('cy', '50%')
-      .attr('r', '50%');
-
-    gradient.append('stop').attr('offset', '0%').attr('stop-color', 'var(--el-action-soft)');
-
-    gradient.append('stop').attr('offset', '100%').attr('stop-color', 'var(--el-surface)');
-
-    // Arrow marker for progression edges
-    defs
-      .append('marker')
-      .attr('id', 'arrow-next')
-      .attr('viewBox', '0 -5 10 10')
-      .attr('refX', 25) // Offset from end of line to account for node radius
-      .attr('refY', 0)
-      .attr('markerWidth', 8)
-      .attr('markerHeight', 8)
-      .attr('orient', 'auto')
-      .attr('class', 'arrow-marker')
-      .append('path')
-      .attr('d', 'M0,-5L10,0L0,5')
-      .attr('fill', 'var(--el-action)');
-  }
-
-  /**
-   * Load hierarchical cluster graph from learning path.
-   */
-  loadPathHierarchy(pathId: string): void {
-    this.isLoading = true;
-    this.error = null;
-    this.currentPathId = pathId;
-
-    this.hierarchicalGraph
-      .initializeFromPath(pathId)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: graph => {
-          this.graphData = graph;
-          this.updateVisibleNodes();
-          this.breadcrumbs = [{ id: graph.root.id, title: graph.root.title, level: 0 }];
-          this.isLoading = false;
-
-          if (this.svg) {
-            this.renderClusterGraph();
-          }
-        },
-        error: _err => {
-          this.error = 'Failed to load learning path graph';
-          this.isLoading = false;
-        },
-      });
-  }
-
-  /**
-   * Load flat overview graph showing all chapters as a flat view.
-   * Uses the same learning path data but without hierarchical nesting.
-   */
-  loadOverview(): void {
-    this.isLoading = true;
-    this.error = null;
-
-    // Use the same learning path but show chapters as flat nodes
-    this.dataLoader
-      .getPathHierarchy(this.currentPathId)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: path => {
-          if (!path?.chapters || path.chapters.length === 0) {
-            this.error = 'No content available for overview';
-            this.isLoading = false;
-            return;
-          }
-
-          // Convert chapters to flat cluster nodes (no hierarchy, just nodes)
-          this.visibleNodes = path.chapters.map((chapter, index) => {
-            let totalConcepts = 0;
-            if (chapter.modules) {
-              for (const module of chapter.modules) {
-                for (const section of module.sections || []) {
-                  totalConcepts += section.conceptIds?.length || 0;
-                }
-              }
-            }
-
-            return {
-              id: chapter.id,
-              title: chapter.title,
-              description: chapter.description,
-              contentType: 'chapter',
-              isCluster: true,
-              clusterType: 'chapter' as const,
-              clusterLevel: 1,
-              parentClusterId: null, // No parent in flat view
-              childClusterIds: [],
-              conceptIds: [],
-              isExpanded: false,
-              isLoading: false,
-              totalConceptCount: totalConcepts,
-              completedConceptCount: 0,
-              externalConnectionCount: 0,
-              state: 'unseen' as const,
-              affinityScore: 0,
-              order: chapter.order ?? index,
-            };
-          });
-
-          // No progression edges in flat overview - just shows all nodes
-          this.visibleEdges = [];
-          this.breadcrumbs = [{ id: 'root', title: 'Protocol Overview', level: 0 }];
-          this.isLoading = false;
-
-          if (this.svg) {
-            this.renderClusterGraph();
-          }
-        },
-        error: () => {
-          this.error = 'Failed to load graph overview';
-          this.isLoading = false;
-        },
-      });
-  }
-
-  /**
-   * Convert a ContentNode to ClusterNode format.
-   */
-  private convertToClusterNode(node: Partial<ClusterNode>): ClusterNode {
-    const affinityScore = this.affinityService.getAffinity(node.id ?? '');
-
-    let state: ClusterNode['state'] = STATE_UNSEEN;
-    if (affinityScore > 0.66) {
-      state = STATE_PROFICIENT;
-    } else if (affinityScore > 0.33) {
-      state = STATE_IN_PROGRESS;
+    // Fits once there is a size to fit, and again whenever it changes.
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resize = new ResizeObserver(() => this.fit());
+      this.resize.observe(frame);
     }
+  }
 
-    if (node.id === 'manifesto' && affinityScore === 0) {
-      state = STATE_RECOMMENDED;
-    }
+  zoomBy(factor: number): void {
+    const svg = this.canvas()?.nativeElement;
+    if (svg && this.zoom) d3.select(svg).call(this.zoom.scaleBy, factor);
+  }
 
-    return {
-      id: node.id ?? '',
-      title: node.title ?? node.id ?? '',
-      description: node.description ?? '',
-      contentType: node.contentType ?? 'concept',
-      isCluster: false,
-      clusterType: null,
-      clusterLevel: 4,
-      parentClusterId: null,
-      childClusterIds: [],
-      conceptIds: [],
-      isExpanded: false,
-      isLoading: false,
-      totalConceptCount: 0,
-      completedConceptCount: 0,
-      externalConnectionCount: 0,
-      state,
-      affinityScore,
-      x: node.x ?? 0,
-      y: node.y ?? 0,
+  /** Show the whole map, or as much as can be read, starting from the selected step. */
+  fit(): void {
+    const svg = this.canvas()?.nativeElement;
+    const map = this.map();
+    const { clientWidth: width, clientHeight: height } = this.frame()?.nativeElement ?? {};
+    if (!svg || !map || !this.zoom || !width || !height) return;
+
+    const scale = Math.max(SMALLEST_FIT, Math.min(1, width / map.width, height / map.height));
+    const at = map.nodes.find(placed => placed.node.key === this.selectedKey()) ?? map.nodes[0];
+    const along = (size: number, room: number, centre: number): number => {
+      const drawn = size * scale;
+      if (drawn <= room) return (room - drawn) / 2;
+      return Math.min(0, Math.max(room - drawn, room / 2 - centre * scale));
     };
-  }
-
-  /**
-   * Update visible nodes based on expansion state.
-   */
-  private updateVisibleNodes(): void {
-    if (!this.graphData) return;
-    this.visibleNodes = this.hierarchicalGraph.getVisibleNodes(this.graphData);
-    const visibleIds = new Set(this.visibleNodes.map(n => n.id));
-    this.visibleEdges = this.hierarchicalGraph.getVisibleEdges(visibleIds);
-  }
-
-  /**
-   * Expand a cluster to show its children.
-   */
-  expandCluster(clusterId: string): void {
-    if (this.loadingClusters.has(clusterId)) return;
-
-    this.loadingClusters.add(clusterId);
-
-    this.hierarchicalGraph
-      .expandCluster(clusterId)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: _result => {
-          this.loadingClusters.delete(clusterId);
-
-          // Update visible nodes
-          this.updateVisibleNodes();
-
-          // Update breadcrumbs
-          const cluster = this.graphData?.clusters.get(clusterId);
-          if (cluster) {
-            this.updateBreadcrumbs(cluster);
-          }
-
-          // Re-render
-          this.renderClusterGraph();
-        },
-        error: _err => {
-          this.loadingClusters.delete(clusterId);
-        },
-      });
-  }
-
-  /**
-   * Collapse a cluster to hide its children.
-   */
-  collapseCluster(clusterId: string): void {
-    this.hierarchicalGraph.collapseCluster(clusterId);
-    this.updateVisibleNodes();
-    this.renderClusterGraph();
-  }
-
-  /**
-   * Update breadcrumbs based on selected cluster.
-   */
-  private updateBreadcrumbs(cluster: ClusterNode): void {
-    const crumbs: { id: string; title: string; level: number }[] = [];
-
-    // Build path from root to current
-    let current: ClusterNode | undefined = cluster;
-    while (current) {
-      crumbs.unshift({
-        id: current.id,
-        title: current.title,
-        level: current.clusterLevel,
-      });
-      current = current.parentClusterId
-        ? this.graphData?.clusters.get(current.parentClusterId)
-        : undefined;
-    }
-
-    this.breadcrumbs = crumbs;
-  }
-
-  /**
-   * Render the cluster graph with D3.
-   */
-  private renderClusterGraph(): void {
-    if (!this.svg) return;
-
-    const g = this.svg.select<SVGGElement>('g.graph-content');
-    g.selectAll('*').remove();
-
-    const nodes = this.visibleNodes;
-    const edges = this.visibleEdges;
-
-    // Create simulation with cluster-aware forces
-    this.simulation = d3
-      .forceSimulation<ClusterNode>(nodes)
-      .force(
-        'link',
-        d3
-          .forceLink<ClusterNode, ClusterEdge>(edges)
-          .id((d: ClusterNode) => d.id)
-          .distance(d => this.getLinkDistance(d))
-      )
-      .force(
-        'charge',
-        d3.forceManyBody().strength(d => this.getChargeStrength(d as ClusterNode))
-      )
-      .force('center', d3.forceCenter(0, 0))
-      .force(
-        'collision',
-        d3.forceCollide<ClusterNode>().radius(d => this.getCollisionRadius(d))
-      );
-
-    // Draw edges first (under nodes)
-    // D3 uses standard SVG attribute names - disable string duplication for D3 fluent API
-    /* eslint-disable sonarjs/no-duplicate-string */
-    const link = g
-      .append('g')
-      .attr('class', 'links')
-      .selectAll('line')
-      .data(edges)
-      .enter()
-      .append('line')
-      .attr('class', d => `link link-${d.type.toLowerCase()}`)
-      .attr('stroke', d => this.getEdgeColor(d))
-      .attr('stroke-opacity', d => this.getEdgeOpacity(d))
-      .attr('stroke-width', d => this.getEdgeStrokeWidth(d))
-      .attr('stroke-dasharray', d => (d.isAggregated ? '5,5' : 'none'))
-      .attr('marker-end', d => (d.type === EDGE_TYPE_NEXT ? 'url(#arrow-next)' : null));
-
-    // Draw nodes
-    const node = g
-      .append('g')
-      .attr('class', 'nodes')
-      .selectAll('g.node')
-      .data(nodes)
-      .enter()
-      .append('g')
-      .attr(
-        'class',
-        d =>
-          `node node-${d.contentType} node-state-${d.state} ${d.isCluster ? 'cluster' : 'concept'}`
-      )
-      .style('cursor', 'pointer')
-      .call(this.drag());
-
-    // Cluster circles (with fill)
-    node
-      .filter(d => d.isCluster)
-      .append('circle')
-      .attr('r', d => this.getNodeRadius(d))
-      .attr('fill', d => this.getClusterFill(d))
-      .attr('fill-opacity', 0.45) // the learning path stays visible where it runs under a chapter
-      .attr('stroke', d => this.getClusterStroke(d))
-      .attr('stroke-width', 2)
-      .attr('stroke-dasharray', d => (d.isExpanded ? '5,3' : 'none'))
-      .attr('opacity', d => (d.isExpanded ? 0.5 : 0.8));
-
-    // Concept circles (solid fill)
-    node
-      .filter(d => !d.isCluster)
-      .append('circle')
-      .attr('r', d => this.getNodeRadius(d))
-      .attr('fill', d => this.getNodeColor(d))
-      .attr('stroke', d => this.getNodeStroke(d))
-      .attr('stroke-width', 3);
-
-    // Progress arc for clusters
-    node
-      .filter(d => d.isCluster && d.totalConceptCount > 0)
-      .append('path')
-      .attr('class', 'progress-arc')
-      .attr('d', d => this.createProgressArc(d))
-      .attr('fill', 'none')
-      .attr('stroke', 'var(--el-success)')
-      .attr('stroke-width', 4)
-      .attr('opacity', 0.8);
-
-    // Child count badge for clusters
-    node
-      .filter(d => d.isCluster && d.totalConceptCount > 0 && !d.isExpanded)
-      .append('circle')
-      .attr('r', 14)
-      .attr('cx', d => this.getNodeRadius(d) - 8)
-      .attr('cy', d => -this.getNodeRadius(d) + 8)
-      .attr('fill', 'var(--el-action)')
-      .attr('stroke', 'var(--el-ground)')
-      .attr('stroke-width', 2);
-
-    node
-      .filter(d => d.isCluster && d.totalConceptCount > 0 && !d.isExpanded)
-      .append('text')
-      .attr('x', d => this.getNodeRadius(d) - 8)
-      .attr('y', d => -this.getNodeRadius(d) + 13)
-      .attr('text-anchor', 'middle')
-      .attr('fill', 'var(--el-on-action)')
-      .attr('font-size', '11px')
-      .attr('font-weight', 'bold')
-      .text(d => d.totalConceptCount);
-
-    // Expand/collapse indicator for clusters
-    node
-      .filter(d => d.isCluster && d.childClusterIds.length > 0)
-      .append('text')
-      .attr('class', 'expand-indicator')
-      .attr('x', 0)
-      .attr('y', 5)
-      .attr('text-anchor', 'middle')
-      .attr('fill', 'var(--el-text-strong)')
-      .attr('font-size', '18px')
-      .attr('font-weight', 'bold')
-      .text(d => (this.hierarchicalGraph.isExpanded(d.id) ? '−' : '+'));
-
-    // Node labels
-    node
-      .append('text')
-      .attr('dy', d => this.getNodeRadius(d) + 18)
-      .attr('text-anchor', 'middle')
-      .attr('fill', 'var(--el-text-strong)')
-      .attr('font-size', d => (d.isCluster ? '13px' : '11px'))
-      .attr('font-weight', d => (d.isCluster ? '600' : '500'))
-      .text(d => this.truncateTitle(d.title, d.isCluster ? 25 : 18));
-
-    // Cluster type label (above title)
-    node
-      .filter(d => d.isCluster)
-      .append('text')
-      .attr('dy', d => -this.getNodeRadius(d) - 8)
-      .attr('text-anchor', 'middle')
-      .attr('fill', 'var(--el-text-muted)')
-      .attr('font-size', '10px')
-      .attr('text-transform', 'uppercase')
-      .attr('letter-spacing', '0.05em')
-      .text(d => CLUSTER_LEVEL_CONFIG[d.clusterLevel]?.name || '');
-
-    // Event handlers
-    node.on('click', (event: MouseEvent, d: ClusterNode) => {
-      event.stopPropagation();
-      this.handleNodeClick(d);
-    });
-
-    node.on('dblclick', (event: MouseEvent, d: ClusterNode) => {
-      event.stopPropagation();
-      this.handleNodeDoubleClick(d);
-    });
-
-    node.on('mouseenter', (_event: MouseEvent, d: ClusterNode) => {
-      this.hoveredNode = d;
-    });
-
-    node.on('mouseleave', () => {
-      this.hoveredNode = null;
-    });
-
-    // Update positions on tick
-    this.simulation.on('tick', () => {
-      link
-        .attr('x1', (d: d3.SimulationLinkDatum<ClusterNode>) => (d.source as ClusterNode).x ?? 0)
-        .attr('y1', (d: d3.SimulationLinkDatum<ClusterNode>) => (d.source as ClusterNode).y ?? 0)
-        .attr('x2', (d: d3.SimulationLinkDatum<ClusterNode>) => (d.target as ClusterNode).x ?? 0)
-        .attr('y2', (d: d3.SimulationLinkDatum<ClusterNode>) => (d.target as ClusterNode).y ?? 0);
-
-      node.attr('transform', d => `translate(${d.x},${d.y})`);
-    });
-    /* eslint-enable sonarjs/no-duplicate-string */
-  }
-
-  /**
-   * Get node radius based on cluster level and type.
-   */
-  private getNodeRadius(node: ClusterNode): number {
-    if (node.clusterRadius) return node.clusterRadius;
-    return calculateClusterRadius(node);
-  }
-
-  /**
-   * Get link distance based on cluster levels.
-   */
-  private getLinkDistance(link: d3.SimulationLinkDatum<ClusterNode>): number {
-    const source = link.source as ClusterNode;
-    const target = link.target as ClusterNode;
-
-    if (!source || !target) return 150;
-
-    const sourceRadius = this.getNodeRadius(source);
-    const targetRadius = this.getNodeRadius(target);
-
-    return sourceRadius + targetRadius + 80;
-  }
-
-  /**
-   * Get charge strength based on cluster level.
-   */
-  private getChargeStrength(node: ClusterNode): number {
-    const baseStrength = -400;
-    const levelMultiplier = Math.pow(0.7, node.clusterLevel);
-    return baseStrength * levelMultiplier;
-  }
-
-  /**
-   * Get collision radius for a node.
-   */
-  private getCollisionRadius(node: ClusterNode): number {
-    return this.getNodeRadius(node) + 10;
-  }
-
-  /**
-   * Get cluster fill color based on level and state.
-   */
-  private getClusterFill(node: ClusterNode): string {
-    const config = CLUSTER_LEVEL_CONFIG[node.clusterLevel];
-    return config?.color || 'var(--el-action-soft)';
-  }
-
-  /**
-   * Get cluster stroke color based on level.
-   */
-  private getClusterStroke(node: ClusterNode): string {
-    const config = CLUSTER_LEVEL_CONFIG[node.clusterLevel];
-    return config?.strokeColor || 'var(--el-action)';
-  }
-
-  /**
-   * Get node fill color based on state (for concepts).
-   */
-  private getNodeColor(node: ClusterNode): string {
-    switch (node.state) {
-      case STATE_PROFICIENT:
-        return 'var(--el-success)';
-      case STATE_IN_PROGRESS:
-        return 'var(--el-accent)';
-      case STATE_RECOMMENDED:
-        return 'var(--el-action-soft)';
-      case 'review':
-        return 'var(--el-error-soft)';
-      case 'locked':
-        return 'var(--el-surface-2)';
-      default:
-        return 'var(--el-surface-3)';
-    }
-  }
-
-  /**
-   * Get node stroke color based on state.
-   */
-  private getNodeStroke(node: ClusterNode): string {
-    switch (node.state) {
-      case STATE_PROFICIENT:
-        return 'var(--el-success)';
-      case STATE_IN_PROGRESS:
-        return 'var(--el-caution)';
-      case STATE_RECOMMENDED:
-        return 'var(--el-action)';
-      case 'review':
-        return 'var(--el-warm)';
-      case 'locked':
-        return 'var(--el-border-control)';
-      default:
-        return 'var(--el-border-control)';
-    }
-  }
-
-  /**
-   * Get edge color based on type.
-   */
-  private getEdgeColor(edge: ClusterEdge): string {
-    switch (edge.type) {
-      case EDGE_TYPE_NEXT:
-        return 'var(--el-action)';
-      case 'CONTAINS':
-        return 'var(--el-info)';
-      case 'PREREQ':
-        return 'var(--el-caution)';
-      case 'RELATED':
-        return 'var(--el-rest)';
-      default:
-        return edge.isAggregated ? 'var(--el-action)' : 'var(--el-border-control)';
-    }
-  }
-
-  /**
-   * Get edge opacity based on type and aggregation.
-   */
-  private getEdgeOpacity(edge: ClusterEdge): number {
-    if (edge.type === EDGE_TYPE_NEXT) return 0.8;
-    if (edge.isAggregated) return 0.3;
-    return 0.6;
-  }
-
-  /**
-   * Get edge stroke width based on type and aggregation.
-   */
-  private getEdgeStrokeWidth(edge: ClusterEdge): number {
-    if (edge.type === EDGE_TYPE_NEXT) return 3;
-    if (edge.isAggregated) return Math.min(edge.connectionCount ?? 1, 8);
-    return 2;
-  }
-
-  /**
-   * Create progress arc SVG path for cluster completion.
-   */
-  private createProgressArc(node: ClusterNode): string {
-    if (node.totalConceptCount === 0) return '';
-
-    const progress = node.completedConceptCount / node.totalConceptCount;
-    if (progress === 0) return '';
-
-    const radius = this.getNodeRadius(node) + 6;
-    const startAngle = -Math.PI / 2;
-    const endAngle = startAngle + progress * 2 * Math.PI;
-
-    const x1 = Math.cos(startAngle) * radius;
-    const y1 = Math.sin(startAngle) * radius;
-    const x2 = Math.cos(endAngle) * radius;
-    const y2 = Math.sin(endAngle) * radius;
-
-    const largeArc = progress > 0.5 ? 1 : 0;
-
-    return `M ${x1} ${y1} A ${radius} ${radius} 0 ${largeArc} 1 ${x2} ${y2}`;
-  }
-
-  /**
-   * Handle single click on node (select/info).
-   */
-  handleNodeClick(node: ClusterNode): void {
-    this.selectedNode = node;
-  }
-
-  /**
-   * Handle double-click on node (expand/navigate).
-   */
-  handleNodeDoubleClick(node: ClusterNode): void {
-    if (node.state === 'locked') return;
-
-    if (node.isCluster) {
-      // Toggle cluster expansion
-      if (this.hierarchicalGraph.isExpanded(node.id)) {
-        this.collapseCluster(node.id);
-      } else {
-        this.expandCluster(node.id);
-      }
-    } else {
-      // Navigate to content
-      this.navigateToContent(node.id);
-    }
-  }
-
-  /**
-   * Navigate to content viewer.
-   */
-  navigateToContent(nodeId: string): void {
-    this.eprNav.navigate(`/epr/${encodeURIComponent(nodeId)}`); // route-literal-ok: sanctioned EprNavService universal /epr/{id} nav (cross-bundle resource viewer), not a raw literal mint
-  }
-
-  /**
-   * Navigate to breadcrumb level.
-   */
-  navigateToBreadcrumb(crumb: { id: string; title: string; level: number }): void {
-    if (crumb.level === 0) {
-      // Reset to root level
-      this.hierarchicalGraph.reset();
-      this.loadPathHierarchy(this.currentPathId);
-    } else {
-      // Collapse everything below this level
-      const currentCrumb = this.breadcrumbs.find(b => b.id === crumb.id);
-      if (currentCrumb) {
-        // Collapse all clusters at or below this level
-        for (const node of this.visibleNodes) {
-          if (node.clusterLevel >= crumb.level && this.hierarchicalGraph.isExpanded(node.id)) {
-            this.hierarchicalGraph.collapseCluster(node.id);
-          }
-        }
-        this.updateVisibleNodes();
-        this.breadcrumbs = this.breadcrumbs.slice(0, this.breadcrumbs.indexOf(currentCrumb) + 1);
-        this.renderClusterGraph();
-      }
-    }
-  }
-
-  /**
-   * Truncate title for display.
-   */
-  private truncateTitle(title: string, maxLength: number): string {
-    if (title.length <= maxLength) return title;
-    return title.substring(0, maxLength - 3) + '...';
-  }
-
-  /**
-   * Create drag behavior.
-   */
-  private drag(): d3.DragBehavior<SVGGElement, ClusterNode, ClusterNode | d3.SubjectPosition> {
-    return d3
-      .drag<SVGGElement, ClusterNode>()
-      .on(
-        'start',
-        (
-          event: d3.D3DragEvent<SVGGElement, ClusterNode, ClusterNode | d3.SubjectPosition>,
-          d: ClusterNode
-        ) => {
-          if (!event.active) this.simulation.alphaTarget(0.3).restart();
-          d.fx = d.x;
-          d.fy = d.y;
-        }
-      )
-      .on(
-        'drag',
-        (
-          event: d3.D3DragEvent<SVGGElement, ClusterNode, ClusterNode | d3.SubjectPosition>,
-          d: ClusterNode
-        ) => {
-          d.fx = event.x;
-          d.fy = event.y;
-        }
-      )
-      .on(
-        'end',
-        (
-          event: d3.D3DragEvent<SVGGElement, ClusterNode, ClusterNode | d3.SubjectPosition>,
-          d: ClusterNode
-        ) => {
-          if (!event.active) this.simulation.alphaTarget(0);
-          d.fx = null;
-          d.fy = null;
-        }
-      );
-  }
-
-  /**
-   * Reset zoom to fit content.
-   */
-  resetZoom(): void {
-    if (this.svg && this.zoom) {
-      this.svg.transition().duration(500).call(this.zoom.transform, d3.zoomIdentity);
-    }
-  }
-
-  /**
-   * Get state label for display.
-   */
-  getStateLabel(state: string): string {
-    const labels: Record<string, string> = {
-      [STATE_UNSEEN]: 'Not Started',
-      [STATE_IN_PROGRESS]: 'In Progress',
-      [STATE_PROFICIENT]: 'Completed',
-      [STATE_RECOMMENDED]: 'Recommended',
-      review: 'Needs Review',
-      locked: 'Locked',
-    };
-    return labels[state] ?? state;
-  }
-
-  /**
-   * Get cluster type label for display.
-   */
-  getClusterTypeLabel(clusterType: string | null): string {
-    if (!clusterType) return 'Concept';
-    const labels: Record<string, string> = {
-      path: 'Learning Path',
-      chapter: 'Chapter',
-      module: 'Module',
-      section: 'Section',
-    };
-    return labels[clusterType] ?? clusterType;
-  }
-
-  /**
-   * Check if a cluster can be expanded.
-   */
-  canExpand(node: ClusterNode): boolean {
-    return (
-      node.isCluster &&
-      (node.childClusterIds.length > 0 || node.conceptIds.length > 0) &&
-      !this.hierarchicalGraph.isExpanded(node.id)
+    d3.select(svg).call(
+      this.zoom.transform,
+      d3.zoomIdentity
+        .translate(along(map.width, width, at.x), along(map.height, height, at.y))
+        .scale(scale)
     );
   }
+}
 
-  /**
-   * Check if a cluster is currently expanded.
-   */
-  isExpanded(node: ClusterNode): boolean {
-    return this.hierarchicalGraph.isExpanded(node.id);
-  }
+function stepsIn(nodes: MapNode[]): MapNode[] {
+  return nodes.flatMap(node => (node.kind === 'step' ? [node] : stepsIn(node.children)));
+}
 
-  /**
-   * Check if a cluster is currently loading.
-   */
-  isClusterLoading(node: ClusterNode): boolean {
-    return this.loadingClusters.has(node.id);
+/** The nodes from the root down to the step with this record, or none. */
+function trailTo(node: MapNode, contentId: string): MapNode[] {
+  if (node.contentId === contentId) return [node];
+  for (const child of node.children) {
+    const rest = trailTo(child, contentId);
+    if (rest.length > 0) return [node, ...rest];
   }
+  return [];
 }

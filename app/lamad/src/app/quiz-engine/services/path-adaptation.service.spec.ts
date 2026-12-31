@@ -547,10 +547,9 @@ describe('PathAdaptationService (story-first)', () => {
 
       service.recordMasteryResult(PATH_ID, SECTION_ID, HUMAN_ID, result);
 
-      expect(contentServiceSpy.getContentGraph).toHaveBeenCalledWith(
-        'concept-trust',
-        { types: ['PREREQUISITE', 'REINFORCES'] }
-      );
+      expect(contentServiceSpy.getContentGraph).toHaveBeenCalledWith('concept-trust', {
+        types: ['PREREQUISITE', 'REINFORCES'],
+      });
     });
 
     it('should include prerequisite content with reason prerequisite_gap', () => {

@@ -13,6 +13,7 @@ import {
   linkedSignal,
   output,
   signal,
+  viewChild,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
@@ -52,13 +53,17 @@ import type {
   VerificationResultView,
 } from '@elohim/storage-client/generated';
 import type { ResilienceView } from '@elohim/storage-client/generated/ResilienceView';
-import type { GateFeedbackType } from 'elohim-core';
+import type {
+  ElohimGateFeedbackTrigger as GateTrigger,
+  GateFeedbackMenuItem,
+  GateFeedbackType,
+} from 'elohim-core';
 
 /** "concept-bidirectional-trust" → "Bidirectional trust" (label absent → humanized slug). */
 export function humanizeSlug(slug: string): string {
   const words = slug
     .replace(/^(concept|fct-module-\d+)-/, '')
-    .split('-')
+    .split(/[-_]+/)
     .filter(Boolean);
   return words.map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 }
@@ -92,11 +97,24 @@ export interface CopiesSummary {
 /** The title of a record named beside this one; null when this doorway answered 404 for it. */
 export type NeighbourTitles = ReadonlyMap<string, string | null>;
 
-/** A concern raised through the gate trigger. */
-export interface ConcernSubmit {
-  type: GateFeedbackType;
-  text: string;
-}
+/** What the node does with a flag, feedback or a report: all three are kept the same way. */
+const KEPT =
+  'Your words are saved with your account, and they are not private. Nobody is told about them, and no page shows them yet.';
+
+/** Every kind of concern, each with what becomes of it, said before the person writes. */
+const CONCERN_KINDS: GateFeedbackMenuItem[] = [
+  { type: 'flag', label: 'Flag', note: KEPT },
+  {
+    type: 'challenge',
+    label: 'Challenge',
+    note: 'Your challenge is saved with your account, and anyone can read it. It is listed on this page, but nobody is sent a message about it.',
+  },
+  { type: 'feedback', label: 'Feedback', note: KEPT },
+  { type: 'report', label: 'Report Issue', note: KEPT },
+];
+
+/** Sends a concern raised through the gate trigger; it rejects when that did not arrive. */
+export type SendConcern = (type: GateFeedbackType, text: string) => Promise<void>;
 
 /**
  * The legs of the atom, in household words (spec §2.2), each with its fold
@@ -120,6 +138,7 @@ export class EprHomeLegsComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly document = inject(DOCUMENT);
+  private readonly raise = viewChild<ElementRef<GateTrigger>>('raise');
 
   readonly atom = input.required<EprHomeAtom>();
   /** `undefined` = not yet asked; `null` = asked, nothing found (spec F5). */
@@ -143,12 +162,12 @@ export class EprHomeLegsComponent {
   /** True when a write can be made as the signed-in person (a session with a human id). */
   readonly canWrite = input(false);
   readonly concernNote = input<string | null>(null);
+  readonly sendConcern = input<SendConcern | null>(null);
   readonly downloadHref = input<string | null>(null);
   readonly openFold = input<FoldRequest | null>(null);
 
   readonly foldOpened = output<FoldLeg>();
   readonly verify = output<void>();
-  readonly concern = output<ConcernSubmit>();
 
   /** Which folds are open. A new request adds its leg; toggles flip one leg. */
   readonly open = linkedSignal<{ id: string; req: FoldRequest | null }, ReadonlySet<string>>({
@@ -165,13 +184,16 @@ export class EprHomeLegsComponent {
     Array.from({ length: this.holding().wants }, (_, i) => i < this.holding().has)
   );
   readonly related = computed(() =>
-    this.atom().relatedIds.map(id => ({
-      id,
-      label: this.titles().get(id) ?? humanizeSlug(id),
-      outOfReach: this.titles().get(id) === null,
-      unlisted: this.unlistedNames().has(id) && !this.titles().get(id),
-      href: eprToUniversalHref({ id, tier: 'head' }),
-    }))
+    this.atom()
+      .relatedIds.map(id => ({
+        id,
+        label: this.titles().get(id) ?? humanizeSlug(id),
+        outOfReach: this.titles().get(id) === null,
+        unlisted: this.unlistedNames().has(id) && !this.titles().get(id),
+        href: eprToUniversalHref({ id, tier: 'head' }),
+      }))
+      // The ones that open come first; the rest keep the order the record gives them.
+      .sort((a, b) => Number(a.outOfReach || a.unlisted) - Number(b.outOfReach || b.unlisted))
   );
   readonly openChallenges = computed(() =>
     (this.challenges() ?? []).filter(
@@ -197,19 +219,20 @@ export class EprHomeLegsComponent {
   );
   /** The address of the bytes themselves: it names this version and no other. */
   readonly versionShort = computed(() => {
-    const cid = this.atom().blobCid;
-    return cid ? shortAnchor(cid) : null;
+    const { blobCid, bytesAreCover } = this.atom();
+    return blobCid && !bytesAreCover ? shortAnchor(blobCid) : null;
   });
   private readonly copyOutcome = signal<{ cid: string; ok: boolean } | null>(null);
   readonly copied = computed(() => {
     const { cid, ok } = this.copyOutcome() ?? { cid: '', ok: null };
     return cid === this.atom().blobCid ? ok : null;
   });
-  readonly downloadLabel = computed(() =>
-    this.atom().contentFormat === 'html5-app'
-      ? 'Download the files (zip)'
-      : `Download (${this.atom().contentFormat})`
-  );
+  readonly downloadLabel = computed(() => {
+    const { bytesAreCover, contentFormat } = this.atom();
+    if (bytesAreCover) return 'Download cover image';
+    if (contentFormat === 'html5-app') return 'Download the files (zip)';
+    return contentFormat === 'markdown' ? 'Download the text' : 'Download the content';
+  });
   readonly signInReturn = computed(() => ({
     returnUrl: eprToUniversalHref({ id: this.atom().id, tier: 'head' }),
   }));
@@ -256,6 +279,11 @@ export class EprHomeLegsComponent {
   });
 
   constructor() {
+    // Angular binds no property whose name begins with "on".
+    effect(() => {
+      const trigger = this.raise()?.nativeElement;
+      if (trigger) trigger.onFeedbackSubmit = this.onConcern;
+    });
     // Arriving with a leg's fragment (or the footer's Network detail) brings
     // that leg into view; the router does no anchor scrolling here.
     effect(onCleanup => {
@@ -315,10 +343,11 @@ export class EprHomeLegsComponent {
     this.open.set(next);
   }
 
-  onConcern(event: Event): void {
-    const detail = (event as CustomEvent<{ type: GateFeedbackType; text: string }>).detail;
-    if (detail?.text) this.concern.emit({ type: detail.type, text: detail.text });
-  }
+  protected readonly concernKinds = CONCERN_KINDS;
+
+  /** The dialog waits for this: it keeps the words, and says so, when they did not arrive. */
+  private readonly onConcern: GateTrigger['onFeedbackSubmit'] = (type, _contentId, text) =>
+    this.sendConcern()?.(type, text) ?? Promise.reject(new Error('Nothing here sends a concern'));
 
   contribution(row: StewardRow): string {
     return row.contributionType.replace(/_/g, ' ');
@@ -355,10 +384,6 @@ export class EprHomeLegsComponent {
 
   attestedOn(a: AttestationView): string {
     return dayWords(a.createdAt);
-  }
-
-  issuerShort(a: AttestationView): string {
-    return shortAnchor(a.issuerCid);
   }
 
   proofWords(a: AttestationView): string {

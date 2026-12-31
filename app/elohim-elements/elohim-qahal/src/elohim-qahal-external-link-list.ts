@@ -70,15 +70,15 @@ export class ElohimQahalExternalLinkList extends CapabilityAwareElement(LitEleme
       border-radius: 0.375rem;
       text-decoration: none;
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .link-row:hover {
-      background: var(--elohim-color-surface-2, #ebebe8);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
     }
 
     .link-row:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, Highlight);
       outline-offset: 2px;
     }
 
@@ -90,14 +90,14 @@ export class ElohimQahalExternalLinkList extends CapabilityAwareElement(LitEleme
     .filtered-note,
     .empty-note {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
     }
 
     .filtered-summary {
       font-size: 0.875rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       cursor: pointer;
       padding-block: 0.25rem;
       padding-inline: 0;
@@ -105,7 +105,7 @@ export class ElohimQahalExternalLinkList extends CapabilityAwareElement(LitEleme
 
     .filtered-annotation {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #888);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
       padding-block: 0 0.5rem;
       padding-inline: 0;

@@ -1,0 +1,110 @@
+<div class="page el-page el-page--reading" data-testid="elohim-config">
+  <elohim-page-header>
+    <h1 slot="heading">Who answers for the elohim</h1>
+    <p slot="purpose">
+      Choose what does the thinking when someone asks the elohim, in this browser.
+    </p>
+  </elohim-page-header>
+
+  <fieldset class="panel" data-testid="backend-selector">
+    <legend>Answers come from</legend>
+    @for (option of options; track option.type) {
+      <label class="choice">
+        <input
+          type="radio"
+          name="backend"
+          [value]="option.type"
+          [checked]="selected() === option.type"
+          [attr.data-testid]="'backend-' + option.type"
+          (change)="select(option.type)"
+        />
+        <span>
+          {{ option.name }}
+          <span class="quiet">– {{ option.description }}</span>
+        </span>
+      </label>
+    }
+  </fieldset>
+
+  @if (selected() === 'native') {
+    <div class="field" data-testid="api-key-section">
+      <label for="api-key">Your own key, if you have one</label>
+      <input
+        id="api-key"
+        type="password"
+        autocomplete="off"
+        aria-describedby="api-key-hint"
+        [value]="apiKey()"
+        data-testid="api-key-input"
+        (input)="onApiKeyInput($event)"
+      />
+      <span id="api-key-hint" class="quiet">
+        A key from the company whose model you use. It goes to this doorway with each question, and
+        this page forgets it when you leave or reload.
+      </span>
+      @if (apiKey()) {
+        <div class="actions">
+          <button type="button" class="button" data-testid="clear-api-key" (click)="clearApiKey()">
+            Forget this key now
+          </button>
+        </div>
+      }
+    </div>
+  }
+
+  <div class="stack">
+    <div class="actions">
+      <button
+        type="button"
+        class="button primary"
+        data-testid="elohim-test-connection-btn"
+        [disabled]="testing()"
+        (click)="test()"
+      >
+        {{ testing() ? 'Asking' : 'Check that it answers' }}
+      </button>
+    </div>
+    <div aria-live="polite">
+      @if (result(); as r) {
+        <p
+          class="notice"
+          [class.good]="r === 'answers'"
+          [class.problem]="r === 'silent'"
+          data-testid="test-result"
+        >
+          @switch (r) {
+            @case ('answers') {
+              It is there and ready to answer.
+            }
+            @case ('practice') {
+              Practice answers are always there. Nothing real was asked.
+            }
+            @default {
+              It did not answer. The doorway may not be running one.
+            }
+          }
+        </p>
+      }
+    </div>
+  </div>
+
+  @if (cost(); as c) {
+    <section class="part" aria-labelledby="cost-heading" data-testid="session-cost">
+      <h2 id="cost-heading">Used since you opened this</h2>
+      <dl class="facts panel">
+        <div>
+          <dt>Pieces of text read and written</dt>
+          <dd>{{ c.tokensProcessed.toLocaleString() }}</dd>
+        </div>
+        <div>
+          <dt>Time spent</dt>
+          <dd>{{ (c.timeMs / 1000).toFixed(1) }} seconds</dd>
+        </div>
+        <div>
+          <dt>Checks against our shared rules</dt>
+          <dd>{{ c.constitutionalChecks }}</dd>
+        </div>
+      </dl>
+    </section>
+  }
+</div>

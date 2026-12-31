@@ -12,6 +12,8 @@ import * as yaml from 'js-yaml';
 import { ParsedContent, ParsedSection } from '../models/import-context.model';
 import { PathMetadata } from '../models/path-metadata.model';
 
+import { decodeEntities, toPlainText } from './plain-text';
+
 /**
  * Parse a markdown file
  */
@@ -25,7 +27,7 @@ export function parseMarkdown(content: string, pathMeta: PathMetadata): ParsedCo
   const bodyLines = lines.slice(contentStartIndex);
 
   // Extract title
-  const title = extractTitle(bodyLines, frontmatter, pathMeta);
+  const title = decodeEntities(extractTitle(bodyLines, frontmatter, pathMeta));
 
   // Extract sections
   const sections = extractSections(bodyLines);
@@ -36,7 +38,8 @@ export function parseMarkdown(content: string, pathMeta: PathMetadata): ParsedCo
   return {
     pathMeta,
     frontmatter,
-    rawContent: content,
+    // Everything that stores a page stores rawContent, so the file header stays out of it.
+    rawContent: contentStartIndex === 0 ? content : bodyLines.join('\n').replace(/^\s*\n/, ''),
     sections,
     title,
     contentHash,
@@ -247,12 +250,12 @@ function generateAnchor(text: string): string {
 export function extractDescription(parsed: ParsedContent, maxLength = 300): string {
   // Priority 1: frontmatter description
   if (parsed.frontmatter['description'] && typeof parsed.frontmatter['description'] === 'string') {
-    return truncate(parsed.frontmatter['description'], maxLength);
+    return plainTextUpTo(parsed.frontmatter['description'], maxLength);
   }
 
   // Priority 2: frontmatter epic_domain
   if (parsed.frontmatter['epic_domain'] && typeof parsed.frontmatter['epic_domain'] === 'string') {
-    return truncate(parsed.frontmatter['epic_domain'], maxLength);
+    return plainTextUpTo(parsed.frontmatter['epic_domain'], maxLength);
   }
 
   // Priority 3: First paragraph of first section
@@ -260,7 +263,7 @@ export function extractDescription(parsed: ParsedContent, maxLength = 300): stri
     const firstContent = parsed.sections[0].content.trim();
     const firstParagraph = firstContent.split(/\n\n/)[0];
     if (firstParagraph) {
-      return truncate(firstParagraph.replace(/\n/g, ' '), maxLength);
+      return plainTextUpTo(firstParagraph, maxLength);
     }
   }
 
@@ -269,7 +272,7 @@ export function extractDescription(parsed: ParsedContent, maxLength = 300): stri
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed && !trimmed.startsWith('#') && !trimmed.startsWith('---')) {
-      return truncate(trimmed, maxLength);
+      return plainTextUpTo(trimmed, maxLength);
     }
   }
 
@@ -277,9 +280,10 @@ export function extractDescription(parsed: ParsedContent, maxLength = 300): stri
 }
 
 /**
- * Truncate text to max length
+ * Plain text, cut to max length
  */
-function truncate(text: string, maxLength: number): string {
+function plainTextUpTo(markup: string, maxLength: number): string {
+  const text = toPlainText(markup);
   if (text.length <= maxLength) return text;
   return text.slice(0, maxLength - 3) + '...';
 }

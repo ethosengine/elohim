@@ -1,72 +1,26 @@
-.my-cluster {
+.summary,
+.totals p {
+  margin: 0;
+  color: var(--el-text);
+}
+
+.summary {
+  margin-block-end: var(--el-space-md);
+
+  strong {
+    color: var(--el-text-strong);
+    font-weight: 600;
+  }
+}
+
+.totals {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
-  padding: 1rem;
+  gap: var(--el-space-sm);
+  max-inline-size: 60ch;
+  margin-block-start: var(--el-space-lg);
+}
 
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-  }
-
-  .summary {
-    color: var(--text-secondary, #555);
-  }
-
-  .device-list {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .capacity-bar {
-    display: flex;
-    width: 100%;
-    height: 1.25rem;
-    border-radius: 0.25rem;
-    overflow: hidden;
-    cursor: pointer;
-    background: var(--capacity-track, #e6e6e6);
-
-    &:focus-visible {
-      outline: 2px solid var(--focus-ring, #1a73e8);
-      outline-offset: 2px;
-    }
-
-    &__segment {
-      display: block;
-      height: 100%;
-      transition: width 0.2s ease;
-
-      &--used {
-        background: var(--capacity-used, #2a7);
-      }
-
-      &--free {
-        background: var(--capacity-free, #cfcfcf);
-      }
-    }
-  }
-
-  dl.totals {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 0.25rem 1rem;
-
-    dt {
-      font-weight: 600;
-    }
-  }
-
-  pre {
-    font-size: 0.75rem;
-    background: #f6f6f6;
-    padding: 0.5rem;
-    overflow: auto;
-  }
-
-  .error {
-    color: var(--health-critical, #c30);
-  }
+.totals a {
+  color: var(--el-link);
 }

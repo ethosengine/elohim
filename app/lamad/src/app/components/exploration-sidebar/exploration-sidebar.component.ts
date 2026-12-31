@@ -14,9 +14,8 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
  * ExplorationSidebarComponent — the shared "Explore" sidebar.
  *
  * A thin compositional wrapper that bundles the three exploration affordances
- * (Concept Map mini-graph + Related Concepts panel + "Explore in Full Graph"
- * button) into one reusable surface, so both the path-coupled `LessonViewComponent`
- * and the standalone `ContentViewerComponent` render the SAME sidebar.
+ * (Concept Map mini-graph + Related Concepts panel + "Open in the full graph"
+ * button) into one reusable surface.
  *
  * It owns presentation/composition only — the children (`<app-mini-graph>`,
  * `<app-related-concepts-panel>`) carry the data-fetching and graph logic; this
@@ -24,9 +23,9 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
  * chrome. No domain truth lives here.
  *
  * Two layouts:
- * - `collapsible = true` (lesson-view): off-canvas panel driven by `open`/`openChange`,
- *   with a mobile toggle, close button, and backdrop.
- * - `collapsible = false` (content-viewer): a pinned rail that is always visible.
+ * - `collapsible = true`: a panel driven by `open`/`openChange`, off-canvas on a narrow
+ *   screen, with a close button and backdrop. With `sticky` the host draws the toggle.
+ * - `collapsible = false`: a pinned rail that is always visible.
  *
  * Usage:
  * ```html
@@ -45,8 +44,8 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
   imports: [MiniGraphComponent, RelatedConceptsPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (collapsible) {
-      <!-- Exploration panel toggle (mobile) -->
+    @if (collapsible && !sticky) {
+      <!-- A host that pins the rail to the page puts its own Explore button in its bar. -->
       <button
         class="panel-toggle"
         type="button"
@@ -69,6 +68,8 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
       [class.pinned]="!collapsible"
       [class.collapsed]="collapsible && !open"
       [class.sticky]="sticky"
+      aria-label="What this connects to"
+      [attr.inert]="collapsible && !open ? '' : null"
       data-testid="exploration-sidebar"
     >
       <div class="panel-header">
@@ -78,7 +79,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
             class="panel-close"
             type="button"
             (click)="close()"
-            aria-label="Close exploration panel"
+            aria-label="Close Explore"
             data-testid="exploration-panel-close"
           >
             <elohim-icon name="close"></elohim-icon>
@@ -120,7 +121,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
             data-testid="exploration-explore-graph"
           >
             <span class="btn-icon"><elohim-icon name="explore"></elohim-icon></span>
-            Explore in Full Graph
+            Open in the full graph
           </button>
         </div>
       </div>
@@ -188,13 +189,19 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         top: 0;
         bottom: 0;
         width: 320px;
+        visibility: hidden;
         transform: translateX(100%);
-        transition: transform 0.3s ease;
-        z-index: 30;
+        transition:
+          transform 0.3s ease,
+          visibility 0.3s;
+        z-index: 1001;
       }
 
       .exploration-panel.collapsible:not(.collapsed) {
+        visibility: visible;
         transform: translateX(0);
+        /* Visible at once, so the control that opened it can hand focus in. */
+        transition: transform 0.3s ease;
       }
 
       /* Pinned rail (non-collapsible) — always visible, in-flow */
@@ -215,14 +222,14 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
 
       .panel-title {
         margin: 0;
-        font-size: 1rem;
+        font-size: 1.125rem;
         font-weight: 600;
         color: var(--el-text-strong);
       }
 
       .panel-close {
-        width: 2rem;
-        height: 2rem;
+        width: 44px;
+        height: 44px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -231,7 +238,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         font-size: 1.5rem;
         color: var(--el-text);
         cursor: pointer;
-        border-radius: var(--el-radius-sm);
+        border-radius: var(--el-radius-md);
       }
 
       .panel-close:hover {
@@ -255,9 +262,9 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
 
       .section-title {
         margin: 0;
-        font-size: 0.75rem;
+        font-size: 0.875rem;
         font-weight: 600;
-        color: var(--el-text-muted);
+        color: var(--el-text);
       }
 
       .panel-actions {
@@ -305,6 +312,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
 
         .exploration-panel.collapsible {
           position: relative;
+          z-index: auto;
           transform: none;
           width: 320px;
           flex-shrink: 0;
@@ -338,7 +346,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
           position: fixed;
           inset: 0;
           background: var(--el-scrim); /* a11y-color-ok: modal scrim */
-          z-index: 25;
+          z-index: 1000;
           opacity: 0;
           animation: fadeIn 0.2s ease forwards;
         }
@@ -357,7 +365,7 @@ export class ExplorationSidebarComponent {
   @Input({ required: true }) contentId!: string;
 
   /**
-   * Off-canvas (lesson-view) vs pinned rail (content-viewer).
+   * Off-canvas vs pinned rail.
    * When false, the panel is always visible and the toggle/close/backdrop are
    * suppressed.
    */

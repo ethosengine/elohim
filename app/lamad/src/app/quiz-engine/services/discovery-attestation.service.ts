@@ -13,7 +13,7 @@
  * - They are visible path steps, not hidden attestation signals
  */
 
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
@@ -21,6 +21,7 @@ import { type LocalityLevel, localityEncompasses } from '@elohim/storage-client'
 import { type Attestation } from '@elohim/identity';
 import { type ResearchConsentScope } from '@app/lamad/models/knowledge-map.model';
 
+import { LAMAD_AGENT, signedInPersonId } from '../../interfaces/agent.interface';
 import { getDisplayConfigByFramework, getInstrument } from '../instruments/instrument-registry';
 import { type AggregationContext } from '../models/community-insights.model';
 import {
@@ -34,7 +35,7 @@ import {
   formatDiscoveryResult,
   formatDiscoveryShort,
   getFrameworkDisplayName,
-  getCategoryIcon,
+  getResultIcon,
 } from '../models/discovery-assessment.model';
 
 // =============================================================================
@@ -45,6 +46,9 @@ const STORAGE_KEYS = {
   DISCOVERY_RESULTS: 'elohim:discovery-results',
   DISCOVERY_ATTESTATIONS: 'elohim:discovery-attestations',
 } as const;
+
+/** Whose results they are when nobody is signed in. */
+const VISITOR = 'anonymous';
 
 // =============================================================================
 // Consent Mapping
@@ -87,25 +91,34 @@ export class DiscoveryAttestationService {
   // State
   // ---------------------------------------------------------------------------
 
-  /** All discovery results for current user */
-  private readonly resultsSignal = signal<DiscoveryResult[]>([]);
+  private readonly agent = inject(LAMAD_AGENT);
 
-  /** Discovery attestations */
-  private readonly attestationsSignal = signal<DiscoveryAttestation[]>([]);
+  /** Every result this browser keeps, whoever's it is. */
+  private readonly keptResults = signal<DiscoveryResult[]>([]);
+  private readonly keptAttestations = signal<DiscoveryAttestation[]>([]);
+
+  /**
+   * Whose results to show and to record: the person signed in, or the visitor.
+   * A visitor's results stay a visitor's. Several people can share a browser, so
+   * they are never handed to whoever signs in next.
+   */
+  private readonly owner = computed(() => signedInPersonId(this.agent) ?? VISITOR);
 
   // ---------------------------------------------------------------------------
   // Public Signals
   // ---------------------------------------------------------------------------
 
-  /** All discovery results */
-  readonly results = this.resultsSignal.asReadonly();
+  /** The current person's discovery results */
+  readonly results = computed(() => this.keptResults().filter(result => this.isOwn(result)));
 
-  /** All discovery attestations */
-  readonly attestations = this.attestationsSignal.asReadonly();
+  /** The current person's discovery attestations */
+  readonly attestations = computed(() =>
+    this.keptAttestations().filter(attestation => this.isOwn(attestation))
+  );
 
   /** Discovery results grouped by category */
   readonly resultsByCategory = computed(() => {
-    const results = this.resultsSignal();
+    const results = this.results();
     const grouped: Record<DiscoveryCategory, DiscoveryResult[]> = {
       personality: [],
       strengths: [],
@@ -127,7 +140,7 @@ export class DiscoveryAttestationService {
 
   /** Discovery results grouped by framework */
   readonly resultsByFramework = computed(() => {
-    const results = this.resultsSignal();
+    const results = this.results();
     const grouped = new Map<DiscoveryFramework, DiscoveryResult[]>();
 
     for (const result of results) {
@@ -141,7 +154,7 @@ export class DiscoveryAttestationService {
 
   /** Featured discovery results for profile display */
   readonly featuredResults = computed(() => {
-    const attestations = this.attestationsSignal();
+    const attestations = this.attestations();
     return attestations
       .filter(a => a.featured)
       .sort((a, b) => a.displayOrder - b.displayOrder)
@@ -155,7 +168,7 @@ export class DiscoveryAttestationService {
 
   /** Aggregated discovery profile for path adaptation and recommendations. */
   readonly discoveryProfile = computed(() => {
-    const results = this.resultsSignal();
+    const results = this.results();
     if (results.length === 0) return null;
 
     const byCategory = this.resultsByCategory();
@@ -202,7 +215,7 @@ export class DiscoveryAttestationService {
       contentNodeId: assessment.contentNodeId,
       framework: assessment.framework,
       category: assessment.category,
-      humanId: this.getCurrentHumanId(),
+      humanId: this.owner(),
       completedAt: now,
       primaryType,
       secondaryTypes,
@@ -229,14 +242,16 @@ export class DiscoveryAttestationService {
     };
 
     // Update state
-    this.resultsSignal.update(results => {
-      // Replace existing result for same assessment, or add new
-      const filtered = results.filter(r => r.assessmentId !== assessment.id);
+    this.keptResults.update(results => {
+      // Replace this person's existing result for the same assessment, or add new
+      const filtered = results.filter(r => !this.isOwn(r) || r.assessmentId !== assessment.id);
       return [...filtered, result];
     });
 
-    this.attestationsSignal.update(attestations => {
-      const filtered = attestations.filter(a => a.result.assessmentId !== assessment.id);
+    this.keptAttestations.update(attestations => {
+      const filtered = attestations.filter(
+        a => !this.isOwn(a) || a.result.assessmentId !== assessment.id
+      );
       return [...filtered, attestation];
     });
 
@@ -301,21 +316,21 @@ export class DiscoveryAttestationService {
    * Get discovery result for a specific assessment.
    */
   getResultForAssessment(assessmentId: string): DiscoveryResult | undefined {
-    return this.resultsSignal().find(r => r.assessmentId === assessmentId);
+    return this.results().find(r => r.assessmentId === assessmentId);
   }
 
   /**
    * Get discovery result for a specific framework.
    */
   getResultForFramework(framework: DiscoveryFramework): DiscoveryResult | undefined {
-    return this.resultsSignal().find(r => r.framework === framework);
+    return this.results().find(r => r.framework === framework);
   }
 
   /**
    * Check if user has completed a specific assessment.
    */
   hasCompletedAssessment(assessmentId: string): boolean {
-    return this.resultsSignal().some(r => r.assessmentId === assessmentId);
+    return this.results().some(r => r.assessmentId === assessmentId);
   }
 
   /**
@@ -327,7 +342,7 @@ export class DiscoveryAttestationService {
    * 3. Result category is not in excluded domains
    */
   getResultsForContext(context: AggregationContext): DiscoveryResult[] {
-    const attestations = this.attestationsSignal();
+    const attestations = this.attestations();
     const filtered: DiscoveryResult[] = [];
 
     for (const attestation of attestations) {
@@ -355,7 +370,7 @@ export class DiscoveryAttestationService {
     visibility: 'private' | 'trusted' | 'community' | 'public'
   ): void {
     // Update attestation (visibility + derived reach)
-    this.attestationsSignal.update(attestations =>
+    this.keptAttestations.update(attestations =>
       attestations.map(a =>
         a.result.id === resultId ? { ...a, visibility, reach: VISIBILITY_TO_REACH[visibility] } : a
       )
@@ -368,7 +383,7 @@ export class DiscoveryAttestationService {
    * Toggle featured status for a discovery result.
    */
   toggleFeatured(resultId: string): void {
-    this.attestationsSignal.update(attestations =>
+    this.keptAttestations.update(attestations =>
       attestations.map(a => (a.result.id === resultId ? { ...a, featured: !a.featured } : a))
     );
 
@@ -379,7 +394,7 @@ export class DiscoveryAttestationService {
    * Update display order for featured results.
    */
   updateDisplayOrder(resultId: string, newOrder: number): void {
-    this.attestationsSignal.update(attestations =>
+    this.keptAttestations.update(attestations =>
       attestations.map(a => (a.result.id === resultId ? { ...a, displayOrder: newOrder } : a))
     );
 
@@ -390,11 +405,11 @@ export class DiscoveryAttestationService {
    * Add a reflection to a discovery result.
    */
   addReflection(resultId: string, reflection: string): void {
-    this.resultsSignal.update(results =>
+    this.keptResults.update(results =>
       results.map(r => (r.id === resultId ? { ...r, reflection } : r))
     );
 
-    this.attestationsSignal.update(attestations =>
+    this.keptAttestations.update(attestations =>
       attestations.map(a =>
         a.result.id === resultId ? { ...a, result: { ...a.result, reflection } } : a
       )
@@ -426,7 +441,7 @@ export class DiscoveryAttestationService {
         primaryType: result.primaryType,
         secondaryTypes: result.secondaryTypes,
         reflection: result.reflection,
-        icon: getCategoryIcon(result.category),
+        icon: getResultIcon(result),
       },
     };
   }
@@ -435,15 +450,15 @@ export class DiscoveryAttestationService {
    * Get all discovery attestations as standard attestations.
    */
   getAsStandardAttestations(): Attestation[] {
-    return this.attestationsSignal().map(a => this.toStandardAttestation(a));
+    return this.attestations().map(a => this.toStandardAttestation(a));
   }
 
   /**
-   * Clear all discovery data (for testing/reset).
+   * Clear all discovery data this browser keeps, whoever's it is (for testing/reset).
    */
   clearAll(): void {
-    this.resultsSignal.set([]);
-    this.attestationsSignal.set([]);
+    this.keptResults.set([]);
+    this.keptAttestations.set([]);
     localStorage.removeItem(STORAGE_KEYS.DISCOVERY_RESULTS);
     localStorage.removeItem(STORAGE_KEYS.DISCOVERY_ATTESTATIONS);
   }
@@ -464,7 +479,7 @@ export class DiscoveryAttestationService {
     completedAt: string;
   } {
     return {
-      icon: getCategoryIcon(result.category),
+      icon: getResultIcon(result),
       framework: getFrameworkDisplayName(result.framework),
       title: result.displayString,
       shortCode: result.shortDisplay,
@@ -482,19 +497,19 @@ export class DiscoveryAttestationService {
     color: string;
   } {
     const colors: Record<DiscoveryCategory, string> = {
-      personality: '#8B5CF6', // Purple
-      strengths: '#10B981', // Green
-      values: '#F59E0B', // Amber
-      learning: '#3B82F6', // Blue
-      emotional: '#EC4899', // Pink
-      relational: '#F97316', // Orange
-      vocational: '#6366F1', // Indigo
-      spiritual: '#14B8A6', // Teal
+      personality: 'var(--el-rest)',
+      strengths: 'var(--el-success)',
+      values: 'var(--el-caution)',
+      learning: 'var(--el-info)',
+      emotional: 'var(--el-error)',
+      relational: 'var(--el-caution)', // Orange
+      vocational: 'var(--el-info)', // Indigo
+      spiritual: 'var(--el-action)', // Teal
     };
 
     return {
       label: result.shortDisplay,
-      icon: getCategoryIcon(result.category),
+      icon: getResultIcon(result),
       color: result.primaryType.color ?? colors[result.category],
     };
   }
@@ -503,9 +518,8 @@ export class DiscoveryAttestationService {
   // Private Helpers
   // ---------------------------------------------------------------------------
 
-  private getCurrentHumanId(): string {
-    // TODO: Get from IdentityService
-    return localStorage.getItem('elohim:session-human-id') ?? 'anonymous';
+  private isOwn(record: { humanId: string }): boolean {
+    return record.humanId === this.owner();
   }
 
   private shouldAutoFeature(framework: DiscoveryFramework): boolean {
@@ -524,7 +538,7 @@ export class DiscoveryAttestationService {
   }
 
   private getNextDisplayOrder(): number {
-    const current = this.attestationsSignal();
+    const current = this.attestations();
     if (current.length === 0) return 0;
     return Math.max(...current.map(a => a.displayOrder)) + 1;
   }
@@ -535,7 +549,7 @@ export class DiscoveryAttestationService {
       const attestationsJson = localStorage.getItem(STORAGE_KEYS.DISCOVERY_ATTESTATIONS);
 
       if (resultsJson) {
-        this.resultsSignal.set(JSON.parse(resultsJson) as DiscoveryResult[]);
+        this.keptResults.set(JSON.parse(resultsJson) as DiscoveryResult[]);
       }
 
       if (attestationsJson) {
@@ -544,7 +558,7 @@ export class DiscoveryAttestationService {
         const migrated = parsed.map(a =>
           a.reach ? a : { ...a, reach: VISIBILITY_TO_REACH[a.visibility] }
         );
-        this.attestationsSignal.set(migrated);
+        this.keptAttestations.set(migrated);
       }
     } catch {
       // localStorage read failed - fall back to empty state
@@ -553,10 +567,10 @@ export class DiscoveryAttestationService {
 
   private saveToStorage(): void {
     try {
-      localStorage.setItem(STORAGE_KEYS.DISCOVERY_RESULTS, JSON.stringify(this.resultsSignal()));
+      localStorage.setItem(STORAGE_KEYS.DISCOVERY_RESULTS, JSON.stringify(this.keptResults()));
       localStorage.setItem(
         STORAGE_KEYS.DISCOVERY_ATTESTATIONS,
-        JSON.stringify(this.attestationsSignal())
+        JSON.stringify(this.keptAttestations())
       );
     } catch {
       // localStorage write failed - cache write is non-critical

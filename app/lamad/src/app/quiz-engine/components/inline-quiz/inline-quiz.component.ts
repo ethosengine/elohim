@@ -782,7 +782,7 @@ export class InlineQuizComponent implements OnInit, OnDestroy {
     if (this.lastWasCorrect()) {
       return 'Next Question';
     }
-    return 'Try Again';
+    return 'Try again';
   }
 
   /**

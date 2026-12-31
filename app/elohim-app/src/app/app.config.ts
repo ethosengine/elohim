@@ -20,6 +20,7 @@ import { LEARNER_BACKEND } from '@app/lamad/interfaces/learner-backend.interface
 import { LAMAD_STORAGE_API, LAMAD_STORAGE_CLIENT } from '@app/lamad/interfaces/storage.interface';
 import { LearnerBackendApiService } from '@app/lamad/services/learner-backend-api.service';
 
+import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
 import {
   ECONOMIC_EVENT_FACTORY,
   EVENT_API,
@@ -65,7 +66,6 @@ import { StorageClientService } from './elohim/services/storage-client.service';
 import { resolveDoorwayUrl } from './elohim/utils/runtime-doorway';
 import { ELOHIM_OWNS_UNIVERSAL_ROUTE, ELOHIM_ROUTE_CLAIMS } from './generated/route-claims';
 import { AuthService } from './imagodei/services/auth.service';
-import { signInRefusedInterceptor } from './imagodei/services/sign-in-refused.interceptor';
 import { EconomicEventsApiService } from './shefa/services/economic-events-api.service';
 
 export const appConfig: ApplicationConfig = {
@@ -77,6 +77,7 @@ export const appConfig: ApplicationConfig = {
       withXhr(),
       withInterceptors([signInRefusedInterceptor, apiBaseUrlInterceptor])
     ),
+    { provide: SIGN_IN_KEEPER, useExisting: AuthService },
     // ElohimClient - mode-aware content client (browser via doorway, tauri via local storage)
     // doorwayUrl resolves to window.location.origin when served from a projected bundle,
     // keeping API calls co-origin with the serving doorway (alpha or prod).
@@ -159,9 +160,9 @@ export const appConfig: ApplicationConfig = {
     // HolochainClientService is providedIn:'root' in @app/elohim; this useExisting
     // binding wires the lamad narrow interface to the concrete elohim-app service.
     { provide: LAMAD_HOLOCHAIN_CLIENT, useExisting: HolochainClientService },
-    // §12.3 cross-pillar viewer chain — the shell OWNS the universal /epr and
-    // /resource routes (app.routes.ts), which lazy-load @app/lamad's
-    // ContentViewerComponent. That component + its transitive service chain inject
+    // §12.3 cross-pillar viewer chain — the shell OWNS the universal /epr route
+    // (app.routes.ts), whose EprFocalComponent draws content with @app/lamad's
+    // renderers. Those renderers + their transitive service chain inject
     // the lamad narrow tokens below, so the shell's composition root must provide
     // them exactly as the lamad bundle does (mirrors app/lamad/src/app/app.config.ts).
     // Each concrete class is providedIn:'root' in @app/elohim; useExisting bridges
@@ -169,22 +170,21 @@ export const appConfig: ApplicationConfig = {
     // LAMAD_HOLOCHAIN_CLIENT above). Only the tokens the viewer chain reaches are
     // provided here — not the full lamad cross-pillar catalog.
     //
-    // LAMAD_AFFINITY_TRACKING — content-viewer.component (direct inject) +
-    // hierarchical-graph / path-negotiation services.
+    // LAMAD_AFFINITY_TRACKING — hierarchical-graph / path-negotiation services.
     { provide: LAMAD_AFFINITY_TRACKING, useExisting: AffinityTrackingService },
-    // LAMAD_AGENT — content-viewer (direct) + content/trust-badge/signal-harness.
+    // LAMAD_AGENT — content / path / trust-badge / signal-harness services.
     { provide: LAMAD_AGENT, useExisting: AgentService },
-    // LAMAD_GOVERNANCE / LAMAD_GOVERNANCE_SIGNAL — content-viewer (direct inject).
+    // LAMAD_GOVERNANCE_SIGNAL — the inline quiz. LAMAD_GOVERNANCE has no consumer today.
     { provide: LAMAD_GOVERNANCE, useExisting: GovernanceService },
     { provide: LAMAD_GOVERNANCE_SIGNAL, useExisting: GovernanceSignalService },
-    // LAMAD_EPR_RESOLVER / LAMAD_EPR_NAV — content-viewer (direct) + markdown-renderer.
+    // LAMAD_EPR_RESOLVER / LAMAD_EPR_NAV — the markdown renderer.
     { provide: LAMAD_EPR_RESOLVER, useExisting: EprResolverService },
     { provide: LAMAD_EPR_NAV, useExisting: EprNavService },
     // LAMAD_EPR_RESOLUTION_PROVIDER — the markdown renderer (viewer chain) consumes
     // the single provider through this narrow token; bridge it to the shell's
     // concrete EPR_RESOLUTION_PROVIDER (mirrors app/lamad/src/app/app.config.ts).
     { provide: LAMAD_EPR_RESOLUTION_PROVIDER, useExisting: EPR_RESOLUTION_PROVIDER },
-    // LAMAD_STORAGE_CLIENT — content-viewer (direct) + resilience / household-
+    // LAMAD_STORAGE_CLIENT — the markdown renderer + resilience / household-
     // resilience / projection-api / content-backend services in the viewer chain.
     { provide: LAMAD_STORAGE_CLIENT, useExisting: StorageClientService },
     // CONTENT_SYNC_STORAGE_BASE_URL — the connection seam for @elohim/service's
@@ -216,10 +216,10 @@ export const appConfig: ApplicationConfig = {
       useFactory: (auth: AuthService) => () => auth.token(),
       deps: [AuthService],
     },
-    // LAMAD_STORAGE_API — StewardshipAllocationService (injected by content-viewer).
+    // LAMAD_STORAGE_API — StewardshipAllocationService and MasteryService.
     { provide: LAMAD_STORAGE_API, useExisting: StorageApiService },
-    // LAMAD_CONTEXT_ASSEMBLY — ContentEditorService (injected by content-viewer for
-    // edit/reach-negotiation surfaces) injects this token. ContextAssemblyService is
+    // LAMAD_CONTEXT_ASSEMBLY — ContentEditorService (provided by the ContentIO
+    // module above) injects this token. ContextAssemblyService is
     // providedIn:'root' in @app/elohim and pulls only concrete root services.
     { provide: LAMAD_CONTEXT_ASSEMBLY, useExisting: ContextAssemblyService },
     // LEARNER_BACKEND — the markdown-renderer (and sophia-renderer) injects PathService,
@@ -230,9 +230,9 @@ export const appConfig: ApplicationConfig = {
     // is providedIn:'root' and injects only HttpClient; useExisting bridges to that root instance
     // (mirrors app/lamad/src/app/app.config.ts).
     { provide: LEARNER_BACKEND, useExisting: LearnerBackendApiService },
-    // AGENT_CONTEXT (rea-runtime) — AttentionTrackerService injects this token and is
-    // injected directly by content-viewer.component. AgentService satisfies
-    // IAgentContext via getCurrentAgentId() (mirrors lamad app.config.ts).
+    // AGENT_CONTEXT (rea-runtime) — AttentionTrackerService injects this token.
+    // AgentService satisfies IAgentContext via getCurrentAgentId() (mirrors lamad
+    // app.config.ts).
     { provide: AGENT_CONTEXT, useExisting: AgentService },
     // Shefa metrics and custodian selection services
     CustodianCommitmentService,

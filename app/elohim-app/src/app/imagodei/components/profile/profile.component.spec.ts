@@ -2,13 +2,14 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, ActivatedRoute } from '@angular/router';
 import { signal } from '@angular/core';
 
-import { of } from 'rxjs';
+import { EMPTY, of } from 'rxjs';
 
 import { EprNavService } from '@app/elohim/services/epr-nav.service';
 import { HolochainClientService } from '@app/elohim/services/holochain-client.service';
 import { DiscoveryAttestationService } from '@app/lamad/quiz-engine/services/discovery-attestation.service';
 
 import type { HumanProfile } from '../../models/identity.model';
+import { AccountPackageService } from '../../services/account-package.service';
 import { AgencyService } from '../../services/agency.service';
 import { AuthService } from '../../services/auth.service';
 import { DoorwayRegistryService } from '../../services/doorway-registry.service';
@@ -27,6 +28,8 @@ describe('ProfileComponent', () => {
   let mockDiscoveryService: any;
   let mockRouter: any;
   let mockEprNav: any;
+  let mockAccountPackage: any;
+  let mockRegistry: any;
 
   const mockProfile: HumanProfile = {
     id: 'human-123',
@@ -126,9 +129,21 @@ describe('ProfileComponent', () => {
       color: '#8B5CF6',
     });
 
-    mockRouter = { navigate: vi.fn() };
+    mockRouter = {
+      navigate: vi.fn(),
+      events: EMPTY,
+      createUrlTree: vi.fn(),
+      serializeUrl: vi.fn(),
+    };
     mockRouter.navigate.mockReturnValue(Promise.resolve(true));
 
+    mockAccountPackage = { exportOwnRecord: vi.fn() };
+    mockRegistry = {
+      selected: signal(null),
+      selectedUrl: vi.fn().mockReturnValue(null),
+      validateDoorway: vi.fn(),
+      selectProbedDoorwayUrl: vi.fn(),
+    };
     mockEprNav = { navigate: vi.fn(), ownsPath: vi.fn(), recordHandoff: vi.fn() };
 
     await TestBed.configureTestingModule({
@@ -138,6 +153,7 @@ describe('ProfileComponent', () => {
         { provide: AgencyService, useValue: mockAgencyService },
         { provide: DiscoveryAttestationService, useValue: mockDiscoveryService },
         { provide: Router, useValue: mockRouter },
+        { provide: AccountPackageService, useValue: mockAccountPackage },
         {
           provide: AuthService,
           useValue: { isAuthenticated: vi.fn().mockReturnValue(true) },
@@ -148,11 +164,15 @@ describe('ProfileComponent', () => {
         },
         {
           provide: DoorwayRegistryService,
-          useValue: { selected: signal(null), selectedUrl: vi.fn().mockReturnValue(null) },
+          useValue: mockRegistry,
         },
         {
           provide: HolochainClientService,
-          useValue: { isConnected: signal(true), getDisplayInfo: vi.fn() },
+          useValue: {
+            isConnected: signal(true),
+            getDisplayInfo: vi.fn(),
+            notHostedHere: signal(false),
+          },
         },
         {
           provide: TauriAuthService,
@@ -164,7 +184,7 @@ describe('ProfileComponent', () => {
         },
         {
           provide: ActivatedRoute,
-          useValue: { queryParams: of({}), snapshot: { fragment: null } },
+          useValue: { queryParams: of({}), fragment: of(null), snapshot: { fragment: null } },
         },
         {
           provide: EprNavService,
@@ -239,7 +259,7 @@ describe('ProfileComponent', () => {
 
       await component.saveProfile();
 
-      expect(component.error()).toContain('Display name is required');
+      expect(component.error()).toContain('needs a name');
     });
 
     it('should save profile with valid data', async () => {
@@ -255,16 +275,21 @@ describe('ProfileComponent', () => {
         })
       );
       expect(component.isEditing()).toBe(false);
-      expect(component.successMessage()).toContain('Profile updated');
+      expect(component.successMessage()).toContain('saved');
     });
 
     it('should handle save error', async () => {
-      mockIdentityService.updateProfile.mockReturnValue(Promise.reject(new Error('Save failed')));
+      mockIdentityService.updateProfile.mockReturnValue(
+        Promise.reject(new Error('Holochain not connected'))
+      );
+      component.startEditing();
       component.form.displayName = 'Test';
 
       await component.saveProfile();
 
-      expect(component.error()).toBe('Save failed');
+      expect(component.error()).toContain('was not saved');
+      expect(component.error()).not.toContain('Holochain');
+      expect(component.isEditing()).toBe(true);
     });
   });
 
@@ -291,16 +316,10 @@ describe('ProfileComponent', () => {
   });
 
   describe('Navigation', () => {
-    it('should navigate back', () => {
-      component.goBack();
-
-      expect(mockRouter.navigate).toHaveBeenCalledWith(['/']);
-    });
-
     it('should navigate to discovery', () => {
       component.navigateToDiscovery();
 
-      expect(mockEprNav.navigate).toHaveBeenCalledWith('/lamad/discovery');
+      expect(mockEprNav.navigate).toHaveBeenCalledWith('/lamad/search?q=discovery');
     });
 
     it("should navigate to the atom's universal address by contentNodeId", () => {
@@ -344,17 +363,88 @@ describe('ProfileComponent', () => {
     });
   });
 
-  describe('Helpers', () => {
-    it('should get reach label', () => {
-      const label = component.getReachLabel('community');
-
-      expect(label).toBeTruthy();
+  it('drops the old connection before it tries again', async () => {
+    const steps: string[] = [];
+    Object.assign(TestBed.inject(HolochainClientService), {
+      disconnect: () => Promise.resolve(steps.push('disconnect')),
+      connect: () => Promise.resolve(steps.push('connect')),
     });
 
-    it('should return Not set for undefined reach', () => {
-      const label = component.getReachLabel(undefined);
+    await component.reconnect();
 
-      expect(label).toBe('Not set');
+    expect(steps).toEqual(['disconnect', 'connect']);
+  });
+
+  it('shows no cost or room used, because nothing measures them yet', () => {
+    mockIdentityService.identity.update((state: object) => ({
+      ...state,
+      hostingCost: {
+        coverageSource: 'commons',
+        monthlyCostDisplay: 'Free (Commons)',
+        storageUsedDisplay: '0 MB',
+        migrationRecommended: false,
+      },
+    }));
+    component.selectTab('data');
+    fixture.detectChanges();
+
+    const words = (fixture.nativeElement as HTMLElement).textContent;
+    expect(words).toContain('Download my record');
+    expect(words).not.toContain('0 MB');
+  });
+
+  describe('Taking your record with you', () => {
+    let saved: Blob[];
+
+    beforeEach(() => {
+      saved = [];
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      URL.createObjectURL = vi.fn((blob: Blob) => {
+        saved.push(blob);
+        return 'blob:record';
+      }) as typeof URL.createObjectURL;
+      URL.revokeObjectURL = vi.fn();
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it('gives someone signed in the record their account holds', async () => {
+      mockAccountPackage.exportOwnRecord.mockResolvedValue({ signedInAs: 'ruth@example.org' });
+
+      await component.exportData();
+
+      expect(await saved[0].text()).toContain('ruth@example.org');
+      expect(component.exportState()).toBe('done');
+    });
+
+    it('makes no file, and says so, when the record cannot be read whole', async () => {
+      mockAccountPackage.exportOwnRecord.mockRejectedValue(new Error('503'));
+
+      await component.exportData();
+
+      expect(saved).toHaveLength(0);
+      expect(component.exportState()).toBe('failed');
+    });
+  });
+
+  describe('Adding a doorway', () => {
+    it('hands back what the address answered', async () => {
+      mockRegistry.validateDoorway.mockResolvedValue({ isValid: false, error: 'timeout' });
+      await component.validateDoorway('https://nothing.example');
+      expect(component.doorwayCheck().state).toBe('not-found');
+
+      mockRegistry.validateDoorway.mockResolvedValue({
+        isValid: true,
+        doorway: { url: 'https://doorway.example' },
+      });
+      await component.validateDoorway('https://doorway.example');
+      expect(component.doorwayCheck()).toEqual({ state: 'found', url: 'https://doorway.example' });
+    });
+
+    it('does not say it was added when the address could not prove it is a doorway', async () => {
+      mockRegistry.selectProbedDoorwayUrl.mockResolvedValue(false);
+      await component.addDoorway('https://doorway.example');
+      expect(component.doorwayCheck().state).toBe('not-found');
     });
   });
 });

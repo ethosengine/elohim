@@ -1,10 +1,13 @@
 import { CommonModule, DOCUMENT, isPlatformBrowser } from '@angular/common';
 import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  ChangeDetectorRef,
   Component,
   DestroyRef,
   ElementRef,
   EventEmitter,
   Input,
+  NgZone,
   OnChanges,
   Output,
   PLATFORM_ID,
@@ -15,6 +18,8 @@ import {
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 
 // @coverage: 80.7% (2026-02-24)
+
+import 'elohim-core/register';
 
 import { ContentNode } from '../../models/content-node.model';
 
@@ -47,6 +52,8 @@ export type FramePolicy = 'open' | 'sealed' | 'sealed-popups';
 
 const THEME_CHANGED_EVENT = 'elohim-theme-changed';
 const DEFAULT_FRAME_TITLE = 'Interactive content';
+/** After this long, waiting quietly is no longer an answer. */
+const SLOW_AFTER_MS = 10_000;
 const RECORD_ID = /^[a-z0-9][a-z0-9-]{0,127}$/;
 
 /** A record a framed app asks the page to open, by name. */
@@ -85,22 +92,30 @@ export interface OpenRecordRequest {
   selector: 'app-iframe-renderer',
   standalone: true,
   imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <div class="iframe-container" [class.loading]="loading">
-      @if (loading) {
-        <div class="loading-overlay">
-          <div class="spinner"></div>
-          <p>Loading application...</p>
-        </div>
-      }
-      @if (errorMessage) {
-        <div class="error-overlay">
-          <p class="error-message">{{ errorMessage }}</p>
-          @if (fallbackUrl) {
-            <a [href]="fallbackUrl" target="_blank" rel="noopener" class="fallback-link">
-              Open in new tab
-            </a>
-          }
+      @if (loading || errorMessage) {
+        <!-- One panel for waiting, waiting too long, and not getting it -->
+        <div class="frame-state">
+          <elohim-state-panel
+            [attr.state]="errorMessage ? 'could-not-load' : 'loading'"
+            [attr.no-retry]="safeUrl ? null : ''"
+            (retry)="retry()"
+          >
+            <p slot="heading">{{ stateHeading }}</p>
+            @if (errorMessage) {
+              <p>{{ errorMessage }}</p>
+            } @else if (slow) {
+              <p>It may still open if you wait.</p>
+              <button type="button" slot="action" (click)="retry()">Try again</button>
+            }
+            @if ((errorMessage || slow) && newTabUrl) {
+              <a slot="action" [href]="newTabUrl" target="_blank" rel="noopener">
+                Open it in a new tab
+              </a>
+            }
+          </elohim-state-panel>
         </div>
       }
       @if (safeUrl) {
@@ -161,16 +176,25 @@ export class IframeRendererComponent implements OnChanges {
 
   safeUrl: SafeResourceUrl | null = null;
   loading = true;
+  /** Still waiting after {@link SLOW_AFTER_MS}: say so, and offer a way out. */
+  slow = false;
   errorMessage: string | null = null;
   fallbackUrl: string | null = null;
   framePolicy: FramePolicy = 'open';
   frameTitle = DEFAULT_FRAME_TITLE;
 
   private hostsApp = false;
+  private frameUrl = '';
+  private slowTimer?: ReturnType<typeof setTimeout>;
+  /** Counts attempts, so a late answer about an earlier one is ignored. */
+  private attempt = 0;
+  private readonly cdr = inject(ChangeDetectorRef);
+  private readonly zone = inject(NgZone);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly document = inject(DOCUMENT);
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.slowTimer));
     const win = this.document.defaultView;
     if (!win || !isPlatformBrowser(inject(PLATFORM_ID))) return;
     win.addEventListener('message', this.onFrameMessage);
@@ -183,20 +207,88 @@ export class IframeRendererComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['node'] && this.node) {
-      this.loading = true;
-      this.errorMessage = null;
-      this.configureIframe();
+      this.start();
     }
   }
 
+  /**
+   * Where the app can be opened on its own. A sealed app is never offered at our
+   * own address: outside its frame it would run unsealed on this site's origin.
+   */
+  get newTabUrl(): string | null {
+    return this.fallbackUrl ?? (this.framePolicy === 'open' ? this.frameUrl || null : null);
+  }
+
+  get stateHeading(): string {
+    if (this.errorMessage) return 'This app did not open';
+    return this.slow ? 'This is taking a while' : 'Opening the app…';
+  }
+
   onIframeLoad(): void {
-    this.loading = false;
     this.sendTheme(this.document.documentElement.getAttribute('data-theme'));
+    if (this.hostsApp) {
+      void this.checkServed(this.attempt);
+    } else {
+      this.settle();
+    }
   }
 
   onIframeError(): void {
+    this.settle('We could not reach it just now. Try again in a moment.');
+  }
+
+  retry(): void {
+    this.safeUrl = null;
+    // The old frame has to leave the page, or asking for the same address does nothing.
+    this.cdr.detectChanges();
+    this.start();
+  }
+
+  private start(): void {
+    this.attempt++;
+    this.loading = true;
+    this.slow = false;
+    this.errorMessage = null;
+    this.configureIframe();
+    clearTimeout(this.slowTimer);
+    if (!this.loading || !this.document.defaultView) return;
+    // Outside the zone: a wait of ten seconds is not work the page is still doing.
+    this.zone.runOutsideAngular(() => {
+      this.slowTimer = setTimeout(() => {
+        this.slow = this.loading;
+        this.cdr.markForCheck();
+      }, SLOW_AFTER_MS);
+    });
+  }
+
+  private settle(problem: string | null = null): void {
+    clearTimeout(this.slowTimer);
     this.loading = false;
-    this.errorMessage = 'Failed to load application';
+    this.slow = false;
+    this.errorMessage = problem;
+    this.cdr.markForCheck();
+  }
+
+  /**
+   * A frame reports "loaded" for an error page too, so ask for the same address
+   * (already held by the browser) and read how it was answered. Not being able
+   * to ask says nothing against the app.
+   */
+  private async checkServed(attempt: number): Promise<void> {
+    const status = await fetch(this.frameUrl, { cache: 'force-cache' })
+      .then(answer => {
+        void answer.body?.cancel();
+        return answer.status;
+      })
+      .catch(() => 200);
+    if (attempt !== this.attempt) return;
+    if (status < 400) {
+      this.settle();
+    } else if (status === 404 || status === 410) {
+      this.settle('This doorway does not hold its files.');
+    } else {
+      this.settle('We could not reach it just now. Try again in a moment.');
+    }
   }
 
   private readonly onFrameMessage = (event: MessageEvent<unknown>): void => {
@@ -255,11 +347,15 @@ export class IframeRendererComponent implements OnChanges {
     this.framePolicy = this.policyFor(content);
     this.frameTitle = this.node.title || DEFAULT_FRAME_TITLE;
     this.hostsApp = false;
+    this.frameUrl = '';
+    this.fallbackUrl = null;
+    this.safeUrl = null;
 
     // HTML5 App mode: content is Html5AppContent object
     if (contentFormat === 'html5-app' && this.isHtml5AppContent(content)) {
       this.hostsApp = true;
       const url = this.buildHtml5AppUrl(content);
+      this.frameUrl = url;
       this.fallbackUrl = content.fallbackUrl ?? null;
       // Security: URL is constructed from trusted doorway endpoint + content metadata
       // eslint-disable-next-line sonarjs/no-angular-bypass-sanitization
@@ -269,6 +365,7 @@ export class IframeRendererComponent implements OnChanges {
 
     // Direct URL mode: content is a string URL
     if (typeof content === 'string' && content.startsWith('http')) {
+      this.frameUrl = content;
       // Security: URL comes from trusted content node stored in backend
       // eslint-disable-next-line sonarjs/no-angular-bypass-sanitization
       this.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(content);
@@ -279,6 +376,7 @@ export class IframeRendererComponent implements OnChanges {
     // Intentionally untyped: embedUrl/url are legacy metadata fields not in any domain schema
     if (metadata?.['embedUrl'] ?? metadata?.['url']) {
       const url = (metadata['embedUrl'] ?? metadata['url']) as string;
+      this.frameUrl = url;
       // Security: URL comes from trusted content metadata stored in backend
       // eslint-disable-next-line sonarjs/no-angular-bypass-sanitization
       this.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
@@ -293,7 +391,7 @@ export class IframeRendererComponent implements OnChanges {
       this.safeUrl = this.sanitizer.bypassSecurityTrustResourceUrl(url);
     } else {
       this.loading = false;
-      this.errorMessage = 'No content URL available';
+      this.errorMessage = 'Its record does not say where the app is.';
     }
   }
 

@@ -708,7 +708,9 @@ export class PathAdaptationService {
   }
 
   private buildRecommendations(
-    graph: { related: { contentId: string; relationshipType: string; confidence: number }[] } | null,
+    graph: {
+      related: { contentId: string; relationshipType: string; confidence: number }[];
+    } | null,
     contentScore: import('../models/quiz-session.model').ContentScore,
     result: QuizResult
   ): ContentRecommendation[] {

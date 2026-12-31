@@ -1,172 +1,123 @@
-<!-- Network Health Tab — P2P mesh posture metrics + household-grouped peer breakdown -->
-<div class="network-health-tab" data-testid="network-posture-card">
-  <!-- Loading state -->
-  <div *ngIf="loading()" class="posture-loading">
-    <div class="loading-indicator">Loading network posture...</div>
-  </div>
-
-  <!-- Empty/offline state: posture endpoint is live, but no peers are visible
-       yet (fresh household) or the node is currently offline/unreachable. -->
-  <div *ngIf="!loading() && posture() === null" class="posture-unavailable">
-    <div class="unavailable-icon"><elohim-icon name="cell_tower"></elohim-icon></div>
-    <p class="unavailable-message">No peers visible yet</p>
-    <p class="unavailable-hint">
-      Network posture will populate as peers come online and start reciprocating.
-    </p>
-  </div>
-
-  <!-- Live posture data -->
-  <div *ngIf="!loading() && posture() !== null" class="posture-grid">
-    <!-- Peer counts card -->
-    <div class="card posture-card">
-      <h3 class="posture-card-title">Peer Activity</h3>
-
-      <div class="posture-metric">
-        <span class="posture-metric-label">Active peers</span>
-        <span class="posture-metric-value" data-testid="posture-active-peers">
-          {{ posture()!.activePeers }} / {{ posture()!.totalPeers }}
+<!-- How many peers answer, and the households they belong to -->
+<div data-testid="network-posture-card">
+  @if (posture(); as p) {
+    <elohim-card-grid surface role="list" style="--elohim-card-grid-min: 13rem">
+      <div role="listitem" class="stat">
+        <span class="stat-label">Devices answering now</span>
+        <span class="stat-value" data-testid="posture-active-peers">
+          {{ p.activePeers }} of {{ p.totalPeers }}
         </span>
-      </div>
-
-      <div class="metric-bar">
-        <div
-          class="metric-fill"
-          [style.width.%]="
-            posture()!.totalPeers > 0 ? (posture()!.activePeers / posture()!.totalPeers) * 100 : 0
-          "
-        ></div>
-      </div>
-
-      <div class="posture-metric posture-metric--secondary">
-        <span class="posture-metric-label">Stale peers</span>
-        <span class="posture-metric-value posture-metric-value--muted">
-          {{ posture()!.stalePeers }}
-        </span>
-      </div>
-    </div>
-
-    <!-- Household reciprocity card -->
-    <div class="card posture-card">
-      <h3 class="posture-card-title">Household Reciprocity</h3>
-
-      <div class="posture-metric">
-        <span class="posture-metric-label">Households reciprocating</span>
-        <span class="posture-metric-value" data-testid="posture-households-reciprocating">
-          {{ posture()!.householdsReciprocating }}
-        </span>
-      </div>
-
-      <div class="posture-metric">
-        <span class="posture-metric-label">Always-on peers</span>
-        <span class="posture-metric-value" data-testid="posture-always-on">
-          {{ posture()!.alwaysOnPeers }}
-        </span>
-      </div>
-    </div>
-
-    <!-- Compute & storage card -->
-    <div class="card posture-card">
-      <h3 class="posture-card-title">Resources</h3>
-
-      <div class="posture-metric">
-        <span class="posture-metric-label">Compute available</span>
-        <span
-          class="posture-metric-value"
-          [class.posture-value--yes]="posture()!.computeAvailable"
-          [class.posture-value--no]="!posture()!.computeAvailable"
-          data-testid="posture-compute"
-        >
-          {{ posture()!.computeAvailable ? 'Yes' : 'No' }}
-        </span>
-      </div>
-
-      <div class="posture-metric posture-metric--stacked">
-        <span class="posture-metric-label">Storage pressure</span>
-        <span class="posture-metric-value" data-testid="posture-storage-pressure">
-          {{ formatPressure(posture()!.storagePressure) }}
-        </span>
-      </div>
-
-      <!-- Storage pressure gauge -->
-      <div class="pressure-bar-track">
-        <div
-          [ngClass]="['pressure-bar-fill', pressureClass(posture()!.storagePressure)]"
-          [style.width]="formatPressure(posture()!.storagePressure)"
-          aria-label="Storage pressure gauge"
-        ></div>
-      </div>
-    </div>
-
-    <!-- Snapshot timestamp -->
-    <div class="posture-footer">
-      <span class="posture-timestamp">Snapshot: {{ posture()!.computedAt | date: 'medium' }}</span>
-    </div>
-  </div>
-
-  <!-- Household-grouped peer breakdown -->
-  <section class="household-breakdown" data-testid="household-breakdown">
-    <header class="breakdown-header">
-      <h3 class="breakdown-title">Peers by Household</h3>
-      <span class="breakdown-subline" *ngIf="!groupsLoading()">
-        {{ householdCount }} household{{ householdCount === 1 ? '' : 's' }}
-      </span>
-    </header>
-
-    <!-- Groups loading -->
-    <div *ngIf="groupsLoading()" class="groups-loading">
-      <span class="loading-indicator">Loading household groups...</span>
-    </div>
-
-    <!-- No households found -->
-    <div
-      *ngIf="!groupsLoading() && householdGroups() !== null && householdGroups()!.length === 0"
-      class="groups-empty"
-      data-testid="household-groups-empty"
-    >
-      <p>
-        No household groups found. Peers will appear here once nodes register their household
-        binding.
-      </p>
-    </div>
-
-    <!-- Household rows -->
-    <ul
-      class="households"
-      *ngIf="!groupsLoading() && householdGroups() !== null && householdGroups()!.length > 0"
-    >
-      <li
-        *ngFor="let hh of householdGroups()"
-        class="household-row"
-        [attr.data-testid]="'household-row-' + hh.householdId"
-      >
-        <header class="household-header">
-          <strong class="household-label">{{ hh.label }}</strong>
-          <span class="peer-count">{{ hh.peerCount }} peer{{ hh.peerCount === 1 ? '' : 's' }}</span>
-          <span class="commitment-count" *ngIf="hh.activeCommitments > 0">
-            {{ hh.activeCommitments }} active commitment{{ hh.activeCommitments === 1 ? '' : 's' }}
+        @if (p.stalePeers > 0) {
+          <span class="stat-note">
+            {{ p.stalePeers }} {{ p.stalePeers === 1 ? 'has' : 'have' }} gone quiet
           </span>
-        </header>
+        }
+      </div>
+      <div role="listitem" class="stat">
+        <span class="stat-label">Always on</span>
+        <span class="stat-value" data-testid="posture-always-on">{{ p.alwaysOnPeers }}</span>
+        <span class="stat-note">open to anybody's requests</span>
+      </div>
+      <div role="listitem" class="stat">
+        <span class="stat-label">Households sharing now</span>
+        <span class="stat-value" data-testid="posture-households-reciprocating">
+          {{ p.householdsReciprocating }}
+        </span>
+      </div>
+      <div role="listitem" class="stat">
+        <span class="stat-label">Room for more to keep</span>
+        <span class="stat-value" data-testid="posture-compute">
+          {{ p.computeAvailable ? 'Yes' : 'No' }}
+        </span>
+      </div>
+    </elohim-card-grid>
 
-        <ul class="household-peers" *ngIf="hh.peers.length > 0">
-          <li
-            *ngFor="let peer of hh.peers"
-            class="peer-row"
-            [attr.data-testid]="'peer-row-' + peer.peerId"
-          >
-            <span class="peer-id" title="{{ peer.peerId }}">
-              {{ peer.peerId | slice: 0 : 12 }}…
-            </span>
-            <span class="peer-archetype" *ngIf="peer.archetype">{{ peer.archetype }}</span>
-            <span class="peer-lifecycle" [ngClass]="'lifecycle-' + peer.lifecycleState">
-              {{ peer.lifecycleState }}
-            </span>
-          </li>
-        </ul>
+    <div class="room" data-testid="posture-storage-pressure">
+      <!-- The node sends 0 until it adds up how full its peers are. -->
+      @if (p.storagePressure > 0) {
+        <app-amount-bar
+          label="How full the devices are, taken together"
+          [amount]="formatPressure(p.storagePressure)"
+          [percent]="p.storagePressure * 100"
+          [tone]="pressureTone(p.storagePressure)"
+        ></app-amount-bar>
+      } @else {
+        <p>How full the devices are, taken together, is not measured yet.</p>
+      }
+    </div>
+    <p class="as-of">As the node counted at {{ p.computedAt | date: 'medium' }}.</p>
+  } @else {
+    <elohim-state-panel [attr.state]="loading() ? 'loading' : 'could-not-load'" (retry)="load()">
+      <h2 slot="heading">
+        {{ loading() ? 'Counting the devices that answer' : 'No answer about other devices yet' }}
+      </h2>
+      @if (!loading()) {
+        <p>Either no other device is online yet, or the node could not count them.</p>
+      }
+    </elohim-state-panel>
+  }
 
-        <p class="household-no-peers" *ngIf="hh.peers.length === 0">
-          No active peers in this household.
+  <section class="households" data-testid="household-breakdown">
+    <elohim-page-header variant="section">
+      <h2 slot="heading">Households</h2>
+      <p slot="purpose">The devices each household has registered here.</p>
+    </elohim-page-header>
+
+    @if (groupsState() !== 'loaded') {
+      <elohim-state-panel compact [attr.state]="groupsState()" (retry)="load()">
+        <p slot="heading">
+          {{
+            groupsState() === 'loading'
+              ? 'Loading the households'
+              : "We couldn't load the households"
+          }}
         </p>
-      </li>
-    </ul>
+      </elohim-state-panel>
+    } @else if (householdCount === 0) {
+      <elohim-state-panel compact state="empty" data-testid="household-groups-empty">
+        <p slot="heading">No household has registered here yet.</p>
+      </elohim-state-panel>
+    } @else {
+      @if (withDevices().length > 0) {
+        <elohim-card-grid surface role="list" style="--elohim-card-grid-min: 18rem">
+          @for (household of withDevices(); track household.householdId) {
+            <div
+              role="listitem"
+              class="household"
+              [attr.data-testid]="'household-row-' + household.householdId"
+            >
+              <h3>
+                <elohim-icon name="household"></elohim-icon>
+                <span>{{ household.name }}</span>
+              </h3>
+              <ul>
+                @for (device of household.devices; track device.key) {
+                  <li [attr.data-testid]="'peer-row-' + device.key">
+                    <span>{{ device.kind }}</span>
+                    <span class="status">
+                      <span class="dot" [class.seen]="device.seen" aria-hidden="true"></span>
+                      {{ device.status }}
+                    </span>
+                    @if (device.hostname) {
+                      <details>
+                        <summary>Details</summary>
+                        <p>Its name on the network</p>
+                        <p class="hostname">{{ device.hostname }}</p>
+                      </details>
+                    }
+                  </li>
+                }
+              </ul>
+              @if (household.activeCommitments > 0) {
+                <p>{{ count(household.activeCommitments, 'promise') }} to keep something</p>
+              }
+            </div>
+          }
+        </elohim-card-grid>
+      }
+      @if (theRest(); as rest) {
+        <p class="rest">{{ rest }}</p>
+      }
+    }
   </section>
 </div>

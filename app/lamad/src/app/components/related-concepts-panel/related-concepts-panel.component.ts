@@ -52,14 +52,19 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
       @if (isLoading) {
         <div class="loading-state">
           <span class="loading-spinner"></span>
-          <span>Loading related concepts...</span>
+          <span>Loading related concepts</span>
         </div>
       }
 
       @if (!isLoading && isEmpty) {
         <div class="empty-state">
-          <span class="empty-icon"><elohim-icon name="link"></elohim-icon></span>
-          <span>No related concepts found</span>
+          <span>
+            {{
+              failed
+                ? "We couldn't load the related concepts."
+                : 'No related concepts are recorded for this yet.'
+            }}
+          </span>
         </div>
       }
 
@@ -222,8 +227,9 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         align-items: center;
         justify-content: center;
         gap: 0.5rem;
-        padding: 2rem 1rem;
-        color: var(--el-text);
+        padding: 1rem;
+        color: var(--el-text-muted);
+        font-size: 0.875rem;
         text-align: center;
       }
 
@@ -240,11 +246,6 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         to {
           transform: rotate(360deg);
         }
-      }
-
-      .empty-icon {
-        font-size: 2rem;
-        opacity: 0.5;
       }
 
       .relationship-section {
@@ -271,7 +272,6 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
 
       .section-count {
         font-weight: 400;
-        opacity: 0.7;
       }
 
       .section-content {
@@ -301,7 +301,6 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
       /* Discovered (computed) — visually muted/exploratory, distinct from authored */
       .discovered .section-header {
         color: var(--el-text-muted);
-        font-style: italic;
         border-bottom-style: dashed;
       }
 
@@ -309,7 +308,6 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         position: relative;
         border-left: 2px dashed var(--el-border);
         padding-left: 0.5rem;
-        opacity: 0.92;
       }
     `,
   ],
@@ -344,6 +342,9 @@ export class RelatedConceptsPanelComponent implements OnChanges, OnDestroy {
 
   /** Loading state */
   isLoading = true;
+
+  /** Nothing is listed because the read failed, not because nothing is related. */
+  failed = false;
 
   /** Query result */
   result: RelatedConceptsResult = {
@@ -398,6 +399,7 @@ export class RelatedConceptsPanelComponent implements OnChanges, OnDestroy {
    */
   private loadRelatedConcepts(): void {
     this.isLoading = true;
+    this.failed = false;
     this.cdr.markForCheck();
 
     this.relatedConceptsService
@@ -411,6 +413,7 @@ export class RelatedConceptsPanelComponent implements OnChanges, OnDestroy {
         },
         error: _err => {
           this.isLoading = false;
+          this.failed = true;
           this.cdr.markForCheck();
         },
       });

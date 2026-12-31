@@ -17,11 +17,11 @@ import { pageTitle } from './page-title';
  * - /lamad/resource/:resourceId         → Direct content viewing
  *
  * Agent context:
- * - /lamad/me                           → Learner dashboard
+ * - /lamad/me                           → Your learning (human leads here)
  *
  * Research/exploration (TERTIARY):
  * - /lamad/explore                      → Graph exploration (requires attestation)
- * - /lamad/map                          → Meaning map visualization
+ * - /lamad/map                          → Leads to explore
  * - /lamad/search                       → Search interface
  *
  * SEO Notes:
@@ -87,7 +87,7 @@ export const LAMAD_ROUTES: Routes = [
           ),
         ...pageTitle('Lamad: Edit content', {
           seo: {
-            description: 'Edit content in the knowledge graph.',
+            description: 'Editing content is not built yet.',
             openGraph: { ogType: 'website' },
           },
         }),
@@ -106,7 +106,7 @@ export const LAMAD_ROUTES: Routes = [
         ...pageTitle('Lamad: Your learning', {
           seo: {
             description:
-              'Track your learning progress, view completed paths, and continue your journey.',
+              'What you have started, what you have learned, and what is due for another look.',
             openGraph: { ogType: 'website' },
           },
         }),
@@ -126,21 +126,8 @@ export const LAMAD_ROUTES: Routes = [
         }),
       },
 
-      // Profile page - session human profile management
-      // SEO: Dynamic title set by ProfilePageComponent
-      {
-        path: 'human',
-        loadComponent: async () =>
-          import('./components/profile-page/profile-page.component').then(
-            m => m.ProfilePageComponent
-          ),
-        ...pageTitle('Lamad: Your learning profile', {
-          seo: {
-            description: 'Manage your profile and preferences.',
-            openGraph: { ogType: 'profile' },
-          },
-        }),
-      },
+      // The old learning profile repeated this page; its address still works.
+      { path: 'human', pathMatch: 'full', redirectTo: 'me' },
 
       // ============================================
       // EXPLORATION & RESEARCH (Tertiary)
@@ -162,18 +149,8 @@ export const LAMAD_ROUTES: Routes = [
         }),
       },
 
-      // Meaning map - list/card view alternative
-      {
-        path: 'map',
-        loadComponent: async () =>
-          import('./components/meaning-map/meaning-map.component').then(m => m.MeaningMapComponent),
-        ...pageTitle('Lamad: Meaning map', {
-          seo: {
-            description: 'Browse and discover learning resources organized by meaning and purpose.',
-            openGraph: { ogType: 'website' },
-          },
-        }),
-      },
+      // The old card view of the same graph; its address still works.
+      { path: 'map', pathMatch: 'full', redirectTo: 'explore' },
 
       {
         path: 'search',

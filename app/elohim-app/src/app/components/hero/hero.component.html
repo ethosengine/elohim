@@ -1,98 +1,84 @@
-<section class="hero" data-testid="landing-hero">
-  <div class="hero-content">
-    <div class="content-container">
-      <div class="logo-section" [class.hidden]="isVideoVisible || isDeepDiveVisible">
-        <div class="logo-container">
-          <img src="/images/elohim_logo_light.png" alt="Elohim Protocol Logo" class="hero-logo" />
-        </div>
-        <h1>Elohim Protocol</h1>
-        <p class="hero-subtitle">
-          Technology organized around love — digital infrastructure for human flourishing.
-        </p>
-        <div class="hero-cta">
-          <a
-            [href]="protocolHref"
-            class="cta-button hero-cta-primary"
-            data-testid="landing-cta-start"
-          >
-            Start the journey
-          </a>
-          <button
-            type="button"
-            class="listen-button hero-cta-secondary"
-            (click)="toggleDeepDive()"
-            data-testid="hero-play-button"
-          >
-            Watch the vision · 50 min, no code
-          </button>
-        </div>
-      </div>
+<section class="hero" [class.hero--watching]="video()" data-testid="landing-hero">
+  @if (!video()) {
+    <img
+      src="/images/elohim_logo_light.png"
+      alt=""
+      class="hero-figure"
+      width="400"
+      height="347"
+      fetchpriority="high"
+    />
+  }
 
-      <div class="video-section intro-video" [class.visible]="isVideoVisible">
-        <div class="hero-video">
-          <!-- legacy-web-projection: design home for how outside web content lives inside a governed place — genesis/data/timeline/backlog/legacy-web-content-projected-inward.md -->
-          <app-external-embed
-            class="hero-video__embed"
-            url="https://www.youtube.com/embed/6g6v7ZMEAxk"
-            embedTitle="The Elohim Protocol: Reimagining Digital Infrastructure for Human Flourishing &amp; the Care Economy"
-            providerName="YouTube"
-          />
-        </div>
-        <p class="video-subtitle">Summary (~7min)</p>
-        <div class="video-buttons">
-          <button
-            type="button"
-            class="back-to-logo-button"
-            (click)="hideVideo()"
-            data-testid="hero-video-back"
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            class="deep-dive-button"
-            (click)="toggleDeepDive()"
-            data-testid="hero-deep-dive"
-          >
-            Deep Dive
-          </button>
-        </div>
-      </div>
+  <h1>Elohim Protocol</h1>
 
-      <div class="video-section deep-dive-video" [class.visible]="isDeepDiveVisible">
-        <div class="hero-video">
-          <app-external-embed
-            class="hero-video__embed"
-            url="https://www.youtube.com/embed/sVXwZ087ffA"
-            embedTitle="Elohim Protocol Deep Dive - Technical Overview"
-            providerName="YouTube"
-          />
-        </div>
-        <p class="video-subtitle">Deep Dive Podcast (~51min)</p>
-        <div class="video-buttons">
-          <button
-            type="button"
-            class="back-to-logo-button"
-            (click)="hideVideo()"
-            data-testid="hero-deep-dive-back"
-          >
-            Back
-          </button>
-          <button
-            type="button"
-            class="intro-video-button"
-            (click)="toggleVideo()"
-            data-testid="hero-summary"
-          >
-            Summary
-          </button>
-        </div>
+  @if (video(); as playing) {
+    <div
+      #videoPanel
+      class="hero-video"
+      role="group"
+      tabindex="-1"
+      [attr.aria-label]="playing.title"
+      data-testid="hero-video"
+    >
+      @for (film of [playing]; track film.url) {
+        <!-- legacy-web-projection: design home for how outside web content lives inside a governed place — genesis/data/timeline/backlog/legacy-web-content-projected-inward.md -->
+        <app-external-embed
+          [url]="film.url"
+          [embedTitle]="film.title"
+          providerName="YouTube"
+        ></app-external-embed>
+      }
+      <div class="hero-actions">
+        <button
+          type="button"
+          class="cta-button cta-button--quiet"
+          (click)="closeVideo()"
+          [attr.data-testid]="playing.testids.back"
+        >
+          <elohim-icon name="arrow_back"></elohim-icon>
+          Back
+        </button>
+        <button
+          type="button"
+          class="cta-button cta-button--quiet"
+          (click)="open(playing.other)"
+          [attr.data-testid]="playing.testids.other"
+        >
+          {{ playing.otherLabel }}
+        </button>
       </div>
     </div>
-  </div>
-  <div class="scroll-indicator">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-      <path d="M12 16l-6-6h12z" />
-    </svg>
-  </div>
+  } @else {
+    <p class="hero-subtitle">
+      Technology organized around love — digital infrastructure for human flourishing.
+    </p>
+    @if (memberName(); as name) {
+      <p class="hero-greeting" data-testid="landing-greeting">Welcome back, {{ name }}.</p>
+    }
+    <div class="hero-actions">
+      @if (signedIn()) {
+        <a [href]="learningHref" class="cta-button" data-testid="landing-cta-start">
+          Continue learning
+        </a>
+      } @else {
+        <a [href]="journeyHref" class="cta-button" data-testid="landing-cta-start">
+          Start the journey
+        </a>
+      }
+      <button
+        #watch
+        type="button"
+        class="cta-button cta-button--quiet"
+        (click)="open('deepDive')"
+        data-testid="hero-play-button"
+      >
+        Watch the vision · 51 min, no code
+      </button>
+    </div>
+    <a class="hero-read-on" href="#the-story">
+      Read on
+      <elohim-icon name="arrow_downward"></elohim-icon>
+    </a>
+  }
 </section>

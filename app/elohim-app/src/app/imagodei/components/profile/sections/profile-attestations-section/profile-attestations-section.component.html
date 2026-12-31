@@ -1,10 +1,13 @@
 @if (attestations().length > 0) {
-  <div class="attestations-section">
-    <span class="section-title">Attestations</span>
-    <div class="attestations">
+  <section class="part" aria-labelledby="attestations-heading">
+    <h2 id="attestations-heading">What others vouch for</h2>
+    <ul class="plain row">
       @for (attestation of attestations(); track attestation) {
-        <span class="attestation-badge">{{ attestation }}</span>
+        <li class="tag good">
+          <elohim-icon name="verified"></elohim-icon>
+          {{ readable(attestation) }}
+        </li>
       }
-    </div>
-  </div>
+    </ul>
+  </section>
 }

@@ -9,6 +9,9 @@ import { StewardshipDashboardComponent } from './stewardship-dashboard.component
 import { IdentityService } from '../../services/identity.service';
 import { StewardshipAllocationService } from '@app/lamad/services/stewardship-allocation.service';
 import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
+import { DataLoaderService } from '@app/elohim/services/data-loader.service';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
 
 describe('StewardshipDashboardComponent', () => {
@@ -16,8 +19,10 @@ describe('StewardshipDashboardComponent', () => {
   let fixture: ComponentFixture<StewardshipDashboardComponent>;
   let mockIdentityService: any;
   let mockStewardshipService: any;
+  let titles: Map<string, { title: string; contentType: string }>;
 
   beforeEach(async () => {
+    titles = new Map();
     mockIdentityService = {
       profile: signal(null),
       humanId: signal(null),
@@ -32,6 +37,8 @@ describe('StewardshipDashboardComponent', () => {
       providers: [
         { provide: IdentityService, useValue: mockIdentityService },
         { provide: StewardshipAllocationService, useValue: mockStewardshipService },
+        { provide: DataLoaderService, useValue: { batchGetContent: () => of(titles) } },
+        provideRouter([]),
       ],
     }).compileComponents();
 
@@ -181,7 +188,7 @@ describe('StewardshipDashboardComponent', () => {
 
       component.loadPortfolio();
 
-      expect(component.error()).toContain('No steward presence');
+      expect(component.error()).toContain('could not reach');
       expect(component.isLoading()).toBe(false);
     });
 
@@ -241,7 +248,7 @@ describe('StewardshipDashboardComponent', () => {
           subscribe: (callbacks: any) => {
             callbacks.error(new Error('Network error'));
 
-            expect(component.error()).toContain('Failed to load stewardship portfolio');
+            expect(component.error()).toContain('could not reach');
             expect(component.isLoading()).toBe(false);
             done();
 
@@ -441,6 +448,35 @@ describe('StewardshipDashboardComponent', () => {
       }));
   });
 
+  it('names content by its title and links to its own address, never showing the id', () => {
+    titles.set('soil-basics', { title: 'What soil needs', contentType: 'article' });
+    mockIdentityService.humanId.set('human-123');
+    const share = { governanceState: 'active', allocationRatio: 0.5, recognitionAccumulated: 3 };
+    mockStewardshipService.getStewardPortfolio.mockReturnValue(
+      of({
+        stewardPresenceId: 'human-123',
+        totalRecognition: 6,
+        contentCount: 2,
+        activeDisputeCount: 0,
+        allocations: [
+          { ...share, id: 'a', contentId: 'soil-basics' },
+          { ...share, id: 'b', contentId: 'no-record-here' },
+        ],
+      })
+    );
+
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    const links = Array.from(page.querySelectorAll('article a'));
+    expect(links.map(a => a.getAttribute('href'))).toEqual([
+      '/epr/soil-basics',
+      '/epr/no-record-here',
+    ]);
+    expect(links[0].textContent).toContain('What soil needs');
+    expect(page.textContent).not.toMatch(/no-record-here|No Record Here/);
+  });
+
   describe('Governance State Formatting', () => {
     it('should format active state', () =>
       new Promise<void>(done => {
@@ -548,7 +584,7 @@ describe('StewardshipDashboardComponent', () => {
             });
 
             const allocation = component.allocations()[0];
-            expect(allocation.stateLabel).toBe('Pending Review');
+            expect(allocation.stateLabel).toBe('Being looked at');
             expect(allocation.stateColor).toBe('blue');
             done();
 
@@ -587,7 +623,7 @@ describe('StewardshipDashboardComponent', () => {
             });
 
             const allocation = component.allocations()[0];
-            expect(allocation.stateLabel).toBe('Superseded');
+            expect(allocation.stateLabel).toBe('Replaced by a newer share');
             expect(allocation.stateColor).toBe('gray');
             done();
 
@@ -599,8 +635,8 @@ describe('StewardshipDashboardComponent', () => {
       }));
   });
 
-  describe('Content ID Formatting', () => {
-    it('should format kebab-case to Title Case', () =>
+  describe('Titles', () => {
+    it('never makes a title out of an id', () =>
       new Promise<void>(done => {
         const presenceId = 'human-123';
         const mockAllocation = {
@@ -628,45 +664,7 @@ describe('StewardshipDashboardComponent', () => {
             });
 
             const allocation = component.allocations()[0];
-            expect(allocation.contentTitle).toBe('Quiz Manifesto Foundations');
-            done();
-
-            return { unsubscribe: () => {} };
-          },
-        } as any);
-
-        component.loadPortfolio();
-      }));
-
-    it('should handle single word content IDs', () =>
-      new Promise<void>(done => {
-        const presenceId = 'human-123';
-        const mockAllocation = {
-          contentId: 'introduction',
-          stewardId: presenceId,
-          ratio: 1,
-          governanceState: 'active' as const,
-          totalRecognition: 50,
-          createdAt: '2024-01-01T00:00:00Z',
-          updatedAt: '2024-01-01T00:00:00Z',
-        };
-
-        Object.defineProperty(mockIdentityService, 'humanId', {
-          get: () => signal(presenceId),
-          configurable: true,
-        });
-        mockStewardshipService.getStewardPortfolio.mockReturnValue({
-          subscribe: (callbacks: any) => {
-            callbacks.next({
-              stewardId: presenceId,
-              totalRecognition: 50,
-              contentCount: 1,
-              activeDisputeCount: 0,
-              allocations: [mockAllocation],
-            });
-
-            const allocation = component.allocations()[0];
-            expect(allocation.contentTitle).toBe('Introduction');
+            expect(allocation.contentTitle).toBe('Content whose title has not arrived');
             done();
 
             return { unsubscribe: () => {} };

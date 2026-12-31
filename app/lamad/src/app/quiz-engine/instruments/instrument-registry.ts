@@ -66,9 +66,12 @@ export function registerInstrument(entry: InstrumentRegistryEntry): void {
 
 /**
  * Look up an instrument by ID.
+ *
+ * Some seeded quizzes name their instrument without the `-discovery` ending the
+ * instruments register under (`epic-domain` in quiz-who-are-you).
  */
 export function getInstrument(id: string): InstrumentRegistryEntry | undefined {
-  return registry.get(id);
+  return registry.get(id) ?? registry.get(`${id}-discovery`);
 }
 
 /**

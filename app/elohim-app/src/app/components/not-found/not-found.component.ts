@@ -1,26 +1,19 @@
-import { CommonModule } from '@angular/common';
+import { Location } from '@angular/common';
 import { Component, CUSTOM_ELEMENTS_SCHEMA, OnInit, inject } from '@angular/core';
-import { Router, RouterModule } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+
 import 'elohim-core/register';
+import { ELOHIM_SEARCH_ROUTE } from 'elohim-core';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { EprNavService } from '../../elohim/services/epr-nav.service';
 import { SeoService } from '../../services/seo.service';
 
-/**
- * NotFoundComponent - 404 Page
- *
- * Displays a friendly 404 error page with:
- * - Clear messaging that the page wasn't found
- * - Helpful navigation options
- * - Consistent branding
- * - Proper SEO (noindex)
- */
+/** An address with nothing at it: say so, show the address, and offer the ways on. */
 @Component({
   selector: 'app-not-found',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [RouterLink],
   templateUrl: './not-found.component.html',
   styleUrl: './not-found.component.css',
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
@@ -28,28 +21,27 @@ import { SeoService } from '../../services/seo.service';
 export class NotFoundComponent implements OnInit {
   private readonly seoService = inject(SeoService);
   private readonly router = inject(Router);
-  private readonly eprNav = inject(EprNavService);
+  private readonly location = inject(Location);
 
-  /** The attempted URL path */
   attemptedUrl = '';
 
   /**
-   * Suggested cross-bundle links to the lamad mount. Sanctioned plain-href
-   * targets (elohim-app gospel; the capture-phase interceptor handles them) —
-   * fixed mount paths, not minted content links.
+   * True only when this tab has a page of ours behind it. Someone who opened a bad link in
+   * a new tab has nowhere to go back to, and going back would do nothing or leave the site.
    */
+  readonly cameFromHere = !!this.router.currentNavigation()?.previousNavigation;
+
+  /** Fixed places in the lamad bundle, so plain links rather than router links. */
   readonly lamadLinks = {
     home: '/lamad', // route-literal-ok: cross-bundle mount link, not a minted content link
-    explore: '/lamad/explore', // route-literal-ok: cross-bundle mount link, not a minted content link
-    search: '/lamad/search', // route-literal-ok: cross-bundle mount link, not a minted content link
+    search: ELOHIM_SEARCH_ROUTE,
   };
 
   ngOnInit(): void {
     this.attemptedUrl = this.router.url;
 
-    // Set SEO with noindex to prevent search engines from indexing 404 pages
     this.seoService.updateSeo({
-      title: 'Page Not Found',
+      title: 'Page not found',
       description: 'The page you are looking for could not be found.',
       noIndex: true,
       openGraph: {
@@ -58,24 +50,7 @@ export class NotFoundComponent implements OnInit {
     });
   }
 
-  /**
-   * Navigate to home page
-   */
-  goHome(): void {
-    void this.router.navigate(['/']);
-  }
-
-  /**
-   * Navigate to Lamad learning platform
-   */
-  goToLamad(): void {
-    this.eprNav.navigate('/lamad'); // route-literal-ok: sanctioned EprNavService cross-bundle mount nav (elohim-app gospel), not a minted content link
-  }
-
-  /**
-   * Go back to previous page
-   */
   goBack(): void {
-    globalThis.history.back();
+    this.location.back();
   }
 }

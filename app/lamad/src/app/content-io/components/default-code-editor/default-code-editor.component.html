@@ -3,7 +3,7 @@
   <header class="editor-toolbar" *ngIf="config.toolbar?.enabled">
     <div class="toolbar-left">
       <span class="format-badge">{{ node.contentFormat || 'text' }}</span>
-      <span class="dirty-indicator" *ngIf="isDirty">*</span>
+      <span class="dirty-indicator" *ngIf="isDirty">Not saved yet</span>
     </div>
 
     <div class="toolbar-actions">
@@ -31,14 +31,14 @@
   </header>
 
   <!-- Validation Errors -->
-  <div class="validation-errors" *ngIf="validationErrors.length > 0">
+  <div class="validation-errors" role="alert" *ngIf="validationErrors.length > 0">
     <div class="error" *ngFor="let error of validationErrors">
       {{ error }}
     </div>
   </div>
 
   <!-- Save Error -->
-  <div class="save-error" *ngIf="saveError">
+  <div class="save-error" role="alert" *ngIf="saveError">
     {{ saveError }}
   </div>
 

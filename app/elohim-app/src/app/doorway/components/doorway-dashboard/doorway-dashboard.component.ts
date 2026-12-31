@@ -1,4 +1,6 @@
-import { CommonModule, DecimalPipe } from '@angular/common';
+import 'elohim-core/register';
+
+import { DatePipe, formatDate } from '@angular/common';
 import {
   Component,
   OnInit,
@@ -7,6 +9,7 @@ import {
   signal,
   computed,
   CUSTOM_ELEMENTS_SCHEMA,
+  LOCALE_ID,
 } from '@angular/core';
 
 // @coverage: 93.7% (2026-02-24)
@@ -19,8 +22,8 @@ import {
   ResourceSummary,
   CustodianNetwork,
   NodeStatus,
-  statusColor,
-  tierColor,
+  ReachCoverage,
+  StewardTier,
   reachLevelName,
 } from '../../models/doorway.model';
 import { DoorwayAdminService } from '../../services/doorway-admin.service';
@@ -28,22 +31,124 @@ import { DoorwayAdminService } from '../../services/doorway-admin.service';
 type SortField = 'nodeId' | 'status' | 'combinedScore' | 'trustScore' | 'stewardTier';
 type SortDirection = 'asc' | 'desc';
 
-/**
- * Doorway Operator Dashboard
- *
- * Displays compute resources, node health, and human-scale metrics
- * for doorway operators. Connects via WebSocket for real-time updates.
- */
+interface Fact {
+  label: string;
+  value: string;
+}
+
+const NOT_MEASURED = 'Not measured';
+
+const STATUS_LABELS: Record<NodeStatus, string> = {
+  discovered: 'Just found',
+  registering: 'Joining',
+  online: 'Up',
+  degraded: 'Struggling',
+  offline: 'Down',
+  failed: 'Failed',
+};
+
+const TIER_LABELS: Record<StewardTier, string> = {
+  pioneer: 'Pioneer',
+  steward: 'Steward',
+  guardian: 'Guardian',
+  caretaker: 'Caretaker',
+};
+
+const REACH_FIELDS: readonly (keyof ReachCoverage)[] = [
+  'private',
+  'invited',
+  'local',
+  'neighborhood',
+  'municipal',
+  'bioregional',
+  'regional',
+  'commons',
+];
+
+/** How the doorway is doing, for the people who run it. Read again every 30 seconds. */
 @Component({
   selector: 'app-doorway-dashboard',
   standalone: true,
+  imports: [DatePipe],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, DecimalPipe],
   templateUrl: './doorway-dashboard.component.html',
-  styleUrl: './doorway-dashboard.component.scss',
+  styleUrl: '../../../imagodei/components/identity-page.css',
+  styles: `
+    .figure {
+      color: var(--el-text-strong);
+      font-family: var(--el-font-display);
+      font-size: 2rem;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+    }
+
+    .scroll {
+      overflow-x: auto;
+      border: 1px solid var(--el-border);
+      border-radius: var(--el-radius-md);
+      background: var(--el-surface);
+    }
+
+    .scroll:focus-visible {
+      outline: 2px solid var(--el-focus-ring);
+      outline-offset: 2px;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: collapse;
+    }
+
+    th,
+    td {
+      padding: var(--el-space-sm);
+      border-block-end: 1px solid var(--el-border);
+      text-align: start;
+      white-space: nowrap;
+    }
+
+    tr:last-child > * {
+      border-block-end: 0;
+    }
+
+    thead th {
+      color: var(--el-text-muted);
+      font-weight: 500;
+    }
+
+    tbody th {
+      color: var(--el-text-strong);
+      font-weight: 500;
+    }
+
+    th button {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--el-space-2xs);
+      min-block-size: 24px;
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    @media (pointer: coarse) {
+      th button {
+        min-block-size: 44px;
+      }
+    }
+
+    th button:focus-visible {
+      outline: 2px solid var(--el-focus-ring);
+      outline-offset: 2px;
+    }
+  `,
 })
 export class DoorwayDashboardComponent implements OnInit, OnDestroy {
   private readonly adminService = inject(DoorwayAdminService);
+  private readonly locale = inject(LOCALE_ID);
 
   // Data state
   readonly nodes = signal<NodeDetails[]>([]);
@@ -53,15 +158,23 @@ export class DoorwayDashboardComponent implements OnInit, OnDestroy {
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
 
+  /** When the figures on the page were read, which may be before the last attempt. */
+  readonly readAt = signal<Date | null>(null);
+  readonly nodesUnread = signal(false);
+
   // UI state
-  readonly activeTab = signal<'overview' | 'nodes' | 'resources'>('overview');
   readonly sortField = signal<SortField>('combinedScore');
   readonly sortDirection = signal<SortDirection>('desc');
   readonly statusFilter = signal<NodeStatus | 'all'>('all');
 
-  // Connection state
-  readonly connectionState = this.adminService.connectionState;
-  readonly isConnected = this.adminService.isConnected;
+  readonly filterStates: readonly NodeStatus[] = ['online', 'degraded', 'offline', 'failed'];
+  readonly columns: readonly { field: SortField; label: string }[] = [
+    { field: 'nodeId', label: 'Machine' },
+    { field: 'status', label: 'State' },
+    { field: 'stewardTier', label: 'Looked after by' },
+    { field: 'trustScore', label: 'Trust' },
+    { field: 'combinedScore', label: 'Overall' },
+  ];
 
   // Computed values
   readonly sortedNodes = computed(() => {
@@ -99,17 +212,72 @@ export class DoorwayDashboardComponent implements OnInit, OnDestroy {
     });
   });
 
-  readonly healthyCount = computed(() => this.nodes().filter(n => n.status === 'online').length);
-
-  readonly totalCapacity = computed(() => {
+  /** A device that reports none of something sends 0, so 0 here means nobody told us. */
+  readonly capacity = computed<Fact[]>(() => {
     const c = this.cluster();
-    if (!c) return null;
-    return {
-      cpu: c.totalCpuCores,
-      memory: c.totalMemoryGb,
-      storage: c.totalStorageTb,
-      bandwidth: c.totalBandwidthMbps,
-    };
+    if (!c) return [];
+    const told = (value: number, unit: string): string =>
+      value > 0 ? `${this.formatNumber(value)} ${unit}` : 'Not reported';
+    return [
+      { label: 'Processor', value: told(c.totalCpuCores, 'cores') },
+      { label: 'Memory', value: told(c.totalMemoryGb, 'GB') },
+      { label: 'Room for content', value: told(c.totalStorageTb, 'TB') },
+      { label: 'Network', value: told(c.totalBandwidthMbps, 'Mbps') },
+    ];
+  });
+
+  /**
+   * The cluster's averages are 0 both when things are bad and when no device measured
+   * them. Only the devices tell those apart, so a figure counts once one of them has it.
+   */
+  private readonly care = computed(() => {
+    const c = this.cluster();
+    if (!c) return [];
+    const some = (field: keyof NodeDetails): boolean =>
+      this.nodes().some(node => node[field] !== null);
+    return [
+      {
+        label: 'Trust',
+        known: some('trustScore'),
+        value: this.formatPercent(c.avgTrustScore),
+      },
+      {
+        label: 'Difference made',
+        known: some('impactScore'),
+        value: this.formatPercent(c.avgImpactScore),
+      },
+      {
+        label: 'Content that arrived',
+        known: some('deliverySuccessRate'),
+        value: this.formatPercent(c.clusterDeliverySuccessRate),
+      },
+      {
+        label: 'People served',
+        known: some('humansServed'),
+        value: this.formatNumber(c.totalHumansServed),
+      },
+      {
+        label: 'Content looked after',
+        known: some('contentCustodied'),
+        value: this.formatNumber(c.totalContentCustodied),
+      },
+    ];
+  });
+
+  readonly measured = computed<Fact[]>(() => this.care().filter(fact => fact.known));
+  readonly unmeasured = computed(() =>
+    this.care()
+      .filter(fact => !fact.known)
+      .map(fact => fact.label.toLowerCase())
+  );
+
+  readonly reached = computed(() => {
+    const coverage = this.cluster()?.reachCoverage;
+    if (!coverage) return [];
+    return REACH_FIELDS.map((field, level) => ({
+      name: reachLevelName(level),
+      count: coverage[field],
+    })).filter(level => level.count > 0);
   });
 
   readonly stewardDistribution = computed(() => {
@@ -128,24 +296,13 @@ export class DoorwayDashboardComponent implements OnInit, OnDestroy {
 
   private refreshInterval: ReturnType<typeof setInterval> | null = null;
 
-  // Helper methods exposed to template
-  readonly statusColor = statusColor;
-  readonly tierColor = tierColor;
-  readonly reachLevelName = reachLevelName;
-
   ngOnInit(): void {
     void this.loadData();
     this.startRefresh();
-    this.adminService.connect();
   }
 
   ngOnDestroy(): void {
     this.stopRefresh();
-    this.adminService.disconnect();
-  }
-
-  setTab(tab: 'overview' | 'nodes' | 'resources'): void {
-    this.activeTab.set(tab);
   }
 
   setSort(field: SortField): void {
@@ -172,25 +329,31 @@ export class DoorwayDashboardComponent implements OnInit, OnDestroy {
 
   private async loadData(): Promise<void> {
     this.loading.set(true);
-    this.error.set(null);
 
     try {
-      // Load all data in parallel
       const [nodesRes, cluster, resources, custodians] = await Promise.all([
         firstValueFrom(this.adminService.getNodes()),
         firstValueFrom(this.adminService.getClusterMetrics()),
         firstValueFrom(this.adminService.getResources()),
         firstValueFrom(this.adminService.getCustodians()),
       ]);
+      if (!cluster) throw new Error('no cluster figures');
 
-      if (nodesRes) {
-        this.nodes.set(nodesRes.nodes);
-      }
-      this.cluster.set(cluster ?? null);
+      this.cluster.set(cluster);
+      this.nodesUnread.set(!nodesRes);
+      this.nodes.set(nodesRes?.nodes ?? []);
       this.resources.set(resources ?? null);
       this.custodians.set(custodians ?? null);
+      this.readAt.set(new Date());
+      this.error.set(null);
     } catch {
-      this.error.set('Failed to load dashboard data');
+      // Keep the last figures, and say how old they are.
+      const last = this.readAt();
+      this.error.set(
+        last
+          ? `We couldn't refresh this. These figures are from ${formatDate(last, 'shortTime', this.locale)}.`
+          : "We couldn't load how the doorway is doing."
+      );
     } finally {
       this.loading.set(false);
     }
@@ -210,43 +373,46 @@ export class DoorwayDashboardComponent implements OnInit, OnDestroy {
     }
   }
 
-  // Format helpers
-  formatBytes(gb: number | null): string {
-    if (gb === null) return '-';
-    if (gb >= 1024) return `${(gb / 1024).toFixed(1)} TB`;
-    return `${gb.toFixed(1)} GB`;
+  statusLabel(status: NodeStatus): string {
+    return STATUS_LABELS[status] ?? 'Not known';
   }
 
+  tierLabel(tier: StewardTier | null): string {
+    return tier ? TIER_LABELS[tier] : 'Not set';
+  }
+
+  /** With neither part of it measured, the server fills in a middle score of its own. */
+  overall(node: NodeDetails): number | null {
+    return node.trustScore === null && node.impactScore === null ? null : node.combinedScore;
+  }
+
+  ariaSort(field: SortField): 'ascending' | 'descending' | null {
+    if (this.sortField() !== field) return null;
+    return this.sortDirection() === 'asc' ? 'ascending' : 'descending';
+  }
+
+  /** Takes a fraction: 0.75 is 75%. */
   formatPercent(value: number | null): string {
-    if (value === null) return '-';
+    if (value === null) return NOT_MEASURED;
     return `${(value * 100).toFixed(1)}%`;
   }
 
-  formatNumber(value: number | null): string {
-    if (value === null) return '-';
+  /**
+   * The share worked out from the two counts. The server also sends rates, some as
+   * fractions and some already times a hundred, so they are not used.
+   */
+  formatShare(yes: number, no: number): string {
+    return yes + no > 0 ? this.formatPercent(yes / (yes + no)) : NOT_MEASURED;
+  }
+
+  formatNumber(value: number): string {
     return value.toLocaleString();
   }
 
   formatTime(secs: number | null): string {
-    if (secs === null) return 'Never';
-    if (secs < 60) return `${secs}s ago`;
-    if (secs < 3600) return `${Math.floor(secs / 60)}m ago`;
-    return `${Math.floor(secs / 3600)}h ago`;
-  }
-
-  getReachCount(level: number): number {
-    const coverage = this.cluster()?.reachCoverage;
-    if (!coverage) return 0;
-    const counts: Record<number, number> = {
-      0: coverage.private,
-      1: coverage.invited,
-      2: coverage.local,
-      3: coverage.neighborhood,
-      4: coverage.municipal,
-      5: coverage.bioregional,
-      6: coverage.regional,
-      7: coverage.commons,
-    };
-    return counts[level] ?? 0;
+    if (secs === null) return 'Not reported';
+    if (secs < 60) return 'Under a minute ago';
+    if (secs < 3600) return `${Math.floor(secs / 60)} min ago`;
+    return `${Math.floor(secs / 3600)} h ago`;
   }
 }

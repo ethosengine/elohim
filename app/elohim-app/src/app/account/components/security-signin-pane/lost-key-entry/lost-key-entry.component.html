@@ -1,13 +1,9 @@
-@let acct = account.account();
-@if (acct) {
-  @if (acct.activeKeyRotation) {
-    <p>You can revoke your current key (above) or initiate recovery if you cannot sign in.</p>
-  } @else {
-    <p>You do not have an active key. Use the recovery flow.</p>
-  }
-  <button type="button" data-testid="lost-key-recovery" (click)="goRecovery()">
-    Start recovery
+<p>
+  If you can still sign in here, you do not need this. If another device of yours has stopped
+  working, see what you can do today.
+</p>
+<div class="actions">
+  <button type="button" class="button" data-testid="lost-key-recovery" (click)="goRecovery()">
+    See how to get back in
   </button>
-} @else {
-  <p class="muted">Loading account&hellip;</p>
-}
+</div>

@@ -10,7 +10,7 @@ import { PRESENCE_LIFECYCLE } from '../../interfaces/presence.interface';
 import { ContentService } from '@app/lamad/services/content.service';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { Router } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { vi } from 'vitest';
 
@@ -31,10 +31,6 @@ describe('CreatePresenceComponent', () => {
       searchContent: vi.fn(),
     };
 
-    mockRouter = {
-      navigate: vi.fn(),
-    };
-
     await TestBed.configureTestingModule({
       imports: [CreatePresenceComponent],
       providers: [
@@ -42,9 +38,12 @@ describe('CreatePresenceComponent', () => {
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: ContentService, useValue: mockContentService },
-        { provide: Router, useValue: mockRouter },
+        provideRouter([]),
       ],
     }).compileComponents();
+
+    mockRouter = TestBed.inject(Router);
+    vi.spyOn(mockRouter, 'navigate').mockResolvedValue(true);
 
     fixture = TestBed.createComponent(CreatePresenceComponent);
     component = fixture.componentInstance;
@@ -60,106 +59,12 @@ describe('CreatePresenceComponent', () => {
   });
 
   // ==========================================================================
-  // Outputs
-  // ==========================================================================
-
-  it('should have created output', () => {
-    expect(component.created).toBeDefined();
-  });
-
-  it('should have cancelled output', () => {
-    expect(component.cancelled).toBeDefined();
-  });
-
-  // ==========================================================================
-  // Signals
-  // ==========================================================================
-
-  it('should have identifiers signal', () => {
-    expect(component.identifiers).toBeDefined();
-  });
-
-  it('should have newIdentifier signal', () => {
-    expect(component.newIdentifier).toBeDefined();
-  });
-
-  it('should have establishingContentIds signal', () => {
-    expect(component.establishingContentIds).toBeDefined();
-  });
-
-  it('should have contentSearch signal', () => {
-    expect(component.contentSearch).toBeDefined();
-  });
-
-  it('should have contentResults signal', () => {
-    expect(component.contentResults).toBeDefined();
-  });
-
-  it('should have isSubmitting signal', () => {
-    expect(component.isSubmitting).toBeDefined();
-  });
-
-  it('should have error signal', () => {
-    expect(component.error).toBeDefined();
-  });
-
-  it('should have showContentSearch signal', () => {
-    expect(component.showContentSearch).toBeDefined();
-  });
-
-  // ==========================================================================
   // Form State
   // ==========================================================================
 
   it('should initialize form state', () => {
-    expect(component.displayName).toBeDefined();
     expect(component.displayName()).toEqual('');
-    expect(component.note).toBeDefined();
     expect(component.note()).toEqual('');
-  });
-
-  // ==========================================================================
-  // Public Methods
-  // ==========================================================================
-
-  it('should have addIdentifier method', () => {
-    expect(component.addIdentifier).toBeDefined();
-    expect(typeof component.addIdentifier).toBe('function');
-  });
-
-  it('should have removeIdentifier method', () => {
-    expect(component.removeIdentifier).toBeDefined();
-    expect(typeof component.removeIdentifier).toBe('function');
-  });
-
-  it('should have onSubmit method', () => {
-    expect(component.onSubmit).toBeDefined();
-    expect(typeof component.onSubmit).toBe('function');
-  });
-
-  it('should have onCancel method', () => {
-    expect(component.onCancel).toBeDefined();
-    expect(typeof component.onCancel).toBe('function');
-  });
-
-  it('should have searchContent method', () => {
-    expect(component.searchContent).toBeDefined();
-    expect(typeof component.searchContent).toBe('function');
-  });
-
-  it('should have clearError method', () => {
-    expect(component.clearError).toBeDefined();
-    expect(typeof component.clearError).toBe('function');
-  });
-
-  it('should have getProviderLabel method', () => {
-    expect(component.getProviderLabel).toBeDefined();
-    expect(typeof component.getProviderLabel).toBe('function');
-  });
-
-  it('should have getProviderIcon method', () => {
-    expect(component.getProviderIcon).toBeDefined();
-    expect(typeof component.getProviderIcon).toBe('function');
   });
 
   // ==========================================================================
@@ -683,12 +588,15 @@ describe('CreatePresenceComponent', () => {
         void component.onSubmit();
       }));
 
-    it('should navigate to presence detail page', async () => {
+    it('goes back to the list, which can say who was added', async () => {
+      mockPresenceService.createPresence.mockResolvedValue({ id: 'p-1', displayName: 'John Doe' });
       component.displayName.set('John Doe');
 
       await component.onSubmit();
 
-      expect(mockRouter.navigate).toHaveBeenCalledWith(['/identity/presences', 'presence-123']);
+      expect(mockRouter.navigate).toHaveBeenCalledWith(['/identity/presences'], {
+        state: { added: 'John Doe' },
+      });
     });
 
     it('should set isSubmitting during submission', async () => {
@@ -770,6 +678,17 @@ describe('CreatePresenceComponent', () => {
   // Form Submission - Validation Errors
   // ==========================================================================
 
+  it('shows chosen content by its title, never by its id', () => {
+    component.contentResults.set([{ id: 'soil-basics', title: 'What soil needs' }]);
+    component.addEstablishingContent('soil-basics');
+    component.addEstablishingContent('no-record-here');
+    fixture.detectChanges();
+
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.textContent).toContain('What soil needs');
+    expect(page.textContent).not.toMatch(/soil-basics|no-record-here/);
+  });
+
   describe('Form Submission - Validation', () => {
     it('should not submit if display name is empty', async () => {
       component.displayName.set('');
@@ -777,7 +696,7 @@ describe('CreatePresenceComponent', () => {
       await component.onSubmit();
 
       expect(mockPresenceService.createPresence).not.toHaveBeenCalled();
-      expect(component.error()).toContain('display name');
+      expect(component.error()).toContain('at least two letters');
     });
 
     it('should not submit if display name is too short', async () => {
@@ -786,7 +705,7 @@ describe('CreatePresenceComponent', () => {
       await component.onSubmit();
 
       expect(mockPresenceService.createPresence).not.toHaveBeenCalled();
-      expect(component.error()).toContain('at least 2 characters');
+      expect(component.error()).toContain('at least two letters');
     });
 
     it('should set error message for invalid form', async () => {
@@ -811,7 +730,7 @@ describe('CreatePresenceComponent', () => {
 
       await component.onSubmit();
 
-      expect(component.error()).toBe('Network error');
+      expect(component.error()).toContain('could not add them');
     });
 
     it('should handle non-Error exception', async () => {
@@ -820,7 +739,7 @@ describe('CreatePresenceComponent', () => {
 
       await component.onSubmit();
 
-      expect(component.error()).toBe('Failed to create presence');
+      expect(component.error()).toContain('could not add them');
     });
 
     it('should set isSubmitting to false after error', async () => {

@@ -29,16 +29,16 @@ describe('DesignPrinciplesComponent', () => {
 
   it('should render card grid with six canon principle cards', () => {
     const compiled = fixture.nativeElement;
-    const grid = compiled.querySelector('.card-grid');
+    const grid = compiled.querySelector('elohim-card-grid');
     expect(grid).toBeTruthy();
 
-    const cards = compiled.querySelectorAll('.card');
+    const cards = compiled.querySelectorAll('elohim-card-grid > article');
     expect(cards.length).toBe(6);
   });
 
   it('should render the six canon principle headings', () => {
     const compiled = fixture.nativeElement;
-    const cardHeadings = compiled.querySelectorAll('.card h3');
+    const cardHeadings = compiled.querySelectorAll('elohim-card-grid h3');
     expect(cardHeadings.length).toBe(6);
 
     const headingTexts = Array.from(cardHeadings).map(h => (h as HTMLElement).textContent);
@@ -52,7 +52,7 @@ describe('DesignPrinciplesComponent', () => {
 
   it('should render descriptions for all cards', () => {
     const compiled = fixture.nativeElement;
-    const descriptions = compiled.querySelectorAll('.card p');
+    const descriptions = compiled.querySelectorAll('elohim-card-grid p');
     expect(descriptions.length).toBe(6);
   });
 });

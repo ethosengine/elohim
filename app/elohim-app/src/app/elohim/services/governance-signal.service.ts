@@ -905,7 +905,8 @@ export class GovernanceSignalService {
     learningSignals: LearningSignalRecord[],
     completions: CompletionSignalRecord[]
   ): number {
-    if (learningSignals.length === 0 && completions.length === 0) {
+    const graded = completions.filter(canBePassed);
+    if (learningSignals.length === 0 && graded.length === 0) {
       return 0.5; // Neutral when no data
     }
 
@@ -924,8 +925,8 @@ export class GovernanceSignalService {
     }
 
     // Weight completions
-    if (completions.length > 0) {
-      const successRate = completions.filter(c => c.passed).length / completions.length;
+    if (graded.length > 0) {
+      const successRate = graded.filter(c => c.passed).length / graded.length;
       score += successRate * 0.4;
       weight += 0.4;
     }
@@ -1145,6 +1146,12 @@ export interface CompletionSignalInput {
   passed: boolean;
   score?: number;
   details?: Record<string, unknown>;
+}
+
+/** A discovery or reflection quiz has no wrong answer, so finishing one says nothing of success. */
+function canBePassed(completion: CompletionSignalInput): boolean {
+  const mode = completion.details?.['assessmentMode'];
+  return mode !== 'discovery' && mode !== 'reflection';
 }
 
 export interface CompletionSignalRecord extends CompletionSignalInput {

@@ -1,3 +1,5 @@
+import 'elohim-core/register';
+
 import { Component, inject, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { Router } from '@angular/router';
 
@@ -6,7 +8,7 @@ import { Router } from '@angular/router';
 import {
   type DiscoveryResult,
   getFrameworkDisplayName,
-  getCategoryIcon,
+  getResultIcon,
 } from '@app/lamad/quiz-engine/models/discovery-assessment.model';
 import { DiscoveryAttestationService } from '@app/lamad/quiz-engine/services/discovery-attestation.service';
 
@@ -17,7 +19,26 @@ import { eprToUniversalHref } from '@elohim/service';
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './profile-discovery-section.component.html',
-  styleUrls: ['./profile-discovery-section.component.css'],
+  styleUrl: '../../../identity-page.css',
+  styles: `
+    .discovery-card {
+      flex-wrap: wrap;
+      justify-content: flex-start;
+      inline-size: 100%;
+      padding: var(--el-space-sm);
+      text-align: start;
+    }
+
+    .words {
+      display: grid;
+      flex: 1 1 10rem;
+    }
+
+    /* The colour comes with the result, so it marks the edge and never carries the words. */
+    .discovery-hex-badge {
+      border-inline-start: 4px solid var(--badge-color, var(--el-border-strong));
+    }
+  `,
 })
 export class ProfileDiscoverySectionComponent {
   private readonly discoveryService = inject(DiscoveryAttestationService);
@@ -32,7 +53,7 @@ export class ProfileDiscoverySectionComponent {
   }
 
   getCategoryIcon(result: DiscoveryResult): string {
-    return getCategoryIcon(result.category);
+    return getResultIcon(result);
   }
 
   getBadgeColor(result: DiscoveryResult): string {

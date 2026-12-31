@@ -1,0 +1,243 @@
+<div class="map-wrapper el-page" [class.map-wrapper--list-only]="mapError()">
+  <elohim-page-header>
+    <h1 slot="heading">Map</h1>
+    <p slot="purpose">The places this community looks after, and how they are doing.</p>
+    <button
+      type="button"
+      slot="actions"
+      data-testid="dashboard-toggle"
+      [attr.aria-pressed]="dashboardMode()"
+      (click)="toggleDashboardMode()"
+    >
+      @if (dashboardMode()) {
+        <elohim-icon name="check"></elohim-icon>
+      }
+      Risk and alerts
+    </button>
+    @if (!mapError()) {
+      <button type="button" slot="actions" data-testid="geolocate-btn" (click)="geolocate()">
+        <elohim-icon name="my_location"></elohim-icon>
+        Show where I am
+      </button>
+    }
+  </elohim-page-header>
+
+  <div class="split">
+    <!-- The tiles are drawn for a light page, so everything on top of them is too. -->
+    <div class="map" data-theme="light" [hidden]="mapError()" #mapContainer></div>
+
+    <aside class="side" aria-label="Places">
+      @if (mapError(); as why) {
+        <p class="note" data-testid="map-error" role="status">{{ why }}</p>
+      }
+      @if (locationNote(); as note) {
+        <p class="note" role="status">{{ note }}</p>
+      }
+
+      @if (selectedPlace(); as place) {
+        <button
+          type="button"
+          class="back"
+          data-testid="close-place-panel"
+          (click)="selectedPlace.set(null)"
+        >
+          <elohim-icon name="arrow_back"></elohim-icon>
+          All places
+        </button>
+        <h2>{{ place.name }}</h2>
+        <dl class="facts">
+          <div>
+            <dt>Kind of place</dt>
+            <dd>{{ words(place.placeType) }}</dd>
+          </div>
+          <div>
+            <dt>Scale</dt>
+            <dd>{{ words(place.constitutionalLayer) }}</dd>
+          </div>
+          <div>
+            <dt>Status</dt>
+            <dd>{{ words(place.status) }}</dd>
+          </div>
+        </dl>
+        @let capacities = asArray(place.carryingCapacity);
+        @if (capacities.length) {
+          <h3>Carrying capacity in use</h3>
+          <ul class="rows">
+            @for (cap of capacities; track cap.resourceCategory) {
+              <li>
+                <span>{{ words(cap.resourceCategory) }}</span>
+                <span>
+                  {{ (cap.currentUtilization * 100).toFixed(0) }}%{{
+                    cap.currentUtilization > 1 ? ', over capacity' : ''
+                  }}
+                </span>
+                <meter min="0" max="1" [value]="cap.currentUtilization"></meter>
+              </li>
+            }
+          </ul>
+        }
+      } @else if (placeFailed()) {
+        <elohim-state-panel compact state="could-not-load" (retry)="retryPlace()">
+          <h2 slot="heading">We couldn't load that place</h2>
+        </elohim-state-panel>
+      } @else if (dashboardMode()) {
+        <h2>Risk and alerts</h2>
+        @if (dashboardFailure() !== 'not-found') {
+          <label class="scale">
+            Scale
+            <select
+              data-testid="layer-select"
+              [value]="selectedLayer()"
+              (change)="onLayerChange($event)"
+            >
+              <option value="">Every scale</option>
+              <option value="global">Global</option>
+              <option value="bioregional">Bioregional</option>
+              <option value="nation-state">Nation-state</option>
+              <option value="provincial">Provincial</option>
+              <option value="community">Community</option>
+              <option value="family">Family</option>
+            </select>
+          </label>
+        }
+
+        @if (loading()) {
+          <elohim-state-panel compact state="loading">
+            <p>Loading how places are doing…</p>
+          </elohim-state-panel>
+        } @else if (dashboardFailure()) {
+          @if (dashboardFailure() === 'not-found') {
+            <elohim-state-panel compact state="not-built" data-testid="dashboard-not-offered">
+              <h3 slot="heading">Not available on this doorway yet</h3>
+              <p>It doesn't keep risk and alerts. You can still see the places themselves.</p>
+              <button type="button" slot="action" (click)="toggleDashboardMode()">
+                See the places
+              </button>
+            </elohim-state-panel>
+          } @else {
+            <ng-container
+              *ngTemplateOutlet="
+                failed;
+                context: {
+                  $implicit: dashboardFailure(),
+                  what: 'risk and alerts',
+                  retry: retryDashboard,
+                }
+              "
+            ></ng-container>
+          }
+        } @else if (dashboardData(); as data) {
+          <dl class="facts">
+            <div>
+              <dt>Places</dt>
+              <dd>{{ data.summary.totalPlaces }}</dd>
+            </div>
+            <div>
+              <dt>Active hazards</dt>
+              <dd>{{ data.summary.totalActiveHazards }}</dd>
+            </div>
+            <div>
+              <dt>Alerts nobody has answered</dt>
+              <dd>{{ data.summary.totalUnacknowledgedAlerts }}</dd>
+            </div>
+          </dl>
+
+          @if (sortedPlaces().length) {
+            <h3>Places by risk</h3>
+            <ul class="tiers">
+              @for (tier of riskTiers; track tier.id) {
+                <li>
+                  <span class="swatch" [style.background]="tierColor(tier.id)"></span>
+                  {{ tier.name }}: {{ data.summary.placesByRiskTier[tier.id] }}
+                </li>
+              }
+            </ul>
+            <ul class="rows">
+              @for (entry of sortedPlaces(); track entry.id) {
+                <li>
+                  <button
+                    type="button"
+                    data-testid="place-list-item"
+                    (click)="flyToPlace(entry); openPlace(entry.id)"
+                  >
+                    <span>{{ entry.name }}</span>
+                    <small>{{ howItIsDoing(entry) }}</small>
+                  </button>
+                </li>
+              }
+            </ul>
+          } @else {
+            <elohim-state-panel compact state="empty">
+              <h3 slot="heading">No places at this scale</h3>
+            </elohim-state-panel>
+          }
+        }
+      } @else {
+        @switch (placesState()) {
+          @case ('loading') {
+            <elohim-state-panel compact state="loading">
+              <p>Loading places…</p>
+            </elohim-state-panel>
+          }
+          @case ('empty') {
+            <elohim-state-panel compact state="empty">
+              <h2 slot="heading">No places yet</h2>
+              <p>When this community records a place it looks after, it appears here.</p>
+            </elohim-state-panel>
+          }
+          @case ('ready') {
+            <h2>Places</h2>
+            <ul class="rows">
+              @for (place of places(); track place.id) {
+                <li>
+                  <button
+                    type="button"
+                    data-testid="place-list-item"
+                    (click)="flyToPlace(place); selectedPlace.set(place)"
+                  >
+                    <span>{{ place.name }}</span>
+                    <small>{{ words(place.placeType) }}</small>
+                  </button>
+                </li>
+              }
+            </ul>
+          }
+          @default {
+            <ng-container
+              *ngTemplateOutlet="
+                failed;
+                context: { $implicit: placesState(), what: 'the places', retry: retryPlaces }
+              "
+            ></ng-container>
+          }
+        }
+      }
+    </aside>
+  </div>
+</div>
+
+<ng-template #failed let-kind let-what="what" let-retry="retry">
+  @switch (kind) {
+    @case ('not-signed-in') {
+      <elohim-state-panel compact state="not-permitted">
+        <h2 slot="heading">Sign in to see {{ what }}</h2>
+        <a slot="action" routerLink="/identity/login" [queryParams]="{ returnUrl: '/map' }">
+          Sign in
+        </a>
+      </elohim-state-panel>
+    }
+    @case ('not-permitted') {
+      <elohim-state-panel compact state="not-permitted">
+        <h2 slot="heading">This is not open to you yet</h2>
+        <p>You haven't been given access to {{ what }}.</p>
+        <a slot="action" routerLink="/community">Go to Community</a>
+      </elohim-state-panel>
+    }
+    @default {
+      <elohim-state-panel compact state="could-not-load" (retry)="retry()">
+        <h2 slot="heading">We couldn't load {{ what }}</h2>
+        <p>Nothing is lost. Try again in a moment.</p>
+      </elohim-state-panel>
+    }
+  }
+</ng-template>

@@ -12,6 +12,7 @@ import {
   getLocaleStore,
   type ElohimLocale,
 } from './localize/locale-store.js';
+import { skipToMain } from './skip-to-main.js';
 import { getThemeStore, type ElohimTheme } from './theme/theme-store.js';
 
 import type {
@@ -83,7 +84,7 @@ const HOME_STARS = [
  * @prop {ElohimContextAppConfig[]} contextApps - Host-supplied context apps (§12.3: no app routing baked into primitives). Empty → switcher hidden.
  * @prop {ElohimIdentityRoutes} identityRoutes - Host-supplied identity surface routes; absent entries render no tray item.
  * @prop {ElohimNavigatorBannerItem[]} banners - Active banner notices
- * @prop {string} skipTo - Id of the page's main region. When set, a skip link is the first thing in the bar.
+ * @prop {string} skipTo - Id of the page's main region. When set, a skip link is the first thing in the bar. An app the doorway serves draws its own link before the bar instead: the doorway's page-info chip looks for one in the document, and goes in front of a link in here.
  * @prop {Function | null} onNavigate - Called with { route } when navigation triggered
  * @prop {Function | null} onSearch - Called with { query } when search submitted
  * @prop {Function | null} onLogout - Called when logout requested
@@ -576,13 +577,31 @@ export class ElohimNavigator extends CapabilityAwareElement(LitElement) {
     }
 
     @container elohim-nav (inline-size <= 22rem) {
+      .row {
+        padding-inline: 0.25rem;
+      }
+
+      /* Always a way home: it gives up room at its sides and keeps its height. */
       .home {
-        display: none;
+        inline-size: 2rem;
       }
 
       .context-switcher-btn,
       .sign-in {
         padding-inline: 0.25rem;
+      }
+
+      .context-switcher-btn {
+        gap: 0.125rem;
+      }
+
+      .chevron {
+        --elohim-icon-size: 1rem;
+      }
+
+      /* From the bar's edge, so that it ends on the screen. */
+      .context-tray {
+        inset-inline-start: -2rem;
       }
     }
 
@@ -1237,16 +1256,7 @@ export class ElohimNavigator extends CapabilityAwareElement(LitElement) {
   }
 
   private _skip(e: Event): void {
-    const root = this.getRootNode() as Document | ShadowRoot;
-    const main =
-      root.getElementById(this.skipTo) ??
-      document.getElementById(this.skipTo) ??
-      document.querySelector<HTMLElement>('main, [role="main"]');
-    if (!main) return;
-    // The link's own address resolves against <base href> and would leave the page.
-    e.preventDefault();
-    if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
-    main.focus();
+    skipToMain(e, this.skipTo, this.getRootNode() as Document | ShadowRoot);
   }
 
   private handleSearch(e?: Event): void {

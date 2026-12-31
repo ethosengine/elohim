@@ -39,7 +39,7 @@ export class ElohimQahalCareEconomyMarker extends CapabilityAwareElement(LitElem
       align-items: center;
       gap: 0.25rem;
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       white-space: nowrap;
     }
   `;

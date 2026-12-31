@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 
 import { ThirdPartyAppsPaneComponent } from './third-party-apps-pane.component';
 
@@ -6,6 +7,7 @@ describe('ThirdPartyAppsPaneComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [ThirdPartyAppsPaneComponent],
+      providers: [provideRouter([])],
     }).compileComponents();
   });
 
@@ -24,10 +26,12 @@ describe('ThirdPartyAppsPaneComponent', () => {
     expect(title?.textContent?.trim()).toBe('Third-party apps');
   });
 
-  it('should render M5 scaffold placeholder text', () => {
+  it('says in plain words that it is not built, and where to go instead', () => {
     const fixture = TestBed.createComponent(ThirdPartyAppsPaneComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('M5 scaffold');
+    expect(el.textContent).not.toContain('scaffold');
+    expect(el.querySelector('elohim-state-panel')?.getAttribute('state')).toBe('not-built');
+    expect(el.querySelector('a[slot="action"]')?.getAttribute('href')).toBe('/account/security');
   });
 });

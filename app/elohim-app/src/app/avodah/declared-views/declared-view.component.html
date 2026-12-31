@@ -1,63 +1,95 @@
 <div class="view-shell" data-testid="declared-view" [class.dense]="dense()">
-  <header>
-    <div>
-      <p class="eyebrow">AVODAH / PRIVATE LOCAL VIEW</p>
-      <h1>{{ current()?.projection?.purpose ?? 'Declared view' }}</h1>
-      <p>Authored progress and verified acceptance, read independently.</p>
-    </div>
-    <div class="actions">
-      <button type="button" (click)="view.refresh()" [disabled]="view.busy()" data-testid="refresh">
+  <elohim-page-header>
+    <a slot="back" routerLink="/avodah">Avodah</a>
+    <h1 slot="heading">{{ current()?.projection?.purpose ?? 'Saved view' }}</h1>
+    <p slot="purpose">
+      What was written about this work, beside what was checked. It is private to this device.
+    </p>
+    @if (current()) {
+      <button
+        slot="actions"
+        type="button"
+        (click)="view.refresh()"
+        [disabled]="view.busy()"
+        data-testid="refresh"
+      >
         Refresh
       </button>
       <button
+        slot="actions"
         type="button"
         (click)="view.keepOffline()"
-        [disabled]="view.busy() || !current()"
+        [disabled]="view.busy()"
         data-testid="keep-offline"
       >
         Keep offline
       </button>
       @if (view.retained()) {
-        <button type="button" (click)="view.forget()" data-testid="forget-offline">
+        <button slot="actions" type="button" (click)="view.forget()" data-testid="forget-offline">
           Forget offline copy
         </button>
       }
-    </div>
-  </header>
-  <p role="status" data-testid="view-state">
-    {{
-      view.busy()
-        ? 'Working…'
-        : view.offline()
-          ? 'Offline · retained reading'
-          : 'Connected · captured reading'
-    }}
-    @if (view.retained()) {
-      <span data-testid="offline-ready">
-        · Available offline through observation #{{ view.retainedSequence() }}
-      </span>
     }
-    @if (current(); as reading) {
-      <span>· Observed {{ reading.observation.observedAt | date: 'medium' }}</span>
+  </elohim-page-header>
+  @if (current(); as reading) {
+    <p role="status" data-testid="view-state">
+      {{ standing() }}
+      @if (view.retained()) {
+        <span data-testid="offline-ready">
+          · Kept on this device up to reading #{{ view.retainedSequence() }}
+        </span>
+      }
+      <span>· Read {{ reading.observation.observedAt | date: 'medium' }}</span>
+    </p>
+    @if (view.error()) {
+      <div role="alert" class="error">
+        <p>That did not work. The readings you had are still here.</p>
+        <details>
+          <summary>What the reader said</summary>
+          {{ view.error() }}
+        </details>
+      </div>
     }
-  </p>
-  @if (view.error()) {
-    <p role="alert" class="error">{{ view.error() }} Previous usable readings are preserved.</p>
+  } @else {
+    <elohim-state-panel [attr.state]="panel()" data-testid="view-state" (retry)="view.refresh()">
+      @switch (panel()) {
+        @case ('loading') {
+          <h2 slot="heading">Reading this view</h2>
+        }
+        @case ('empty') {
+          <h2 slot="heading">There is no view at this address on this device</h2>
+          <p>
+            Views like this one are made on a person’s own device and stay there. If you made one,
+            open it from the link your device gave you.
+          </p>
+          <a slot="action" routerLink="/avodah">Go to Avodah</a>
+        }
+        @case ('not-permitted') {
+          <h2 slot="heading">This view is private</h2>
+          <p>Open it again from the link your device gave you. The last one may have run out.</p>
+        }
+        @default {
+          <h2 slot="heading">We couldn't load this view</h2>
+          <p>The program on this device that reads it did not answer. No copy is kept here.</p>
+        }
+      }
+    </elohim-state-panel>
   }
   @if (current(); as reading) {
     <div class="toolbar">
-      <nav aria-label="View readings">
+      <elohim-subnav tabs label="View readings">
         @for (name of tabs(); track name) {
           <button
             type="button"
-            [attr.aria-current]="tab() === name ? 'page' : null"
+            role="tab"
+            [attr.aria-selected]="tab() === name"
             (click)="selectTab(name)"
             [attr.data-testid]="'tab-' + name"
           >
             {{ name }}
           </button>
         }
-      </nav>
+      </elohim-subnav>
       <label>
         Observation
         <select
@@ -494,7 +526,5 @@
         <pre>{{ reading.projection.diagnostics | json }}</pre>
       </aside>
     }
-  } @else if (!view.busy()) {
-    <p>No usable observation. Open the private launcher link to capture this view.</p>
   }
 </div>

@@ -1,5 +1,6 @@
-import { CommonModule } from '@angular/common';
-import { Component, input, output, computed, ChangeDetectionStrategy } from '@angular/core';
+import 'elohim-core/register';
+
+import { Component, input, computed, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 5.9% (2026-02-24)
 
@@ -9,38 +10,74 @@ import {
   getInitials,
 } from '../../../../models/identity.model';
 
+const MODE_LABELS: Record<IdentityMode, string> = {
+  anonymous: 'Visiting',
+  session: 'Visiting',
+  hosted: 'Account at a doorway',
+  steward: 'Account on your own device',
+  migrating: 'Account on the move',
+};
+
 @Component({
   selector: 'app-profile-header',
   standalone: true,
-  imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './profile-header.component.html',
-  // OnPush-unsafe: clipboard write + setTimeout flag mutation — see backlog-onpush-eager-debt-inventory
-  changeDetection: ChangeDetectionStrategy.Eager,
-  styleUrls: ['./profile-header.component.css'],
+  styleUrl: '../../../identity-page.css',
+  styles: `
+    .who {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      gap: var(--el-space-md);
+    }
+
+    .avatar {
+      display: grid;
+      flex: none;
+      place-items: center;
+      inline-size: 4rem;
+      block-size: 4rem;
+      border-radius: var(--el-radius-pill);
+      background: var(--el-action-soft);
+      color: var(--el-action);
+      font-size: 1.5rem;
+      font-weight: 500;
+    }
+
+    .who .stack {
+      flex: 1 1 14rem;
+      gap: var(--el-space-xs);
+    }
+
+    h2 {
+      overflow-wrap: anywhere;
+    }
+
+    code {
+      overflow-wrap: anywhere;
+    }
+  `,
 })
 export class ProfileHeaderComponent {
   readonly displayName = input.required<string>();
   readonly mode = input.required<IdentityMode>();
   readonly profile = input<HumanProfile | null>(null);
   readonly did = input<string | null>(null);
-  readonly canEdit = input(false);
-
-  readonly editProfile = output<void>();
 
   readonly initials = computed(() => getInitials(this.displayName()));
-
-  didCopied = false;
+  readonly modeLabel = computed(() => MODE_LABELS[this.mode()]);
+  readonly didCopied = signal(false);
 
   async copyDid(): Promise<void> {
     const did = this.did();
     if (!did) return;
     try {
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside try/catch SSR fallback
+      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: runs from a click, inside try/catch
       await navigator.clipboard.writeText(did);
-      this.didCopied = true;
-      setTimeout(() => (this.didCopied = false), 2000);
+      this.didCopied.set(true);
     } catch {
-      // Clipboard API not available
+      // No clipboard here: the button keeps saying "Copy", and the address stays selectable.
     }
   }
 

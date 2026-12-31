@@ -1,5 +1,6 @@
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
 
 import {
   CommunityDirectoryComponent,
@@ -125,11 +126,13 @@ const MOCK_PARTICIPANTS_GROUP: ParticipantEntry[] = [
 
 describe('CommunityDirectoryComponent', () => {
   let component: CommunityDirectoryComponent;
+  let fixture: ComponentFixture<CommunityDirectoryComponent>;
   let httpMock: HttpTestingController;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [CommunityDirectoryComponent, HttpClientTestingModule],
+      providers: [provideRouter([{ path: '**', children: [] }])],
     }).compileComponents();
 
     httpMock = TestBed.inject(HttpTestingController);
@@ -140,9 +143,15 @@ describe('CommunityDirectoryComponent', () => {
   });
 
   function createAndInit(): void {
-    const fixture = TestBed.createComponent(CommunityDirectoryComponent);
+    fixture = TestBed.createComponent(CommunityDirectoryComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  }
+
+  /** The words on the page, as a person reads them. */
+  function words(): string {
+    fixture.detectChanges();
+    return fixture.nativeElement.textContent.replace(/\s+/g, ' ');
   }
 
   function flushInitialRequests(): void {
@@ -236,18 +245,40 @@ describe('CommunityDirectoryComponent', () => {
     expect(individuals[0].id).toBe('human-frank');
   });
 
-  it('should switch views', () => {
+  it('opens households and groups from their tabs, and each leads to its own page', async () => {
     createAndInit();
     flushInitialRequests();
+    fixture.detectChanges();
+    const open = async (tab: string): Promise<void> => {
+      fixture.nativeElement.querySelector(`[data-testid="tab-${tab}"]`).click();
+      await fixture.whenStable();
+    };
+    const linkTo = (name: string): string | null | undefined =>
+      [...fixture.nativeElement.querySelectorAll('a')]
+        .find((link: HTMLAnchorElement) => link.textContent?.includes(name))
+        ?.getAttribute('href');
 
-    component.activeView.set('households');
-    expect(component.activeView()).toBe('households');
+    await open('households');
+    expect(words()).toContain('2 members: Matthew Dowell, Jessica Dowell');
+    expect(linkTo('Dowell Household')).toBe('/community/collective/household-dowell');
 
-    component.activeView.set('groups');
-    expect(component.activeView()).toBe('groups');
+    await open('groups');
+    expect(words()).not.toContain('Dowell Household');
+    expect(linkTo('Bible Study')).toBe('/community/collective/group-study');
+    // The view is in the address, so coming back from a group returns to it.
+    expect(TestBed.inject(Router).url).toContain('view=groups');
+  });
 
-    component.activeView.set('all');
-    expect(component.activeView()).toBe('all');
+  it('says a person has no name yet, and never shows their id as one', () => {
+    createAndInit();
+    const id = 'agent:uhCAkQm7v1';
+    httpMock
+      .expectOne('/db/humans')
+      .flush({ items: [{ ...MOCK_HUMANS[0], id, displayName: id }], count: 1 });
+    httpMock.expectOne('/api/v1/collectives').flush({ items: [], count: 0 });
+
+    expect(words()).toContain('Someone without a name yet');
+    expect(words()).not.toContain('uhCAk');
   });
 
   it('should handle empty collectives response', () => {
@@ -276,13 +307,7 @@ describe('CommunityDirectoryComponent', () => {
     // collectivesReq is already cancelled by forkJoin teardown — just verify
     expect(collectivesReq.cancelled).toBe(true);
     expect(component.loading()).toBe(false);
-  });
-
-  it('should build humanNameMap from humans signal', () => {
-    createAndInit();
-    flushInitialRequests();
-    const nameMap = component.humanNameMap();
-    expect(nameMap.get('human-matthew')).toBe('Matthew Dowell');
-    expect(nameMap.get('human-jessica')).toBe('Jessica Dowell');
+    // A failed request is not an empty community.
+    expect(words()).toContain("We couldn't load the directory");
   });
 });

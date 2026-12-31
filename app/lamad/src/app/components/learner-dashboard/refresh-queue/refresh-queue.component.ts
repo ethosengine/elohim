@@ -1,244 +1,133 @@
-import { AsyncPipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  CUSTOM_ELEMENTS_SCHEMA,
+  computed,
+  inject,
+} from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 
 // @coverage: 38.5% (2026-03-03)
 
 import { eprToUniversalHref } from '@elohim/service';
-import { Observable, map } from 'rxjs';
+import { switchMap } from 'rxjs';
 
-import { getFreshnessColor, getFreshnessIcon } from '../../../models/mastery-visualization';
 import { ContentMasteryService } from '../../../services/content-mastery.service';
+import { ContentNamesService } from '../../../services/content-names.service';
 
 import type { ContentMastery } from '../../../models';
 
-/**
- * Queue of content needing refresh, sorted by freshness priority.
- */
+const MOST_SHOWN = 5;
+
+/** What has faded longest since this person last worked with it, faintest first. */
 @Component({
   selector: 'app-refresh-queue',
   standalone: true,
-  imports: [AsyncPipe],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="refresh-queue">
-      <h3 class="queue-title">Practice Queue</h3>
-      @if (refreshQueue$ | async; as queue) {
-        @if (queue.length > 0) {
-          <div class="queue-list">
-            @for (item of queue; track item.contentId) {
-              <div class="queue-item">
-                <div
-                  class="freshness-indicator"
-                  [style.background-color]="getFreshnessColorValue(item.freshness)"
-                >
-                  <span class="material-icons" aria-hidden="true">
-                    {{ getFreshnessIconValue(item.freshness) }}
-                  </span>
-                </div>
-                <div class="item-content">
-                  <div class="item-id">{{ item.contentId }}</div>
-                  <div class="item-meta">
-                    <span class="freshness-score">
-                      {{ formatFreshness(item.freshness) }}% fresh
-                    </span>
-                    <span class="separator">•</span>
-                    <span class="refresh-type">{{ getRefreshTypeLabel(item.refreshType) }}</span>
-                  </div>
-                </div>
-                <a
-                  [attr.href]="eprHref(item.contentId)"
-                  class="practice-link"
-                  data-testid="practice-link"
-                  title="Practice this content"
-                >
-                  <span class="material-icons" aria-hidden="true">play_arrow</span>
-                  Practice
-                </a>
-              </div>
-            }
-          </div>
-        } @else {
-          <div class="empty-queue">
-            <span class="material-icons empty-icon" aria-hidden="true">check_circle</span>
-            <p>All content is fresh! Great work maintaining your mastery.</p>
-          </div>
+    @if (items().length > 0) {
+      <ul>
+        @for (item of items(); track item.id) {
+          <li>
+            <span class="words">
+              <span class="name">{{ item.name }}</span>
+              <span class="why">{{ item.why }}</span>
+            </span>
+            <a
+              [attr.href]="item.href"
+              [attr.aria-label]="'Practice ' + item.name"
+              data-testid="practice-link"
+            >
+              Practice
+            </a>
+          </li>
         }
-      }
-    </div>
+      </ul>
+    } @else {
+      <p>Nothing is due yet.</p>
+    }
   `,
   styles: [
     `
-      .refresh-queue {
-        padding: 1.5rem;
-        background: var(--el-surface);
-        border: 1px solid var(--el-border);
-        border-radius: 0.5rem;
-      }
-
-      .queue-title {
-        font-size: 1.125rem;
-        font-weight: 600;
-        margin: 0 0 1.5rem 0;
-        color: var(--el-text-strong);
-      }
-
-      .queue-list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-      }
-
-      .queue-item {
-        display: flex;
-        align-items: center;
-        gap: 1rem;
-        padding: 1rem;
-        background: var(--el-surface-2);
-        border-radius: 0.375rem;
-        transition: background 0.2s ease;
-      }
-
-      .queue-item:hover {
-        background: var(--el-surface-hover);
-      }
-
-      .freshness-indicator {
-        flex-shrink: 0;
-        width: 2.5rem;
-        height: 2.5rem;
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        color: var(--el-on-action);
-      }
-
-      .freshness-indicator .material-icons {
-        font-size: 1.25rem;
-      }
-
-      .item-content {
-        flex: 1;
-        min-width: 0;
-      }
-
-      .item-id {
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--el-text-strong);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        margin-bottom: 0.25rem;
-      }
-
-      .item-meta {
-        font-size: 0.75rem;
-        color: var(--el-text);
-      }
-
-      .separator {
-        margin: 0 0.375rem;
-      }
-
-      .practice-link {
-        display: flex;
-        align-items: center;
-        gap: 0.375rem;
-        padding: 0.5rem 1rem;
-        background: var(--el-action);
-        color: var(--el-on-action);
-        text-decoration: none;
-        border-radius: 0.375rem;
-        font-size: 0.875rem;
-        font-weight: 500;
-        transition: background 0.2s ease;
-        flex-shrink: 0;
-      }
-
-      .practice-link:hover {
-        background: var(--el-action-hover);
-      }
-
-      .practice-link .material-icons {
-        font-size: 1rem;
-      }
-
-      .empty-queue {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 1rem;
-        padding: 2rem 1rem;
-        text-align: center;
-        background: var(--el-surface-2);
-        border-radius: 0.375rem;
-      }
-
-      .empty-icon {
-        font-size: 3rem;
-        color: var(--el-success);
-      }
-
-      .empty-queue p {
+      ul {
         margin: 0;
-        font-size: 0.875rem;
-        color: var(--el-text);
+        padding: 0;
+        list-style: none;
       }
 
-      @media (max-width: 640px) {
-        .queue-item {
-          flex-wrap: wrap;
-        }
+      li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--el-space-md);
+        border-block-end: 1px solid var(--el-border);
+      }
 
-        .practice-link {
-          width: 100%;
-          justify-content: center;
-        }
+      p {
+        margin: 0;
+      }
+
+      .words {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 var(--el-space-md);
+        min-inline-size: 0;
+        padding-block: var(--el-space-sm);
+      }
+
+      .name {
+        color: var(--el-text-strong);
+        overflow-wrap: anywhere;
+      }
+
+      .why {
+        color: var(--el-text-muted);
+      }
+
+      a {
+        display: inline-flex;
+        flex-shrink: 0;
+        align-items: center;
+        min-block-size: 44px;
+        color: var(--el-link);
+        font-weight: 500;
+      }
+
+      a:hover {
+        color: var(--el-link-hover);
       }
     `,
   ],
 })
-export class RefreshQueueComponent implements OnInit {
-  private readonly masteryService = inject(ContentMasteryService);
+export class RefreshQueueComponent {
+  private readonly names = inject(ContentNamesService);
 
-  refreshQueue$!: Observable<ContentMastery[]>;
+  private readonly due = toSignal(inject(ContentMasteryService).getContentNeedingRefresh(), {
+    initialValue: [] as ContentMastery[],
+  });
+  private readonly shown = computed(() =>
+    [...this.due()].sort((a, b) => a.freshness - b.freshness).slice(0, MOST_SHOWN)
+  );
+  private readonly nameOf = toSignal(
+    toObservable(this.shown).pipe(
+      switchMap(items => this.names.namesOf(items.map(item => item.contentId)))
+    ),
+    { initialValue: new Map<string, string>() as ReadonlyMap<string, string> }
+  );
 
-  ngOnInit(): void {
-    this.refreshQueue$ = this.masteryService.getContentNeedingRefresh().pipe(
-      map(items => {
-        const sorted = [...items].sort((a, b) => a.freshness - b.freshness);
-        return sorted.slice(0, 5);
-      })
-    );
-  }
+  readonly items = computed(() =>
+    this.shown().map(item => ({
+      id: item.contentId,
+      name: this.nameOf().get(item.contentId) ?? 'A lesson whose name has not arrived',
+      why: reasonFor(item.refreshType),
+      href: eprToUniversalHref({ id: item.contentId, tier: 'head' }),
+    }))
+  );
+}
 
-  getFreshnessColorValue(freshness: number): string {
-    return getFreshnessColor(freshness);
-  }
-
-  getFreshnessIconValue(freshness: number): string {
-    return getFreshnessIcon(freshness);
-  }
-
-  formatFreshness(freshness: number): number {
-    return Math.round(freshness * 100);
-  }
-
-  getRefreshTypeLabel(refreshType?: 'review' | 'retest' | 'relearn'): string {
-    switch (refreshType) {
-      case 'review':
-        return 'Review needed';
-      case 'retest':
-        return 'Retest recommended';
-      case 'relearn':
-        return 'Relearning required';
-      default:
-        return 'Practice';
-    }
-  }
-
-  /** Mint the universal EPR address for a content id (never a literal). */
-  eprHref(id: string): string {
-    return eprToUniversalHref({ id, tier: 'head' });
-  }
+function reasonFor(refreshType: ContentMastery['refreshType']): string {
+  if (refreshType === 'relearn') return 'It has been a long time';
+  if (refreshType === 'retest') return 'It has been a while';
+  return 'Worth a quick review';
 }

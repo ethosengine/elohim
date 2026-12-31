@@ -2,6 +2,8 @@ import { DatePipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
+  CUSTOM_ELEMENTS_SCHEMA,
   DestroyRef,
   OnInit,
   inject,
@@ -24,9 +26,13 @@ import type {
 /**
  * The lens table of the observation-lifestream recipe
  * (elohim/elohim-storage/.epr-meta/elohim/algorithms/observation-lifestream-recipe.json).
- * The node applies the lens; this list only names the choices.
+ * The node applies the lens; this list only says each one in plain words.
  */
-export const STREAM_LENSES = ['all', 'content', 'long-dwell'] as const;
+export const STREAM_LENSES = [
+  { id: 'all', label: 'Everything' },
+  { id: 'content', label: 'Lessons and other content' },
+  { id: 'long-dwell', label: 'What held you for a minute or more' },
+] as const;
 
 type StreamState =
   | { status: 'loading' }
@@ -42,7 +48,7 @@ type StreamState =
  *
  * Ruling R-A4: what they have looked at, witnessed as agent-private
  * observations on their own node, arranged by a governed recipe whose name
- * and content address print first. The page renders the recipe's order
+ * and content address are one press away under "How this list was made". The page renders the recipe's order
  * (newest first, then longest dwell) and never re-ranks it; what the view
  * cannot show or vouch for prints as named omission lines. An empty stream
  * still prints the recipe it was read through.
@@ -55,6 +61,7 @@ type StreamState =
   selector: 'app-my-stream',
   standalone: true,
   imports: [DatePipe, RouterModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './my-stream.component.html',
   styleUrls: ['./my-stream.component.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -67,14 +74,59 @@ export class MyStreamComponent implements OnInit {
   readonly lenses = STREAM_LENSES;
   readonly lens = signal<string>('all');
   readonly state = signal<StreamState>({ status: 'loading' });
+  readonly signInHref = '/identity/login?returnUrl=%2Flamad%2Fme%2Fstream'; // route-literal-ok: the shell owns sign-in, reached by a full load
+
+  readonly view = computed(() => {
+    const state = this.state();
+    return state.status === 'ready' ? state.view : null;
+  });
+
+  /** The span the node looked over, in words: "7d" is "7 days". */
+  readonly windowWords = computed(() => {
+    const span = this.view()?.window ?? '';
+    const parts = /^(\d+)([dh])$/.exec(span);
+    if (!parts) return span;
+    const unit = parts[2] === 'd' ? 'day' : 'hour';
+    return parts[1] === '1' ? unit : `${parts[1]} ${unit}s`;
+  });
+
+  /** The one panel shown in place of a list, for whichever reason there is none. */
+  readonly panel = computed(() => {
+    switch (this.state().status) {
+      case 'loading':
+        return { state: 'loading', testid: null, heading: 'Reading your stream', words: '' };
+      case 'signed-out':
+        return {
+          state: 'not-permitted',
+          testid: 'stream-signed-out',
+          heading: 'Sign in to see your stream',
+          words:
+            'What you look at is recorded only while you are signed in, and shown only to you.',
+        };
+      case 'error':
+        return {
+          state: 'could-not-load',
+          testid: 'stream-error',
+          heading: "We couldn't load your stream",
+          words: 'Your node did not answer just now.',
+        };
+      default:
+        return {
+          state: 'empty',
+          testid: 'stream-empty',
+          heading: this.lens() === 'all' ? 'Nothing to show yet' : 'Nothing here with this choice',
+          words: `Your node has no record like this from the last ${this.windowWords()}. Lessons you open while signed in will appear here.`,
+        };
+    }
+  });
 
   ngOnInit(): void {
     this.lens$
       .pipe(
         switchMap(lens =>
           this.storageClient.getObservationStream({ lens }).pipe(
-            map((view): StreamState =>
-              view ? { status: 'ready', view } : { status: 'signed-out' }
+            map(
+              (view): StreamState => (view ? { status: 'ready', view } : { status: 'signed-out' })
             ),
             catchError(() => of<StreamState>({ status: 'error' }))
           )
@@ -88,8 +140,12 @@ export class MyStreamComponent implements OnInit {
     const lens = (event.target as HTMLSelectElement).value;
     if (lens === this.lens()) return;
     this.lens.set(lens);
+    this.reload();
+  }
+
+  reload(): void {
     this.state.set({ status: 'loading' });
-    this.lens$.next(lens);
+    this.lens$.next(this.lens());
   }
 
   /** Mint the universal EPR address for an entry's subject (never a literal). */
@@ -97,9 +153,10 @@ export class MyStreamComponent implements OnInit {
     return subjectCid ? eprToUniversalHref({ id: subjectCid, tier: 'head' }) : null;
   }
 
-  /** What the entry is about: its title, else its subject address. */
+  /** What the entry is about, in words: its title, or that it has none here. */
   label(entry: ObservationStreamEntryView): string {
-    return entry.title ?? entry.subjectCid ?? 'No subject named';
+    if (entry.title) return entry.title;
+    return entry.subjectCid ? 'Something whose name has not arrived' : 'Something not named';
   }
 
   /** Epoch seconds as an ISO instant for <time datetime>. */

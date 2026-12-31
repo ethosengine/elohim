@@ -93,9 +93,12 @@ export interface EprLinkResolution {
  * @cssprop --elohim-link-border          - Override chip border color
  * @cssprop --elohim-link-hover-bg        - Override hover background
  * @cssprop --elohim-link-unavailable-fg  - Override the degraded "unavailable" note color
+ * @cssprop --elohim-focus-ring - Focus outline color shared by the structure elements (default: Highlight)
  *
  * @csspart skeleton      - The L1 skeleton placeholder
  * @csspart anchor        - The interactive chip/button rendered at L2/L3
+ * @csspart title         - The title line of a card
+ * @csspart description   - The description line of a card
  * @csspart fallback      - The <elohim-mention-base> rendered at L4 (degraded)
  * @csspart fallback-note - The honest "unavailable" note rendered beside the L4 fallback
  * @csspart menu          - The <elohim-context-menu>
@@ -112,7 +115,7 @@ export interface EprLinkResolution {
  */
 export class ElohimEprLink extends LitElement {
   @property() epr = '';
-  @property() display: EprLinkDisplay = 'inline';
+  @property({ reflect: true }) display: EprLinkDisplay = 'inline';
 
   /**
    * Optional async resolver. Receives the epr id; returns the resolution
@@ -184,10 +187,42 @@ export class ElohimEprLink extends LitElement {
       font: inherit;
     }
 
-    .anchor:hover,
-    .anchor:focus-visible {
+    .anchor:hover {
       background: var(--elohim-link-hover-bg, color-mix(in oklch, currentColor 6%, transparent));
-      outline: none;
+    }
+
+    .anchor:focus-visible {
+      outline: 2px solid var(--elohim-focus-ring, Highlight);
+      outline-offset: 2px;
+    }
+
+    /* A card is a block that fills its place: a title and a line about it. */
+    :host([display='card']),
+    :host([display='card']) .menu-anchor {
+      display: block;
+    }
+
+    :host([display='card'][hidden]) {
+      display: none;
+    }
+
+    :host([display='card']) .anchor {
+      flex-direction: column;
+      align-items: flex-start;
+      box-sizing: border-box;
+      inline-size: 100%;
+      padding: 1rem;
+      border-radius: 0.5rem;
+      text-align: start;
+    }
+
+    .title {
+      font-weight: 600;
+    }
+
+    .description {
+      font-size: 0.875rem;
+      line-height: 1.5;
     }
 
     .menu-anchor {
@@ -222,8 +257,7 @@ export class ElohimEprLink extends LitElement {
         color: ButtonText;
       }
 
-      .anchor:hover,
-      .anchor:focus-visible {
+      .anchor:hover {
         background: Highlight;
         color: HighlightText;
       }
@@ -271,10 +305,22 @@ export class ElohimEprLink extends LitElement {
           @contextmenu=${this.handleContextMenu}
           @keydown=${this.handleKeydown}
         >
-          ${label}
+          ${this.display === 'card' ? this.renderCard(label) : label}
         </button>
         ${this.renderContextMenu()}
       </span>
+    `;
+  }
+
+  private renderCard(title: string): unknown {
+    const { description } = this.resolution;
+    return html`
+      <span class="title" part="title">${title}</span>
+      ${description
+        ? html`
+            <span class="description" part="description">${description}</span>
+          `
+        : nothing}
     `;
   }
 

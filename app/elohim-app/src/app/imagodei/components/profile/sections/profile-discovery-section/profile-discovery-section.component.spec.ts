@@ -96,7 +96,7 @@ describe('ProfileDiscoverySectionComponent', () => {
       fixture.detectChanges();
       const btn = fixture.nativeElement.querySelector('[data-testid="discovery-start-btn"]');
       expect(btn).toBeTruthy();
-      expect(btn.textContent).toContain('Start a Discovery Assessment');
+      expect(btn.textContent).toContain('Look for one');
     });
   });
 
@@ -207,7 +207,7 @@ describe('ProfileDiscoverySectionComponent', () => {
 
       const icon = fixture.nativeElement.querySelector('.discovery-link-icon');
       expect(icon).toBeTruthy();
-      expect(icon.textContent).toContain('open_in_new');
+      expect(icon.getAttribute('name')).toBe('arrow_forward');
     });
 
     it('should not show link icon for results without contentNodeId', () => {

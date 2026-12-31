@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { BUNDLE_EDITORS, editInBundle, openInBundle } from './bundle-lens';
+import { editInBundle, openInBundle } from './bundle-lens';
 
 const claims = [
   {
@@ -35,23 +35,25 @@ describe('openInBundle', () => {
 });
 
 describe('editInBundle', () => {
+  const editors = { lamad: 'resource/{id}/edit' };
+
   it("mints the editing bundle's editor under its mount", () => {
-    expect(editInBundle('evolution-of-trust')).toEqual({
+    expect(editInBundle('evolution-of-trust', editors)).toEqual({
       href: '/lamad/resource/evolution-of-trust/edit',
       bundleName: 'Lamad',
     });
-    expect(editInBundle('a b', BUNDLE_EDITORS, { lamad: '/learn' })?.href).toBe(
+    expect(editInBundle('a b', editors, { lamad: '/learn' })?.href).toBe(
       '/learn/resource/a%20b/edit'
     );
   });
 
   it('never offers an editor for a generated path-step id', () => {
-    expect(editInBundle('path-foundations-step-3')).toBeNull();
-    expect(editInBundle('path-elohim-protocol-step-12')).toBeNull();
-    expect(editInBundle('path-overview')).not.toBeNull();
+    expect(editInBundle('path-foundations-step-3', editors)).toBeNull();
+    expect(editInBundle('path-elohim-protocol-step-12', editors)).toBeNull();
+    expect(editInBundle('path-overview', editors)).not.toBeNull();
   });
 
-  it('offers nothing with no editor declared', () => {
-    expect(editInBundle('evolution-of-trust', {})).toBeNull();
+  it('offers no editor while no bundle can store an edit', () => {
+    expect(editInBundle('evolution-of-trust')).toBeNull();
   });
 });

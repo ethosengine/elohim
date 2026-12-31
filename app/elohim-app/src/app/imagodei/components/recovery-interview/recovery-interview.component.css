@@ -1,9 +1,7 @@
 /* Recovery Interview Container */
 
 .interview-container {
-  max-width: 700px;
-  margin: 0 auto;
-  padding: 2rem;
+  padding-block: 2rem;
 }
 
 /* Header */
@@ -14,7 +12,7 @@
 
 .header-icon {
   font-size: 3rem;
-  color: var(--primary-500, #3b82f6);
+  color: var(--el-action);
   margin-bottom: 1rem;
 }
 
@@ -22,12 +20,12 @@
   margin: 0 0 0.5rem;
   font-size: 1.75rem;
   font-weight: 600;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
 }
 
 .subtitle {
   margin: 0;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 /* Error Banner */
@@ -36,10 +34,10 @@
   align-items: center;
   gap: 0.75rem;
   padding: 1rem;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
+  background: var(--el-error-soft);
+  border: 1px solid var(--el-error-line);
   border-radius: 8px;
-  color: #b91c1c;
+  color: var(--el-error);
   margin-bottom: 1.5rem;
   cursor: pointer;
 }
@@ -63,8 +61,8 @@
 
 .section-header h2 {
   margin: 0;
-  font-size: 1.25rem;
-  color: var(--text-color, #1a1a2e);
+  font-size: 1.375rem;
+  color: var(--el-text);
 }
 
 .refresh-btn {
@@ -73,16 +71,16 @@
   justify-content: center;
   width: 2.5rem;
   height: 2.5rem;
-  border: 1px solid var(--surface-border, #dee2e6);
+  border: 1px solid var(--el-border);
   border-radius: 50%;
-  background: var(--surface-card, #fff);
+  background: var(--el-surface);
   cursor: pointer;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 .refresh-btn:hover:not(:disabled) {
-  background: var(--surface-hover, #f8f9fa);
-  color: var(--primary-500, #3b82f6);
+  background: var(--el-surface-hover);
+  color: var(--el-action);
 }
 
 .refresh-btn .spinning {
@@ -100,27 +98,27 @@
 .empty-state {
   text-align: center;
   padding: 3rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 .loading-state .spinner {
   width: 32px;
   height: 32px;
-  border: 3px solid var(--surface-border, #dee2e6);
-  border-top-color: var(--primary-500, #3b82f6);
+  border: 3px solid var(--el-border);
+  border-top-color: var(--el-action);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
   margin: 0 auto 1rem;
 }
 
-.empty-state .material-icons {
+.empty-state elohim-icon {
   font-size: 3rem;
   opacity: 50%;
 }
 
 .empty-state h3 {
   margin: 1rem 0 0.5rem;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
 }
 
 /* Requests List */
@@ -131,15 +129,15 @@
 }
 
 .request-card {
-  background: var(--surface-card, #fff);
-  border: 1px solid var(--surface-border, #dee2e6);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 12px;
   padding: 1.5rem;
   transition: box-shadow 0.2s;
 }
 
 .request-card:hover {
-  box-shadow: 0 2px 12px rgb(0 0 0 / 8%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .request-card.already-attested {
@@ -162,38 +160,38 @@
 .masked-identity {
   font-size: 1.125rem;
   font-weight: 600;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
   font-family: monospace;
 }
 
 .doorway-name {
   font-size: 0.8rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 .priority-badge {
   padding: 0.25rem 0.75rem;
-  background: var(--surface-ground, #f8f9fa);
+  background: var(--el-ground);
   border-radius: 999px;
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 .priority-badge.urgent {
-  background: #fef9c3;
-  color: #854d0e;
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
 }
 
 .request-progress {
   margin-bottom: 1rem;
   font-size: 0.875rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 .progress-bar {
   height: 6px;
-  background: var(--surface-ground, #f8f9fa);
+  background: var(--el-ground);
   border-radius: 3px;
   margin-top: 0.5rem;
   overflow: hidden;
@@ -205,7 +203,7 @@
 
 .progress-fill {
   height: 100%;
-  background: var(--primary-500, #3b82f6);
+  background: var(--el-action);
   border-radius: 3px;
   transition: width 0.3s;
 }
@@ -221,10 +219,10 @@
   align-items: center;
   gap: 0.25rem;
   font-size: 0.8rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
-.meta-item .material-icons {
+.meta-item elohim-icon {
   font-size: 0.875rem;
 }
 
@@ -237,7 +235,7 @@
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  color: #22c55e;
+  color: var(--el-success);
   font-size: 0.875rem;
   font-weight: 500;
 }
@@ -263,25 +261,25 @@
 }
 
 .btn-primary {
-  background: var(--primary-500, #3b82f6);
+  background: var(--el-action);
   color: var(--el-on-action);
 }
 
 .btn-primary:not(:disabled):hover {
-  background: var(--primary-600, #2563eb);
+  background: var(--el-action-hover);
 }
 
 .btn-secondary {
-  background: var(--surface-ground, #f8f9fa);
-  color: var(--text-color, #1a1a2e);
-  border: 1px solid var(--surface-border, #dee2e6);
+  background: var(--el-ground);
+  color: var(--el-text);
+  border: 1px solid var(--el-border);
 }
 
 .btn-secondary:not(:disabled):hover {
-  background: var(--surface-hover, #e9ecef);
+  background: var(--el-surface-hover);
 }
 
-.btn .material-icons {
+.btn elohim-icon {
   font-size: 1rem;
 }
 
@@ -289,13 +287,13 @@
 .interview-progress {
   margin-bottom: 2rem;
   font-size: 0.875rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 /* Question Card */
 .question-card {
-  background: var(--surface-card, #fff);
-  border: 1px solid var(--surface-border, #dee2e6);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 12px;
   padding: 2rem;
   margin-bottom: 1rem;
@@ -306,19 +304,19 @@
   align-items: center;
   gap: 0.5rem;
   margin-bottom: 1rem;
-  color: var(--primary-500, #3b82f6);
+  color: var(--el-action);
   font-size: 0.875rem;
   font-weight: 500;
 }
 
-.question-type .material-icons {
+.question-type elohim-icon {
   font-size: 1.125rem;
 }
 
 .question-text {
   margin: 0 0 1rem;
   font-size: 1.25rem;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
   line-height: 1.4;
 }
 
@@ -327,15 +325,15 @@
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.75rem;
-  background: var(--surface-ground, #f8f9fa);
+  background: var(--el-ground);
   border-radius: 8px;
   margin-bottom: 1.5rem;
   font-size: 0.875rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
-.question-context .material-icons {
-  color: #eab308;
+.question-context elohim-icon {
+  color: var(--el-caution);
   font-size: 1rem;
   flex-shrink: 0;
 }
@@ -344,13 +342,13 @@
   display: block;
   font-weight: 500;
   margin-bottom: 0.5rem;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
 }
 
 .answer-input textarea {
   width: 100%;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--surface-border, #dee2e6);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   font-size: 1rem;
   font-family: inherit;
@@ -358,9 +356,9 @@
 }
 
 .answer-input textarea:focus {
-  border-color: var(--primary-400, #60a5fa);
+  border-color: var(--el-action);
   outline: none;
-  box-shadow: 0 0 0 3px var(--primary-100, #dbeafe);
+  box-shadow: 0 0 0 3px var(--el-action-soft);
 }
 
 .question-actions {
@@ -376,32 +374,32 @@
   padding: 0.5rem 1rem;
   background: none;
   border: none;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
   font-size: 0.875rem;
   cursor: pointer;
 }
 
 .abandon-btn:hover {
-  color: #ef4444;
+  color: var(--el-error);
 }
 
 /* Attestation Section */
 .attestation-section {
-  background: var(--surface-card, #fff);
-  border: 1px solid var(--surface-border, #dee2e6);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 12px;
   padding: 2rem;
 }
 
 .attestation-section h2 {
   margin: 0 0 0.5rem;
-  font-size: 1.25rem;
-  color: var(--text-color, #1a1a2e);
+  font-size: 1.375rem;
+  color: var(--el-text);
 }
 
 .section-description {
   margin: 0 0 1.5rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
 /* Decision Selector */
@@ -417,44 +415,44 @@
   align-items: flex-start;
   gap: 0.75rem;
   padding: 1rem;
-  border: 2px solid var(--surface-border, #dee2e6);
+  border: 2px solid var(--el-border);
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.2s;
 }
 
 .decision-option:hover {
-  border-color: var(--primary-400, #60a5fa);
-  background: var(--primary-50, #eff6ff);
+  border-color: var(--el-action);
+  background: var(--el-action-soft);
 }
 
 .decision-option.selected {
-  border-color: var(--primary-500, #3b82f6);
-  background: var(--primary-50, #eff6ff);
+  border-color: var(--el-action);
+  background: var(--el-action-soft);
 }
 
 .decision-option input[type='radio'] {
   display: none;
 }
 
-.decision-option .material-icons {
+.decision-option elohim-icon {
   font-size: 1.5rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
 }
 
-.decision-option.selected .material-icons {
-  color: var(--primary-500, #3b82f6);
+.decision-option.selected elohim-icon {
+  color: var(--el-action);
 }
 
 .decision-label {
   font-weight: 600;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
   display: block;
 }
 
 .decision-description {
   font-size: 0.875rem;
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
   display: block;
 }
 
@@ -466,11 +464,11 @@
 .confidence-section label {
   display: block;
   margin-bottom: 0.75rem;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
 }
 
 .confidence-label {
-  color: var(--text-color-secondary, #6c757d);
+  color: var(--el-text-muted);
   font-weight: normal;
 }
 
@@ -479,7 +477,7 @@
   height: 8px;
   border-radius: 4px;
   appearance: none;
-  background: var(--surface-ground, #f8f9fa);
+  background: var(--el-ground);
 }
 
 .confidence-slider::-webkit-slider-thumb {
@@ -487,7 +485,7 @@
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: var(--primary-500, #3b82f6);
+  background: var(--el-action);
   cursor: pointer;
   border: 2px solid white;
   box-shadow: 0 2px 4px rgb(0 0 0 / 20%);
@@ -502,13 +500,13 @@
   display: block;
   font-weight: 500;
   margin-bottom: 0.5rem;
-  color: var(--text-color, #1a1a2e);
+  color: var(--el-text);
 }
 
 .notes-section textarea {
   width: 100%;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--surface-border, #dee2e6);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   font-size: 1rem;
   font-family: inherit;
@@ -523,27 +521,28 @@
 }
 
 .decision-affirm {
-  background: #22c55e;
+  background: var(--el-success);
 }
 
 .decision-affirm:not(:disabled):hover {
-  background: #16a34a;
+  background: var(--el-success);
 }
 
 .decision-deny {
-  background: #ef4444;
+  background: var(--el-error);
 }
 
 .decision-deny:not(:disabled):hover {
-  background: #dc2626;
+  background: var(--el-error);
 }
 
 .decision-abstain {
-  background: #6b7280;
+  background: var(--el-surface-3);
+  color: var(--el-text-strong);
 }
 
 .decision-abstain:not(:disabled):hover {
-  background: #4b5563;
+  background: var(--el-surface-3);
 }
 
 /* Spinner */
@@ -556,25 +555,10 @@
   animation: spin 0.8s linear infinite;
 }
 
-/* Dark Theme */
-:host-context(.dark-theme) .interview-header h1,
-:host-context(.dark-theme) .section-header h2,
-:host-context(.dark-theme) .question-text,
-:host-context(.dark-theme) .attestation-section h2 {
-  color: #fff;
-}
-
-:host-context(.dark-theme) .request-card,
-:host-context(.dark-theme) .question-card,
-:host-context(.dark-theme) .attestation-section {
-  background: #1e1e2e;
-  border-color: #3a3a4a;
-}
-
 /* Responsive */
 @media (width <= 640px) {
   .interview-container {
-    padding: 1rem;
+    padding-block: 1rem;
   }
 
   .request-meta {

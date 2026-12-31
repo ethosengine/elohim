@@ -4,12 +4,7 @@ import { of } from 'rxjs';
 import type { ContentMasteryView } from '@elohim/storage-client/generated';
 import { LAMAD_STORAGE_API } from '../interfaces/storage.interface';
 
-import {
-  MasteryService,
-  MasteryLevels,
-  MasteryLevelType,
-  MASTERY_LEVEL_ORDER,
-} from './mastery.service';
+import { MasteryService } from './mastery.service';
 import { vi } from 'vitest';
 
 describe('MasteryService', () => {
@@ -51,30 +46,6 @@ describe('MasteryService', () => {
 
   it('should be created', () => {
     expect(service).toBeTruthy();
-  });
-
-  describe('MasteryLevels constants', () => {
-    it('should have all Bloom taxonomy levels', () => {
-      expect(MasteryLevels.NOT_STARTED).toBe('not_started');
-      expect(MasteryLevels.AWARE).toBe('aware');
-      expect(MasteryLevels.UNDERSTANDING).toBe('understanding');
-      expect(MasteryLevels.APPLYING).toBe('applying');
-      expect(MasteryLevels.ANALYZING).toBe('analyzing');
-      expect(MasteryLevels.EVALUATING).toBe('evaluating');
-      expect(MasteryLevels.MASTERED).toBe('mastered');
-    });
-  });
-
-  describe('MASTERY_LEVEL_ORDER', () => {
-    it('should order levels correctly', () => {
-      expect(MASTERY_LEVEL_ORDER.not_started).toBe(0);
-      expect(MASTERY_LEVEL_ORDER.aware).toBe(1);
-      expect(MASTERY_LEVEL_ORDER.understanding).toBe(2);
-      expect(MASTERY_LEVEL_ORDER.applying).toBe(3);
-      expect(MASTERY_LEVEL_ORDER.analyzing).toBe(4);
-      expect(MASTERY_LEVEL_ORDER.evaluating).toBe(5);
-      expect(MASTERY_LEVEL_ORDER.mastered).toBe(6);
-    });
   });
 
   describe('getMasteryForHuman', () => {
@@ -150,23 +121,6 @@ describe('MasteryService', () => {
       }));
   });
 
-  describe('getMasteryAtLevel', () => {
-    it('should fetch mastery records at or above minimum level', () =>
-      new Promise<void>(done => {
-        const mockRecords = [createMockMastery({ masteryLevel: 'applying' })];
-        storageApiSpy.getMasteryRecords.mockReturnValue(of(mockRecords));
-
-        service.getMasteryAtLevel('human-1', 'understanding').subscribe(records => {
-          expect(records).toEqual(mockRecords);
-          expect(storageApiSpy.getMasteryRecords).toHaveBeenCalledWith({
-            humanId: 'human-1',
-            minLevel: 'understanding',
-          });
-          done();
-        });
-      }));
-  });
-
   describe('getRefreshNeeded', () => {
     it('should fetch content needing refresh', () =>
       new Promise<void>(done => {
@@ -205,15 +159,15 @@ describe('MasteryService', () => {
   describe('updateMasteryLevel', () => {
     it('should update mastery level directly', () =>
       new Promise<void>(done => {
-        const updatedMastery = createMockMastery({ masteryLevel: 'mastered' });
+        const updatedMastery = createMockMastery({ masteryLevel: 'apply' });
         storageApiSpy.upsertMastery.mockReturnValue(of(updatedMastery));
 
-        service.updateMasteryLevel('human-1', 'content-1', 'mastered').subscribe(result => {
-          expect(result.masteryLevel).toBe('mastered');
+        service.updateMasteryLevel('human-1', 'content-1', 'apply').subscribe(result => {
+          expect(result.masteryLevel).toBe('apply');
           expect(storageApiSpy.upsertMastery).toHaveBeenCalledWith({
             humanId: 'human-1',
             contentId: 'content-1',
-            masteryLevel: 'mastered',
+            masteryLevel: 'apply',
           });
           done();
         });
@@ -250,64 +204,6 @@ describe('MasteryService', () => {
       }));
   });
 
-  describe('isMasteryAtLeast', () => {
-    it('should return true when level1 equals level2', () => {
-      expect(service.isMasteryAtLeast('understanding', 'understanding')).toBe(true);
-    });
-
-    it('should return true when level1 is higher than level2', () => {
-      expect(service.isMasteryAtLeast('mastered', 'aware')).toBe(true);
-      expect(service.isMasteryAtLeast('applying', 'understanding')).toBe(true);
-    });
-
-    it('should return false when level1 is lower than level2', () => {
-      expect(service.isMasteryAtLeast('aware', 'mastered')).toBe(false);
-      expect(service.isMasteryAtLeast('understanding', 'applying')).toBe(false);
-    });
-
-    it('should return true for mastered vs any level', () => {
-      expect(service.isMasteryAtLeast('mastered', 'not_started')).toBe(true);
-      expect(service.isMasteryAtLeast('mastered', 'mastered')).toBe(true);
-    });
-
-    it('should return true for not_started vs not_started', () => {
-      expect(service.isMasteryAtLeast('not_started', 'not_started')).toBe(true);
-    });
-  });
-
-  describe('getNextLevel', () => {
-    it('should return next level in progression', () => {
-      expect(service.getNextLevel('not_started')).toBe('aware');
-      expect(service.getNextLevel('aware')).toBe('understanding');
-      expect(service.getNextLevel('understanding')).toBe('applying');
-      expect(service.getNextLevel('applying')).toBe('analyzing');
-      expect(service.getNextLevel('analyzing')).toBe('evaluating');
-      expect(service.getNextLevel('evaluating')).toBe('mastered');
-    });
-
-    it('should return null for mastered level', () => {
-      expect(service.getNextLevel('mastered')).toBeNull();
-    });
-  });
-
-  describe('getMasteryProgress', () => {
-    it('should return 0% for not_started', () => {
-      expect(service.getMasteryProgress('not_started')).toBe(0);
-    });
-
-    it('should return 100% for mastered', () => {
-      expect(service.getMasteryProgress('mastered')).toBe(100);
-    });
-
-    it('should return intermediate percentages for other levels', () => {
-      expect(service.getMasteryProgress('aware')).toBe(17); // 1/6 * 100 rounded
-      expect(service.getMasteryProgress('understanding')).toBe(33); // 2/6 * 100 rounded
-      expect(service.getMasteryProgress('applying')).toBe(50); // 3/6 * 100 rounded
-      expect(service.getMasteryProgress('analyzing')).toBe(67); // 4/6 * 100 rounded
-      expect(service.getMasteryProgress('evaluating')).toBe(83); // 5/6 * 100 rounded
-    });
-  });
-
   describe('hasStarted', () => {
     it('should return false for null mastery', () => {
       expect(service.hasStarted(null)).toBe(false);
@@ -321,48 +217,6 @@ describe('MasteryService', () => {
     it('should return true for any level above not_started', () => {
       expect(service.hasStarted(createMockMastery({ masteryLevel: 'aware' }))).toBe(true);
       expect(service.hasStarted(createMockMastery({ masteryLevel: 'mastered' }))).toBe(true);
-    });
-  });
-
-  describe('isMastered', () => {
-    it('should return false for null mastery', () => {
-      expect(service.isMastered(null)).toBe(false);
-    });
-
-    it('should return false for non-mastered levels', () => {
-      expect(service.isMastered(createMockMastery({ masteryLevel: 'not_started' }))).toBe(false);
-      expect(service.isMastered(createMockMastery({ masteryLevel: 'evaluating' }))).toBe(false);
-    });
-
-    it('should return true for mastered level', () => {
-      expect(service.isMastered(createMockMastery({ masteryLevel: 'mastered' }))).toBe(true);
-    });
-  });
-
-  describe('sortByLevel', () => {
-    it('should sort records by level descending', () => {
-      const records = [
-        createMockMastery({ contentId: 'a', masteryLevel: 'aware' }),
-        createMockMastery({ contentId: 'b', masteryLevel: 'mastered' }),
-        createMockMastery({ contentId: 'c', masteryLevel: 'understanding' }),
-      ];
-
-      const sorted = service.sortByLevel(records);
-
-      expect(sorted[0].contentId).toBe('b'); // mastered
-      expect(sorted[1].contentId).toBe('c'); // understanding
-      expect(sorted[2].contentId).toBe('a'); // aware
-    });
-
-    it('should not mutate original array', () => {
-      const records = [
-        createMockMastery({ contentId: 'a', masteryLevel: 'aware' }),
-        createMockMastery({ contentId: 'b', masteryLevel: 'mastered' }),
-      ];
-
-      service.sortByLevel(records);
-
-      expect(records[0].contentId).toBe('a');
     });
   });
 

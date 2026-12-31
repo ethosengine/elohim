@@ -1,10 +1,8 @@
 /**
  * Library B designed story — elohim-gate-feedback-trigger
  *
- * Binds the Elohim brand tokens to `<elohim-gate-feedback-trigger>` via
- * story-decorator overrides. The primitive itself is NEVER modified — binding
- * happens via `--elohim-gate-trigger-*` and `--elohim-gate-modal-*` CSS custom
- * properties mapped to `--el-*`.
+ * The brand comes from projects/graphos/tokens, which .storybook/preview.ts applies to
+ * every Designed story. A story picks a theme and binds nothing.
  */
 
 import type { Meta, StoryObj } from '@storybook/web-components';
@@ -12,9 +10,7 @@ import { html } from 'lit';
 
 import 'elohim-core/register';
 
-// ---------------------------------------------------------------------------
-// Meta
-// ---------------------------------------------------------------------------
+import { inBothThemes, inTheme } from '../../foundations/__docs__/theme-frame';
 
 const meta: Meta = {
   title: 'Designed/Core/elohim-gate-feedback-trigger',
@@ -32,41 +28,49 @@ const meta: Meta = {
 export default meta;
 type Story = StoryObj;
 
+/** Where there is room for words, the button says what it does. */
+export const Labelled: Story = {
+  name: 'Labelled (both themes)',
+  decorators: [inBothThemes],
+  render: () => html`
+    <elohim-gate-feedback-trigger
+      content-id="designed-content-1"
+      label="Raise a concern"
+    ></elohim-gate-feedback-trigger>
+  `,
+};
+
+/** A refused send leaves the words in the dialog. Send anything to see it. */
+export const RefusedSend: Story = {
+  name: 'Refused send (the words stay)',
+  decorators: [inTheme('light')],
+  render: () => html`
+    <elohim-gate-feedback-trigger
+      content-id="designed-content-3"
+      label="Raise a concern"
+      .menuItems=${[
+        { type: 'feedback', label: 'Feedback', note: 'Anyone can read what you write here.' },
+      ]}
+      .onFeedbackSubmit=${() => Promise.reject(new Error('refused'))}
+    ></elohim-gate-feedback-trigger>
+  `,
+};
+
+/** In a crowded toolbar it is an ellipsis, named for a screen reader. */
+const ellipsis = () => html`
+  <div style="display: flex; justify-content: flex-end; min-block-size: 12rem;">
+    <elohim-gate-feedback-trigger content-id="designed-content-2"></elohim-gate-feedback-trigger>
+  </div>
+`;
+
 export const Light: Story = {
   name: 'Light (Linen)',
-  decorators: [
-    story => html`
-      <div data-theme="light" style="
-        font-family: var(--el-font-ui);
-        background: var(--el-ground);
-        padding: 1.5rem;
-        display: flex;
-        justify-content: flex-end;
-        min-block-size: 200px;
-      ">
-        ${story()}
-      </div>
-    `,
-  ],
-  render: () => html`<elohim-gate-feedback-trigger content-id="designed-content-1"></elohim-gate-feedback-trigger>`,
+  decorators: [inTheme('light')],
+  render: ellipsis,
 };
 
 export const Dark: Story = {
   name: 'Dark (Night)',
-  decorators: [
-    story => html`
-      <div data-theme="dark" style="
-        font-family: var(--el-font-ui);
-        background: var(--el-ground);
-        color: var(--el-text);
-        padding: 1.5rem;
-        display: flex;
-        justify-content: flex-end;
-        min-block-size: 200px;
-      ">
-        ${story()}
-      </div>
-    `,
-  ],
-  render: () => html`<elohim-gate-feedback-trigger content-id="designed-content-2"></elohim-gate-feedback-trigger>`,
+  decorators: [inTheme('dark')],
+  render: ellipsis,
 };

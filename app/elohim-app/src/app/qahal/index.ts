@@ -1,11 +1,8 @@
 /**
  * Community Module - Community Context App
  *
- * Human relationships, consent, governance, and community features.
- *
- * Routes:
- * - /community - Community home (future)
- * - /community/human - Community-specific profile (future)
+ * People, the households and groups they belong to, and how they decide together.
+ * Its pages are in community.routes.ts.
  */
 
 // Interfaces (abstract contracts for IoC)
@@ -34,7 +31,6 @@ export { FeedbackAggregateComponent } from './components/feedback-aggregate/feed
 export { ContributeStatementComponent } from './components/contribute-statement/contribute-statement.component';
 export { SensemakingPageComponent } from './components/sensemaking-page/sensemaking-page.component';
 export { GovernanceDispositionComponent } from './components/governance-disposition/governance-disposition.component';
-export { ProxyVoteNotificationComponent } from './components/proxy-vote-notification/proxy-vote-notification.component';
 export { ProxyVoteListComponent } from './components/proxy-vote-list/proxy-vote-list.component';
 
 // Services

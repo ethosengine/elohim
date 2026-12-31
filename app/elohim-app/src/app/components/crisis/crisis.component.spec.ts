@@ -35,10 +35,10 @@ describe('CrisisComponent', () => {
 
   it('should render four diagnosis cards', () => {
     const compiled = fixture.nativeElement;
-    const grid = compiled.querySelector('.card-grid');
+    const grid = compiled.querySelector('elohim-card-grid');
     expect(grid).toBeTruthy();
 
-    const cards = compiled.querySelectorAll('.card');
+    const cards = compiled.querySelectorAll('elohim-card-grid > article');
     expect(cards.length).toBe(4);
   });
 

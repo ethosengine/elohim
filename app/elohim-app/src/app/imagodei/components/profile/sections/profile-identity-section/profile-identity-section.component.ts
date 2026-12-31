@@ -1,38 +1,32 @@
-import { CommonModule } from '@angular/common';
-import { Component, input } from '@angular/core';
+import { Component, computed, input } from '@angular/core';
 
 // @coverage: 14.3% (2026-02-24)
 
-import {
-  type HumanProfile,
-  type ProfileReach,
-  getReachLabel,
-} from '../../../../models/identity.model';
+import { type HumanProfile, getReachDescription } from '../../../../models/identity.model';
 
 @Component({
   selector: 'app-profile-identity-section',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './profile-identity-section.component.html',
-  styleUrls: ['./profile-identity-section.component.css'],
+  styleUrl: '../../../identity-page.css',
 })
 export class ProfileIdentitySectionComponent {
   readonly profile = input.required<HumanProfile>();
 
-  getReachLabel(reach: ProfileReach | undefined): string {
-    return reach ? getReachLabel(reach) : 'Not set';
-  }
+  readonly reach = computed(() => {
+    const reach = this.profile().profileReach;
+    return (reach && getReachDescription(reach)) || 'You have not chosen yet';
+  });
 
-  formatDate(dateString: string | undefined): string {
-    if (!dateString) return 'Unknown';
-    try {
-      return new Date(dateString).toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      });
-    } catch {
-      return dateString;
-    }
+  readonly joined = computed(() => {
+    const date = new Date(this.profile().createdAt ?? '');
+    return Number.isNaN(date.getTime())
+      ? null
+      : date.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' });
+  });
+
+  /** Interests are kept as tags, such as naming-things. */
+  readable(affinity: string): string {
+    return affinity.replaceAll('-', ' ');
   }
 }

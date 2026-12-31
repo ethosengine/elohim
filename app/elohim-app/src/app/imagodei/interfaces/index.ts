@@ -12,3 +12,5 @@ export { STEWARDSHIP_POLICY } from './stewardship-policy.interface';
 export type { IStewardshipPolicy } from './stewardship-policy.interface';
 export { IDENTITY_API } from './identity.interface';
 export type { IIdentityApi } from './identity.interface';
+export { VISITOR_MASTERY } from './visitor-mastery.interface';
+export type { IVisitorMastery } from './visitor-mastery.interface';

@@ -86,27 +86,10 @@ describe('DOORWAY_ROUTES', () => {
     });
 
     describe('config route (path: "config")', () => {
-      it('should exist', () => {
+      it('goes to the dashboard, because there is nothing to configure here yet', () => {
         const route = children.find(r => r.path === 'config');
-        expect(route).toBeDefined();
-      });
-
-      it('should lazy-load DoorwayDashboardComponent', async () => {
-        const route = children.find(r => r.path === 'config')!;
-        const mod = await (route.loadComponent as () => Promise<unknown>)();
-        expect((mod as { name: string }).name).toContain('DoorwayDashboardComponent');
-      });
-
-      it('should carry a title', () => {
-        const route = children.find(r => r.path === 'config')!;
-        expect(route.data?.['title']).toBeTruthy();
-      });
-
-      it('should carry seo metadata', () => {
-        const route = children.find(r => r.path === 'config')!;
-        expect(route.data?.['seo']).toBeDefined();
-        expect(route.data?.['seo'].title).toBeTruthy();
-        expect(route.data?.['seo'].description).toBeTruthy();
+        expect(route?.redirectTo).toBe('');
+        expect(route?.loadComponent).toBeUndefined();
       });
     });
 

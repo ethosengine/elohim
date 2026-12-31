@@ -57,7 +57,7 @@ export class ElohimQahalRulesPanel extends CapabilityAwareElement(LitElement) {
       font-weight: 600;
       margin-block: 1rem 0.375rem;
       margin-inline: 0;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
     }
 
     ul {
@@ -84,19 +84,19 @@ export class ElohimQahalRulesPanel extends CapabilityAwareElement(LitElement) {
     dt {
       font-size: 0.75rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       text-transform: capitalize;
     }
 
     dd {
       font-size: 0.875rem;
       margin-inline-start: 0;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .meta-row {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-block-end: 0.375rem;
     }
 
@@ -106,7 +106,7 @@ export class ElohimQahalRulesPanel extends CapabilityAwareElement(LitElement) {
 
     .empty {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
     }
   `;

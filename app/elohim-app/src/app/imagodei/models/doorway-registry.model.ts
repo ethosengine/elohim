@@ -160,22 +160,22 @@ export const TRUST_TIER_THRESHOLDS = {
 export const TRUST_TIER_DISPLAY = {
   emerging: {
     name: 'Emerging',
-    color: '#888888',
+    color: 'var(--el-text-muted)',
     description: 'New doorway with limited history',
   },
   established: {
     name: 'Established',
-    color: '#4CAF50',
+    color: 'var(--el-success)',
     description: 'Proven reliability over 1 week',
   },
   trusted: {
     name: 'Trusted',
-    color: '#2196F3',
+    color: 'var(--el-info)',
     description: 'Strong track record over 1 month',
   },
   anchor: {
     name: 'Anchor',
-    color: '#9C27B0',
+    color: 'var(--el-action)',
     description: 'Core infrastructure with 6+ months uptime',
   },
 } as const;

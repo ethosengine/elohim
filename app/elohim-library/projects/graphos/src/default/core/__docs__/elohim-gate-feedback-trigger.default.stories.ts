@@ -27,9 +27,11 @@ const meta: Meta = {
 \`<elohim-gate-feedback-trigger>\` — governance feedback trigger with inline modal.
 
 Click the trigger button to open a dropdown menu (Flag, Challenge, Feedback, Report).
-Click a menu item to open the modal for that feedback type.
+Click a menu item to open the dialog for that feedback type. The dialog is a native modal.
+Set \`label\` to put words on the button instead of an ellipsis.
 Submit requires non-empty text in the modal textarea.
 Emits \`feedback-submit\` with the type and content ID.
+When \`onFeedbackSubmit\` returns a promise, the dialog keeps the words until it resolves.
 
 **Override surface:** \`--elohim-gate-trigger-*\`, \`--elohim-gate-modal-*\`.
 **Parts:** \`trigger-btn\`, \`menu\`, \`menu-item\`, \`modal-overlay\`, \`modal-panel\`, \`modal-title\`, \`modal-textarea\`, \`submit-btn\`, \`close-btn\`.
@@ -55,6 +57,18 @@ export const Default: Story = {
   `,
 };
 
+export const Labelled: Story = {
+  name: 'Labelled',
+  render: () => html`
+    <div style="padding: 1rem;">
+      <elohim-gate-feedback-trigger
+        content-id="test-content-1"
+        label="Raise a concern"
+      ></elohim-gate-feedback-trigger>
+    </div>
+  `,
+};
+
 export const Interactive: Story = {
   name: 'Interactive (click to open menu)',
   render: () => {
@@ -76,6 +90,23 @@ export const Interactive: Story = {
   },
 };
 
+/** A refused send leaves the words in the dialog. Send anything to see it. */
+export const RefusedSend: Story = {
+  name: 'Refused send (the words stay)',
+  render: () => html`
+    <div style="padding: 1rem;">
+      <elohim-gate-feedback-trigger
+        content-id="test-content-3"
+        label="Raise a concern"
+        .menuItems=${[
+          { type: 'feedback', label: 'Feedback', note: 'Anyone can read what you write here.' },
+        ]}
+        .onFeedbackSubmit=${() => Promise.reject(new Error('refused'))}
+      ></elohim-gate-feedback-trigger>
+    </div>
+  `,
+};
+
 export const WithCustomMenuItems: Story = {
   name: 'WithCustomMenuItems',
   render: () => html`
@@ -83,8 +114,8 @@ export const WithCustomMenuItems: Story = {
       <elohim-gate-feedback-trigger
         content-id="test-content-2"
         .menuItems=${[
-          { type: 'flag', label: 'Flag content', icon: '🚩' },
-          { type: 'challenge', label: 'Challenge accuracy', icon: '⚖️' },
+          { type: 'flag', label: 'Flag content' },
+          { type: 'challenge', label: 'Challenge accuracy' },
         ]}
       ></elohim-gate-feedback-trigger>
     </div>

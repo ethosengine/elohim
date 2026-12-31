@@ -27,6 +27,8 @@ import { html } from 'lit';
 import { ref } from 'lit/directives/ref.js';
 
 import 'elohim-core/register';
+
+import { inBothThemes } from '../../foundations/__docs__/theme-frame';
 import type { EprLinkResolution } from 'elohim-core';
 
 // ---------------------------------------------------------------------------
@@ -309,6 +311,25 @@ export const L4NoPreview: Story = {
       },
     },
   },
+};
+
+export const Card: Story = {
+  name: 'Card (display="card")',
+  decorators: [inBothThemes],
+  render: () => html`
+    <div style="max-inline-size: 24rem;">
+      <elohim-epr-link
+        epr="epr:manifesto"
+        display="card"
+        ${ref(
+          withResolution(3, {
+            title: 'Manifesto',
+            description: 'Why the protocol exists, and what it asks of the people in it.',
+          }),
+        )}
+      ></elohim-epr-link>
+    </div>
+  `,
 };
 
 // ---------------------------------------------------------------------------

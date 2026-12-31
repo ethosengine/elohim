@@ -1,49 +1,39 @@
-/* Call-to-action component styles */
-
-/* This component inherits styles from global atmospheric background */
-
-.cta-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1.5rem;
-  margin: 2rem 0;
+:host {
+  display: block;
 }
 
-.cta-actions app-epr-link {
-  max-width: 400px;
-  width: 100%;
+.love {
+  margin-block-end: var(--el-space-2xl);
+  padding: var(--el-space-xl) clamp(var(--el-space-md), 6vw, var(--el-space-2xl));
+  background: var(--el-action-soft);
+  border-radius: var(--el-radius-md);
 }
 
-/* Progressive stewardship ladder + closing rows */
-.cta-subhead {
-  font-size: 1.4rem;
-  margin: 2.5rem 0 0.5rem;
+.love app-epr-relationship-card {
+  display: block;
+  max-width: 30rem;
 }
 
-.cta-subnote {
+.standing {
+  font-family: var(--el-font-ui);
   font-size: 1rem;
-  color: var(--el-text);
-  margin-bottom: 1.5rem;
+  color: var(--el-text-muted);
 }
 
-.ladder {
-  text-align: left;
+.standing--here {
+  font-weight: 600;
+  color: var(--el-action);
 }
 
-.ai-onramp {
-  font-size: 0.95rem;
-  color: var(--el-text);
-  margin-top: 1.5rem;
+.next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--el-space-sm);
+  margin-block-end: var(--el-space-md);
 }
 
-.ai-onramp-link {
-  color: var(--el-link);
-  text-decoration: underline;
-}
-
-.cta-close {
-  font-weight: 700;
-  font-size: 1.25rem;
-  margin-top: 2rem;
+@media (width < 48rem) {
+  .next-steps {
+    flex-direction: column;
+  }
 }

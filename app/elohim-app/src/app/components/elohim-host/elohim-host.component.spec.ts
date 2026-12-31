@@ -37,7 +37,7 @@ describe('ElohimHostComponent', () => {
 
   it('should render the three bounded elohim roles', () => {
     const compiled = fixture.nativeElement;
-    const cardHeadings = compiled.querySelectorAll('.card-grid .card h3');
+    const cardHeadings = compiled.querySelectorAll('elohim-card-grid h4');
     const headingTexts = Array.from(cardHeadings).map(h => (h as HTMLElement).textContent);
     expect(headingTexts).toContain('Counsel');
     expect(headingTexts).toContain('Operator');

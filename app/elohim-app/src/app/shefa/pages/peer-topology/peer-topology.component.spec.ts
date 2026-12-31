@@ -1,9 +1,12 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { CollectiveService } from '@app/qahal/services/collective.service';
 
 import { environment } from '../../../../environments/environment';
 
@@ -14,6 +17,7 @@ const flushAsync = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 describe('PeerTopologyComponent', () => {
   let fixture: ComponentFixture<PeerTopologyComponent>;
   let http: HttpTestingController;
+  const listCollectives = () => of([{ id: 'adam', name: "Adam's household" }]);
 
   beforeEach(async () => {
     // Pin REST transport — service-level specs cover GraphQL separately.
@@ -23,7 +27,16 @@ describe('PeerTopologyComponent', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: SignedInPersonService, useValue: { require: () => ({ humanId: 'agent_M' }) } },
+        { provide: CollectiveService, useValue: { listCollectives } },
+        provideRouter([]),
+        {
+          provide: SignedInPersonService,
+          useValue: {
+            humanId: () => 'agent_M',
+            isSignedIn: () => true,
+            require: () => ({ humanId: 'agent_M' }),
+          },
+        },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(PeerTopologyComponent);
@@ -66,92 +79,26 @@ describe('PeerTopologyComponent', () => {
     expect(cards.length).toBe(2);
   });
 
-  it('toggles a per-household detail panel when its row is activated', async () => {
+  it('names each household from the records it has, and never by its id', async () => {
     fixture.detectChanges();
+    const edge = { online: true, myCidsHostedByThem: 1, theirCidsHostedByMe: 1, netDiff: 0 };
     http.expectOne('/api/v1/peer-topology').flush({
       agentCid: 'agent_M',
       edges: [
-        {
-          householdId: 'adam',
-          displayName: 'Adam',
-          online: true,
-          lastSyncSec: 42,
-          myCidsHostedByThem: 7,
-          theirCidsHostedByMe: 12,
-          netDiff: 5,
-          isCriticalForMe: true,
-        },
-        {
-          householdId: 'pete',
-          online: true,
-          lastSyncSec: 9,
-          myCidsHostedByThem: 4,
-          theirCidsHostedByMe: 8,
-          netDiff: 4,
-        },
+        { ...edge, householdId: 'adam' },
+        { ...edge, householdId: 'pete', displayName: 'The Petersens' },
+        { ...edge, householdId: 'zed' },
       ],
-      reciprocationCount: 2,
+      reciprocationCount: 3,
       resilienceCliffs: [],
       freshness: { state: 'live' },
     });
     await flushAsync();
     fixture.detectChanges();
-    const rows = fixture.nativeElement.querySelectorAll('[data-testid="peer-household-expand"]');
-    expect(rows.length).toBe(2);
-    expect(rows[0].getAttribute('role')).toBe('button');
-    expect(rows[0].getAttribute('tabindex')).toBe('0');
-    expect(rows[0].getAttribute('aria-expanded')).toBe('false');
-    // No panel until activated.
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="peer-household-detail-panel"]')
-    ).toBeNull();
-    rows[0].click();
-    fixture.detectChanges();
-    expect(rows[0].getAttribute('aria-expanded')).toBe('true');
-    const panel = fixture.nativeElement.querySelector(
-      '[data-testid="peer-household-detail-panel"]'
+    const names = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('h2')).map(h =>
+      h.textContent!.trim()
     );
-    expect(panel).toBeTruthy();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="peer-detail-last-sync"]')?.textContent
-    ).toContain('42');
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="peer-detail-critical-for-me"]')
-        ?.textContent
-    ).toContain('yes');
-    // Independent rows: the second row stays collapsed.
-    expect(rows[1].getAttribute('aria-expanded')).toBe('false');
-    rows[0].click();
-    fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="peer-household-detail-panel"]')
-    ).toBeNull();
-  });
-
-  it('expands a household detail panel on Enter keydown', async () => {
-    fixture.detectChanges();
-    http.expectOne('/api/v1/peer-topology').flush({
-      agentCid: 'agent_M',
-      edges: [
-        {
-          householdId: 'adam',
-          online: true,
-          myCidsHostedByThem: 7,
-          theirCidsHostedByMe: 12,
-        },
-      ],
-      reciprocationCount: 1,
-      resilienceCliffs: [],
-      freshness: { state: 'live' },
-    });
-    await flushAsync();
-    fixture.detectChanges();
-    const row = fixture.nativeElement.querySelector('[data-testid="peer-household-expand"]');
-    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    fixture.detectChanges();
-    expect(
-      fixture.nativeElement.querySelector('[data-testid="peer-household-detail-panel"]')
-    ).toBeTruthy();
+    expect(names).toEqual(["Adam's household", 'The Petersens', 'A household']);
   });
 
   it('shows the resilience cliff warning when cliffs are present', async () => {
@@ -165,6 +112,9 @@ describe('PeerTopologyComponent', () => {
     });
     await flushAsync();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[data-testid="peer-topology-cliff"]')).toBeTruthy();
+    const cliff = fixture.nativeElement.querySelector('[data-testid="peer-topology-cliff"]');
+    expect(cliff?.textContent.replace(/\s+/g, ' ')).toContain(
+      "Adam's household holds the only known copy of 3 things you made."
+    );
   });
 });

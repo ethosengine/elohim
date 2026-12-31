@@ -6,10 +6,10 @@
       flourishing is what's scarce. Wherever you stand, there's a next move:
     </p>
 
-    <div class="card-grid">
+    <elohim-card-grid>
       @for (audience of audiences; track audience.target) {
         <app-epr-relationship-card [relationship]="audience"></app-epr-relationship-card>
       }
-    </div>
+    </elohim-card-grid>
   </div>
 </section>

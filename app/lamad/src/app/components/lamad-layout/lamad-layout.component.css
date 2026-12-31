@@ -57,7 +57,6 @@
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
 }
 
 /* Remove padding for full-width components like lamad-home */
@@ -66,13 +65,10 @@
   max-width: 100%;
 }
 
-/* The step player owns the full viewport width (rails at both edges) and
-   scrolls the document, so it must not sit inside a clipped 1400px box —
-   overflow: hidden here would also defeat its sticky rails. */
+/* The step player owns the full viewport width (rails at both edges). */
 .lamad-main:has(app-path-navigator) {
   padding: 0;
   max-width: 100%;
-  overflow: visible;
 }
 
 /* Footer */

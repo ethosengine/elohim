@@ -1,0 +1,293 @@
+/* What the identity, account and doorway pages share, so that no page draws its own.
+   Headers, states, cards and tabs are elements from the design system: this file only lays
+   out what goes between them, and dresses the plain buttons and form fields inside them. */
+
+:host {
+  display: block;
+}
+
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--el-space-lg);
+  padding-block: var(--el-space-lg) var(--el-space-2xl);
+}
+
+.page elohim-page-header {
+  --elohim-page-header-space: 0;
+}
+
+.stack,
+.part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--el-space-sm);
+  align-content: start;
+}
+
+h2,
+h3,
+p,
+ul,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+
+/* A slotted heading or purpose line belongs to the element it sits in. */
+h2:not([slot]) {
+  font-size: 1.375rem;
+  font-weight: 600;
+}
+
+h3:not([slot]),
+elohim-card-grid h2:not([slot]) {
+  font-size: 1.125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+p:not([slot]) {
+  max-inline-size: 65ch;
+  overflow-wrap: anywhere;
+}
+
+ul:not(.plain),
+ol {
+  padding-inline-start: 1.5rem;
+}
+
+ul.plain {
+  padding: 0;
+  list-style: none;
+}
+
+ul.plain:not(.row) {
+  display: grid;
+  gap: var(--el-space-xs);
+}
+
+.quiet {
+  color: var(--el-text-muted);
+  font-size: 0.9375rem;
+}
+
+/* A panel for one thing, where a grid of cards would hold a single card. */
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--el-space-sm);
+  padding: var(--el-space-md);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  box-shadow: var(--el-shadow-soft);
+}
+
+.notice {
+  padding: var(--el-space-sm);
+  border: 1px solid var(--el-info-line);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-info-soft);
+  color: var(--el-info);
+}
+
+.notice.good {
+  border-color: var(--el-success-line);
+  background: var(--el-success-soft);
+  color: var(--el-success);
+}
+
+.notice.caution {
+  border-color: var(--el-caution-line);
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
+}
+
+.notice.problem {
+  border-color: var(--el-error-line);
+  background: var(--el-error-soft);
+  color: var(--el-error);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--el-space-2xs);
+  justify-self: start;
+  padding: 0.125rem var(--el-space-xs);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-surface-2);
+  color: var(--el-text);
+  font-size: 0.875rem;
+}
+
+.tag.good {
+  border-color: var(--el-success-line);
+  background: var(--el-success-soft);
+  color: var(--el-success);
+}
+
+.tag.caution {
+  border-color: var(--el-caution-line);
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
+}
+
+.row,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--el-space-xs) var(--el-space-sm);
+}
+
+.spread {
+  justify-content: space-between;
+}
+
+/* Names and their values, one pair to a line; the pair stacks when it runs out of room. */
+.facts {
+  display: grid;
+  gap: var(--el-space-xs);
+}
+
+.facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--el-space-sm);
+}
+
+.facts dt {
+  color: var(--el-text-muted);
+}
+
+.facts dd {
+  color: var(--el-text-strong);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* --- Controls ------------------------------------------------------------- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--el-space-xs);
+  min-block-size: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--el-surface-hover);
+  color: var(--el-text-strong);
+}
+
+.button.primary {
+  border-color: transparent;
+  background: var(--el-action);
+  color: var(--el-on-action);
+}
+
+.button.primary:hover {
+  background: var(--el-action-hover);
+}
+
+.button.grave {
+  border-color: var(--el-error-line);
+  background: var(--el-error-soft);
+  color: var(--el-error);
+}
+
+.button:disabled {
+  border-color: var(--el-border);
+  background: var(--el-surface-2);
+  color: var(--el-text-muted);
+  cursor: default;
+}
+
+.field {
+  display: grid;
+  gap: var(--el-space-2xs);
+}
+
+.field > label,
+.field > .label,
+legend {
+  padding: 0;
+  color: var(--el-text-strong);
+  font-weight: 500;
+}
+
+fieldset {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+legend + * {
+  margin-block-start: var(--el-space-xs);
+}
+
+input:not([type='checkbox'], [type='radio'], [type='range']),
+select,
+textarea {
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  font: inherit;
+}
+
+::placeholder {
+  color: var(--el-text-muted);
+  opacity: 1;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--el-space-xs);
+  min-block-size: 2.75rem;
+}
+
+.choice input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  accent-color: var(--el-action);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--el-space-xs) var(--el-space-md);
+}
+
+:is(.button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 40rem) {
+  .page {
+    gap: var(--el-space-md);
+    padding-block: var(--el-space-md) var(--el-space-xl);
+  }
+}

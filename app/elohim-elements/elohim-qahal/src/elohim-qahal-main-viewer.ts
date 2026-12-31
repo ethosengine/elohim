@@ -31,7 +31,7 @@ export class ElohimQahalMainViewer extends CapabilityAwareElement(LitElement) {
       display: block;
       padding-block: 1.5rem;
       padding-inline: 1.5rem;
-      background: var(--elohim-color-surface-0, #fff);
+      background: var(--elohim-color-surface-0, Canvas);
       block-size: 100%;
       overflow-y: auto;
     }

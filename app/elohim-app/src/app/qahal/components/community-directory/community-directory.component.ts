@@ -1,359 +1,221 @@
-import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { Router } from '@angular/router';
+import 'elohim-core/register';
 
-import { forkJoin } from 'rxjs';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, OnInit, computed, inject } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 
+import {
+  CommunityRecordsService,
+  type CollectiveEntry,
+  type HumanEntry,
+} from '../../services/community-records.service';
+import { namedFirst, shownName } from '../../utils/shown-name';
+import { CollectiveCardComponent } from '../collective-card/collective-card.component';
 import { FaceCardComponent } from '../face-card/face-card.component';
 
-import type {
-  CollectiveView,
-  CollectiveParticipationView,
-  HumanView,
-} from '@elohim/storage-client/generated';
-
-/**
- * Type aliases for clarity within directory context.
- */
-export type HumanEntry = HumanView;
-export type CollectiveEntry = CollectiveView;
-export type ParticipantEntry = CollectiveParticipationView;
+export type {
+  CollectiveEntry,
+  HumanEntry,
+  ParticipantEntry,
+} from '../../services/community-records.service';
 
 export type DirectoryView = 'all' | 'households' | 'groups';
 
-interface ListResponse<T> {
-  items: T[];
-  count: number;
-}
-
 /**
- * CommunityDirectoryComponent - Browse community members by view mode
- *
- * Three views toggled by tabs:
- * - All: flat grid of face cards with household subtitle
- * - Households: grouped by household, with "Individuals" overflow
- * - Groups: grouped by collective with description and role tags
+ * Everyone here, and the households and groups they belong to. Each household and
+ * group leads to its own page. The chosen view is in the address (`?view=`), so
+ * coming back from a group returns to it.
  */
 @Component({
   selector: 'app-community-directory',
   standalone: true,
-  imports: [CommonModule, FaceCardComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [CollectiveCardComponent, FaceCardComponent],
+  providers: [CommunityRecordsService],
   template: `
-    <div class="directory">
-      <h1>Community Directory</h1>
+    <elohim-page-header>
+      <h1 slot="heading">Community directory</h1>
+      <p slot="purpose">The people here, and the households and groups they belong to.</p>
+    </elohim-page-header>
 
-      <div class="tabs" role="tablist">
-        @for (tab of tabs; track tab.value) {
-          <button
-            role="tab"
-            type="button"
-            class="tab"
-            [class.active]="activeView() === tab.value"
-            [attr.aria-selected]="activeView() === tab.value"
-            (click)="activeView.set(tab.value)"
-            [attr.data-testid]="'tab-' + tab.value"
-          >
-            {{ tab.label }}
-          </button>
-        }
-      </div>
+    <elohim-subnav label="Show" tabs>
+      @for (tab of tabs; track tab.value) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'directory-tab-' + tab.value"
+          aria-controls="directory-panel"
+          [attr.aria-selected]="activeView() === tab.value"
+          [attr.data-testid]="'tab-' + tab.value"
+          (click)="show(tab.value)"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </elohim-subnav>
 
-      @if (loading()) {
-        <div class="loading" data-testid="loading-indicator">Loading directory...</div>
+    <div
+      id="directory-panel"
+      class="panel"
+      role="tabpanel"
+      [attr.aria-labelledby]="'directory-tab-' + activeView()"
+    >
+      @if (state(); as state) {
+        <elohim-state-panel
+          [attr.state]="state"
+          [attr.data-testid]="state === 'loading' ? 'loading-indicator' : null"
+          (retry)="records.load()"
+        >
+          @switch (state) {
+            @case ('loading') {
+              <h2 slot="heading">Gathering the directory</h2>
+            }
+            @case ('empty') {
+              <h2 slot="heading">{{ emptyWords() }}</h2>
+              <p>People and groups show here once they share themselves with this community.</p>
+            }
+            @default {
+              <h2 slot="heading">We couldn't load the directory</h2>
+              <p>This does not mean nobody is here. Try again in a moment.</p>
+            }
+          }
+        </elohim-state-panel>
       } @else {
-        <!-- All view -->
-        @if (activeView() === 'all') {
-          <div class="card-grid" data-testid="all-view">
-            @for (human of humans(); track human.id) {
-              <app-face-card
-                [humanId]="human.id"
-                [displayName]="human.displayName"
-                [profilePhotoUrl]="human.profilePhotoUrl"
-                [subtitle]="humanHousehold().get(human.id) ?? null"
-                (selected)="onHumanSelected($event)"
-              />
-            } @empty {
-              <p class="empty">No community members found.</p>
-            }
-          </div>
-        }
-
-        <!-- Households view -->
-        @if (activeView() === 'households') {
-          <div data-testid="households-view">
-            @for (household of households(); track household.id) {
-              <section class="group-section">
-                <h2 class="group-header">{{ household.name }}</h2>
-                <div class="card-grid">
-                  @for (
-                    participant of participantsByCollective().get(household.id) ?? [];
-                    track participant.id
-                  ) {
-                    <app-face-card
-                      [humanId]="participant.humanId"
-                      [displayName]="humanNameMap().get(participant.humanId) ?? participant.humanId"
-                      [profilePhotoUrl]="humanPhotoMap().get(participant.humanId) ?? null"
-                      [roleTag]="participant.roleContext"
-                      (selected)="onHumanSelected($event)"
-                    />
-                  }
-                </div>
-              </section>
-            }
-
-            @if (individualsNotInHousehold().length > 0) {
-              <section class="group-section">
-                <h2 class="group-header">Individuals</h2>
-                <div class="card-grid">
-                  @for (human of individualsNotInHousehold(); track human.id) {
-                    <app-face-card
-                      [humanId]="human.id"
-                      [displayName]="human.displayName"
-                      [profilePhotoUrl]="human.profilePhotoUrl"
-                      (selected)="onHumanSelected($event)"
-                    />
-                  }
-                </div>
-              </section>
-            }
-          </div>
-        }
-
-        <!-- Groups view -->
-        @if (activeView() === 'groups') {
-          <div data-testid="groups-view">
-            @for (group of groups(); track group.id) {
-              <section class="group-section">
-                <h2 class="group-header">{{ group.name }}</h2>
-                @if (group.description) {
-                  <p class="group-description">{{ group.description }}</p>
+        @switch (activeView()) {
+          @case ('all') {
+            <elohim-card-grid surface data-testid="all-view">
+              @for (human of people(); track human.id) {
+                <app-face-card
+                  [humanId]="human.id"
+                  [displayName]="human.displayName"
+                  [profilePhotoUrl]="human.profilePhotoUrl ?? null"
+                  [subtitle]="humanHousehold().get(human.id) ?? null"
+                  [bio]="human.bio ?? null"
+                  [interests]="human.affinities ?? []"
+                />
+              }
+            </elohim-card-grid>
+          }
+          @case ('households') {
+            <div class="stack" data-testid="households-view">
+              <elohim-card-grid surface>
+                @for (household of peopledFirst(households()); track household.id) {
+                  <app-collective-card [collective]="household" />
                 }
-                <div class="card-grid">
-                  @for (
-                    participant of participantsByCollective().get(group.id) ?? [];
-                    track participant.id
-                  ) {
-                    <app-face-card
-                      [humanId]="participant.humanId"
-                      [displayName]="humanNameMap().get(participant.humanId) ?? participant.humanId"
-                      [profilePhotoUrl]="humanPhotoMap().get(participant.humanId) ?? null"
-                      [roleTag]="participant.roleContext"
-                      (selected)="onHumanSelected($event)"
-                    />
-                  }
-                </div>
-              </section>
-            } @empty {
-              <p class="empty">No groups found.</p>
-            }
-          </div>
+              </elohim-card-grid>
+              @if (individualsNotInHousehold().length > 0) {
+                <section>
+                  <elohim-page-header variant="section">
+                    <h2 slot="heading">Not in a household here</h2>
+                  </elohim-page-header>
+                  <elohim-card-grid surface>
+                    @for (human of individualsNotInHousehold(); track human.id) {
+                      <app-face-card
+                        [humanId]="human.id"
+                        [displayName]="human.displayName"
+                        [profilePhotoUrl]="human.profilePhotoUrl ?? null"
+                        [bio]="human.bio ?? null"
+                      />
+                    }
+                  </elohim-card-grid>
+                </section>
+              }
+            </div>
+          }
+          @case ('groups') {
+            <elohim-card-grid surface data-testid="groups-view">
+              @for (group of peopledFirst(groups()); track group.id) {
+                <app-collective-card [collective]="group" />
+              }
+            </elohim-card-grid>
+          }
         }
       }
     </div>
   `,
-  styles: [
-    `
-      .directory {
-        max-width: 960px;
-        margin: 0 auto;
-        padding: 1.5rem;
-      }
+  styles: `
+    .panel {
+      padding-block-start: var(--el-space-md);
+    }
 
-      h1 {
-        font-size: 1.75rem;
-        margin: 0 0 1.5rem 0;
-        color: var(--el-text-strong);
-      }
-
-      .tabs {
-        display: flex;
-        gap: 0.25rem;
-        margin-bottom: 1.5rem;
-        border-bottom: 2px solid var(--el-border);
-        padding-bottom: 0;
-      }
-
-      .tab {
-        padding: 0.625rem 1.25rem;
-        border: none;
-        background: none;
-        cursor: pointer;
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--el-text);
-        border-bottom: 2px solid transparent;
-        margin-bottom: -2px;
-        transition:
-          color 0.15s,
-          border-color 0.15s;
-        font-family: inherit;
-      }
-
-      .tab:hover {
-        color: var(--el-text-strong);
-      }
-
-      .tab.active {
-        color: var(--el-action);
-        border-bottom-color: var(--el-action);
-      }
-
-      .card-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-        gap: 0.75rem;
-      }
-
-      .group-section {
-        margin-bottom: 2rem;
-      }
-
-      .group-header {
-        font-size: 1.125rem;
-        margin: 0 0 0.75rem 0;
-        color: var(--el-text-strong);
-        padding-bottom: 0.375rem;
-        border-bottom: 1px solid var(--el-border);
-      }
-
-      .group-description {
-        font-size: 0.8125rem;
-        color: var(--el-text);
-        margin: -0.375rem 0 0.75rem 0;
-        line-height: 1.5;
-      }
-
-      .loading {
-        text-align: center;
-        padding: 3rem;
-        color: var(--el-text);
-      }
-
-      .empty {
-        text-align: center;
-        color: var(--el-text);
-        grid-column: 1 / -1;
-        padding: 2rem;
-      }
-    `,
-  ],
+    .stack {
+      display: grid;
+      gap: var(--el-space-xl);
+    }
+  `,
 })
 export class CommunityDirectoryComponent implements OnInit {
-  private readonly http = inject(HttpClient);
+  protected readonly records = inject(CommunityRecordsService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  private readonly query = toSignal(this.route.queryParamMap);
 
-  readonly tabs: { label: string; value: DirectoryView }[] = [
-    { label: 'All', value: 'all' },
+  readonly tabs: readonly { label: string; value: DirectoryView }[] = [
+    { label: 'People', value: 'all' },
     { label: 'Households', value: 'households' },
     { label: 'Groups', value: 'groups' },
   ];
 
-  readonly humans = signal<HumanEntry[]>([]);
-  readonly households = signal<CollectiveEntry[]>([]);
-  readonly groups = signal<CollectiveEntry[]>([]);
-  readonly participantsByCollective = signal<Map<string, ParticipantEntry[]>>(new Map());
-  readonly activeView = signal<DirectoryView>('all');
-  readonly loading = signal(true);
-
-  /** Map humanId -> display name for participant lookups */
-  readonly humanNameMap = computed(() => {
-    const m = new Map<string, string>();
-    for (const h of this.humans()) {
-      m.set(h.id, h.displayName);
-    }
-    return m;
+  readonly activeView = computed<DirectoryView>(() => {
+    const asked = this.query()?.get('view');
+    return this.tabs.find(tab => tab.value === asked)?.value ?? 'all';
   });
 
-  /** Map humanId -> profilePhotoUrl for participant lookups */
-  readonly humanPhotoMap = computed(() => {
-    const m = new Map<string, string | null>();
-    for (const h of this.humans()) {
-      m.set(h.id, h.profilePhotoUrl);
-    }
-    return m;
-  });
+  readonly humans = this.records.humans;
+  readonly households = this.records.households;
+  readonly groups = this.records.groups;
+  readonly participantsByCollective = this.records.participantsByCollective;
+  readonly loading = this.records.loading;
 
-  /** Map humanId -> household name for subtitle in "all" view */
-  readonly humanHousehold = computed(() => {
-    const m = new Map<string, string>();
-    const householdList = this.households();
-    const participantsMap = this.participantsByCollective();
-
-    for (const household of householdList) {
-      const participants = participantsMap.get(household.id) ?? [];
-      for (const p of participants) {
-        m.set(p.humanId, household.name);
-      }
-    }
-    return m;
-  });
-
-  /** Humans not in any household */
+  readonly people = computed(() => namedFirst(this.humans(), nameOf));
+  readonly humanHousehold = computed(
+    () => new Map([...this.records.householdOf()].map(([id, household]) => [id, household.name]))
+  );
   readonly individualsNotInHousehold = computed(() => {
-    const householdMembers = this.humanHousehold();
-    return this.humans().filter(h => !householdMembers.has(h.id));
+    // Until every household has answered, nobody can be said to be outside them all.
+    if (this.records.participantsLoading()) return [];
+    return this.people().filter(human => !this.records.householdOf().has(human.id));
   });
+
+  readonly state = computed<'loading' | 'could-not-load' | 'empty' | null>(() => {
+    if (this.loading()) return 'loading';
+    if (this.records.failure()) return 'could-not-load';
+    const shown = { all: this.humans(), households: this.households(), groups: this.groups() };
+    return shown[this.activeView()].length === 0 ? 'empty' : null;
+  });
+
+  readonly emptyWords = computed(
+    () =>
+      ({
+        all: 'Nobody is listed here yet',
+        households: 'No households are listed yet',
+        groups: 'No groups are listed yet',
+      })[this.activeView()]
+  );
 
   ngOnInit(): void {
-    this.loadDirectory();
+    this.records.load();
   }
 
-  onHumanSelected(_humanId: string): void {
-    // TODO: navigate to the selected human's profile once the route exists.
-    // Deliberately inert until then -- a debug log here was reaching production.
-  }
-
-  navigateToCollective(id: string): void {
-    void this.router.navigate(['/community', 'collective', id]);
-  }
-
-  private loadDirectory(): void {
-    this.loading.set(true);
-
-    forkJoin({
-      humans: this.http.get<ListResponse<HumanEntry>>('/db/humans'),
-      collectives: this.http.get<ListResponse<CollectiveEntry>>('/api/v1/collectives'),
-    }).subscribe({
-      next: ({ humans, collectives }) => {
-        this.humans.set(humans.items);
-
-        const allCollectives = collectives.items;
-        this.households.set(allCollectives.filter(c => c.governanceLayer === 'family'));
-        this.groups.set(allCollectives.filter(c => c.governanceLayer !== 'family'));
-
-        // Load participants for each collective
-        if (allCollectives.length > 0) {
-          const participantRequests: Record<
-            string,
-            ReturnType<typeof this.http.get<ListResponse<ParticipantEntry>>>
-          > = {};
-          for (const c of allCollectives) {
-            participantRequests[c.id] = this.http.get<ListResponse<ParticipantEntry>>(
-              `/api/v1/collectives/${c.id}/participants`
-            );
-          }
-
-          forkJoin(participantRequests).subscribe({
-            next: responses => {
-              const map = new Map<string, ParticipantEntry[]>();
-              for (const [id, response] of Object.entries(responses)) {
-                map.set(id, response.items);
-              }
-              this.participantsByCollective.set(map);
-              this.loading.set(false);
-            },
-            error: () => {
-              this.loading.set(false);
-            },
-          });
-        } else {
-          this.loading.set(false);
-        }
-      },
-      error: () => {
-        this.loading.set(false);
-      },
+  show(view: DirectoryView): void {
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { view: view === 'all' ? null : view },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
     });
   }
+
+  /** Groups with people in them first, so the page does not open on a run of empty ones. */
+  protected peopledFirst(collectives: CollectiveEntry[]): CollectiveEntry[] {
+    // Only once every list is in, so cards do not trade places as answers arrive.
+    if (this.records.participantsLoading()) return collectives;
+    const isEmpty = (collective: CollectiveEntry): boolean =>
+      this.records.membersOf(collective).length === 0;
+    return [...collectives].sort((a, b) => Number(isEmpty(a)) - Number(isEmpty(b)));
+  }
+}
+
+function nameOf(human: HumanEntry): string | null {
+  return shownName(human.displayName, human.id);
 }

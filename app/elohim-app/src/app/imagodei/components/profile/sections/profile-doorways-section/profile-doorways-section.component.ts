@@ -1,5 +1,14 @@
-import { CommonModule } from '@angular/common';
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import 'elohim-core/register';
+
+import {
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 // @coverage: 2.9% (2026-02-24)
 
@@ -13,12 +22,18 @@ export interface DoorwayRegistrationContext {
   credentialStorage: 'browser' | 'device' | null;
 }
 
+/** What came back when an address was asked whether it is a doorway. */
+export interface DoorwayCheck {
+  state: 'idle' | 'checking' | 'found' | 'not-found' | 'added';
+  url?: string;
+}
+
 @Component({
   selector: 'app-profile-doorways-section',
   standalone: true,
-  imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './profile-doorways-section.component.html',
-  styleUrls: ['./profile-doorways-section.component.css'],
+  styleUrl: '../../../identity-page.css',
 })
 export class ProfileDoorwaysSectionComponent {
   private readonly authService = inject(AuthService);
@@ -41,25 +56,28 @@ export class ProfileDoorwaysSectionComponent {
   readonly validateDoorway = output<string>();
   readonly addDoorway = output<string>();
 
+  readonly dismissCheck = output<void>();
+
+  /** The page does the asking, and hands the answer back here. */
+  readonly check = input<DoorwayCheck>({ state: 'idle' });
+
   readonly showAddDoorway = signal(false);
   readonly newDoorwayUrl = signal('');
-  readonly validating = signal(false);
-  readonly validationError = signal<string | null>(null);
-  readonly validationResult = signal<{ name: string; url: string } | null>(null);
 
   onDoorwayUrlInput(event: Event): void {
     const input = event.target as HTMLInputElement;
     this.newDoorwayUrl.set(input.value);
+    if (this.check().state !== 'idle') this.dismissCheck.emit();
   }
 
   toggleAddDoorway(): void {
     this.showAddDoorway.update(v => !v);
-    this.validationError.set(null);
-    this.validationResult.set(null);
     this.newDoorwayUrl.set('');
+    this.dismissCheck.emit();
   }
 
-  onValidate(): void {
+  onValidate(event: Event): void {
+    event.preventDefault();
     const url = this.newDoorwayUrl().trim();
     if (url) {
       this.validateDoorway.emit(url);
@@ -67,15 +85,12 @@ export class ProfileDoorwaysSectionComponent {
   }
 
   onAdd(): void {
-    const result = this.validationResult();
-    if (result) {
-      this.addDoorway.emit(result.url);
-      this.toggleAddDoorway();
-    }
+    const { url } = this.check();
+    if (url) this.addDoorway.emit(url);
   }
 
   /**
-   * Navigate to doorway-app with a session transfer token so Matthew
+   * Navigate to doorway-app with a session transfer token so the person
    * doesn't have to log in again. Falls back to plain URL if token
    * fetch fails.
    */
@@ -107,15 +122,10 @@ export class ProfileDoorwaysSectionComponent {
     window.open(`${doorwayUrl}/threshold`, '_blank', 'noopener');
   }
 
-  formatDate(iso: string): string {
-    try {
-      return new Date(iso).toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return iso;
-    }
+  formatDate(iso: string | null): string | null {
+    const date = new Date(iso ?? '');
+    return Number.isNaN(date.getTime())
+      ? null
+      : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   }
 }

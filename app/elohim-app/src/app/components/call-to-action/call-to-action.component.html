@@ -1,86 +1,78 @@
 <section class="section">
   <div class="section-content">
-    <div class="cta">
-      <h3>Love as Technology</h3>
+    <div class="love">
+      <h2>Love as Technology</h2>
       <p>
         The radical proposition at the heart of this protocol is that love — not as sentiment but as
         committed action toward mutual flourishing — can be encoded into technological systems. Not
         through rules about love, but through architectures that make exploitation structurally
         impossible while making care structurally supported.
       </p>
-
       <p>
         <strong>
-          We can accept digital feudalism, or we can build something structurally different.
+          We can accept digital feudalism, or we can build something structurally different. We can
+          encode exploitation, or we can encode love.
         </strong>
       </p>
-      <p><strong>We can encode exploitation, or we can encode love.</strong></p>
+      <app-epr-relationship-card
+        [relationship]="manifesto"
+        data-testid="landing-manifesto-card"
+      ></app-epr-relationship-card>
+    </div>
 
-      <h4 class="cta-subhead">Come in at any rung</h4>
-      <p class="cta-subnote">
-        Progressive stewardship meets you where you are. Keys export at every stage; no one is
-        excluded by a technical barrier.
-      </p>
-      <div class="vision-grid ladder" data-testid="landing-stewardship-ladder">
-        <div class="vision-item">
-          <strong>Visitor</strong>
-          — you, right now. Anonymous, browser memory only.
+    <h2>Come in at any rung</h2>
+    <p>
+      Stewardship grows from where you are. You can take your keys with you at every stage, and no
+      one is shut out by a technical barrier.
+    </p>
+    <elohim-card-grid surface role="list" data-testid="landing-stewardship-ladder">
+      @for (rung of rungs(); track rung.name) {
+        <div role="listitem" [attr.aria-current]="rung.here ? 'step' : null">
+          <h3>{{ rung.name }}</h3>
+          <p>{{ rung.about }}</p>
+          @if (rung.standing) {
+            <p class="standing" [class.standing--here]="rung.here">{{ rung.standing }}</p>
+          }
         </div>
-        <div class="vision-item">
-          <strong>Hosted</strong>
-          — an account on elohim.host, with custodial keys.
-        </div>
-        <div class="vision-item">
-          <strong>App Steward</strong>
-          — the desktop app, holding your own self-custodied keys.
-        </div>
-        <div class="vision-item">
-          <strong>Node Steward</strong>
-          — always-on infrastructure for your household and the people you carry.
-        </div>
-      </div>
+      }
+    </elohim-card-grid>
 
-      <div class="cta-actions">
-        <app-epr-link
-          epr="epr:manifesto"
-          display="card"
-          data-testid="landing-manifesto-card"
-        ></app-epr-link>
-        <a
-          href="https://github.com/ethosengine/elohim"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="cta-button"
-        >
-          Join the Protocol
+    <div class="next-steps">
+      @if (!signedIn()) {
+        <a routerLink="/identity/register" class="cta-button" data-testid="landing-cta-register">
+          Create an account
         </a>
-      </div>
-
-      <p class="ai-onramp">
-        Bringing your own context?
-        <a
-          href="https://claude.ai/new?q=Explore%20https%3A%2F%2Fgithub.com%2Fethosengine%2Felohim.%20Before%20explaining%20anything%2C%20get%20a%20sense%20of%20who%20I%20am%20and%20what%20I%20care%20about.%20Then%20tell%20me%20why%20the%20Elohim%20Protocol%20might%20matter%20to%20me%20and%20how%20I%20could%20get%20involved%2C%20through%20that%20lens."
-          target="_blank"
-          rel="noopener noreferrer"
-          class="ai-onramp-link"
-        >
-          Ask an AI why this matters to you
-        </a>
-        .
-      </p>
-
-      <p class="cta-close">The time to build technology organized around love is now.</p>
+      }
+      <a
+        href="https://github.com/ethosengine/elohim"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="cta-button cta-button--quiet"
+      >
+        See the code on GitHub
+      </a>
     </div>
 
-    <div class="quote">
-      "The future is already here — it's just not evenly distributed."
-      <div class="quote-author">— William Gibson</div>
-    </div>
+    <!-- prettier-ignore -->
+    <p class="ai-onramp">
+      Bringing your own context?
+      <a
+        href="https://claude.ai/new?q=Explore%20https%3A%2F%2Fgithub.com%2Fethosengine%2Felohim.%20Before%20explaining%20anything%2C%20get%20a%20sense%20of%20who%20I%20am%20and%20what%20I%20care%20about.%20Then%20tell%20me%20why%20the%20Elohim%20Protocol%20might%20matter%20to%20me%20and%20how%20I%20could%20get%20involved%2C%20through%20that%20lens."
+        target="_blank"
+        rel="noopener noreferrer"
+      >Ask an AI why this matters to you</a>.
+    </p>
 
-    <div class="quote">
-      "Another world is not only possible, she is on her way. On a quiet day, I can hear her
-      breathing."
-      <div class="quote-author">— Arundhati Roy</div>
-    </div>
+    <figure class="quote">
+      <blockquote>“The future is already here — it's just not evenly distributed.”</blockquote>
+      <figcaption class="quote-author">William Gibson</figcaption>
+    </figure>
+    <figure class="quote">
+      <blockquote>
+        “Another world is not only possible, she is on her way. On a quiet day, I can hear her
+        breathing.”
+      </blockquote>
+      <figcaption class="quote-author">Arundhati Roy</figcaption>
+    </figure>
   </div>
 </section>

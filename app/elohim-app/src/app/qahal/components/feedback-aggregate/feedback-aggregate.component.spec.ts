@@ -1,50 +1,66 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { GovernanceApiService } from '@elohim/service';
-
-import { FeedbackAggregateComponent } from './feedback-aggregate.component';
 import { vi } from 'vitest';
 
+import { FeedbackAggregateComponent } from './feedback-aggregate.component';
+
 describe('FeedbackAggregateComponent', () => {
-  let component: FeedbackAggregateComponent;
   let fixture: ComponentFixture<FeedbackAggregateComponent>;
-  let mockGovernanceApi: any;
+  let getSignalAggregate: ReturnType<typeof vi.fn>;
+
+  async function wordsFor(aggregate: object): Promise<string> {
+    getSignalAggregate.mockResolvedValue(aggregate);
+    return words();
+  }
+
+  async function words(): Promise<string> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    return fixture.nativeElement.textContent.replace(/\s+/g, ' ').trim();
+  }
 
   beforeEach(async () => {
-    mockGovernanceApi = {
-      getSignalAggregate: vi.fn().mockResolvedValue(null),
-    };
-
+    getSignalAggregate = vi.fn();
     await TestBed.configureTestingModule({
       imports: [FeedbackAggregateComponent],
-      providers: [{ provide: GovernanceApiService, useValue: mockGovernanceApi }],
+      providers: [{ provide: GovernanceApiService, useValue: { getSignalAggregate } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(FeedbackAggregateComponent);
-    component = fixture.componentInstance;
     fixture.componentRef.setInput('entityType', 'content');
     fixture.componentRef.setInput('entityId', 'content-1');
   });
 
-  afterEach(() => {
-    fixture.destroy();
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
-  // The live service pipes catchError, so this guard is latent today — it exists so a
-  // caller that does let the rejection through cannot become an unhandled rejection.
+  // The service rejects when the numbers do not arrive. This must not become an
+  // unhandled rejection, and must not read as nobody having responded.
   it('should leave the aggregate null when the load rejects', async () => {
-    mockGovernanceApi.getSignalAggregate.mockRejectedValue(new Error('aggregate unavailable'));
+    getSignalAggregate.mockRejectedValue(new Error('aggregate unavailable'));
 
-    fixture.detectChanges();
-    await fixture.whenStable();
-    fixture.detectChanges();
+    expect(await words()).toBe('');
+    expect(getSignalAggregate).toHaveBeenCalledWith('content', 'content-1');
+  });
 
-    expect(mockGovernanceApi.getSignalAggregate).toHaveBeenCalledWith('content', 'content-1');
-    expect(component.aggregate()).toBeNull();
-    expect(fixture.nativeElement.querySelector('.feedback-aggregate')).toBeNull();
+  it('says nobody has responded, and finds no disagreement among nobody', async () => {
+    const shown = await wordsFor({
+      totalSignals: 0,
+      uniqueParticipants: 0,
+      byValue: {},
+      consensusStrength: 0,
+    });
+    expect(shown).toBe('No one has responded yet.');
+  });
+
+  it('says what people said in words, and compares them only when there are two', async () => {
+    const shown = await wordsFor({
+      totalSignals: 1,
+      uniqueParticipants: 1,
+      byValue: { 'usefulness:very-useful': 1 },
+      consensusStrength: 1,
+    });
+    expect(shown).toContain('1 person has responded.');
+    expect(shown).toContain('Very useful');
+    expect(shown).not.toContain('agree');
   });
 });

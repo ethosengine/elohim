@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { Component, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import { NgComponentOutlet } from '@angular/common';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, signal } from '@angular/core';
 
 import { DebugModeService } from '../services/debug-mode.service';
 
@@ -18,14 +18,12 @@ import { StabilityLensComponent } from './lenses/stability-lens.component';
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   // Lens components render dynamically via *ngComponentOutlet (registry below),
-  // so they are NOT template-referenced and must not be in `imports` — only
-  // CommonModule (for ngComponentOutlet/ngFor/ngIf) belongs here.
-  imports: [CommonModule],
+  // so they are NOT template-referenced and must not be in `imports`.
+  imports: [NgComponentOutlet],
   templateUrl: './debug-shell.component.html',
   styleUrl: './debug-shell.component.scss',
 })
 export class DebugShellComponent {
-  // Registry — later tasks append Logging, Health, Flags here.
   readonly lenses: DebugLens[] = [
     { id: 'connection', title: 'Connection', icon: 'power', component: ConnectionLensComponent },
     { id: 'stability', title: 'Stability', icon: 'stethoscope', component: StabilityLensComponent },
@@ -34,6 +32,9 @@ export class DebugShellComponent {
     { id: 'flags', title: 'Flags', icon: 'flag', component: FlagsLensComponent },
   ];
   readonly activeId = signal(this.lenses[0].id);
+  readonly active = computed(
+    () => this.lenses.find(lens => lens.id === this.activeId()) ?? this.lenses[0]
+  );
   select(id: string): void {
     this.activeId.set(id);
   }

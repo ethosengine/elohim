@@ -72,7 +72,7 @@ Displays EPR Head metadata in a positioned popover:
 - Lamad: content type badge, format, title, description, tags
 - Shefa: steward count
 - Qahal: reach badge, constitutional layer badge
-- Footer: "Open resource" button (when \`route\` is set)
+- Footer: "Open" button (when \`route\` is set)
 
 Controlled via \`visible\` (reflects as attribute) and \`position: { top, left }\`.
 Emits \`epr-popover-enter\`, \`epr-popover-dismiss\`, \`epr-popover-navigate\`.
@@ -154,7 +154,7 @@ export const Empty: Story = {
 };
 
 export const WithLink: Story = {
-  name: 'WithLink ("Open resource" button)',
+  name: 'WithLink ("Open" button)',
   render: () => {
     const onNavigate = (e: Event) =>
       // eslint-disable-next-line no-console

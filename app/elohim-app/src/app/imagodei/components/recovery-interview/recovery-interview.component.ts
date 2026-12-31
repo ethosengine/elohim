@@ -8,8 +8,10 @@
  * - Submit attestation decisions with confidence levels
  */
 
+import 'elohim-core/register';
+
 import { CommonModule } from '@angular/common';
-import { Component, inject, OnInit, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 // @coverage: 100.0% (2026-02-24)
@@ -30,6 +32,7 @@ type ViewMode = 'queue' | 'interview' | 'attestation';
   selector: 'app-recovery-interview',
   standalone: true,
   imports: [CommonModule, FormsModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './recovery-interview.component.html',
   styleUrls: ['./recovery-interview.component.css'],
 })

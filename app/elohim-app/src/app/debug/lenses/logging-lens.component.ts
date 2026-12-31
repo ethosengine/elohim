@@ -1,4 +1,3 @@
-import { CommonModule } from '@angular/common';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 
 import { DebugContextService } from '../../elohim/services/debug-context.service';
@@ -13,7 +12,6 @@ const RUST_LEVELS = ['off', 'error', 'warn', 'info', 'debug', 'trace'];
 @Component({
   selector: 'app-logging-lens',
   standalone: true,
-  imports: [CommonModule],
   templateUrl: './logging-lens.component.html',
   styleUrl: './logging-lens.component.scss',
 })

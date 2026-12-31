@@ -1,25 +1,48 @@
-<div class="delivery-shell" data-testid="content-delivery">
-  <!--
-    Protocol omnibar (EPR provenance) is now runtime chrome — server-rendered by
-    the doorway, not a per-route Angular component. See
-    genesis/docs/superpowers/specs/2026-06-26-native-rust-epr-shell-ssr-design.md.
-    NOTE: /deliver/:slug is a CSR-only SPA route (not in storage's angular-ssr
-    manifest set), so the runtime chrome does not yet cover it — coverage gap.
-  -->
-
-  <div *ngIf="error" class="error-state" data-testid="delivery-error">
-    <h1>Content not found</h1>
-    <p>{{ error }}</p>
-    <a routerLink="/" class="home-link" data-testid="delivery-home-link">Return to protocol home</a>
-  </div>
-
-  <main *ngIf="slug && !error" class="delivery-content" data-testid="delivery-content">
-    <app-epr-focal
-      [slug]="slug"
-      [showFallbackTitle]="true"
-      (nodeLoaded)="onNodeLoaded($event)"
-      (notFound)="onNotFound()"
-      (failed)="onFailed()"
-    ></app-epr-focal>
-  </main>
-</div>
+<!--
+  Protocol omnibar (EPR provenance) is now runtime chrome — server-rendered by
+  the doorway, not a per-route Angular component. See
+  genesis/docs/superpowers/specs/2026-06-26-native-rust-epr-shell-ssr-design.md.
+  NOTE: /deliver/:slug is a CSR-only SPA route (not in storage's angular-ssr
+  manifest set), so the runtime chrome does not yet cover it — coverage gap.
+-->
+<main id="main-content" class="delivery-shell" tabindex="-1" data-testid="content-delivery">
+  @if (absence) {
+    <div class="absence" data-testid="delivery-error">
+      <elohim-state-panel
+        [attr.state]="absence === 'not-found' ? 'empty' : absence"
+        (retry)="retry()"
+      >
+        @if (absence === 'not-found') {
+          <h1 slot="heading">Nothing here</h1>
+          <p>We have no page at this address. It may have moved, or the link may be mistyped.</p>
+        } @else {
+          <h1 slot="heading">We couldn't load this</h1>
+          <p>
+            It may be back in a moment. If it still won't open, the link may be mistyped, or it may
+            not be shared with you.
+          </p>
+        }
+        <a slot="action" routerLink="/" data-testid="delivery-home-link">Home</a>
+        <a slot="action" [href]="searchHref">Search</a>
+      </elohim-state-panel>
+    </div>
+  } @else if (slug) {
+    <div class="delivery-content el-page" data-testid="delivery-content">
+      <a class="home" routerLink="/" data-testid="delivery-home">Elohim Protocol</a>
+      @if (heading; as said) {
+        <elohim-page-header>
+          <h1 slot="heading" data-testid="delivery-title">{{ said.title }}</h1>
+          @if (said.purpose) {
+            <p slot="purpose">{{ said.purpose }}</p>
+          }
+        </elohim-page-header>
+      }
+      <app-epr-focal
+        [slug]="slug"
+        (nodeLoaded)="onNodeLoaded($event)"
+        (notFound)="onNotFound()"
+        (failed)="onFailed()"
+      ></app-epr-focal>
+    </div>
+  }
+</main>

@@ -6,12 +6,12 @@ import { vi } from 'vitest';
 
 import { LAMAD_STORAGE_API } from '../interfaces/storage.interface';
 
-import {
-  StewardshipAllocationService,
-  StewardPortfolio,
-} from './stewardship-allocation.service';
+import { StewardshipAllocationService, StewardPortfolio } from './stewardship-allocation.service';
 
-import type { StewardshipAllocationView, ContentStewardshipView } from '@elohim/storage-client/generated';
+import type {
+  StewardshipAllocationView,
+  ContentStewardshipView,
+} from '@elohim/storage-client/generated';
 
 // =============================================================================
 // Test Data Factories
@@ -187,7 +187,9 @@ describe('StewardshipAllocationService', () => {
     });
 
     it('should return false on error', () => {
-      storageApiSpy['getStewardshipAllocations'].mockReturnValue(throwError(() => new Error('fail')));
+      storageApiSpy['getStewardshipAllocations'].mockReturnValue(
+        throwError(() => new Error('fail'))
+      );
 
       service.hasAllocations('content-1').subscribe(result => {
         expect(result).toBe(false);
@@ -223,16 +225,16 @@ describe('StewardshipAllocationService', () => {
       expect(emittedPortfolio!.totalRecognition).toBe(175);
     });
 
-    it('should return empty portfolio on error', () => {
-      storageApiSpy['getAllocationsForSteward'].mockReturnValue(throwError(() => new Error('fail')));
+    it('passes on a read that failed, and never calls it an empty portfolio', () => {
+      const refused = new Error('fail');
+      storageApiSpy['getAllocationsForSteward'].mockReturnValue(throwError(() => refused));
+      const next = vi.fn();
+      const error = vi.fn();
 
-      service.getStewardPortfolio('steward-1').subscribe(result => {
-        expect(result.stewardPresenceId).toBe('steward-1');
-        expect(result.allocations).toEqual([]);
-        expect(result.totalRecognition).toBe(0);
-        expect(result.contentCount).toBe(0);
-        expect(result.activeDisputeCount).toBe(0);
-      });
+      service.getStewardPortfolio('steward-1').subscribe({ next, error });
+
+      expect(next).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(refused);
 
       expect(service.loading()).toBe(false);
     });
@@ -252,7 +254,9 @@ describe('StewardshipAllocationService', () => {
     });
 
     it('should return empty array on error', () => {
-      storageApiSpy['getAllocationsForSteward'].mockReturnValue(throwError(() => new Error('fail')));
+      storageApiSpy['getAllocationsForSteward'].mockReturnValue(
+        throwError(() => new Error('fail'))
+      );
 
       service.getStewartedContentIds('steward-1').subscribe(result => {
         expect(result).toEqual([]);
@@ -404,7 +408,9 @@ describe('StewardshipAllocationService', () => {
     });
 
     it('should accept custom contributionType', () => {
-      storageApiSpy['bulkCreateAllocations'].mockReturnValue(of({ created: 1, failed: 0, errors: [] }));
+      storageApiSpy['bulkCreateAllocations'].mockReturnValue(
+        of({ created: 1, failed: 0, errors: [] })
+      );
 
       service.bootstrapSteward('steward-1', ['c1'], 'original_creator').subscribe();
 

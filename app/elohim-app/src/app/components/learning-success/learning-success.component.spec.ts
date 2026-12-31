@@ -2,22 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { of } from 'rxjs';
-
-import { EPR_RESOLUTION_PROVIDER } from '@app/elohim/providers/epr-resolution.provider';
-import { ResilienceService } from '@app/lamad/services/resilience.service';
+import { provideQuietEprCards } from '@app/testing/mocks/epr-cards';
 
 import { LearningSuccessComponent } from './learning-success.component';
-
-// Embedded epr-relationship-card resolves live heads through the ambient
-// EprResolutionProvider (I2); stub it + resilience so structural assertions
-// stay network-free.
-const resolutionStub = {
-  resolveHead: () => Promise.resolve({ state: 'missing' }),
-  resolveRoute: () => null,
-  resolveBody: () => Promise.resolve({ state: 'missing' }),
-};
-const resilienceStub = { getContentResilience: () => of(null) };
 
 describe('LearningSuccessComponent', () => {
   let component: LearningSuccessComponent;
@@ -26,12 +13,7 @@ describe('LearningSuccessComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [LearningSuccessComponent],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: EPR_RESOLUTION_PROVIDER, useValue: resolutionStub },
-        { provide: ResilienceService, useValue: resilienceStub },
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideQuietEprCards()],
     }).compileComponents();
 
     fixture = TestBed.createComponent(LearningSuccessComponent);

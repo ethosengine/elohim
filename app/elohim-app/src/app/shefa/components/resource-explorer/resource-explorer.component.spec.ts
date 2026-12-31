@@ -1,307 +1,188 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router } from '@angular/router';
+import { Location } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 
-import { of } from 'rxjs';
-import { vi } from 'vitest';
+import { Observable, of, throwError } from 'rxjs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { IdentityService } from '@app/imagodei/services/identity.service';
-import { INITIAL_IDENTITY_STATE } from '@app/imagodei/models/identity.model';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { StorageApiService } from '@app/elohim/services/storage-api.service';
+import { RequestFailure } from '@app/elohim/utils/request-failure';
 import { HouseholdResilienceService } from '@app/lamad/services/household-resilience.service';
-import { StewardshipAllocationService } from '@app/lamad/services/stewardship-allocation.service';
-import { HouseholdDevicesService } from '@app/shefa/services/household-devices.service';
-import { LensRegistryService } from '@app/elohim/services/lens-registry.service';
-import { ResourceExplorerService } from '@app/shefa/services/resource-explorer.service';
 
-import type { StewardshipAllocationView } from '@elohim/storage-client/generated';
-import type { HouseholdResilienceView } from '@app/generated/household-resilience-view';
+import { SHEFA_ROUTES } from '../../shefa.routes';
 
-import { ResourceExplorerComponent } from './resource-explorer.component';
+const COMMONS = [
+  { id: 'manifesto', title: 'The Manifesto', description: 'Why', contentType: 'epic' },
+  { id: 'enough', title: 'What is enough', description: '', contentType: 'concept' },
+  { id: 'know-thyself', title: 'Know Thyself', description: '', contentType: 'path' },
+];
 
-// =============================================================================
-// Test Data
-// =============================================================================
+describe('Resources', () => {
+  const getContents = vi.fn();
+  const get = vi.fn();
+  const person = signal<object | null>(null);
+  let harness: RouterTestingHarness;
+  let page: HTMLElement;
 
-const MOCK_ALLOCATION = (
-  overrides: Partial<StewardshipAllocationView> = {}
-): StewardshipAllocationView => ({
-  id: 'alloc-1',
-  hAppId: 'elohim',
-  contentId: 'content-abc',
-  stewardPresenceId: 'steward-1',
-  allocationRatio: 0.8,
-  allocationMethod: 'manual',
-  contributionType: 'author',
-  contributionEvidence: null,
-  governanceState: 'active',
-  disputeId: null,
-  disputeReason: null,
-  disputedAt: null,
-  disputedBy: null,
-  negotiationSessionId: null,
-  elohimRatifiedAt: null,
-  elohimRatifierId: null,
-  effectiveFrom: '2024-01-01T00:00:00Z',
-  effectiveUntil: null,
-  supersededBy: null,
-  recognitionAccumulated: 50,
-  lastRecognitionAt: null,
-  note: null,
-  metadata: null,
-  createdAt: '2024-01-01T00:00:00Z',
-  updatedAt: '2024-01-01T00:00:00Z',
-  dhtAnchorHash: null,
-  ...overrides,
-});
-
-const MOCK_RESILIENCE = (
-  overrides: Partial<HouseholdResilienceView> = {}
-): HouseholdResilienceView => ({
-  contentId: 'content-abc',
-  householdsStewarding: 3,
-  householdsReciprocated: 1,
-  protectionStatus: 'protected',
-  details: { onlinePeerCount: 3 },
-  ...overrides,
-});
-
-// =============================================================================
-// Helpers
-// =============================================================================
-
-function buildRoute(lensType: string | null = null): Partial<ActivatedRoute> {
-  return {
-    snapshot: {
-      paramMap: {
-        get: vi.fn().mockImplementation((key: string) => {
-          if (key === 'lensType') return lensType;
-          return null;
-        }),
-      } as any,
-    } as any,
+  const heading = () => page.querySelector('h1')?.textContent?.trim();
+  const folders = () =>
+    [...page.querySelectorAll('[data-testid="explorer-folder"] h2')].map(h => h.textContent);
+  const items = () => [
+    ...page.querySelectorAll<HTMLAnchorElement>('[data-testid="explorer-item"]'),
+  ];
+  const panel = () => page.querySelector('elohim-state-panel');
+  const settle = async () => {
+    await harness.fixture.whenStable();
+    harness.detectChanges();
   };
-}
-
-// =============================================================================
-// Tests
-// =============================================================================
-
-describe('ResourceExplorerComponent — category:content lens', () => {
-  let component: ResourceExplorerComponent;
-  let fixture: ComponentFixture<ResourceExplorerComponent>;
-
-  let mockIdentityService: any;
-  let mockHouseholdDevices: any;
-  let mockStewardshipAllocation: any;
-  let mockHouseholdResilience: any;
-  let mockLensRegistry: any;
-  let mockRouter: any;
+  const open = async (address: string) => {
+    await harness.navigateByUrl(address);
+    await settle();
+  };
 
   beforeEach(async () => {
-    mockIdentityService = {
-      identity: signal({
-        ...INITIAL_IDENTITY_STATE,
-        humanId: 'human-matthew-manager',
-      }),
-    };
-
-    mockHouseholdDevices = {
-      resolveHouseholdId: vi.fn().mockReturnValue(of('household-matthew')),
-      listForHuman: vi.fn().mockReturnValue(of(null)),
-    };
-
-    mockStewardshipAllocation = {
-      listForHousehold: vi.fn().mockReturnValue(of([])),
-    };
-
-    mockHouseholdResilience = {
-      get: vi.fn().mockReturnValue(of(MOCK_RESILIENCE())),
-    };
-
-    mockLensRegistry = {
-      lensDefinitions: signal([]),
-      getProvider: vi.fn().mockReturnValue(null),
-    };
-
-    mockRouter = {
-      navigate: vi.fn().mockResolvedValue(true),
-      navigateByUrl: vi.fn().mockResolvedValue(true),
-    };
-  });
-
-  async function setup(lensType: string | null = 'category:content'): Promise<void> {
-    await TestBed.configureTestingModule({
-      imports: [ResourceExplorerComponent],
+    getContents.mockReset().mockReturnValue(of(COMMONS));
+    get.mockReset();
+    person.set(null);
+    TestBed.configureTestingModule({
       providers: [
-        { provide: ActivatedRoute, useValue: buildRoute(lensType) },
-        { provide: Router, useValue: mockRouter },
-        { provide: IdentityService, useValue: mockIdentityService },
-        { provide: HouseholdDevicesService, useValue: mockHouseholdDevices },
-        { provide: StewardshipAllocationService, useValue: mockStewardshipAllocation },
-        { provide: HouseholdResilienceService, useValue: mockHouseholdResilience },
-        { provide: LensRegistryService, useValue: mockLensRegistry },
-        { provide: ResourceExplorerService, useValue: {} },
+        // The real pages, without the frame around them.
+        provideRouter([{ path: 'shefa', children: SHEFA_ROUTES[0].children }]),
+        { provide: HttpClient, useValue: { get } },
+        { provide: StorageApiService, useValue: { getContents } },
+        {
+          provide: SignedInPersonService,
+          useValue: {
+            person,
+            humanId: () => (person() ? 'human-ada' : null),
+            isSignedIn: () => person() !== null,
+          },
+        },
+        {
+          provide: HouseholdResilienceService,
+          useValue: {
+            get: (id: string) =>
+              id === 'manifesto'
+                ? of({ protectionStatus: 'at-risk', householdsStewarding: 1 })
+                : throwError(() => new RequestFailure('down', 503)),
+          },
+        },
       ],
-    }).compileComponents();
-
-    fixture = TestBed.createComponent(ResourceExplorerComponent);
-    component = fixture.componentInstance;
-  }
-
-  it("opens a file at the atom's universal address, never the legacy resource URL", async () => {
-    await setup();
-    component.openFile('content-abc');
-    expect(mockRouter.navigateByUrl).toHaveBeenCalledWith('/epr/content-abc');
-    expect(mockRouter.navigate).not.toHaveBeenCalledWith(['/resource', 'content-abc']);
+    });
+    TestBed.inject(Router).setUpLocationChangeListener();
+    harness = await RouterTestingHarness.create();
+    page = harness.fixture.nativeElement as HTMLElement;
   });
 
-  // ---------------------------------------------------------------------------
-  // category:content — items rendered
-  // ---------------------------------------------------------------------------
+  it('opens a folder, shows what is in it, and Back returns to the folders', async () => {
+    await open('/shefa/resources');
+    expect(heading()).toBe('Resources');
+    expect(folders()).toEqual(['Articles', 'Courses']);
 
-  it('renders the stewarded list when items are returned', async () => {
-    const alloc = MOCK_ALLOCATION({ contentId: 'content-abc', allocationRatio: 0.8 });
-    mockStewardshipAllocation.listForHousehold.mockReturnValue(of([alloc]));
-    mockHouseholdResilience.get.mockReturnValue(
-      of(
-        MOCK_RESILIENCE({
-          contentId: 'content-abc',
-          protectionStatus: 'protected',
-          householdsStewarding: 3,
-        })
-      )
-    );
+    page.querySelector<HTMLAnchorElement>('[data-testid="explorer-folder"]')?.click();
+    await settle();
+    expect(heading()).toBe('Articles');
+    expect(items().map(a => a.querySelector('h2')?.textContent)).toEqual([
+      'The Manifesto',
+      'What is enough',
+    ]);
+    expect(items()[0].getAttribute('href')).toBe('/epr/manifesto');
 
-    await setup('category:content');
-    fixture.detectChanges();
-    // Flush the async loadStewardedContent promise chain (firstValueFrom is a Promise)
-    await new Promise(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
+    // The address a person shares or reloads leads to the same folder.
+    const shared = TestBed.inject(Router).url;
+    await open('/shefa/resources');
+    await open(shared);
+    expect(heading()).toBe('Articles');
 
-    const list = fixture.nativeElement.querySelector('[data-testid="stewarded-content-list"]');
-    expect(list).toBeTruthy();
-
-    const item = fixture.nativeElement.querySelector('[data-testid="stewarded-content-abc"]');
-    expect(item).toBeTruthy();
-    expect(item.textContent).toContain('content-abc');
-    expect(item.textContent).toContain('80%');
+    TestBed.inject(Location).back();
+    await vi.waitFor(async () => {
+      await settle();
+      expect(folders()).toEqual(['Articles', 'Courses']);
+    });
   });
 
-  it('renders resilience badge when resilience data arrives', async () => {
-    const alloc = MOCK_ALLOCATION({ contentId: 'content-abc', allocationRatio: 1.0 });
-    mockStewardshipAllocation.listForHousehold.mockReturnValue(of([alloc]));
-    mockHouseholdResilience.get.mockReturnValue(
-      of(
-        MOCK_RESILIENCE({
-          contentId: 'content-abc',
-          protectionStatus: 'partial',
-          householdsStewarding: 2,
-        })
-      )
-    );
+  it('says the commons could not be loaded, never that it is empty, and loads on a new try', async () => {
+    getContents.mockReturnValue(throwError(() => new RequestFailure('down', 503)));
+    await open('/shefa/resources');
+    expect(panel()?.getAttribute('state')).toBe('could-not-load');
 
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
-
-    const badge = fixture.nativeElement.querySelector('[data-testid="resilience-content-abc"]');
-    expect(badge).toBeTruthy();
-    expect(badge.textContent).toContain('partial');
-    expect(badge.textContent).toContain('2 households');
-    expect(badge.classList.contains('resilience-partial')).toBe(true);
+    getContents.mockReturnValue(of(COMMONS));
+    panel()?.dispatchEvent(new CustomEvent('retry'));
+    await settle();
+    expect(folders()).toEqual(['Articles', 'Courses']);
   });
 
-  // ---------------------------------------------------------------------------
-  // category:content — empty state
-  // ---------------------------------------------------------------------------
-
-  it('renders empty state when no items returned', async () => {
-    mockStewardshipAllocation.listForHousehold.mockReturnValue(of([]));
-
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
-
-    const empty = fixture.nativeElement.querySelector('[data-testid="stewarded-empty"]');
-    expect(empty).toBeTruthy();
-    expect(empty.textContent).toContain('No stewarded content yet');
+  it.each([
+    ['/shefa/resources/folders/category:compute', 'not-built'],
+    ['/shefa/resources/folders/type:nothing-like-this', 'empty'],
+  ])('answers %s with a way back to all resources', async (address, state) => {
+    await open(address);
+    expect(panel()?.getAttribute('state')).toBe(state);
+    expect(panel()?.querySelector('a')?.getAttribute('href')).toBe('/shefa/resources');
   });
 
-  it('renders empty state when household resolution returns null', async () => {
-    mockHouseholdDevices.resolveHouseholdId.mockReturnValue(of(null));
+  describe('in your household’s care', () => {
+    /** What the node answers for the reader's households, and for what the first one holds. */
+    const openCare = async (households: string[], held: Observable<object[]> = of([])) => {
+      get.mockImplementation((path: string) =>
+        path.endsWith('/collectives')
+          ? of({ items: households.map(collectiveId => ({ collectiveId })) })
+          : held
+      );
+      await open('/shefa/resources');
+      await open('/shefa/resources/stewarded');
+    };
 
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
-
-    // listForHousehold should not have been called
-    expect(mockStewardshipAllocation.listForHousehold).not.toHaveBeenCalled();
-
-    // isLoading is false so stewarded-content-list renders; items is empty → empty state shown
-    const empty = fixture.nativeElement.querySelector('[data-testid="stewarded-empty"]');
-    expect(empty).toBeTruthy();
-  });
-
-  it('renders empty state when humanId is not set', async () => {
-    mockIdentityService.identity = signal({
-      ...INITIAL_IDENTITY_STATE,
-      humanId: null,
+    it('asks a visitor to sign in, and reads nothing', async () => {
+      await open('/shefa/resources');
+      expect(page.querySelector('[data-testid="stewarded-tab"]')).toBeNull();
+      await openCare(['household-ada']);
+      expect(panel()?.getAttribute('state')).toBe('not-permitted');
+      expect(panel()?.querySelector('a')?.getAttribute('href')).toBe(
+        '/identity/login?returnUrl=%2Fshefa%2Fresources%2Fstewarded'
+      );
+      expect(get).not.toHaveBeenCalled();
     });
 
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    fixture.detectChanges();
+    it('lists what is held by title, with how safe it is in plain words', async () => {
+      person.set({});
+      await openCare(
+        ['household-ada'],
+        of([
+          { contentId: 'manifesto', allocationRatio: 0.8 },
+          { contentId: 'content-abc', allocationRatio: 1 },
+        ])
+      );
+      const cards = [...page.querySelectorAll('[data-testid="stewarded-content-list"] a')];
+      expect(cards.map(c => c.getAttribute('href'))).toEqual([
+        '/epr/manifesto',
+        '/epr/content-abc',
+      ]);
+      expect(cards[0].textContent).toContain('The Manifesto');
+      expect(cards[0].textContent).toContain('80%');
+      expect(cards[0].textContent).toContain('At risk of being lost, kept by 1 household');
+      expect(cards[1].textContent).not.toContain('content-abc');
+      expect(cards[1].textContent).toContain('not known');
+    });
 
-    expect(mockHouseholdDevices.resolveHouseholdId).not.toHaveBeenCalled();
-    const empty = fixture.nativeElement.querySelector('[data-testid="stewarded-empty"]');
-    expect(empty).toBeTruthy();
-  });
+    it('tells no household, nothing held and a failed read apart', async () => {
+      person.set({});
+      const empty = () => page.querySelector('[data-testid="stewarded-empty"]')?.textContent;
+      await openCare([]);
+      expect(empty()).toContain('not in a household');
 
-  // ---------------------------------------------------------------------------
-  // category:content — service interaction
-  // ---------------------------------------------------------------------------
+      await openCare(['household-ada']);
+      expect(empty()).toContain('nothing here yet');
 
-  it('calls listForHousehold with resolved householdId', async () => {
-    mockHouseholdDevices.resolveHouseholdId.mockReturnValue(of('household-matthew'));
-    mockStewardshipAllocation.listForHousehold.mockReturnValue(of([]));
-
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-
-    expect(mockHouseholdDevices.resolveHouseholdId).toHaveBeenCalledWith('human-matthew-manager');
-    expect(mockStewardshipAllocation.listForHousehold).toHaveBeenCalledWith('household-matthew');
-  });
-
-  it('calls HouseholdResilienceService.get for each item with householdId as viewerHouseholdId', async () => {
-    const alloc1 = MOCK_ALLOCATION({ contentId: 'c1' });
-    const alloc2 = MOCK_ALLOCATION({ contentId: 'c2' });
-    mockStewardshipAllocation.listForHousehold.mockReturnValue(of([alloc1, alloc2]));
-    mockHouseholdResilience.get.mockReturnValue(of(MOCK_RESILIENCE()));
-
-    await setup('category:content');
-    fixture.detectChanges();
-    await new Promise(resolve => setTimeout(resolve, 0));
-
-    expect(mockHouseholdResilience.get).toHaveBeenCalledWith('c1', 'household-matthew');
-    expect(mockHouseholdResilience.get).toHaveBeenCalledWith('c2', 'household-matthew');
-  });
-
-  // ---------------------------------------------------------------------------
-  // Non-category:content lens — does NOT trigger stewarded path
-  // ---------------------------------------------------------------------------
-
-  it('does not call listForHousehold when lensType is folders', async () => {
-    await setup('folders');
-    fixture.detectChanges();
-    await fixture.whenStable();
-
-    expect(mockStewardshipAllocation.listForHousehold).not.toHaveBeenCalled();
-    const list = fixture.nativeElement.querySelector('[data-testid="stewarded-content-list"]');
-    expect(list).toBeNull();
+      await openCare(
+        ['household-ada'],
+        throwError(() => new RequestFailure('down', 503))
+      );
+      expect(panel()?.getAttribute('state')).toBe('could-not-load');
+    });
   });
 });

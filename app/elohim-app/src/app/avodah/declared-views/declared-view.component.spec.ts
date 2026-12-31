@@ -1,12 +1,57 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, provideRouter } from '@angular/router';
 import { describe, expect, it, vi } from 'vitest';
 
+import { RequestFailure } from '@app/elohim/utils/request-failure';
+
 import { DeclaredViewComponent } from './declared-view.component';
-import { DeclaredViewService } from './declared-view.service';
+import { DeclaredViewService, PROJECTION_FEED } from './declared-view.service';
+import { OfflineViewRepository } from './offline-view.repository';
 import { presentation, type Reading } from './view-reading';
 import type { Subject } from './view-contract';
+
+describe('a view with nothing to show', () => {
+  const open = async (failure: Error) => {
+    const refuse = vi.fn().mockRejectedValue(failure);
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        {
+          provide: ActivatedRoute,
+          useValue: { snapshot: { paramMap: { get: () => 'anything' } } },
+        },
+        { provide: OfflineViewRepository, useValue: { load: async () => undefined } },
+        {
+          provide: PROJECTION_FEED,
+          useValue: {
+            open: vi.fn().mockResolvedValue(undefined),
+            capture: refuse,
+            history: refuse,
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(DeclaredViewComponent);
+    await fixture.whenStable();
+    const page = fixture.nativeElement as HTMLElement;
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(page.querySelector('elohim-state-panel[state="loading"]')).toBeNull();
+    });
+    return page;
+  };
+
+  it.each([
+    [new RequestFailure('Not Found', 404), 'empty'],
+    [new RequestFailure('expired', 401), 'not-permitted'],
+    [new TypeError('Failed to fetch'), 'could-not-load'],
+  ])('%s: says what happened and claims no kept copy', async (failure, state) => {
+    const page = await open(failure);
+    expect(page.querySelector('elohim-state-panel')?.getAttribute('state')).toBe(state);
+    expect(page.textContent).not.toMatch(/Offline|still here|kept copy|Not Found|Failed to fetch/);
+  });
+});
 
 describe('observation-bound detail selection', () => {
   it('renders a plan and keeps sibling delivery separate when a new capture arrives', async () => {
@@ -68,10 +113,12 @@ describe('observation-bound detail selection', () => {
       offline: signal(false),
       retained: signal(false),
       error: signal(''),
+      failure: signal(null),
     };
     await TestBed.configureTestingModule({
       imports: [DeclaredViewComponent],
       providers: [
+        provideRouter([]),
         { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => 'plan' } } } },
       ],
     })

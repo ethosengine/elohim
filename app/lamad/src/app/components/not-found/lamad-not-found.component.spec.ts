@@ -1,101 +1,52 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { Router, provideRouter } from '@angular/router';
-import { LamadNotFoundComponent } from './lamad-not-found.component';
+import { Location } from '@angular/common';
+import { Component } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { vi } from 'vitest';
+
 import { SeoService } from '../../shared/services/seo.service';
-import { vi, Mock } from 'vitest';
+
+import { LamadNotFoundComponent } from './lamad-not-found.component';
+
+@Component({ template: '' })
+class PathsStub {}
 
 describe('LamadNotFoundComponent', () => {
-  let component: LamadNotFoundComponent;
-  let fixture: ComponentFixture<LamadNotFoundComponent>;
-  let seoServiceSpy: any;
-  let router: Router;
+  const seo = { updateSeo: vi.fn() };
 
-  beforeEach(async () => {
-    seoServiceSpy = {
-      updateSeo: vi.fn(),
-    };
-
-    await TestBed.configureTestingModule({
-      imports: [LamadNotFoundComponent],
-      providers: [provideRouter([]), { provide: SeoService, useValue: seoServiceSpy }],
-    }).compileComponents();
-
-    router = TestBed.inject(Router);
-    vi.spyOn(router, 'navigate');
-    // Mock the url property (router.url is post-base-strip; bundle served at /lamad/)
-    Object.defineProperty(router, 'url', { value: '/some/invalid/path', writable: true });
-
-    fixture = TestBed.createComponent(LamadNotFoundComponent);
-    component = fixture.componentInstance;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          { path: '', pathMatch: 'full', component: PathsStub },
+          { path: '**', component: LamadNotFoundComponent },
+        ]),
+        { provide: SeoService, useValue: seo },
+      ],
+    });
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  const ways = (page: HTMLElement): (string | undefined)[] =>
+    Array.from(page.querySelectorAll('[slot="action"]'), way => way.textContent?.trim());
+
+  it('offers each way on once, and never shows the raw address', async () => {
+    const harness = await RouterTestingHarness.create('/no-such-lesson-id');
+    const page = harness.routeNativeElement!;
+    expect(ways(page)).toEqual(['Learning Paths', 'Search', 'Knowledge Graph']);
+    expect(page.textContent).not.toContain('no-such-lesson-id');
+    expect(seo.updateSeo).toHaveBeenCalledWith(expect.objectContaining({ noIndex: true }));
   });
 
-  it('should set attempted URL on init', () => {
-    fixture.detectChanges();
-    expect(component.attemptedUrl).toBe('/some/invalid/path');
-  });
+  it('offers the way back only to someone who came from a page here', async () => {
+    const harness = await RouterTestingHarness.create('/');
+    await harness.navigateByUrl('/no-such-page');
+    const page = harness.routeNativeElement!;
+    expect(ways(page)).toContain('Go back');
 
-  it('should update SEO with noIndex on init', () => {
-    fixture.detectChanges();
-
-    expect(seoServiceSpy.updateSeo).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Content Not Found - Lamad',
-        noIndex: true,
-      })
-    );
-  });
-
-  it('should detect path resource type', () => {
-    Object.defineProperty(router, 'url', { value: '/path/invalid-id', writable: true });
-    fixture.detectChanges();
-
-    expect(component.resourceType).toBe('path');
-  });
-
-  it('should detect resource type for /resource/ URLs', () => {
-    Object.defineProperty(router, 'url', { value: '/resource/invalid-id', writable: true });
-    fixture.detectChanges();
-
-    expect(component.resourceType).toBe('resource');
-  });
-
-  it('should get appropriate message for path type', () => {
-    component.resourceType = 'path';
-    expect(component.getMessage()).toContain('learning path');
-  });
-
-  it('should get appropriate message for resource type', () => {
-    component.resourceType = 'resource';
-    expect(component.getMessage()).toContain('content resource');
-  });
-
-  it('should get default message for unknown type', () => {
-    component.resourceType = 'unknown';
-    expect(component.getMessage()).toContain('curriculum');
-  });
-
-  it('should navigate to lamad home', () => {
-    component.goToLamadHome();
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
-  });
-
-  it('should navigate to search', () => {
-    component.goToSearch();
-    expect(router.navigate).toHaveBeenCalledWith(['/search']);
-  });
-
-  it('should navigate to explore', () => {
-    component.goToExplore();
-    expect(router.navigate).toHaveBeenCalledWith(['/explore']);
-  });
-
-  it('should go back', () => {
-    vi.spyOn(window.history, 'back');
-    component.goBack();
-    expect(window.history.back).toHaveBeenCalled();
+    const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
+    page.querySelector<HTMLElement>('[data-testid="not-found-go-back"]')!.click();
+    expect(back).toHaveBeenCalled();
   });
 });

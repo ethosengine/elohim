@@ -12,7 +12,8 @@
  * - Preparing for a contributor's arrival
  */
 
-import { CommonModule } from '@angular/common';
+import 'elohim-core/register';
+
 import { CUSTOM_ELEMENTS_SCHEMA, Component, inject, signal, computed, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
@@ -28,7 +29,6 @@ import {
   type ExternalIdentifierProvider,
   ExternalIdentifierProviders,
   getProviderLabel,
-  getProviderIcon,
 } from '../../models/presence.model';
 
 /** External identifier being edited */
@@ -41,10 +41,34 @@ interface IdentifierEntry {
 @Component({
   selector: 'app-create-presence',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [FormsModule, RouterModule],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './create-presence.component.html',
-  styleUrls: ['./create-presence.component.css'],
+  styleUrl: '../identity-page.css',
+  styles: `
+    .form {
+      gap: var(--el-space-md);
+    }
+
+    .adder {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+      align-items: end;
+      gap: var(--el-space-sm);
+    }
+
+    .kept span {
+      flex: 1 1 12rem;
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
+
+    .result {
+      inline-size: 100%;
+      justify-content: start;
+      text-align: start;
+    }
+  `,
 })
 export class CreatePresenceComponent {
   private readonly presenceService = inject(PRESENCE_LIFECYCLE);
@@ -86,6 +110,10 @@ export class CreatePresenceComponent {
 
   /** Content search results */
   readonly contentResults = signal<{ id: string; title: string }[]>([]);
+  readonly searchFailed = signal(false);
+
+  /** Titles of the content chosen, as the search named them. */
+  private readonly titles = signal<ReadonlyMap<string, string>>(new Map());
 
   // ===========================================================================
   // Component State
@@ -103,7 +131,6 @@ export class CreatePresenceComponent {
   readonly providerOptions = Object.values(ExternalIdentifierProviders);
 
   readonly getProviderLabel = getProviderLabel;
-  readonly getProviderIcon = getProviderIcon;
 
   /** Whether form is valid */
   readonly isValid = computed(() => {
@@ -187,6 +214,7 @@ export class CreatePresenceComponent {
    * Search for content to establish the presence.
    */
   searchContent(): void {
+    this.searchFailed.set(false);
     const query = this.contentSearch().trim();
     if (query.length < 2) {
       this.contentResults.set([]);
@@ -199,6 +227,7 @@ export class CreatePresenceComponent {
       },
       error: () => {
         this.contentResults.set([]);
+        this.searchFailed.set(true);
       },
     });
   }
@@ -207,12 +236,18 @@ export class CreatePresenceComponent {
    * Add content to establishing content list.
    */
   addEstablishingContent(contentId: string): void {
+    const title = this.contentResults().find(result => result.id === contentId)?.title;
+    if (title) this.titles.update(known => new Map(known).set(contentId, title));
     if (!this.establishingContentIds().includes(contentId)) {
       this.establishingContentIds.update(ids => [...ids, contentId]);
     }
     this.contentSearch.set('');
     this.contentResults.set([]);
     this.showContentSearch.set(false);
+  }
+
+  titleOf(contentId: string): string {
+    return this.titles().get(contentId) ?? 'Content whose title has not arrived';
   }
 
   /**
@@ -238,7 +273,7 @@ export class CreatePresenceComponent {
    */
   async onSubmit(): Promise<void> {
     if (!this.isValid()) {
-      this.error.set('Please enter a display name (at least 2 characters).');
+      this.error.set('Give a name of at least two letters.');
       return;
     }
 
@@ -264,10 +299,12 @@ export class CreatePresenceComponent {
 
       // Emit success and navigate
       this.created.emit(presence.id);
-      void this.router.navigate(['/identity/presences', presence.id]);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to create presence';
-      this.error.set(errorMessage);
+      void this.router.navigate(['/identity/presences'], {
+        state: { added: presence.displayName },
+      });
+    } catch (error) {
+      console.error('[CreatePresence] Failed to create presence:', error);
+      this.error.set('We could not add them. What you wrote is still here, so you can try again.');
     } finally {
       this.isSubmitting.set(false);
     }

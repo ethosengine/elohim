@@ -11,6 +11,9 @@
  *   --elohim-page-info-y     middle of the box, from the window's top
  *   --elohim-page-info-width the room the chip may take
  *
+ * There the chip is part of the bar: it lies just above it, so whatever covers
+ * the bar (an open drawer, a dialog) covers the chip too.
+ *
  * Without an injected chip no room is kept. The chip can come to read these
  * properties itself, and then the document rule here can go.
  */
@@ -21,6 +24,9 @@ const STYLE_ID = 'elohim-page-info-slot-style';
 const SLOT_ATTRIBUTE = 'data-elohim-page-info-slot';
 
 const DOCUMENT_RULE = `
+html[${SLOT_ATTRIBUTE}] #${CHROME_ID}:not([data-omni-state='expanded']) {
+  z-index: calc(var(--elohim-nav-z, 100) + 1);
+}
 html[${SLOT_ATTRIBUTE}] #${CHROME_ID}:not([data-omni-state='expanded']) .omni-chip {
   left: var(--elohim-page-info-x);
   top: var(--elohim-page-info-y);

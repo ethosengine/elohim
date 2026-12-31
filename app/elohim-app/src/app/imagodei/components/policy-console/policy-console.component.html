@@ -1,180 +1,90 @@
-<div class="policy-console">
-  <!-- Header -->
-  <header class="console-header">
-    <div class="header-content">
-      <h1>{{ subjectDisplayName() }}</h1>
-      @if (grant()) {
-        <div class="grant-info">
-          <span class="tier-badge">{{ getStewardTierLabel(myTier()) }}</span>
-          <span class="authority">{{ getAuthorityBasisLabel(grant()!.authorityBasis) }}</span>
-        </div>
+<div class="page el-page el-page--reading">
+  <elohim-page-header>
+    <a slot="back" routerLink="/identity/stewardship">Stewardship</a>
+    <h1 slot="heading">{{ subjectDisplayName() }}</h1>
+    <p slot="purpose">
+      What this person can see and do here, and for how long. They can always see these limits
+      themselves.
+    </p>
+  </elohim-page-header>
+
+  @if (panel(); as state) {
+    <elohim-state-panel [attr.state]="state" (retry)="loadData()">
+      @switch (state) {
+        @case ('loading') {
+          <h2 slot="heading">Reading the limits</h2>
+        }
+        @case ('not-permitted') {
+          <h2 slot="heading">We can't show limits for this person</h2>
+          <p>
+            Only someone who looks after a person's account can see or change its limits, and we
+            have no record that you do. Nothing was changed.
+          </p>
+          <a slot="action" routerLink="/identity/stewardship">Go to stewardship</a>
+        }
+        @default {
+          <h2 slot="heading">We couldn't load these limits</h2>
+          <p>So we can't say what they are. Nothing was changed.</p>
+        }
       }
-    </div>
-  </header>
-
-  <!-- Messages -->
-  @if (error()) {
-    <div class="error-banner" role="alert">
-      <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
-      <span class="message">{{ error() }}</span>
-      <button
-        type="button"
-        class="dismiss-btn"
-        aria-label="Dismiss message"
-        (click)="clearMessages()"
-      >
-        <elohim-icon name="close"></elohim-icon>
-      </button>
-    </div>
-  }
-
-  @if (successMessage()) {
-    <div class="success-banner">
-      <span class="icon"><elohim-icon name="check"></elohim-icon></span>
-      <output class="message">{{ successMessage() }}</output>
-      <button
-        type="button"
-        class="dismiss-btn"
-        aria-label="Dismiss message"
-        (click)="clearMessages()"
-      >
-        <elohim-icon name="close"></elohim-icon>
-      </button>
-    </div>
-  }
-
-  <!-- Loading State -->
-  @if (isLoading()) {
-    <div class="loading-state">
-      <div class="spinner"></div>
-      <p>Loading policy...</p>
-    </div>
-  }
-
-  <!-- Main Content -->
-  @if (!isLoading()) {
-    <!-- Policy Chain -->
-    @if (policyChain().length > 0) {
-      <section class="policy-chain">
-        <h2>Policy Inheritance</h2>
-        <div class="chain-visual">
-          @for (link of policyChain(); track link.policyId; let last = $last) {
-            <div class="chain-link" [class.active]="link.layerOrder === policyChain().length - 1">
-              <span class="link-tier">{{ getStewardTierLabel(link.authorTier) }}</span>
-              <span class="link-label">
-                @switch (link.layerOrder) {
-                  @case (0) {
-                    Organization
-                  }
-                  @case (1) {
-                    Guardian
-                  }
-                  @case (2) {
-                    Elohim
-                  }
-                  @case (3) {
-                    Personal
-                  }
-                  @default {
-                    Layer {{ link.layerOrder }}
-                  }
-                }
-              </span>
-            </div>
-            @if (!last) {
-              <span class="chain-arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
-            }
-          }
-        </div>
-        <p class="chain-note">
-          Each layer can only
-          <strong>add</strong>
-          restrictions, never remove them.
-        </p>
-      </section>
+    </elohim-state-panel>
+  } @else {
+    @if (grant(); as g) {
+      <p class="quiet">
+        You look after this account as {{ getStewardTierLabel(myTier()) }} ({{
+          getAuthorityBasisLabel(g.authorityBasis)
+        }}). Limits set by others stay on; you can only add to them.
+      </p>
     }
 
-    <!-- Tab Navigation -->
-    <nav class="tab-nav">
-      <button
-        type="button"
-        class="tab-btn"
-        [class.active]="activeTab() === 'content'"
-        (click)="setActiveTab('content')"
-      >
-        <span class="icon"><elohim-icon name="block"></elohim-icon></span>
-        Content
-      </button>
-      <button
-        type="button"
-        class="tab-btn"
-        [class.active]="activeTab() === 'time'"
-        (click)="setActiveTab('time')"
-      >
-        <span class="icon"><elohim-icon name="schedule"></elohim-icon></span>
-        Time
-      </button>
-      <button
-        type="button"
-        class="tab-btn"
-        [class.active]="activeTab() === 'features'"
-        (click)="setActiveTab('features')"
-      >
-        <span class="icon"><elohim-icon name="private"></elohim-icon></span>
-        Features
-      </button>
-      @if (canViewMonitoring()) {
+    <elohim-subnav label="Kinds of limit" tabs>
+      @for (tab of tabs; track tab.id) {
         <button
           type="button"
-          class="tab-btn"
-          [class.active]="activeTab() === 'monitoring'"
-          (click)="setActiveTab('monitoring')"
+          role="tab"
+          [id]="'limit-tab-' + tab.id"
+          aria-controls="limit-panel"
+          [attr.aria-selected]="activeTab() === tab.id"
+          (click)="setActiveTab(tab.id)"
         >
-          <span class="icon"><elohim-icon name="visibility"></elohim-icon></span>
-          Monitoring
+          {{ tab.label }}
         </button>
       }
-    </nav>
+    </elohim-subnav>
 
-    <!-- Tab Content -->
-    <div class="tab-content">
-      <!-- Content Tab -->
-      @if (activeTab() === 'content') {
-        <section class="tab-panel">
-          <h2>Content Filtering</h2>
-          <p class="tab-description">Control what types of content are accessible.</p>
-
-          <!-- Blocked Categories -->
-          <div class="rule-group">
-            <h3>Blocked Categories</h3>
-            <div class="category-grid">
+    <div
+      id="limit-panel"
+      class="page-part"
+      role="tabpanel"
+      [attr.aria-labelledby]="'limit-tab-' + activeTab()"
+    >
+      @switch (activeTab()) {
+        @case ('content') {
+          <fieldset [disabled]="!canEditContent()">
+            <legend>Do not show</legend>
+            <div class="choices">
               @for (cat of availableCategories; track cat) {
-                <label
-                  class="category-item"
-                  [class.inherited]="isCategoryInherited(cat)"
-                  [class.blocked]="isCategoryBlocked(cat)"
-                >
+                <label class="choice">
                   <input
                     type="checkbox"
                     [checked]="isCategoryBlocked(cat) || isCategoryInherited(cat)"
-                    [disabled]="!canEditContent() || isCategoryInherited(cat)"
+                    [disabled]="isCategoryInherited(cat)"
                     (change)="toggleCategory(cat)"
                   />
-                  <span class="category-name">{{ formatCategory(cat) }}</span>
-                  @if (isCategoryInherited(cat)) {
-                    <span class="inherited-badge" title="Set by parent policy">inherited</span>
-                  }
+                  <span>
+                    {{ formatCategory(cat) }}
+                    @if (isCategoryInherited(cat)) {
+                      <span class="quiet">(set by someone else)</span>
+                    }
+                  </span>
                 </label>
               }
             </div>
-          </div>
-
-          <!-- Age Rating -->
-          <div class="rule-group">
-            <h3>Maximum Age Rating</h3>
-            <p class="rule-description">Content above this rating will be filtered.</p>
+          </fieldset>
+          <div class="field">
+            <label for="age-limit">Highest age rating</label>
             <select
-              class="age-select"
+              id="age-limit"
               [disabled]="!canEditContent()"
               [ngModel]="editingContentRules().ageRatingMax"
               (ngModelChange)="setAgeRating($event)"
@@ -185,278 +95,142 @@
               }
             </select>
           </div>
-
-          <!-- Reach Level -->
-          <div class="rule-group">
-            <h3>Maximum Reach Level</h3>
-            <p class="rule-description">
-              Content with reach above this level will be filtered (0-7 scale).
+          <div class="field">
+            <label for="reach-limit">Widest sharing they can see</label>
+            <select
+              id="reach-limit"
+              aria-describedby="reach-limit-hint"
+              [disabled]="!canEditContent()"
+              [ngModel]="editingContentRules().reachLevelMax"
+              (ngModelChange)="setReachLevel($event)"
+            >
+              <option [ngValue]="undefined">No limit</option>
+              @for (level of [0, 1, 2, 3, 4, 5, 6, 7]; track level) {
+                <option [ngValue]="level">Level {{ level }}</option>
+              }
+            </select>
+            <p id="reach-limit-hint" class="quiet">
+              Level 0 is only what is private to them. Level 7 is shared with everyone.
             </p>
-            <div class="reach-slider">
-              <input
-                type="range"
-                min="0"
-                max="7"
-                [disabled]="!canEditContent()"
-                [ngModel]="editingContentRules().reachLevelMax ?? 7"
-                (ngModelChange)="setReachLevel($event)"
-              />
-              <span class="reach-value">
-                @if (editingContentRules().reachLevelMax !== undefined) {
-                  {{ editingContentRules().reachLevelMax }}
-                } @else {
-                  No limit
-                }
-              </span>
-            </div>
           </div>
-        </section>
-      }
+        }
 
-      <!-- Time Tab -->
-      @if (activeTab() === 'time') {
-        <section class="tab-panel">
-          <h2>Time Limits</h2>
-          <p class="tab-description">Set session and daily usage limits.</p>
-
-          <!-- Session Limit -->
-          <div class="rule-group">
-            <h3>Session Time Limit</h3>
-            <p class="rule-description">Maximum minutes per session before a break is required.</p>
-            <div class="time-input-group">
+        @case ('time') {
+          @for (limit of timeLimits; track limit.id) {
+            <div class="field">
+              <label [for]="limit.id">{{ limit.label }}, in minutes</label>
               <input
                 type="number"
-                min="5"
-                max="480"
-                step="5"
+                [id]="limit.id"
+                [min]="limit.min"
+                [max]="limit.max"
                 placeholder="No limit"
                 [disabled]="!canEditTime()"
-                [ngModel]="editingTimeRules().sessionMaxMinutes"
-                (ngModelChange)="setSessionLimit($event)"
+                [ngModel]="editingTimeRules()[limit.field]"
+                (ngModelChange)="limit.set($event ?? undefined)"
               />
-              <span class="unit">minutes</span>
             </div>
-          </div>
+          }
 
-          <!-- Daily Limit -->
-          <div class="rule-group">
-            <h3>Daily Time Limit</h3>
-            <p class="rule-description">Maximum total minutes per day.</p>
-            <div class="time-input-group">
-              <input
-                type="number"
-                min="5"
-                max="1440"
-                step="5"
-                placeholder="No limit"
-                [disabled]="!canEditTime()"
-                [ngModel]="editingTimeRules().dailyMaxMinutes"
-                (ngModelChange)="setDailyLimit($event)"
-              />
-              <span class="unit">minutes</span>
-            </div>
-          </div>
-
-          <!-- Cooldown -->
-          <div class="rule-group">
-            <h3>Break Duration</h3>
-            <p class="rule-description">Required break time after session limit is reached.</p>
-            <div class="time-input-group">
-              <input
-                type="number"
-                min="1"
-                max="60"
-                step="1"
-                placeholder="No break"
-                [disabled]="!canEditTime()"
-                [ngModel]="editingTimeRules().cooldownMinutes"
-                (ngModelChange)="setCooldown($event)"
-              />
-              <span class="unit">minutes</span>
-            </div>
-          </div>
-
-          <!-- Time Windows -->
-          <div class="rule-group">
-            <h3>Allowed Time Windows</h3>
-            <p class="rule-description">
-              Restrict access to specific hours. Leave empty for any time.
-            </p>
-
-            <div class="time-windows">
-              @for (window of editingTimeRules().timeWindows; track $index; let i = $index) {
-                <div class="time-window-card">
-                  <div class="window-times">
-                    <label>
-                      <span>From</span>
-                      <input
-                        type="time"
-                        [value]="formatTime(window.startHour, window.startMinute)"
-                        [disabled]="!canEditTime()"
-                        (change)="
-                          updateTimeWindow(
-                            i,
-                            'startHour',
-                            +$any($event.target).value.split(':')[0]
-                          );
-                          updateTimeWindow(
-                            i,
-                            'startMinute',
-                            +$any($event.target).value.split(':')[1]
-                          )
-                        "
-                      />
-                    </label>
-                    <label>
-                      <span>To</span>
-                      <input
-                        type="time"
-                        [value]="formatTime(window.endHour, window.endMinute)"
-                        [disabled]="!canEditTime()"
-                        (change)="
-                          updateTimeWindow(i, 'endHour', +$any($event.target).value.split(':')[0]);
-                          updateTimeWindow(i, 'endMinute', +$any($event.target).value.split(':')[1])
-                        "
-                      />
-                    </label>
+          <div class="stack">
+            <h2>Hours they can be here</h2>
+            <p class="quiet">With none set, any hour is fine.</p>
+            @for (window of editingTimeRules().timeWindows; track $index; let i = $index) {
+              <fieldset class="panel" [disabled]="!canEditTime()">
+                <legend class="sr-only">Hours {{ i + 1 }}</legend>
+                <div class="choices">
+                  <div class="field">
+                    <label [for]="'from-' + i">From</label>
+                    <input
+                      #from
+                      type="time"
+                      [id]="'from-' + i"
+                      [value]="formatTime(window.startHour, window.startMinute)"
+                      (change)="setWindowTime(i, 'start', from.value)"
+                    />
                   </div>
-
-                  <div class="window-days">
-                    @for (day of [0, 1, 2, 3, 4, 5, 6]; track day) {
-                      <label class="day-toggle" [class.active]="window.daysOfWeek.includes(day)">
-                        <input
-                          type="checkbox"
-                          [checked]="window.daysOfWeek.includes(day)"
-                          [disabled]="!canEditTime()"
-                        />
-                        {{ getDayName(day) }}
-                      </label>
-                    }
+                  <div class="field">
+                    <label [for]="'to-' + i">To</label>
+                    <input
+                      #to
+                      type="time"
+                      [id]="'to-' + i"
+                      [value]="formatTime(window.endHour, window.endMinute)"
+                      (change)="setWindowTime(i, 'end', to.value)"
+                    />
                   </div>
-
-                  @if (canEditTime()) {
-                    <button
-                      type="button"
-                      class="remove-window-btn"
-                      (click)="removeTimeWindow(i)"
-                      title="Remove window"
-                    >
-                      <elohim-icon name="close"></elohim-icon>
-                    </button>
+                </div>
+                <div class="row">
+                  @for (day of [0, 1, 2, 3, 4, 5, 6]; track day) {
+                    <label class="choice">
+                      <input
+                        type="checkbox"
+                        [checked]="window.daysOfWeek.includes(day)"
+                        (change)="toggleWindowDay(i, day)"
+                      />
+                      {{ getDayName(day) }}
+                    </label>
                   }
                 </div>
-              }
-
-              @if (canEditTime()) {
-                <button type="button" class="add-window-btn" (click)="addTimeWindow()">
-                  <span class="icon">+</span>
-                  Add Time Window
-                </button>
-              }
-            </div>
+                <div class="actions">
+                  <button type="button" class="button" (click)="removeTimeWindow(i)">
+                    Remove these hours
+                  </button>
+                </div>
+              </fieldset>
+            }
+            @if (canEditTime()) {
+              <div class="actions">
+                <button type="button" class="button" (click)="addTimeWindow()">Add hours</button>
+              </div>
+            }
           </div>
-        </section>
-      }
+        }
 
-      <!-- Features Tab -->
-      @if (activeTab() === 'features') {
-        <section class="tab-panel">
-          <h2>Feature Restrictions</h2>
-          <p class="tab-description">Control which features and sections are accessible.</p>
-
-          <!-- Disabled Features -->
-          <div class="rule-group">
-            <h3>Disabled Features</h3>
-            <div class="feature-grid">
+        @case ('features') {
+          <fieldset [disabled]="!canEditFeatures()">
+            <legend>Turn off</legend>
+            <div class="choices">
               @for (feat of availableFeatures; track feat) {
-                <label
-                  class="feature-item"
-                  [class.inherited]="isFeatureInherited(feat)"
-                  [class.disabled]="isFeatureDisabled(feat)"
-                  [class.inalienable]="isFeatureInalienable(feat)"
-                >
+                <label class="choice">
                   <input
                     type="checkbox"
                     [checked]="isFeatureDisabled(feat) || isFeatureInherited(feat)"
-                    [disabled]="
-                      !canEditFeatures() || isFeatureInherited(feat) || isFeatureInalienable(feat)
-                    "
+                    [disabled]="isFeatureInherited(feat) || isFeatureInalienable(feat)"
                     (change)="toggleFeature(feat)"
                   />
-                  <span class="feature-name">{{ formatFeature(feat) }}</span>
-                  @if (isFeatureInherited(feat)) {
-                    <span class="inherited-badge">inherited</span>
-                  }
-                  @if (isFeatureInalienable(feat)) {
-                    <span class="inalienable-badge" title="This feature cannot be disabled">
-                      protected
-                    </span>
-                  }
+                  <span>
+                    {{ formatFeature(feat) }}
+                    @if (isFeatureInherited(feat)) {
+                      <span class="quiet">(set by someone else)</span>
+                    }
+                  </span>
                 </label>
               }
             </div>
-          </div>
-
-          <!-- Inalienable Rights Notice -->
-          <div class="inalienable-notice">
-            <h4>
-              <elohim-icon name="private"></elohim-icon>
-              Protected Features
-            </h4>
-            <p>
-              These features can
-              <strong>never</strong>
-              be disabled, regardless of stewardship level:
-            </p>
-            <ul>
-              @for (feat of inalienableFeatures; track feat) {
-                <li>{{ formatFeature(feat) }}</li>
-              }
-            </ul>
-          </div>
-        </section>
-      }
-
-      <!-- Monitoring Tab -->
-      @if (activeTab() === 'monitoring' && canViewMonitoring()) {
-        <section class="tab-panel">
-          <h2>Activity Monitoring</h2>
-          <p class="tab-description">Configure what activity is logged and for how long.</p>
-
-          @if (!canEditMonitoring()) {
-            <div class="view-only-notice">
-              <span class="icon"><elohim-icon name="visibility"></elohim-icon></span>
-              <p>
-                As a
-                <strong>guide</strong>
-                , you can view monitoring settings but cannot change them.
-              </p>
-            </div>
-          }
-
-          <!-- Monitoring options would go here -->
-          <div class="rule-group">
-            <h3>Logging Options</h3>
-            <p class="coming-soon">Monitoring configuration coming soon.</p>
-          </div>
-        </section>
+          </fieldset>
+          <p class="quiet">
+            Nobody can turn off seeing these limits, asking for them to change, reaching you, or
+            calling for help.
+          </p>
+        }
       }
     </div>
 
-    <!-- Save Bar -->
-    <div class="save-bar">
-      @if (!isEditingSelf() || canEditContent() || canEditTime() || canEditFeatures()) {
-        <button type="button" class="save-btn" [disabled]="isSaving()" (click)="savePolicy()">
-          @if (isSaving()) {
-            <span class="spinner-small"></span>
-            Saving...
-          } @else {
-            Save Changes
-          }
+    @if (error()) {
+      <p class="notice problem" role="alert">{{ error() }}</p>
+    }
+    @if (successMessage()) {
+      <p class="notice good" role="status">{{ successMessage() }}</p>
+    }
+    @if (canEditContent() || canEditTime() || canEditFeatures()) {
+      <div class="actions">
+        <button type="button" class="button primary" [disabled]="isSaving()" (click)="savePolicy()">
+          {{ isSaving() ? 'Saving' : 'Save limits' }}
         </button>
-      }
-
-      <a routerLink="../capabilities" class="view-capabilities-link">View resulting capabilities</a>
-    </div>
+      </div>
+    } @else {
+      <p class="quiet">You can read these limits, but not change them.</p>
+    }
   }
 </div>

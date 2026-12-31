@@ -1,314 +1,198 @@
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
-import { SearchComponent } from './search.component';
-import { ActivatedRoute } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
-import { of, throwError, Subject, delay } from 'rxjs';
-import { SearchService } from '../../services/search.service';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+
+import { NEVER, of, Subject, throwError } from 'rxjs';
+import { vi, type Mock } from 'vitest';
+
 import { SearchResult } from '../../models/search.model';
-import { vi, Mock } from 'vitest';
+import { SearchService } from '../../services/search.service';
+
+import { SearchComponent } from './search.component';
+
+const result = (over: Partial<SearchResult>): SearchResult =>
+  ({
+    id: 'r1',
+    title: 'Result 1',
+    description: 'First',
+    contentType: 'epic',
+    tags: [],
+    ...over,
+  }) as SearchResult;
+
+const provenance = {
+  recipeCid: 'bafyreianswerrecipecid',
+  rankingKnown: true,
+  foldState: 'present',
+  unresolved: [],
+  omissions: [],
+};
 
 describe('SearchComponent', () => {
-  let component: SearchComponent;
   let fixture: ComponentFixture<SearchComponent>;
-  let searchServiceSpy: any;
-  let queryParamsSubject: Subject<any>;
+  let search: Mock;
+  let params: Subject<Record<string, string>>;
 
-  const mockSearchResults = [
-    {
-      id: 'result-1',
-      title: 'Result 1',
-      description: 'First result',
-      contentType: 'epic',
-      tags: ['tag1', 'tag2'],
-    },
-    {
-      id: 'result-2',
-      title: 'Result 2',
-      description: 'Second result',
-      contentType: 'feature',
-      tags: ['tag3'],
-    },
-  ] as SearchResult[];
+  const page = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const all = (testid: string): HTMLElement[] =>
+    Array.from(page().querySelectorAll<HTMLElement>(`[data-testid="${testid}"]`));
+  const panel = (): HTMLElement | null => page().querySelector('elohim-state-panel');
 
-  /** The provenance line the peer's answer carries (plan Lane S, ruling R-S6). */
-  const mockProvenance = {
-    recipeCid: 'bafyreianswerrecipecid0000000000000000000000000000000000',
-    rankingKnown: true,
-    foldState: 'present' as const,
-    unresolved: [],
-  };
-
-  beforeEach(async () => {
-    queryParamsSubject = new Subject();
-
-    const searchSpyObj = {
-      search: vi.fn(),
-    };
-
-    await TestBed.configureTestingModule({
+  beforeEach(() => {
+    params = new Subject();
+    search = vi.fn(() => of({ results: [result({})], provenance }));
+    TestBed.configureTestingModule({
       imports: [SearchComponent],
       providers: [
-        provideHttpClient(),
-        {
-          provide: ActivatedRoute,
-          useValue: {
-            queryParams: queryParamsSubject.asObservable(),
-          },
-        },
-        { provide: SearchService, useValue: searchSpyObj },
+        provideRouter([]),
+        { provide: ActivatedRoute, useValue: { queryParams: params } },
+        { provide: SearchService, useValue: { search } },
       ],
-    }).compileComponents();
-
-    searchServiceSpy = TestBed.inject(SearchService) as { [K in keyof SearchService]?: Mock };
-
-    // Default spy return - use 'as any' to avoid full interface implementation in test
-    searchServiceSpy.search.mockReturnValue(
-      of({ results: mockSearchResults, provenance: mockProvenance } as any)
-    );
-
+    });
     fixture = TestBed.createComponent(SearchComponent);
-    component = fixture.componentInstance;
+    fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  function open(q?: string): void {
+    params.next(q === undefined ? {} : { q });
+    fixture.detectChanges();
+  }
+
+  it('answers the question in the address', () => {
+    open('trust');
+    expect(search).toHaveBeenCalledWith({ text: 'trust' });
+    expect(page().querySelector<HTMLInputElement>('#search-box')?.value).toBe('trust');
+    expect(all('result-card')).toHaveLength(1);
+    expect(page().querySelector('h2')?.textContent).toContain('1 result');
   });
 
-  describe('initialization', () => {
-    it('should perform search if query param is present', fakeAsync(() => {
-      fixture.detectChanges();
-      queryParamsSubject.next({ q: 'test query' });
-      tick();
-
-      expect(component.query).toBe('test query');
-      expect(searchServiceSpy.search).toHaveBeenCalledWith({ text: 'test query' });
-      expect(component.hasSearched).toBe(true);
-    }));
-
-    it('should not search if query param is empty', fakeAsync(() => {
-      fixture.detectChanges();
-      queryParamsSubject.next({ q: '' });
-      tick();
-
-      expect(searchServiceSpy.search).not.toHaveBeenCalled();
-    }));
-
-    it('should not search if no query param', fakeAsync(() => {
-      fixture.detectChanges();
-      queryParamsSubject.next({});
-      tick();
-
-      expect(searchServiceSpy.search).not.toHaveBeenCalled();
-    }));
+  it('asks nothing until there is something to ask', () => {
+    open();
+    open('   ');
+    expect(search).not.toHaveBeenCalled();
+    expect(panel()?.getAttribute('state')).toBe('empty');
   });
 
-  describe('performSearch', () => {
-    beforeEach(() => {
-      fixture.detectChanges();
-    });
-
-    it('should perform search with current query', fakeAsync(() => {
-      component.query = 'test search';
-      component.performSearch();
-      tick();
-
-      expect(searchServiceSpy.search).toHaveBeenCalledWith({ text: 'test search' });
-      expect(component.results).toEqual(mockSearchResults);
-      expect(component.hasSearched).toBe(true);
-      expect(component.isLoading).toBe(false);
-    }));
-
-    it('should not search if query is empty', () => {
-      component.query = '';
-      component.performSearch();
-
-      expect(searchServiceSpy.search).not.toHaveBeenCalled();
-    });
-
-    it('should not search if query is whitespace only', () => {
-      component.query = '   ';
-      component.performSearch();
-
-      expect(searchServiceSpy.search).not.toHaveBeenCalled();
-    });
-
-    it('should handle search error', fakeAsync(() => {
-      searchServiceSpy.search.mockReturnValue(throwError(() => new Error('Search failed')));
-      component.query = 'test';
-      component.performSearch();
-      tick();
-
-      expect(component.results).toEqual([]);
-      expect(component.isLoading).toBe(false);
-    }));
-
-    it('should set isLoading during search', fakeAsync(() => {
-      // Use delayed observable to test isLoading state
-      searchServiceSpy.search.mockReturnValue(
-        of({ results: mockSearchResults } as any).pipe(delay(100))
-      );
-
-      component.query = 'test';
-      component.performSearch();
-
-      expect(component.isLoading).toBe(true);
-      tick(100);
-      expect(component.isLoading).toBe(false);
-    }));
+  it('puts a new question in the address, so it can be shared and stepped back from', () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    open('trust');
+    page().querySelector<HTMLInputElement>('#search-box')!.value = 'care';
+    page()
+      .querySelector('form')!
+      .dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(navigate).toHaveBeenCalledWith(['/search'], { queryParams: { q: 'care' } });
   });
 
-  describe('getNodeCommands / getNodeHref', () => {
-    const contentResult = {
-      id: 'test-id',
-      title: 'Test',
-      description: 'Desc',
-      contentType: 'epic',
-      tags: [],
-    } as unknown as SearchResult;
+  it('never reads "no answer came" as "nothing found"', () => {
+    for (const reply of [
+      () => of({ results: [], provenance: { ...provenance, foldState: 'unreachable' } }),
+      () => throwError(() => new Error('offline')),
+    ]) {
+      search.mockImplementation(reply);
+      open('trust');
+      expect(panel()?.getAttribute('state')).toBe('could-not-load');
+      expect(panel()?.textContent).not.toContain('Nothing found');
+    }
 
-    const pathResult = {
-      id: 'path-id',
-      title: 'A Path',
-      description: 'Desc',
-      contentType: 'path',
-      tags: [],
-    } as unknown as SearchResult;
-
-    it('should return null commands for cross-bundle content', () => {
-      expect(component.getNodeCommands(contentResult)).toBeNull();
-    });
-
-    it('should return universal /epr href for cross-bundle content', () => {
-      expect(component.getNodeHref(contentResult)).toBe('/epr/test-id');
-    });
-
-    it('should URI-encode non-slug ids in the universal href', () => {
-      const spaced = { ...contentResult, id: 'has space' } as unknown as SearchResult;
-      expect(component.getNodeHref(spaced)).toBe('/epr/has%20space');
-    });
-
-    it('should return in-bundle commands for path results', () => {
-      expect(component.getNodeCommands(pathResult)).toEqual(['/path', 'path-id']);
-    });
+    search.mockReturnValue(of({ results: [], provenance }));
+    panel()!.dispatchEvent(new Event('retry'));
+    fixture.detectChanges();
+    expect(panel()?.getAttribute('state')).toBe('empty');
+    expect(panel()?.textContent).toContain('Nothing found');
   });
 
-  describe('getNodeTypeIcon', () => {
-    it('should return correct icon for epic', () => {
-      expect(component.getNodeTypeIcon('epic')).toBe('auto_stories');
-    });
-
-    it('should return correct icon for feature', () => {
-      expect(component.getNodeTypeIcon('feature')).toBe('checklist');
-    });
-
-    it('should return correct icon for scenario', () => {
-      expect(component.getNodeTypeIcon('scenario')).toBe('checklist');
-    });
-
-    it('should return default icon for unknown type', () => {
-      expect(component.getNodeTypeIcon('unknown')).toBe('description');
-    });
+  it('says it is searching while it waits', () => {
+    search.mockReturnValue(NEVER);
+    open('trust');
+    expect(panel()?.getAttribute('state')).toBe('loading');
   });
 
-  describe('template', () => {
-    // No shared beforeEach detectChanges() here: the results-bearing tests set
-    // component.query and call performSearch() (both plain synchronous calls,
-    // no ngOnInit dependency) BEFORE their own single detectChanges() call.
-    // Rendering the '' baseline first (via a shared beforeEach) and THEN
-    // mutating query trips NG0100 under ChangeDetectionStrategy.Eager
-    // (Angular 22) once the two-way-bound query value actually changes.
+  it('says what the answer left out, and that the order is unknown when it is', () => {
+    search.mockReturnValue(
+      of({
+        results: [result({}), result({ id: 'r2' })],
+        provenance: { ...provenance, omissions: ['some matches were withheld by reach'] },
+      })
+    );
+    open('trust');
+    expect(page().querySelector('h2')?.textContent).toContain('The 2 best matches');
+    expect(all('search-provenance')[0].textContent).toContain('bafyreianswerrecipecid');
+    expect(all('search-provenance')[0].textContent).toContain('withheld by reach');
 
-    it('should display search input', () => {
-      fixture.detectChanges();
-      const input = fixture.nativeElement.querySelector('.search-input');
-      expect(input).toBeTruthy();
-    });
+    search.mockReturnValue(
+      of({ results: [], provenance: { ...provenance, rankingKnown: false, foldState: 'absent' } })
+    );
+    open('care');
+    expect(all('search-provenance')[0].textContent).toContain('No order was worked out');
+  });
 
-    it('should display search button', () => {
-      fixture.detectChanges();
-      const button = fixture.nativeElement.querySelector('.search-btn');
-      expect(button).toBeTruthy();
-    });
+  it('counts the automated test records it leaves out, and shows them when asked', () => {
+    search.mockReturnValue(
+      of({ results: [result({}), result({ id: 'e2e-lesson-1', tags: ['e2e'] })], provenance })
+    );
+    open('lesson');
+    expect(all('result-card')).toHaveLength(1);
+    const note = all('search-test-records')[0];
+    expect(note.textContent).toContain('1 record left by automated tests is not shown');
+    note.querySelector('button')!.click();
+    fixture.detectChanges();
+    expect(all('result-card')).toHaveLength(2);
+  });
 
-    it('should show results count after search', fakeAsync(() => {
-      component.query = 'test';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
+  it('leads a path to its page here and everything else to its universal address', () => {
+    search.mockReturnValue(
+      of({
+        results: [result({ id: 'p', contentType: 'path' }), result({ id: 'has space' })],
+        provenance,
+      })
+    );
+    open('trust');
+    expect(all('result-card').map(a => a.getAttribute('href'))).toEqual([
+      '/path/p',
+      '/epr/has%20space',
+    ]);
+  });
 
-      const resultsSection = fixture.nativeElement.querySelector('.results-section');
-      expect(resultsSection).toBeTruthy();
-      expect(resultsSection.textContent).toContain('Results (2)');
-    }));
+  it('asks again when the same question is sent, and nothing when the box is empty', () => {
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    const send = (words: string): void => {
+      page().querySelector<HTMLInputElement>('#search-box')!.value = words;
+      page()
+        .querySelector('form')!
+        .dispatchEvent(new Event('submit', { cancelable: true }));
+    };
+    open('trust');
+    send('  ');
+    expect(search).toHaveBeenCalledTimes(1);
+    send('trust');
+    expect(search).toHaveBeenCalledTimes(2);
+    expect(navigate).not.toHaveBeenCalled();
+  });
 
-    it('should show no results message when empty', fakeAsync(() => {
-      searchServiceSpy.search.mockReturnValue(of({ results: [] } as any));
-      component.query = 'nonexistent';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
+  it('never shows a late answer to an earlier question', () => {
+    const slow = new Subject();
+    search.mockReturnValueOnce(slow);
+    open('trust');
+    open('care');
+    slow.next({ results: [result({ title: 'Too late' })], provenance });
+    fixture.detectChanges();
+    expect(all('result-card').map(a => a.textContent?.trim())).toEqual(['Result 1']);
+  });
 
-      const noResults = fixture.nativeElement.querySelector('.no-results');
-      expect(noResults).toBeTruthy();
-      expect(noResults.textContent).toContain('No results found');
-    }));
+  it('says why nothing was searched, instead of that nothing was found', () => {
+    search.mockReturnValue(of({ results: [], provenance: { ...provenance, foldState: 'absent' } }));
+    open('trust');
+    expect(panel()?.textContent).toContain('Search is not ready yet');
 
-    it('should display result cards', fakeAsync(() => {
-      component.query = 'test';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
+    search.mockReturnValue(of({ results: [], provenance: { ...provenance, rankingKnown: false } }));
+    open('of');
+    expect(panel()?.textContent).toContain('too short to search for');
+  });
 
-      const resultCards = fixture.nativeElement.querySelectorAll('.result-card');
-      expect(resultCards.length).toBe(2);
-    }));
-
-    it('should display tags on result cards', fakeAsync(() => {
-      component.query = 'test';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
-
-      const tags = fixture.nativeElement.querySelectorAll('.tag');
-      expect(tags.length).toBeGreaterThan(0);
-    }));
-
-    it('renders_search_provenance_testid_after_a_search', fakeAsync(() => {
-      component.query = 'governance';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
-
-      const line = fixture.nativeElement.querySelector('[data-testid="search-provenance"]');
-      expect(line).toBeTruthy();
-      const text = line.textContent.replaceAll(/\s+/g, ' ').trim();
-      expect(text).toContain('recipe bafyreianswer');
-      expect(text).toContain('ranking known');
-      expect(text).toContain('fold present');
-    }));
-
-    it('provenance_says_unknown_when_rankingKnown_false', fakeAsync(() => {
-      searchServiceSpy.search.mockReturnValue(
-        of({
-          results: [],
-          provenance: {
-            recipeCid: 'bafyreianswerrecipecid0000000000000000000000000000000000',
-            rankingKnown: false,
-            foldState: 'absent',
-            unresolved: [],
-          },
-        } as any)
-      );
-      component.query = 'governance';
-      component.performSearch();
-      fixture.detectChanges();
-      tick();
-
-      const line = fixture.nativeElement.querySelector('[data-testid="search-provenance"]');
-      expect(line).toBeTruthy();
-      const text = line.textContent.replaceAll(/\s+/g, ' ').trim();
-      expect(text).toContain('ranking unknown');
-      expect(text).toContain('fold absent');
-    }));
+  it('says in words what kind of thing each result is', () => {
+    search.mockReturnValue(
+      of({ results: [result({ contentType: 'book-chapter' as never })], provenance })
+    );
+    open('trust');
+    expect(page().querySelector('.result-type')?.textContent?.trim()).toBe('Book chapter');
   });
 });

@@ -1,32 +1,49 @@
-@let active = $safeNavigationMigration(account.account()?.activeKeyRotation);
-@if (active) {
-  <p>You are about to revoke the key currently in use. This is irreversible.</p>
+@if (account.account()?.activeKeyRotation) {
+  <p>
+    Do this if someone else may have your key. Your peers stop trusting it, and it can't be undone.
+  </p>
   @if (!confirming()) {
-    <button type="button" data-testid="self-revoke-start" (click)="confirming.set(true)">
-      Revoke this key
-    </button>
+    <div class="actions">
+      <button
+        type="button"
+        class="button grave"
+        data-testid="self-revoke-start"
+        (click)="confirming.set(true)"
+      >
+        Revoke this key
+      </button>
+    </div>
   } @else {
     <p>
       <strong>Are you sure?</strong>
-      Your peers will be notified to stop trusting this key.
+      You will need another way in, because this key stops working for good.
     </p>
-    <button
-      type="button"
-      data-testid="self-revoke-confirm"
-      (click)="confirm()"
-      [disabled]="working()"
-    >
-      Yes, revoke
-    </button>
-    <button type="button" data-testid="self-revoke-cancel" (click)="confirming.set(false)">
-      Cancel
-    </button>
-  }
-  @if (errorMsg()) {
-    <div class="error-msg" data-testid="self-revoke-error" role="alert">
-      {{ errorMsg() }}
+    <div class="actions">
+      <button
+        type="button"
+        class="button grave"
+        data-testid="self-revoke-confirm"
+        (click)="confirm()"
+        [disabled]="working()"
+      >
+        Yes, revoke
+      </button>
+      <button
+        type="button"
+        class="button"
+        data-testid="self-revoke-cancel"
+        (click)="confirming.set(false)"
+      >
+        Cancel
+      </button>
     </div>
   }
+  @if (errorMsg()) {
+    <p class="notice problem" data-testid="self-revoke-error" role="alert">{{ errorMsg() }}</p>
+  }
 } @else {
-  <p class="muted">No active key to revoke.</p>
+  <p>
+    The key made with your account can't be revoked from here yet. If you think someone else has it,
+    ask the people who run your doorway.
+  </p>
 }

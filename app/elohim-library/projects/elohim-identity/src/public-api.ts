@@ -39,3 +39,9 @@ export * from './lib/attestations.model';
 // (elohim-app AuthService / a2o DoorwayClient / a2o BrowserDevice).
 // ============================================================================
 export * from './lib/doorway-session-client';
+
+// ============================================================================
+// Refused sign-in — the HTTP interceptor every bundle shares. The keeper of the
+// sign-in stays in the app, which binds it to SIGN_IN_KEEPER.
+// ============================================================================
+export * from './lib/sign-in-refused.interceptor';

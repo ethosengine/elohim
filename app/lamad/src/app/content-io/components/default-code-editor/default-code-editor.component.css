@@ -45,8 +45,7 @@
 
 .dirty-indicator {
   color: var(--el-caution);
-  font-size: 1.25rem;
-  font-weight: bold;
+  font-size: 0.875rem;
 }
 
 .toolbar-actions {
@@ -233,14 +232,6 @@
   tab-size: 2;
 }
 
-.content-textarea:focus {
-  /* Focus handled by global :focus-visible */
-}
-
-.content-textarea.with-line-numbers {
-  /* Align with line numbers */
-}
-
 .content-textarea::placeholder {
   color: var(--el-text-muted);
 }
@@ -316,9 +307,3 @@
     display: none;
   }
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════ */
-
-/* Dark Theme Support */
-
-/* ═══════════════════════════════════════════════════════════════════════════ */

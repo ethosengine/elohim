@@ -49,7 +49,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     description:
       'Interest in AI governance, constitutional frameworks, and ensuring AI serves humanity',
     dimension: EPIC_DOMAIN_DIMENSION,
-    color: '#8B5CF6', // Purple
+    color: 'var(--el-rest)',
     icon: 'governance',
   },
   {
@@ -58,7 +58,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     description:
       'Passion for recognizing care work, supporting caregivers, and making invisible contributions visible',
     dimension: EPIC_DOMAIN_DIMENSION,
-    color: '#EC4899', // Pink
+    color: 'var(--el-error)',
     icon: 'care',
   },
   {
@@ -67,7 +67,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     description:
       'Interest in transforming workplace dynamics, worker ownership, and equitable economic systems',
     dimension: EPIC_DOMAIN_DIMENSION,
-    color: '#10B981', // Green
+    color: 'var(--el-success)',
     icon: 'exchange',
   },
   {
@@ -75,7 +75,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     name: 'Public Observer',
     description: 'Commitment to democratic participation, transparency, and civic engagement',
     dimension: EPIC_DOMAIN_DIMENSION,
-    color: '#3B82F6', // Blue
+    color: 'var(--el-info)',
     icon: 'visibility',
   },
   {
@@ -84,7 +84,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     description:
       'Focus on building healthier digital spaces, fostering connection, and improving online communication',
     dimension: EPIC_DOMAIN_DIMENSION,
-    color: '#F59E0B', // Amber
+    color: 'var(--el-caution)',
     icon: 'conversation',
   },
 ];
@@ -228,7 +228,7 @@ export function findPrimaryEpicDomain(subscaleTotals: Record<string, number>): {
     name: subscale.name,
     score: maxScore,
     icon: subscaleIcon(subscale.icon),
-    color: subscale.color ?? '#888',
+    color: subscale.color ?? 'var(--el-text-muted)',
   };
 }
 
@@ -249,7 +249,7 @@ export function sortEpicDomainsByScore(subscaleTotals: Record<string, number>): 
     id: subscale.id,
     name: subscale.name,
     icon: subscaleIcon(subscale.icon),
-    color: subscale.color ?? '#888',
+    color: subscale.color ?? 'var(--el-text-muted)',
     score: subscaleTotals[subscale.id] || 0,
     percent: ((subscaleTotals[subscale.id] || 0) / total) * 100,
   }));

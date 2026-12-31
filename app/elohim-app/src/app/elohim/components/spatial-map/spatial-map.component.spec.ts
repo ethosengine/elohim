@@ -3,6 +3,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+import * as maplibregl from 'maplibre-gl';
 import { of, throwError } from 'rxjs';
 
 import { SpatialMapComponent } from './spatial-map.component';
@@ -30,8 +32,12 @@ vi.mock('maplibre-gl', () => {
   };
   // maplibre-gl 6 is ESM-only with named exports (no default export).
   return {
-    Map: vi.fn(() => mockMap),
-    NavigationControl: vi.fn(() => ({})),
+    Map: vi.fn(function () {
+      return mockMap;
+    }),
+    NavigationControl: vi.fn(function () {
+      return {};
+    }),
   };
 });
 
@@ -93,6 +99,7 @@ describe('SpatialMapComponent', () => {
     await TestBed.configureTestingModule({
       imports: [SpatialMapComponent],
       providers: [
+        provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
         { provide: PlacesApiService, useValue: placesApiMock },
@@ -103,8 +110,6 @@ describe('SpatialMapComponent', () => {
 
     fixture = TestBed.createComponent(SpatialMapComponent);
     component = fixture.componentInstance;
-    // Do not call detectChanges here — ngAfterViewInit would run initMap() which
-    // depends on a real DOM canvas element not available in jsdom.
   });
 
   // -------------------------------------------------------------------------
@@ -299,5 +304,110 @@ describe('SpatialMapComponent', () => {
     expect(component.asArray(null)).toEqual([]);
     expect(component.asArray(undefined)).toEqual([]);
     expect(component.asArray({ foo: 'bar' })).toEqual([]);
+  });
+
+  // -------------------------------------------------------------------------
+  // What the page shows
+  // -------------------------------------------------------------------------
+
+  describe('on the page', () => {
+    const river = {
+      id: 'p1',
+      name: 'River meadow',
+      placeType: 'watershed',
+      constitutionalLayer: 'community',
+      status: 'active',
+    };
+    const byId = (id: string) =>
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(`[data-testid="${id}"]`);
+    const show = async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const panel = () =>
+      (fixture.nativeElement as HTMLElement)
+        .querySelector('elohim-state-panel')
+        ?.getAttribute('state');
+
+    it('lists the places when the map cannot be drawn, and offers nothing that needs it', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.mocked(maplibregl.Map).mockImplementationOnce(function () {
+        throw new Error('no WebGL');
+      } as never);
+      placesApiMock.list.mockReturnValue(of([river]));
+      await show();
+
+      expect(byId('map-error')).not.toBeNull();
+      expect(byId('geolocate-btn')).toBeNull();
+      expect(byId('place-list-item')?.textContent).toContain('River meadow');
+
+      byId('place-list-item')!.click();
+      await show();
+      expect(fixture.nativeElement.querySelector('h2').textContent).toBe('River meadow');
+    });
+
+    it('draws the places once the map is ready, and again after risk and alerts', async () => {
+      const mapMock = new maplibregl.Map({} as never) as unknown as Record<
+        'on' | 'addSource' | 'getSource',
+        ReturnType<typeof vi.fn>
+      >;
+      mapMock.on.mockClear();
+      mapMock.addSource.mockClear();
+      const drawn = () =>
+        mapMock.addSource.mock.calls.map(([, source]) =>
+          source.data.features.map((f: { properties: { name: string } }) => f.properties.name)
+        );
+      const shape = { type: 'Polygon', coordinates: [] };
+      placesApiMock.list.mockReturnValue(of([{ ...river, geometryJson: shape }]));
+      dashboardApiMock.getDashboard.mockReturnValue(
+        of(makeDashboardView([makeDashboardEntry({ name: 'Upper field', geometryJson: shape })]))
+      );
+
+      await show();
+      expect(drawn()).toEqual([]);
+      mapMock.on.mock.calls.find(([event]) => event === 'load')![1]();
+      expect(drawn()).toEqual([['River meadow']]);
+
+      component.toggleDashboardMode();
+      component.toggleDashboardMode();
+      expect(drawn()).toEqual([['River meadow'], ['Upper field'], ['River meadow']]);
+    });
+
+    it('does not say there are no places when they could not be loaded', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await show();
+      expect(panel()).toBe('empty');
+
+      placesApiMock.list.mockReturnValue(throwError(() => ({ status: 503 })));
+      component.retryPlaces();
+      await show();
+      expect(panel()).toBe('could-not-load');
+    });
+
+    it('says so when risk and alerts do not arrive', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      dashboardApiMock.getDashboard.mockReturnValue(throwError(() => ({ status: 500 })));
+      await show();
+      byId('dashboard-toggle')!.click();
+      await show();
+      expect(panel()).toBe('could-not-load');
+      expect(fixture.nativeElement.textContent).toContain("We couldn't load risk and alerts");
+    });
+
+    it('offers the places, and no second try, on a doorway that keeps no risk and alerts', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      placesApiMock.list.mockReturnValue(of([river]));
+      dashboardApiMock.getDashboard.mockReturnValue(throwError(() => ({ status: 404 })));
+      await show();
+      byId('dashboard-toggle')!.click();
+      await show();
+      expect(panel()).toBe('not-built');
+      expect(byId('layer-select')).toBeNull();
+
+      byId('dashboard-not-offered')!.querySelector('button')!.click();
+      await show();
+      expect(byId('place-list-item')?.textContent).toContain('River meadow');
+    });
   });
 });

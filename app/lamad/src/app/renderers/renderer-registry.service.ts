@@ -17,7 +17,7 @@ export interface ContentRenderer {
 
 /**
  * Extended interface for interactive renderers that emit completion events.
- * Used by quiz-renderer and other assessment-type content.
+ * Used by assessment-type content.
  */
 export interface InteractiveRenderer extends ContentRenderer {
   /** Emitted when the user completes an interactive element */

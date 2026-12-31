@@ -7,30 +7,13 @@ import { AccountService } from '../../services/account.service';
 
 import type { PageSection } from '@app/elohim/components/elohim-navigator/section.model';
 
+/** Pages that work. Personal info is not built, and stays because the household tests open it. */
 export const ACCOUNT_SECTIONS: readonly PageSection[] = [
   { label: 'Security & sign-in', route: '/account/security', testid: 'nav-security' },
   {
     label: 'Personal info',
     route: '/account/personal-info',
     testid: 'nav-personal-info',
-    planned: true,
-  },
-  {
-    label: 'Data & privacy',
-    route: '/account/data-privacy',
-    testid: 'nav-data-privacy',
-    planned: true,
-  },
-  {
-    label: 'People & sharing',
-    route: '/account/people-sharing',
-    testid: 'nav-people-sharing',
-    planned: true,
-  },
-  {
-    label: 'Third-party apps',
-    route: '/account/third-party-apps',
-    testid: 'nav-third-party-apps',
     planned: true,
   },
 ];
@@ -54,7 +37,9 @@ export const ACCOUNT_SECTIONS: readonly PageSection[] = [
   styles: [
     `
       .pane-content {
-        padding: var(--el-space-md);
+        box-sizing: border-box;
+        max-inline-size: var(--el-page-width);
+        padding: var(--el-space-lg) var(--el-page-gutter) var(--el-space-2xl);
       }
     `,
   ],

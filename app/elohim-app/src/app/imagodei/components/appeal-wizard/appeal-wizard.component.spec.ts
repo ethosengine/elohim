@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute } from '@angular/router';
 
 import { AppealWizardComponent } from './appeal-wizard.component';
 import { STEWARDSHIP_POLICY } from '../../interfaces/stewardship-policy.interface';
@@ -10,7 +10,6 @@ describe('AppealWizardComponent', () => {
   let component: AppealWizardComponent;
   let fixture: ComponentFixture<AppealWizardComponent>;
   let mockStewardshipService: any;
-  let mockRouter: any;
   let mockActivatedRoute: Partial<ActivatedRoute>;
 
   const mockGrant: StewardshipGrant = {
@@ -56,10 +55,6 @@ describe('AppealWizardComponent', () => {
       fileAppeal: vi.fn(),
     };
 
-    mockRouter = {
-      navigate: vi.fn(),
-    };
-
     mockActivatedRoute = {
       snapshot: {
         paramMap: {
@@ -75,7 +70,6 @@ describe('AppealWizardComponent', () => {
       imports: [AppealWizardComponent],
       providers: [
         { provide: STEWARDSHIP_POLICY, useValue: mockStewardshipService },
-        { provide: Router, useValue: mockRouter },
         { provide: ActivatedRoute, useValue: mockActivatedRoute },
       ],
     }).compileComponents();
@@ -328,7 +322,7 @@ describe('AppealWizardComponent', () => {
 
       const label = component.appealTypeLabel();
 
-      expect(label).toBe('Scope Challenge');
+      expect(label).toBe('It covers too much');
     });
 
     it('should return empty string when no type selected', () => {
@@ -497,13 +491,21 @@ describe('AppealWizardComponent', () => {
       expect(component.appealFiled.emit).toHaveBeenCalledWith(mockAppeal);
     });
 
-    it('should navigate to confirmation on success', async () => {
+    it('keeps the appeal the server recorded, to say so on this page', async () => {
       await component.submitAppeal();
 
-      expect(mockRouter.navigate).toHaveBeenCalledWith(
-        ['../appeal-filed', mockAppeal.id],
-        expect.any(Object)
+      expect(component.filed()).toEqual(mockAppeal);
+    });
+
+    it('does not say it is filed when the server only acknowledges it', async () => {
+      mockStewardshipService.fileAppeal.mockReturnValue(
+        Promise.resolve({ message: 'Submit to Holochain zome' })
       );
+
+      await component.submitAppeal();
+
+      expect(component.filed()).toBeNull();
+      expect(component.error()).toContain('was not recorded');
     });
 
     it('should handle submission error gracefully', async () => {
@@ -511,7 +513,7 @@ describe('AppealWizardComponent', () => {
 
       await component.submitAppeal();
 
-      expect(component.error()).toContain('Failed to submit appeal');
+      expect(component.error()).toContain('was not recorded');
       expect(component.isSubmitting()).toBe(false);
     });
 
@@ -520,7 +522,7 @@ describe('AppealWizardComponent', () => {
 
       await component.submitAppeal();
 
-      expect(component.error()).toContain('Failed to file appeal');
+      expect(component.error()).toContain('was not recorded');
     });
 
     it('should reset submitting state after completion', async () => {

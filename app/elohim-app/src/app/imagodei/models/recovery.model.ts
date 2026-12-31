@@ -398,6 +398,9 @@ export function calculateProgress(
   };
 }
 
+const COLOR_GOOD = 'var(--el-success)';
+const COLOR_QUIET = 'var(--el-text-muted)';
+
 /**
  * Get display info for attestation decision.
  */
@@ -407,9 +410,9 @@ export function getDecisionDisplay(decision: AttestationDecision): {
   icon: string;
 } {
   const displays: Record<AttestationDecision, { label: string; color: string; icon: string }> = {
-    affirm: { label: 'Affirmed', color: '#22c55e', icon: 'check_circle' },
-    deny: { label: 'Denied', color: '#ef4444', icon: 'cancel' },
-    abstain: { label: 'Abstained', color: '#6b7280', icon: 'remove_circle' },
+    affirm: { label: 'Affirmed', color: COLOR_GOOD, icon: 'check_circle' },
+    deny: { label: 'Denied', color: 'var(--el-error)', icon: 'cancel' },
+    abstain: { label: 'Abstained', color: COLOR_QUIET, icon: 'remove_circle' },
   };
   return displays[decision];
 }
@@ -423,13 +426,13 @@ export function getRecoveryStatusDisplay(status: RecoveryRequestStatus): {
   icon: string;
 } {
   const displays: Record<RecoveryRequestStatus, { label: string; color: string; icon: string }> = {
-    pending: { label: 'Pending', color: '#f59e0b', icon: 'hourglass_empty' },
-    interviewing: { label: 'Interviewing', color: '#3b82f6', icon: 'record_voice_over' },
-    attested: { label: 'Attested', color: '#22c55e', icon: 'verified' },
-    denied: { label: 'Denied', color: '#ef4444', icon: 'gpp_bad' },
-    completed: { label: 'Completed', color: '#22c55e', icon: 'check_circle' },
-    expired: { label: 'Expired', color: '#6b7280', icon: 'schedule' },
-    cancelled: { label: 'Cancelled', color: '#6b7280', icon: 'cancel' },
+    pending: { label: 'Pending', color: 'var(--el-caution)', icon: 'hourglass_empty' },
+    interviewing: { label: 'Interviewing', color: 'var(--el-info)', icon: 'record_voice_over' },
+    attested: { label: 'Attested', color: COLOR_GOOD, icon: 'verified' },
+    denied: { label: 'Denied', color: 'var(--el-error)', icon: 'gpp_bad' },
+    completed: { label: 'Completed', color: COLOR_GOOD, icon: 'check_circle' },
+    expired: { label: 'Expired', color: COLOR_QUIET, icon: 'schedule' },
+    cancelled: { label: 'Cancelled', color: COLOR_QUIET, icon: 'cancel' },
   };
   return displays[status];
 }

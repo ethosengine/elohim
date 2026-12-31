@@ -1,62 +1,65 @@
-.level-control,
-.log-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.6rem;
-}
-.control-label {
-  font-weight: 600;
-}
-.level-btn {
-  border: 1px solid var(--color-border, #ccc);
-  background: none;
-  padding: 0.2rem 0.6rem;
-  cursor: pointer;
-  border-radius: 4px;
-}
-.level-btn.active {
-  background: var(--color-accent, #6a8);
-  color: var(--el-on-action);
-}
-.rust-levels {
-  opacity: 0.7;
-  font-size: 0.85rem;
-}
-.log-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  max-height: 360px;
-  overflow-y: auto;
-  font-family: monospace;
-  font-size: 0.8rem;
-}
-.log-line {
+:host {
   display: grid;
-  grid-template-columns: 5rem 3.5rem 1fr;
-  gap: 0.5rem;
-  padding: 0.1rem 0;
-}
-.log-line[data-level='warn'] {
-  color: #a76b00;
-}
-.log-line[data-level='error'] {
-  color: #b23;
-}
-.log-ts {
-  opacity: 0.6;
+  gap: var(--el-space-sm);
 }
 
-/* Accessible-but-invisible label for the level filter select. */
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--el-space-xs);
+}
+
+.toolbar-label {
+  min-width: 7rem;
+  color: var(--el-text-muted);
+}
+
+button,
+select {
+  min-height: 44px;
+  padding-inline: var(--el-space-sm);
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-surface);
+  color: var(--el-text);
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.level-btn[aria-pressed='true'] {
+  background: var(--el-action);
+  color: var(--el-on-action);
+}
+
+.log-list {
+  max-height: 60vh;
+  overflow-y: auto;
   padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  list-style: none;
+  font-family: var(--el-font-mono);
+  font-size: 0.875rem;
+}
+
+.log-line {
+  display: grid;
+  grid-template-columns: 5rem 3.5rem minmax(0, 1fr);
+  gap: var(--el-space-xs);
+  padding-block: var(--el-space-2xs);
+  border-block-end: 1px solid var(--el-border);
+}
+
+.log-msg {
+  overflow-wrap: anywhere;
+}
+
+.log-line[data-level='warn'] .log-level {
+  color: var(--el-caution);
+}
+
+.log-line[data-level='error'] .log-level {
+  color: var(--el-error);
 }

@@ -1,75 +1,92 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideRouter } from '@angular/router';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { IdentityService } from '@app/imagodei/services/identity.service';
+import { provideQuietEprCards } from '@app/testing/mocks/epr-cards';
 
 import { CallToActionComponent } from './call-to-action.component';
 
 describe('CallToActionComponent', () => {
-  let component: CallToActionComponent;
   let fixture: ComponentFixture<CallToActionComponent>;
+  let root: HTMLElement;
+  const isSignedIn = signal(false);
+  const mode = signal('anonymous');
 
   beforeEach(async () => {
+    isSignedIn.set(false);
+    mode.set('anonymous');
     await TestBed.configureTestingModule({
       imports: [CallToActionComponent],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      providers: [
+        provideRouter([]),
+        { provide: SignedInPersonService, useValue: { isSignedIn } },
+        { provide: IdentityService, useValue: { mode } },
+        provideQuietEprCards(),
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(CallToActionComponent);
-    component = fixture.componentInstance;
+    root = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
+  const rungs = () =>
+    Array.from(
+      root.querySelectorAll('[data-testid="landing-stewardship-ladder"] [role="listitem"]')
+    );
+  const here = () =>
+    rungs()
+      .filter(rung => rung.textContent?.includes('You are here'))
+      .map(rung => rung.querySelector('h3')?.textContent);
 
   it('should render the main heading', () => {
-    const compiled = fixture.nativeElement;
-    const heading = compiled.querySelector('h3');
-    expect(heading).toBeTruthy();
-    expect(heading.textContent).toBe('Love as Technology');
+    expect(root.querySelector('h2')?.textContent).toBe('Love as Technology');
   });
 
-  it('should render the CTA button', () => {
-    const compiled = fixture.nativeElement;
-    const button = compiled.querySelector('.cta-button');
-    expect(button).toBeTruthy();
-    expect(button.textContent?.trim()).toBe('Join the Protocol');
+  it('offers an account to a stranger, and names the code link for what it is', () => {
+    const register = root.querySelector('[data-testid="landing-cta-register"]');
+    expect(register?.getAttribute('href')).toBe('/identity/register');
+    expect(root.querySelector('a[href^="https://github.com"]')?.textContent).toContain('GitHub');
+
+    isSignedIn.set(true);
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="landing-cta-register"]')).toBeNull();
   });
 
   it('should render quotes with authors', () => {
-    const compiled = fixture.nativeElement;
-    const quotes = compiled.querySelectorAll('.quote');
-    expect(quotes.length).toBe(2);
-
-    const authors = compiled.querySelectorAll('.quote-author');
+    const authors = root.querySelectorAll('.quote .quote-author');
     expect(authors.length).toBe(2);
     expect(authors[0].textContent).toContain('William Gibson');
     expect(authors[1].textContent).toContain('Arundhati Roy');
   });
 
-  it('should render section with correct class', () => {
-    const compiled = fixture.nativeElement;
-    const section = compiled.querySelector('section.section');
-    expect(section).toBeTruthy();
-  });
-
   it('should render the progressive stewardship ladder with all four rungs', () => {
-    const compiled = fixture.nativeElement;
-    const ladder = compiled.querySelector('[data-testid="landing-stewardship-ladder"]');
-    expect(ladder).toBeTruthy();
-
-    const text = ladder.textContent as string;
-    expect(text).toContain('Visitor');
-    expect(text).toContain('Hosted');
-    expect(text).toContain('App Steward');
-    expect(text).toContain('Node Steward');
+    expect(rungs().map(rung => rung.querySelector('h3')?.textContent)).toEqual([
+      'Visitor',
+      'Hosted',
+      'App Steward',
+      'Node Steward',
+    ]);
   });
 
-  it('should render the manifesto epr-linked card', () => {
-    const compiled = fixture.nativeElement;
-    const card = compiled.querySelector('[data-testid="landing-manifesto-card"]');
+  it('marks the rung the person is on, from their session', () => {
+    expect(here()).toEqual(['Visitor']);
+
+    isSignedIn.set(true);
+    mode.set('hosted');
+    fixture.detectChanges();
+    expect(here()).toEqual(['Hosted']);
+
+    mode.set('steward');
+    fixture.detectChanges();
+    expect(here()).toEqual(['App Steward']);
+  });
+
+  it('should render the manifesto card', () => {
+    const card = root.querySelector('[data-testid="landing-manifesto-card"]');
     expect(card).toBeTruthy();
-    expect(card.getAttribute('epr')).toBe('epr:manifesto');
+    expect(fixture.componentInstance.manifesto.target).toBe('manifesto');
   });
 });

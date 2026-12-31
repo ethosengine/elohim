@@ -1,228 +1,128 @@
-<div class="lamad-home">
-  <!-- View Mode Toggle -->
-  <nav class="view-mode-bar">
-    <div class="view-tabs">
-      <button
-        type="button"
-        class="view-tab"
-        [class.active]="viewMode === 'paths'"
-        (click)="setViewMode('paths')"
-        data-testid="home-tab-paths"
-      >
-        <span class="tab-icon"
-          ><elohim-icon name="learning"></elohim-icon
-        ></span>
-        Learning Paths
-      </button>
-      <button
-        type="button"
-        class="view-tab"
-        [class.active]="viewMode === 'explore'"
-        (click)="setViewMode('explore')"
-        data-testid="home-tab-explore"
-      >
-        <span class="tab-icon"
-          ><elohim-icon name="knowledge"></elohim-icon
-        ></span>
-        Knowledge Graph
-      </button>
-    </div>
-  </nav>
+<div class="lamad-home el-page">
+  <elohim-page-header>
+    <h1 slot="heading">Learning Paths</h1>
+    <p slot="purpose">Follow a guided path, or wander the map of ideas behind it.</p>
+  </elohim-page-header>
 
-  <!-- Loading State -->
-  @if (isLoading) {
-    <div class="loading-state">
-      <div class="loading-spinner"></div>
-      <p>Loading...</p>
-    </div>
-  }
+  <elohim-subnav label="Ways to learn">
+    <a
+      routerLink="/"
+      routerLinkActive
+      ariaCurrentWhenActive="page"
+      [routerLinkActiveOptions]="{ exact: true }"
+      data-testid="home-tab-paths"
+    >
+      Learning Paths
+    </a>
+    <a
+      routerLink="/explore"
+      routerLinkActive
+      ariaCurrentWhenActive="page"
+      data-testid="home-tab-explore"
+    >
+      Knowledge Graph
+    </a>
+  </elohim-subnav>
 
-  <!-- Error State -->
-  @if (error) {
-    <div class="error-state">
-      <h2>Something went wrong</h2>
-      <p>{{ error }}</p>
-    </div>
-  }
-
-  <!-- Main Content -->
-  @if (!isLoading && !error) {
-    <!-- Active Journey (Priority) -->
+  @if (isLoading || error || totalPathCount === 0) {
+    <elohim-state-panel
+      [attr.state]="isLoading ? 'loading' : error ? 'could-not-load' : 'empty'"
+      (retry)="tryAgain()"
+    >
+      @if (isLoading) {
+        <h2 slot="heading">Finding learning paths</h2>
+      } @else if (error) {
+        <h2 slot="heading">We couldn't load the learning paths</h2>
+      } @else {
+        <h2 slot="heading">There are no learning paths here yet</h2>
+        <p>When somebody shares one, it will be listed on this page.</p>
+        <a slot="action" routerLink="/search">Search the content</a>
+      }
+    </elohim-state-panel>
+  } @else {
     @if (activeFocus) {
-      <section class="featured-section">
-        <div class="featured-card active-journey">
-          <div class="featured-badge">Continue Learning</div>
-
-          <h2 class="featured-title">{{ activeFocus.pathTitle }}</h2>
-          <p class="featured-description">
-            Next: {{ activeFocus.nextStepTitle || "Continue your journey" }}
-          </p>
-
-          <div class="progress-container">
-            <div class="progress-bar">
-              <div
-                class="progress-fill"
-                [style.width.%]="activeFocus.progressPercent"
-              ></div>
-            </div>
-            <span class="progress-text"
-              >{{ activeFocus.progressPercent }}% Complete</span
-            >
-          </div>
-
+      <section class="featured" aria-labelledby="featured-title">
+        <div class="featured-words">
+          <p class="featured-kicker">Carry on where you were</p>
+          <h2 id="featured-title">{{ activeFocus.pathTitle }}</h2>
+          @if (activeFocus.nextStepTitle) {
+            <p class="featured-description">Next: {{ activeFocus.nextStepTitle }}</p>
+          }
           <div class="featured-actions">
-            <button
-              type="button"
-              class="btn btn-primary btn-large"
-              (click)="continueActiveJourney()"
+            <a
+              class="btn btn-primary"
+              [routerLink]="['/path', activeFocus.pathId, 'step', activeFocus.currentStepIndex]"
               data-testid="home-resume-journey"
             >
-              Resume Journey
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              (click)="goToPath(activeFocus.pathId)"
+              Continue
+            </a>
+            <a
+              class="btn"
+              [routerLink]="['/path', activeFocus.pathId]"
               data-testid="home-active-view-path"
             >
-              View Path
-            </button>
+              See all its steps
+            </a>
           </div>
         </div>
       </section>
-    }
-    <!-- Featured Path (Fallback) -->
-    @else if (featuredPath) {
-      <section class="featured-section">
-        <div class="featured-card">
-          <div class="featured-badge">Featured Journey</div>
-
-          <h2 class="featured-title">{{ featuredPath.title }}</h2>
+    } @else if (featuredPath) {
+      <section class="featured" aria-labelledby="featured-title">
+        <div class="featured-words">
+          <p class="featured-kicker">A good place to start</p>
+          <h2 id="featured-title">{{ featuredPath.title }}</h2>
           <p class="featured-description">{{ featuredPath.description }}</p>
-
-          <div class="featured-meta">
-            <span
-              [class]="
-                'meta-item difficulty ' +
-                getDifficultyClass(featuredPath.difficulty)
-              "
-            >
-              {{ formatDifficulty(featuredPath.difficulty) }}
-            </span>
-            @if (featuredPath.estimatedDuration) {
-              <span class="meta-item duration">{{
-                featuredPath.estimatedDuration
-              }}</span>
-            }
-            @if (featuredPath.stepCount) {
-              <span class="meta-item steps"
-                >{{ featuredPath.stepCount }} steps</span
-              >
-            }
-          </div>
-
+          <p class="path-facts">{{ facts(featuredPath) }}</p>
           <div class="featured-actions">
-            <button
-              type="button"
-              class="btn btn-primary btn-large"
-              (click)="startFeaturedPath()"
+            <a
+              class="btn btn-primary"
+              [routerLink]="['/path', featuredPath.id, 'step', 0]"
               data-testid="home-featured-begin"
             >
-              Begin Journey
-            </button>
-            <button
-              type="button"
-              class="btn btn-secondary"
-              (click)="goToPath(featuredPath.id)"
+              Begin this path
+            </a>
+            <a
+              class="btn"
+              [routerLink]="['/path', featuredPath.id]"
               data-testid="home-featured-details"
             >
-              View Details
-            </button>
+              See all its steps
+            </a>
           </div>
         </div>
+        <app-path-cover [src]="featuredPath.thumbnailUrl"></app-path-cover>
       </section>
     }
 
-    <!-- Paths Section -->
     @if (paths.length > 0) {
-      <section class="paths-section">
+      <section aria-labelledby="paths-title">
         <div class="section-header">
-          <h2 class="section-title">
-            {{ showAllPaths ? "All Paths" : "Featured Paths" }}
-            @if (!showAllPaths && hasMorePaths) {
-              <span class="path-count">({{ totalPathCount }} total)</span>
-            }
+          <h2 id="paths-title">
+            {{ showAllPaths || !hasMorePaths ? 'More learning paths' : 'Some more learning paths' }}
           </h2>
           @if (hasMorePaths) {
             <button
               type="button"
-              class="btn btn-text"
+              class="btn"
               (click)="toggleShowAllPaths()"
               data-testid="home-toggle-all-paths"
             >
-              {{ showAllPaths ? "Show Featured" : "View All Paths" }}
+              {{ showAllPaths ? 'Show fewer' : 'Show all ' + otherPaths.length }}
             </button>
           }
         </div>
 
-        <div class="paths-grid" data-testid="home-path-grid">
+        <elohim-card-grid surface data-testid="home-path-grid">
           @for (path of paths; track path.id) {
-            <button class="path-card" (click)="goToPath(path.id)" type="button">
-              @if (path.thumbnailUrl) {
-                <div class="path-thumbnail">
-                  <img
-                    [src]="path.thumbnailUrl"
-                    [alt]="path.thumbnailAlt || path.title"
-                    loading="lazy"
-                  />
-                </div>
-              }
-              <div class="path-content">
-                <div class="path-header">
-                  <h3 class="path-title">{{ path.title }}</h3>
-                  @if (getPathProgress(path.id) !== null) {
-                    <span class="path-progress-text"
-                      >{{ getPathProgress(path.id) }}%</span
-                    >
-                  }
-                </div>
-                <p class="path-description">{{ path.description }}</p>
-
-                <div class="path-meta">
-                  <span
-                    [class]="
-                      'meta-item difficulty ' +
-                      getDifficultyClass(path.difficulty)
-                    "
-                  >
-                    {{ formatDifficulty(path.difficulty) }}
-                  </span>
-                  @if (path.stepCount) {
-                    <span class="meta-item">{{ path.stepCount }} steps</span>
-                  }
-                </div>
-
-                @if (path.tags && path.tags.length > 0) {
-                  <div class="path-tags">
-                    @for (tag of path.tags.slice(0, 3); track tag) {
-                      <span class="tag">{{ tag }}</span>
-                    }
-                  </div>
-                }
-              </div>
-            </button>
+            <a class="path-card" [routerLink]="['/path', path.id]">
+              <app-path-cover [src]="path.thumbnailUrl"></app-path-cover>
+              <h3>{{ path.title }}</h3>
+              <p class="path-description">{{ path.description }}</p>
+              <p class="path-facts">{{ facts(path) }}</p>
+            </a>
           }
-        </div>
+        </elohim-card-grid>
       </section>
     }
-
-    <!-- Footer -->
-    <footer class="home-footer">
-      <p>
-        Lamad is part of the
-        <strong>Elohim Protocol</strong>
-        - digital infrastructure for human flourishing.
-      </p>
-    </footer>
   }
 </div>

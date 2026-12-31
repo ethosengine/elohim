@@ -282,6 +282,31 @@ export const DisplayInline: Story = {
   },
 };
 
+export const DisplayCard: Story = {
+  name: 'DisplayCard',
+  render: () => html`
+    <div style="padding: 1rem; max-inline-size: 24rem;">
+      <elohim-epr-link
+        epr="epr:manifesto"
+        display="card"
+        ${ref(
+          withResolution(3, {
+            title: 'Manifesto',
+            description: 'Why the protocol exists, and what it asks of the people in it.',
+          }),
+        )}
+      ></elohim-epr-link>
+    </div>
+  `,
+  parameters: {
+    docs: {
+      description: {
+        story: '`display="card"` — a block that fills its place, with a title and a line about it.',
+      },
+    },
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Dark theme canary
 // ---------------------------------------------------------------------------

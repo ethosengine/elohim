@@ -1120,7 +1120,8 @@ export class PathService {
    *
    * Used by the EPR context-aware resolver to provide cross-path links:
    * when the user clicks an epr: link and the target content isn't in
-   * the current path, this finds OTHER paths that contain it.
+   * the current path, this finds OTHER paths that contain it. When the paths cannot
+   * be read the answer is none, so the link still leads to the content's own page.
    *
    * @param contentId - The content node ID to search for
    * @param excludePathId - Path to exclude (typically the current path)
@@ -1138,9 +1139,7 @@ export class PathService {
         // path in the index aborts forkJoin, rejects the resolver, and strands
         // the learner on their current path (the cross-path link goes nowhere).
         // Degrade per-path: skip any that fail to load.
-        const pathLoads = pathIds.map(id =>
-          this.getPath(id).pipe(catchError(() => of(null)))
-        );
+        const pathLoads = pathIds.map(id => this.getPath(id).pipe(catchError(() => of(null))));
         return forkJoin(pathLoads).pipe(
           map(paths => {
             const matches: CrossPathMatch[] = [];
@@ -1154,7 +1153,8 @@ export class PathService {
             return matches;
           })
         );
-      })
+      }),
+      catchError(() => of([]))
     );
   }
 }

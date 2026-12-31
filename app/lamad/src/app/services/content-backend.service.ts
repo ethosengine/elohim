@@ -412,9 +412,15 @@ export class ContentBackendService {
   }
 
   /**
-   * Query content with filters
+   * Query content with filters. A failed read answers with an empty list; a page that has to
+   * tell "there is none" from "it could not be read" uses {@link listContent}.
    */
   queryContent(filters: ContentFilters): Observable<ContentNode[]> {
+    return this.listContent(filters).pipe(catchError(() => of([])));
+  }
+
+  /** Query content with filters, and fail when the read fails. */
+  listContent(filters: ContentFilters): Observable<ContentNode[]> {
     const query: ContentQuery = {
       contentType: filters.contentType as ContentType | undefined,
       tags: filters.tags,
@@ -426,10 +432,7 @@ export class ContentBackendService {
     return from(this.client.query<RawContentData>(query)).pipe(
       pendingUntilEvent(this.injector),
       map(items => items.map(c => this.transformContent(c))),
-      map(items => this.applyLocalFilters(items, filters)),
-      catchError(_err => {
-        return of([]);
-      })
+      map(items => this.applyLocalFilters(items, filters))
     );
   }
 

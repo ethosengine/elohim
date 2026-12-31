@@ -1,3 +1,5 @@
+import 'elohim-core/register';
+
 import { CommonModule } from '@angular/common';
 import {
   Component,
@@ -9,7 +11,7 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { DeclaredViewService } from './declared-view.service';
 import { acceptance, burndown, field } from './view-reading';
@@ -29,14 +31,36 @@ import type { Subject } from './view-contract';
   selector: 'app-declared-view',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, RouterLink],
   providers: [DeclaredViewService],
   templateUrl: './declared-view.component.html',
-  styleUrl: './declared-view.component.css',
+  styleUrls: ['../avodah.css', './declared-view.component.css'],
+  host: { class: 'page el-page' },
 })
 export class DeclaredViewComponent implements OnInit {
   readonly view = inject(DeclaredViewService);
   private readonly route = inject(ActivatedRoute);
+  /** What to show while there is no reading at all. */
+  readonly panel = computed(() => {
+    if (this.view.busy()) return 'loading';
+    switch (this.view.failure()) {
+      case 'not-found':
+        return 'empty';
+      case 'not-permitted':
+      case 'not-signed-in':
+        return 'not-permitted';
+      default:
+        return 'could-not-load';
+    }
+  });
+  /** Where the reading on the page came from. */
+  readonly standing = computed(() => {
+    if (this.view.busy()) return 'Working…';
+    if (!this.view.offline()) return 'Up to date';
+    return this.view.retained()
+      ? 'Offline · showing the kept copy'
+      : 'Offline · showing the last reading';
+  });
   readonly hasStationProgress = computed(() =>
     this.current()?.projection.subjects.some(subject => stationRollup(subject).length > 0)
   );

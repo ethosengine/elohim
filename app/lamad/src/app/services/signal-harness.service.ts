@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 
-import { LAMAD_AGENT, type ILamadAgent } from '../interfaces/agent.interface';
+import { LAMAD_AGENT, signedInPersonId } from '../interfaces/agent.interface';
 import { LAMAD_COUPLING_MAP, type ContentTypeCoupling } from '@app/lamad/generated/coupling-map';
 import {
   SignalEmitService,
@@ -50,7 +50,10 @@ export class SignalHarnessService {
     node: { id: string; contentType: string; contentFormat: string },
     event: RendererCompletionEvent
   ): Promise<void> {
-    const agentId = this.agentService.getCurrentAgentId();
+    // An economic event names a person. A visitor's browser session is not one.
+    const agentId = signedInPersonId(this.agentService);
+    if (!agentId) return;
+
     const coupling = this.getCoupling(node.contentType);
     if (!coupling?.value) return;
 

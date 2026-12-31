@@ -170,6 +170,9 @@ export interface SearchProvenance {
 
   /** One line per request parameter that could not be honoured as asked. Present even when empty. */
   unresolved: string[];
+
+  /** One line per thing the peer left out of the answer or could not vouch for. Present even when empty. */
+  omissions: string[];
 }
 
 /**
@@ -357,6 +360,7 @@ export function createEmptyResults(query: SearchQuery): SearchResults {
       rankingKnown: false,
       foldState: 'unreachable',
       unresolved: [],
+      omissions: [],
     },
     executionTimeMs: 0,
   };

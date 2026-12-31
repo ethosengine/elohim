@@ -1,5 +1,7 @@
-import { CommonModule } from '@angular/common';
-import { Component, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+import 'elohim-core/register';
+
+import { CUSTOM_ELEMENTS_SCHEMA, Component, computed, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 
 import { AccountService } from '../../services/account.service';
 import { HandoffService } from '../../services/handoff.service';
@@ -18,19 +20,49 @@ const OAUTH_PASSTHROUGH_PARAMS = ['client_id', 'redirect_uri', 'response_type', 
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
-    CommonModule,
+    RouterLink,
     KeyListComponent,
     SelfRevokeComponent,
     VoteAsEcComponent,
     LostKeyEntryComponent,
   ],
   templateUrl: './security-signin-pane.component.html',
-  styleUrl: './security-signin-pane.component.css',
+  styleUrl: '../../../imagodei/components/identity-page.css',
+  styles: `
+    :host {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--el-space-md);
+    }
+  `,
 })
 export class SecuritySigninPaneComponent {
   readonly account = inject(AccountService);
   private readonly portalHosts = inject(PortalHostDiscoveryService);
   private readonly handoff = inject(HandoffService);
+
+  /** Where to come back to after signing in again. */
+  readonly here = '/account/security';
+
+  /** True after a try to open the account on the person's own device did not work. */
+  readonly redirectProblem = signal(false);
+
+  /**
+   * The state to show in place of the cards, or null when there is an account to
+   * show. An account read earlier stays on the page when a refresh fails.
+   */
+  readonly panel = computed(() => {
+    if (this.account.account()) return null;
+    switch (this.account.status()) {
+      case 'signed-out':
+      case 'not-permitted':
+        return 'not-permitted' as const;
+      case 'could-not-load':
+        return 'could-not-load' as const;
+      default:
+        return 'loading' as const;
+    }
+  });
 
   /**
    * Display predicate for the "Manage from your steward →" redirect. True only
@@ -55,9 +87,11 @@ export class SecuritySigninPaneComponent {
     const host = this.portalHosts.reachablePortalHost();
     if (!host) return;
 
+    this.redirectProblem.set(false);
     const minted = await this.handoff.mintHandoffToken();
     if (!minted) {
       console.warn('[security-signin-pane] handoff mint failed; staying on hosted view');
+      this.redirectProblem.set(true);
       return;
     }
 

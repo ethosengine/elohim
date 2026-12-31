@@ -47,14 +47,13 @@ import type { IconName } from 'elohim-core/icons';
       [class.mastered]="mastered"
       [class.compact]="compact"
       (click)="onCardClick()"
-      [attr.aria-label]="'Navigate to ' + concept.title"
     >
-      <span class="card-icon" [attr.aria-hidden]="true">
+      <span class="card-icon">
         <elohim-icon [attr.name]="getContentTypeIcon()"></elohim-icon>
       </span>
 
       <div class="card-content">
-        <span class="card-title">{{ concept.title || concept.id }}</span>
+        <span class="card-title">{{ concept.title || 'A concept with no name yet' }}</span>
 
         @if (concept.description && !compact) {
           <span class="card-description">{{ truncateDescription(concept.description) }}</span>

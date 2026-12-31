@@ -65,11 +65,8 @@ export class ComputeDashboardApiService implements IComputeDashboard {
   // it only knows about `dashboard` and `dashboard/refresh`. Hitting any of
   // these from the running app yields a 404.
   //
-  // The consuming UI components (e.g. StorageDistributionComponent at
-  // `shefa/components/storage-distribution/`) are correspondingly NOT mounted
-  // in any route; this is intentional drift, not a regression. Phase 2 L4
-  // tracks landing the real backend aggregators; mounting the components is
-  // gated on those endpoints existing.
+  // No component calls them: the ones that did were never mounted in a route and
+  // were removed. Phase 2 L4 tracks landing the real backend aggregators.
   //
   // If you wire one of these methods into a routed component before the
   // backend lands, the component will silent-404. Read this comment first.

@@ -120,17 +120,6 @@ describe('FaceCardComponent', () => {
     });
   });
 
-  describe('selected event', () => {
-    it('should emit humanId when selected fires', () => {
-      const spy = vi.fn();
-      component.selected.subscribe(spy);
-
-      component.selected.emit(component.humanId);
-
-      expect(spy).toHaveBeenCalledWith('human-1');
-    });
-  });
-
   describe('roleTag', () => {
     it('should default to null', () => {
       const fresh = new FaceCardComponent();

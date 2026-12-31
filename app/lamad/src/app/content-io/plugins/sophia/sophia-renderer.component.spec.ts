@@ -4,6 +4,7 @@ import { RouterModule } from '@angular/router';
 
 import { BehaviorSubject, of } from 'rxjs';
 
+import { LAMAD_AGENT } from '../../../interfaces/agent.interface';
 import { LAMAD_ELOHIM_PRESENCE } from '../../../interfaces/cross-pillar.interface';
 import { MasteryStatsService } from '../../../services/mastery-stats.service';
 import { SophiaRendererComponent } from './sophia-renderer.component';
@@ -91,6 +92,7 @@ describe('SophiaRendererComponent', () => {
       imports: [SophiaRendererComponent, RouterModule.forRoot([])],
       providers: [
         { provide: MasteryStatsService, useValue: mockMasteryStats },
+        { provide: LAMAD_AGENT, useValue: { getCurrentAgentId: () => '' } },
         {
           provide: LAMAD_ELOHIM_PRESENCE,
           useValue: (() => {
@@ -345,6 +347,18 @@ describe('SophiaRendererComponent', () => {
       expect(component.demonstratedCount).toBe(0);
     });
 
+    it('counts a question once however often it is answered', () => {
+      const mockWrapper = new MockSophiaWrapperComponent();
+      mockWrapper.setMockRecognition(createMockRecognition());
+      (component as any).momentComponent = mockWrapper;
+
+      component.submitAnswer();
+      component.showFeedback = false;
+      component.submitAnswer();
+
+      expect(component.masteryScorePercent).toBe(50); // one of two
+    });
+
     it('should not double-submit when already submitting', () => {
       component.isSubmitting = true;
       component.submitAnswer();
@@ -457,6 +471,70 @@ describe('SophiaRendererComponent', () => {
       expect(component.showFeedback).toBe(false);
     });
 
+    it('counts only the last answer when someone goes back and answers again', () => {
+      const answer = (momentId: string, subscaleContributions: Record<string, number>): void => {
+        const wrapper = new MockSophiaWrapperComponent();
+        wrapper.setMockRecognition(
+          createMockRecognition({ momentId, reflection: { subscaleContributions } })
+        );
+        (component as any).momentComponent = wrapper;
+        component.hasAnswer = true;
+        component.submitAnswer();
+      };
+
+      answer('m1', { openness: 0.7 });
+      component.previousMoment();
+      answer('m1', { empathy: 0.4 });
+      answer('m2', { empathy: 0.6 });
+
+      expect(component.aggregatedReflection?.subscaleTotals).toEqual({ empathy: 1 });
+      expect(component.aggregatedReflection?.momentCount).toBe(2);
+    });
+
+    it('scores the choice from the question when the answer comes back with no score', () => {
+      const byChoice = { '0': { governance: 1 }, '1': { care: 1 } };
+      component.moments = ['m1', 'm2'].map(
+        id =>
+          ({
+            id,
+            purpose: 'discovery',
+            content: {},
+            subscaleContributions: { 'radio 1': byChoice },
+          }) as unknown as Moment
+      );
+      // What the served Sophia bundle returns for a discovery question.
+      for (const [momentId, choice] of [
+        ['m1', 'q1-choice-1'],
+        ['m2', 'q2-choice-1'],
+      ]) {
+        const wrapper = new MockSophiaWrapperComponent();
+        wrapper.setMockRecognition({
+          momentId,
+          purpose: 'reflection',
+          userInput: { 'radio 1': { selectedChoiceIds: [choice] } },
+        });
+        (component as any).momentComponent = wrapper;
+        component.hasAnswer = true;
+        component.submitAnswer();
+      }
+
+      expect(component.aggregatedReflection?.subscaleTotals).toEqual({ care: 2 });
+    });
+
+    it('reports the assessment complete once, as soon as the last question is answered', () => {
+      const completed = vi.fn();
+      component.complete.subscribe(completed);
+      component.currentMomentIndex = 1;
+      const wrapper = new MockSophiaWrapperComponent();
+      wrapper.setMockRecognition(createMockRecognition({ momentId: 'm2' }));
+      (component as any).momentComponent = wrapper;
+      component.submitAnswer();
+      expect(completed).toHaveBeenCalledTimes(1);
+
+      component.completeAndContinue();
+      expect(completed).toHaveBeenCalledTimes(1);
+    });
+
     it('should show results after last discovery moment', () => {
       const mockWrapper = new MockSophiaWrapperComponent();
       (component as any).momentComponent = mockWrapper;
@@ -553,6 +631,17 @@ describe('SophiaRendererComponent', () => {
   });
 
   describe('Input Properties', () => {
+    it('leaves its title out when the page around it already shows it', () => {
+      const node = createMockNode();
+      fixture.componentRef.setInput('node', node);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain(node.title);
+
+      fixture.componentRef.setInput('titleShown', true);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).not.toContain(node.title);
+    });
+
     it('should accept showHeader input', () => {
       component.showHeader = false;
       expect(component.showHeader).toBe(false);
@@ -645,6 +734,39 @@ describe('SophiaRendererComponent', () => {
 
     it('should return null primaryType when no psyche API', () => {
       expect(component.resolvedPrimaryType).toBeNull();
+    });
+
+    describe('what the answers of the seeded onboarding quiz point to', () => {
+      const answered = (subscaleTotals: Record<string, number>): typeof component => {
+        const scope = globalThis as { SophiaElement?: unknown };
+        scope.SophiaElement = {};
+        component.ngOnInit();
+        delete scope.SophiaElement;
+        // quiz-who-are-you names its instrument this way.
+        component.moments = [
+          { id: 'q1', content: {}, metadata: { instrumentId: 'epic-domain' } } as unknown as Moment,
+        ];
+        component.aggregatedReflection = {
+          subscaleTotals,
+          subscaleCounts: {},
+          normalizedScores: subscaleTotals,
+          momentCount: 4,
+          momentIds: [],
+          aggregatedAt: 0,
+        };
+        return component;
+      };
+
+      it('names the result that leads', () => {
+        const { resolvedPrimaryType } = answered({ governance: 1, care: 3, economic: 0 });
+        expect(resolvedPrimaryType?.typeId).toBe('care');
+        expect(resolvedPrimaryType?.name).toBe('Value Scanner');
+      });
+
+      it('names none when two are level or nothing counted', () => {
+        expect(answered({ governance: 2, care: 2 }).resolvedPrimaryType).toBeNull();
+        expect(answered({ governance: 0, care: 0 }).resolvedPrimaryType).toBeNull();
+      });
     });
   });
 });

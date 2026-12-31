@@ -13,11 +13,10 @@ export const BUNDLE_MOUNTS: Readonly<Record<string, string>> = {
  * Which bundle edits an atom, and its editor's route template under that
  * bundle's mount. Composition-root config beside BUNDLE_MOUNTS: the route
  * claims declare where a type is RENDERED, not where it is edited, so the
- * editor surface is named here until a bundle manifest declares it.
+ * editor surface is named here until a bundle manifest declares it. Empty
+ * while no bundle can store an edit: Lamad's edit page only says it is not built.
  */
-export const BUNDLE_EDITORS: Readonly<Record<string, string>> = {
-  lamad: 'resource/{id}/edit', // route-literal-ok: composition-root config (bundle editor table), not a minted route
-};
+export const BUNDLE_EDITORS: Readonly<Record<string, string>> = {};
 
 /** Generated path-step ids are positions on a path, not atoms anyone edits. */
 const GENERATED_STEP_ID = /^path-.*-step-\d+$/;

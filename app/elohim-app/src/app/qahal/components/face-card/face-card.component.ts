@@ -1,142 +1,133 @@
-import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import 'elohim-core/register';
+
+import { CUSTOM_ELEMENTS_SCHEMA, Component, Input, OnChanges, SimpleChanges } from '@angular/core';
+
+import { plainWords } from '../../utils/plain-words';
+import { UNNAMED_PERSON, shownName } from '../../utils/shown-name';
+
+/** A card has room for a few interests. */
+const INTERESTS_SHOWN = 3;
 
 /**
- * FaceCardComponent - Identity card with initials-based avatar
+ * One person: their picture or initials, their name, and what they say about themselves.
  *
- * Shows a person's identity with a colored circle derived from their name.
- * Supports optional profile photo, subtitle (household name), and role tag.
+ * It draws the inside of a card. The card itself is the `elohim-card-grid surface`
+ * around it, or nothing when it stands in a list. There is no page for a person yet,
+ * so it leads nowhere and does not look as if it did.
  */
 @Component({
   selector: 'app-face-card',
   standalone: true,
-  imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
-    <button
-      class="face-card"
-      type="button"
-      (click)="selected.emit(humanId)"
-      [attr.aria-label]="'Select ' + displayName"
-    >
-      <div class="avatar" [style.background-color]="avatarColor">
-        @if (profilePhotoUrl) {
-          <img [src]="profilePhotoUrl" [alt]="displayName" class="avatar-img" />
-        } @else {
-          <span class="initials">{{ initials }}</span>
-        }
-      </div>
-      <span class="name">{{ displayName }}</span>
+    <div class="avatar" [style.background-color]="name ? avatarColor : null">
+      @if (profilePhotoUrl) {
+        <img [src]="profilePhotoUrl" alt="" class="avatar-img" />
+      } @else if (name) {
+        <span class="initials" aria-hidden="true">{{ initials }}</span>
+      } @else {
+        <elohim-icon name="person"></elohim-icon>
+      }
+    </div>
+    <div class="words">
+      <p class="name" [class.name--missing]="!name">{{ name ?? unnamed }}</p>
       @if (subtitle) {
-        <span class="subtitle">{{ subtitle }}</span>
+        <p class="subtitle">{{ subtitle }}</p>
       }
       @if (roleTag) {
-        <span class="role-tag" [class.leader]="roleTag === 'leader'">{{ roleTag }}</span>
+        <p class="subtitle">{{ plainWords(roleTag) }}</p>
       }
-    </button>
+      @if (bio) {
+        <p class="bio">{{ bio }}</p>
+      }
+      @if (interestWords; as words) {
+        <p class="interests">Cares about {{ words }}</p>
+      }
+    </div>
   `,
-  styles: [
-    `
-      .face-card {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        gap: 0.375rem;
-        padding: 0.75rem;
-        border: 1px solid var(--el-border);
-        border-radius: 12px;
-        background: var(--el-surface);
-        cursor: pointer;
-        transition:
-          transform 0.15s,
-          box-shadow 0.15s;
-        width: 100%;
-        font-family: inherit;
-        color: inherit;
-      }
+  styles: `
+    :host {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--el-space-sm);
+      min-inline-size: 0;
+    }
 
-      .face-card:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--el-shadow-soft);
-      }
+    .avatar {
+      display: grid;
+      flex: none;
+      place-items: center;
+      inline-size: 3rem;
+      block-size: 3rem;
+      overflow: hidden;
+      border-radius: 50%;
+      background: var(--el-surface-3);
+      color: var(--el-text);
+      font-size: 1.25rem;
+    }
 
-      .face-card:focus-visible {
-        outline: 2px solid var(--el-action);
-        outline-offset: 2px;
-      }
+    .avatar-img {
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+    }
 
-      .avatar {
-        width: 56px;
-        height: 56px;
-        border-radius: 50%;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        overflow: hidden;
-        flex-shrink: 0;
-      }
+    .initials {
+      color: var(--el-on-action);
+      font-size: 1rem;
+      font-weight: 600;
+    }
 
-      .avatar-img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-      }
+    .words {
+      display: grid;
+      gap: var(--el-space-2xs);
+      min-inline-size: 0;
+      overflow-wrap: anywhere;
+    }
 
-      .initials {
-        color: var(--el-on-action);
-        font-weight: 600;
-        font-size: 1.125rem;
-        user-select: none;
-      }
+    p {
+      margin: 0;
+    }
 
-      .name {
-        font-size: 0.8125rem;
-        font-weight: 500;
-        text-align: center;
-        color: var(--el-text-strong);
-        line-height: 1.3;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 100%;
-      }
+    .name {
+      color: var(--el-text-strong);
+      font-weight: 600;
+    }
 
-      .subtitle {
-        font-size: 0.6875rem;
-        color: var(--el-text);
-        text-align: center;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        max-width: 100%;
-      }
+    .name--missing {
+      color: var(--el-text);
+      font-weight: 400;
+    }
 
-      .role-tag {
-        font-size: 0.625rem;
-        padding: 0.125rem 0.5rem;
-        border-radius: 9999px;
-        background: var(--el-surface);
-        color: var(--el-text);
-        text-transform: capitalize;
-      }
+    .subtitle,
+    .interests {
+      color: var(--el-text-muted);
+      font-size: 0.875rem;
+    }
 
-      .role-tag.leader {
-        background: var(--el-action);
-        color: var(--el-on-action);
-      }
-    `,
-  ],
+    .bio {
+      font-size: 0.9375rem;
+    }
+  `,
 })
 export class FaceCardComponent implements OnChanges {
   @Input({ required: true }) humanId!: string;
-  @Input({ required: true }) displayName!: string;
+  /** The name as the node holds it. An id in its place is not shown. */
+  @Input({ required: true }) displayName!: string | null;
   @Input() profilePhotoUrl: string | null = null;
   @Input() subtitle: string | null = null;
   @Input() roleTag: string | null = null;
+  @Input() bio: string | null = null;
+  @Input() interests: readonly string[] = [];
+  /** What to call someone whose record has no name. */
+  @Input() unnamed = UNNAMED_PERSON;
 
-  @Output() selected = new EventEmitter<string>();
-
+  name: string | null = null;
   initials = '';
   avatarColor = '';
+  interestWords = '';
+
+  readonly plainWords = plainWords;
 
   /** Avatar grounds. Each one is held readable under --el-on-action by the palette's contrast test. */
   private static readonly COLORS = [
@@ -148,9 +139,16 @@ export class FaceCardComponent implements OnChanges {
   ];
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['displayName']) {
-      this.initials = FaceCardComponent.computeInitials(this.displayName);
-      this.avatarColor = FaceCardComponent.computeColor(this.displayName);
+    if (changes['displayName'] || changes['humanId']) {
+      this.name = shownName(this.displayName, this.humanId);
+      this.initials = FaceCardComponent.computeInitials(this.name ?? '');
+      this.avatarColor = FaceCardComponent.computeColor(this.name ?? '');
+    }
+    if (changes['interests']) {
+      this.interestWords = this.interests
+        .slice(0, INTERESTS_SHOWN)
+        .map(interest => plainWords(interest).toLowerCase())
+        .join(', ');
     }
   }
 

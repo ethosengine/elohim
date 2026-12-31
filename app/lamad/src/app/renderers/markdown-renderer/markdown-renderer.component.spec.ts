@@ -13,6 +13,7 @@ import {
 import { of } from 'rxjs';
 
 import { MarkdownRendererComponent, TocEntry } from './markdown-renderer.component';
+import { ReadingContentsService } from './reading-contents.service';
 import { ContentNode } from '../../models/content-node.model';
 import { LAMAD_STORAGE_CLIENT } from '../../interfaces/storage.interface';
 import {
@@ -78,8 +79,12 @@ describe('MarkdownRendererComponent', () => {
           useValue: {
             resolve: vi.fn().mockReturnValue(of(null)),
             resolveEprHead: vi.fn().mockReturnValue(of(null)),
-            resolveUrl: vi.fn().mockReturnValue({ ref: {}, url: '', route: null, href: '/epr/test' }),
-            resolveInContext: vi.fn().mockReturnValue({ route: null, href: '/epr/test', resolution: 'standalone' }),
+            resolveUrl: vi
+              .fn()
+              .mockReturnValue({ ref: {}, url: '', route: null, href: '/epr/test' }),
+            resolveInContext: vi
+              .fn()
+              .mockReturnValue({ route: null, href: '/epr/test', resolution: 'standalone' }),
             resolveBlobUrl: vi.fn().mockReturnValue(''),
           },
         },
@@ -123,7 +128,9 @@ describe('MarkdownRendererComponent', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       await hostFixture.whenStable();
 
-      const article = (ref.location.nativeElement as HTMLElement).querySelector('.markdown-content');
+      const article = (ref.location.nativeElement as HTMLElement).querySelector(
+        '.markdown-content'
+      );
       expect(article?.textContent).toContain('Hello World');
       ref.destroy();
     });
@@ -295,7 +302,7 @@ describe('MarkdownRendererComponent', () => {
       mockElement.scrollIntoView = vi.fn();
       document.body.appendChild(mockElement);
 
-      component.tocVisible = true;
+      component.toggleToc();
       const event = new Event('click');
       component.scrollToHeading(event, component.tocEntries[0].id);
 
@@ -339,8 +346,35 @@ describe('MarkdownRendererComponent', () => {
       vi.spyOn(window, 'addEventListener');
       component.ngAfterViewInit();
       expect(window.addEventListener).toHaveBeenCalledWith('scroll', expect.any(Function), {
+        capture: true,
         passive: true,
       });
+    });
+
+    it('marks the place reached while scrolling, inside a page that looks only when told', async () => {
+      @Component({
+        imports: [MarkdownRendererComponent],
+        changeDetection: ChangeDetectionStrategy.OnPush,
+        template: '<app-markdown-renderer [node]="node" />',
+      })
+      class OnPushPage {
+        node = createContentNode('## One\n\n## Two\n\n## Three');
+      }
+      const page = TestBed.createComponent(OnPushPage);
+      document.body.append(page.nativeElement);
+      page.autoDetectChanges();
+      await page.whenStable();
+      const headings = () => page.nativeElement.querySelectorAll('.markdown-content h2');
+      await vi.waitFor(() => expect(headings().length).toBe(3));
+      const [one, two, three] = headings();
+      one.getBoundingClientRect = () => ({ top: -400 }) as DOMRect;
+      two.getBoundingClientRect = () => ({ top: 10 }) as DOMRect;
+      three.getBoundingClientRect = () => ({ top: 900 }) as DOMRect;
+      await vi.waitFor(() => {
+        window.dispatchEvent(new Event('scroll'));
+        expect(page.nativeElement.querySelector('.toc-active')?.textContent.trim()).toBe('Two');
+      });
+      page.destroy();
     });
 
     it('should remove scroll listener on destroy', () => {
@@ -348,6 +382,111 @@ describe('MarkdownRendererComponent', () => {
       component.ngAfterViewInit();
       component.ngOnDestroy();
       expect(window.removeEventListener).toHaveBeenCalled();
+    });
+  });
+
+  describe('inside a page', () => {
+    async function show(text: string, inputs: Record<string, unknown> = {}): Promise<HTMLElement> {
+      fixture.componentRef.setInput('node', createContentNode(text));
+      for (const [name, value] of Object.entries(inputs)) {
+        fixture.componentRef.setInput(name, value);
+      }
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      return fixture.nativeElement;
+    }
+
+    it('gives headings and record links addresses that work when copied', async () => {
+      history.replaceState(null, '', '/epr/succession');
+      const page = await show(
+        '# Work\n\n[a](epr:manifesto) [**b**](./constitution.md#terms) [c](../../arch/x.md)'
+      );
+      expect(page.querySelector('h1 a')?.getAttribute('href')).toBe('/epr/succession#work');
+      const links = [...page.querySelectorAll('p a')];
+      expect(links.map(a => a.getAttribute('href'))).toEqual([
+        '/epr/manifesto',
+        '/epr/constitution#terms',
+      ]);
+      expect(links[1].innerHTML).toBe('<strong>b</strong>');
+      expect(page.querySelector('p')?.textContent).toContain('c');
+      history.replaceState(null, '', '/');
+    });
+
+    it('leaves the page its one h1 when the page shows the title', async () => {
+      const page = await show('# Test Markdown\n\n# Another\n\n## Part', {
+        titleShown: true,
+      });
+      const headings = [...page.querySelectorAll('.markdown-content :is(h1, h2, h3)')];
+      expect(headings.map(h => h.tagName)).toEqual(['H2', 'H3']);
+      expect(headings[0].textContent).toContain('Another');
+    });
+
+    it('lets the keyboard reach a wide table and code, and hides nothing it can focus', async () => {
+      const page = await show('## A\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```');
+      expect(page.querySelector('table')?.parentElement?.tabIndex).toBe(0);
+      expect(page.querySelector('pre')?.tabIndex).toBe(0);
+      expect(page.querySelector('[aria-hidden="true"] a, a[aria-hidden="true"]')).toBeNull();
+    });
+
+    it('opens Contents over a page that waits, and Escape from anywhere closes it', async () => {
+      const outside = document.createElement('button');
+      const page = await show('## 1\n\n## 2\n\n## 3', { embedded: true });
+      document.body.append(outside, page);
+      const contents = TestBed.inject(ReadingContentsService);
+      contents.placed.set(true);
+      fixture.detectChanges();
+      expect(page.querySelector('.reading-tools')).toBeNull();
+
+      contents.current()!.toggle(outside);
+      fixture.detectChanges();
+      await vi.waitFor(() => expect(document.activeElement?.className).toBe('toc-close'));
+      const article = page.querySelector('.markdown-content')!;
+      expect(article.hasAttribute('inert')).toBe(true);
+
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(contents.current()!.open()).toBe(false);
+      expect(article.hasAttribute('inert')).toBe(false);
+      await vi.waitFor(() => expect(document.activeElement).toBe(outside));
+      outside.remove();
+      fixture.destroy();
+      expect(contents.current()).toBeNull();
+    });
+
+    it('stays at the section of its address while the page grows, until the reader moves', async () => {
+      let grown!: () => void;
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(changed: () => void) {
+            grown = changed;
+          }
+          observe(): void {}
+          disconnect(): void {}
+        }
+      );
+      history.replaceState(null, '', '/epr/succession#two');
+      const came = vi.fn();
+      Element.prototype.scrollIntoView = came;
+      const page = await show('## One\n\n## Two');
+      document.body.append(page);
+      await vi.waitFor(() => {
+        grown();
+        expect(came.mock.contexts.at(-1)).toHaveProperty('id', 'two');
+      });
+      const before = came.mock.calls.length;
+      grown();
+      expect(came.mock.calls.length).toBe(before + 1);
+      window.dispatchEvent(new Event('wheel'));
+      grown();
+      expect(came.mock.calls.length).toBe(before + 1);
+      history.replaceState(null, '', '/');
+      vi.unstubAllGlobals();
+    });
+
+    it('offers Contents only for a text long enough to need it', async () => {
+      expect((await show('## One\n\n## Two')).querySelector('.toc-sidebar')).toBeNull();
+      expect((await show('## 1\n\n## 2\n\n## 3')).querySelector('.toc-sidebar')).not.toBeNull();
     });
   });
 
@@ -495,8 +634,12 @@ describe('MarkdownRendererComponent — cross-path prefetch', () => {
           useValue: {
             resolve: vi.fn().mockReturnValue(of(null)),
             resolveEprHead: vi.fn().mockReturnValue(of(null)),
-            resolveUrl: vi.fn().mockReturnValue({ ref: {}, url: '', route: null, href: '/epr/test' }),
-            resolveInContext: vi.fn().mockReturnValue({ route: null, href: '/epr/test', resolution: 'standalone' }),
+            resolveUrl: vi
+              .fn()
+              .mockReturnValue({ ref: {}, url: '', route: null, href: '/epr/test' }),
+            resolveInContext: vi
+              .fn()
+              .mockReturnValue({ route: null, href: '/epr/test', resolution: 'standalone' }),
             resolveBlobUrl: vi.fn().mockReturnValue(''),
           },
         },

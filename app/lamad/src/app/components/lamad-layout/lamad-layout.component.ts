@@ -18,7 +18,7 @@ import { Subject } from 'rxjs';
 
 import 'elohim-core/register';
 import { OBSERVATION_BEARER } from '@elohim/rea-runtime';
-import { ELOHIM_IDENTITY_ROUTES, ELOHIM_PLACES } from 'elohim-core';
+import { ELOHIM_IDENTITY_ROUTES, ELOHIM_PLACES, skipToMain } from 'elohim-core';
 
 import { LAMAD_IDENTITY, type ILamadIdentity } from '../../interfaces/cross-pillar.interface';
 
@@ -42,18 +42,18 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
   isReady = false;
   isHomePage = false;
 
-  /** Whether the page now showing brings its own main landmark (the step player, the editor). */
+  /** Whether the page now showing brings its own main landmark (the editor). */
   pageHasOwnMain = false;
+
+  /** The search page brings its own search box; a second one in the bar would compete with it. */
+  isSearchPage = false;
 
   /** The shared list of places: the same one every other bundle shows. */
   readonly navigatorApps = [...ELOHIM_PLACES];
   readonly navigatorIdentityRoutes = ELOHIM_IDENTITY_ROUTES;
 
-  /**
-   * Who is signed in. The app binds this token to its identity service, which
-   * can also sign the person out; the narrow contract does not name that yet.
-   */
-  readonly identity: ILamadIdentity & { logout?: () => Promise<void> } = inject(LAMAD_IDENTITY);
+  /** Who is signed in; also signs the person out. */
+  readonly identity: ILamadIdentity = inject(LAMAD_IDENTITY);
 
   /** The signed-in person's session, shared with the shell; none when nobody is signed in. */
   private readonly sessionToken = inject(OBSERVATION_BEARER, {
@@ -115,12 +115,17 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
   }
 
   private readAddress(): void {
-    this.pageHasOwnMain = /^\/(path\/[^/]+\/step\/|resource\/[^/]+\/edit)/.test(this.router.url);
+    this.pageHasOwnMain = /^\/resource\/[^/]+\/edit/.test(this.router.url);
+    this.isSearchPage = /^\/search(\?|$)/.test(this.router.url);
     // router.url is already base-stripped (bundle served with <base href="/lamad/">), // route-literal-ok: doc comment describing base-href stripping
     // so the home route is the bare '/'. Tolerate a trailing query string and the
     // empty string the Router reports before the first navigation commits.
     this.isHomePage =
       this.router.url === '/' || this.router.url === '' || this.router.url.startsWith('/?');
+  }
+
+  skipToMain(event: Event): void {
+    skipToMain(event, 'main-content');
   }
 
   /**

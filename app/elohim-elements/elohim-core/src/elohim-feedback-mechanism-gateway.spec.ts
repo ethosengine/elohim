@@ -94,9 +94,9 @@ describe('<elohim-feedback-mechanism-gateway>', () => {
       ></elohim-feedback-mechanism-gateway>
     `);
 
-    let navigated = false;
-    el.addEventListener('sensemaking-navigate', () => {
-      navigated = true;
+    let about: unknown = null;
+    el.addEventListener('sensemaking-navigate', e => {
+      about = (e as CustomEvent).detail;
     });
 
     const badge = el.shadowRoot?.querySelector<HTMLButtonElement>(
@@ -104,7 +104,7 @@ describe('<elohim-feedback-mechanism-gateway>', () => {
     );
     badge?.click();
 
-    expect(navigated).to.be.true;
+    expect(about).to.deep.equal({ entityType: 'content', entityId: 'test-id' });
   });
 
   it('calls onNavigateToSensemaking callback when provided', async () => {

@@ -1,5 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { SimpleChange } from '@angular/core';
+import { ChangeDetectorRef, SimpleChange } from '@angular/core';
 import { GherkinRendererComponent } from './gherkin-renderer.component';
 import { ContentNode } from '../../models/content-node.model';
 
@@ -486,5 +486,20 @@ Scenario Outline: Test
 
       expect(component.feature!.scenarios[0].examples!.length).toBe(2);
     });
+  });
+
+  it('opens and closes a scenario from the keyboard, under one title', () => {
+    const content = 'Feature: Trust\n\n  Scenario: First\n    Given a start';
+    const node = { ...createContentNode(content), title: 'Trust' };
+    fixture.componentRef.setInput('node', node);
+    fixture.componentRef.setInput('titleShown', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('h1, h2').length).toBe(0);
+    const button = fixture.nativeElement.querySelector('h3 button');
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    button.click();
+    fixture.componentRef.injector.get(ChangeDetectorRef).markForCheck();
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
   });
 });

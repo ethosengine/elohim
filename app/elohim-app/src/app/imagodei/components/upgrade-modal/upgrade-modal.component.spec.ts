@@ -47,22 +47,27 @@ describe('UpgradeModalComponent', () => {
     expect(component.closed.emit).toHaveBeenCalled();
   });
 
-  it('should emit closed on overlay click', () => {
-    vi.spyOn(component.closed, 'emit');
-    component.onOverlayClick();
-    expect(component.closed.emit).toHaveBeenCalled();
-  });
+  describe('leaving it', () => {
+    let dialog: HTMLDialogElement;
+    let closed: number;
 
-  it('should emit closed on Escape keydown', () => {
-    vi.spyOn(component.closed, 'emit');
-    component.onOverlayKeydown(new KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(component.closed.emit).toHaveBeenCalled();
-  });
+    beforeEach(() => {
+      closed = 0;
+      component.closed.subscribe(() => (closed += 1));
+      component.open = true;
+      fixture.detectChanges();
+      dialog = fixture.nativeElement.querySelector('dialog');
+    });
 
-  it('should not emit closed on non-Escape keydown', () => {
-    vi.spyOn(component.closed, 'emit');
-    component.onOverlayKeydown(new KeyboardEvent('keydown', { key: 'Enter' }));
-    expect(component.closed.emit).not.toHaveBeenCalled();
+    it('closes on Escape or a click outside, which a browser reports as cancel', () => {
+      dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+      expect(closed).toBe(1);
+    });
+
+    it('is named by its heading', () => {
+      const name = dialog.getAttribute('aria-labelledby')!;
+      expect(dialog.querySelector(`#${name}`)?.textContent).toContain('Keep what you have done');
+    });
   });
 
   it('should display session stats when session is provided', () => {

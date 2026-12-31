@@ -48,6 +48,16 @@ tags:
         expect(parsed.frontmatter.tags).toEqual(['test', 'example']);
       });
 
+      it('keeps the file header out of the text a reader is given', () => {
+        const page = '# Content here\n\n---\n\nMore below a rule.\n';
+        const content = `---\nepic: governance\nuser_type: elderly\n---\n\n${page}`;
+
+        const parsed = parseMarkdown(content, mockPathMeta);
+
+        expect(parsed.rawContent).toBe(page);
+        expect(parsed.frontmatter.epic).toBe('governance');
+      });
+
       it('should handle content without frontmatter', () => {
         const content = `# Simple Markdown
 
@@ -470,6 +480,26 @@ description: ${shortText}
       expect(description).toBe(shortText);
     });
 
+    // Each of these reached a card or a link preview as raw markup.
+    it.each([
+      [
+        'a markdown link',
+        'A project of *Ethosengine*. Learn more at [https://elohim.host](https://elohim.host).',
+        'A project of Ethosengine. Learn more at https://elohim.host.',
+      ],
+      [
+        'bold labels and code',
+        '**Date:** 2025-11-18 **Source:** `keen.json`',
+        'Date: 2025-11-18 Source: keen.json',
+      ],
+      ['a web paragraph', '<p>Join the movement today.</p>\\n', 'Join the movement today.'],
+      ['an entity encoded twice', '&amp;nbsp; The Cities Coalition', 'The Cities Coalition'],
+      ['an apostrophe entity', 'Conversence&#39;s platform', "Conversence's platform"],
+      ['signs that are not markup', '2 * 3 < 7 & snake_case_name', '2 * 3 < 7 & snake_case_name'],
+    ])('should give the words alone for %s', (_case, markup, words) => {
+      expect(extractDescription(parseMarkdown(`# Test\n\n${markup}`, mockPathMeta))).toBe(words);
+    });
+
     it('should return empty string if no description found', () => {
       const content = `---
 title: Test
@@ -478,9 +508,8 @@ title: Test
       const parsed = parseMarkdown(content, mockPathMeta);
       const description = extractDescription(parsed);
 
-      // Priority 4 fallback scans rawContent lines; 'title: Test' is a non-empty
-      // line that does not start with '#' or '---', so it is returned as the description.
-      expect(description).toBe('title: Test');
+      // The header is not text, so a file with nothing else has no description.
+      expect(description).toBe('');
     });
   });
 

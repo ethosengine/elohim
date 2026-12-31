@@ -1,9 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import { provideRouter } from '@angular/router';
 
 import { PresenceListComponent } from './presence-list.component';
 import { PRESENCE_LIFECYCLE } from '../../interfaces/presence.interface';
-import { IdentityService } from '../../services/identity.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import type { ContributorPresenceView } from '../../models/presence.model';
@@ -13,7 +14,6 @@ describe('PresenceListComponent', () => {
   let component: PresenceListComponent;
   let fixture: ComponentFixture<PresenceListComponent>;
   let mockPresenceService: any;
-  let mockIdentityService: any;
 
   const mockPresences: ContributorPresenceView[] = [
     {
@@ -68,6 +68,13 @@ describe('PresenceListComponent', () => {
     },
   ];
 
+  /** Let the answers arrive and the page show them. */
+  const settle = async () => {
+    fixture.detectChanges();
+    await new Promise(resolve => setTimeout(resolve));
+    fixture.detectChanges();
+  };
+
   beforeEach(async () => {
     mockPresenceService = {
       getPresencesByState: vi.fn(),
@@ -78,11 +85,6 @@ describe('PresenceListComponent', () => {
       myStewardedPresences: signal([]),
     };
 
-    mockIdentityService = {
-      isAuthenticated: signal(true),
-      agentPubKey: signal('agent-123'),
-    };
-
     mockPresenceService.getPresencesByState.mockReturnValue(Promise.resolve([]));
     mockPresenceService.getMyStewardedPresences.mockReturnValue(Promise.resolve([]));
 
@@ -90,7 +92,11 @@ describe('PresenceListComponent', () => {
       imports: [PresenceListComponent],
       providers: [
         { provide: PRESENCE_LIFECYCLE, useValue: mockPresenceService },
-        { provide: IdentityService, useValue: mockIdentityService },
+        {
+          provide: SignedInPersonService,
+          useValue: { isSignedIn: signal(true), humanId: signal('human-me') },
+        },
+        provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
       ],
@@ -112,27 +118,31 @@ describe('PresenceListComponent', () => {
     });
   });
 
-  describe('Create Form', () => {
-    it('should open create form', () => {
-      component.openCreateForm();
+  describe('The list', () => {
+    const many = (count: number): ContributorPresenceView[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ...mockPresences[0],
+        id: `presence-${i}`,
+        displayName: i === 57 ? 'Lynn Foster' : `Contributor ${i}`,
+      }));
 
-      expect(component.showCreateForm()).toBe(true);
+    it('shows one card for a record that answers more than one of its questions', async () => {
+      mockPresenceService.getPresencesByState.mockResolvedValue(many(5));
+      await component.loadPresences();
+
+      expect(component.filteredPresences().length).toBe(5);
     });
 
-    it('should close create form', () => {
-      component.showCreateForm.set(true);
+    it('starts short, grows when asked, and finds a person by name', async () => {
+      mockPresenceService.getPresencesByState.mockResolvedValue(many(60));
+      await component.loadPresences();
+      expect(component.shownPresences().length).toBe(24);
 
-      component.closeCreateForm();
+      component.showMore();
+      expect(component.shownPresences().length).toBe(48);
 
-      expect(component.showCreateForm()).toBe(false);
-    });
-
-    it('should require display name', async () => {
-      component.createForm.displayName = '';
-
-      await component.createPresence();
-
-      expect(component.error()).toContain('Display name is required');
+      component.setSearch(' lynn ');
+      expect(component.shownPresences().map(p => p.displayName)).toEqual(['Lynn Foster']);
     });
   });
 
@@ -150,15 +160,70 @@ describe('PresenceListComponent', () => {
     });
   });
 
-  describe('Message Clearing', () => {
-    it('should clear error and success messages', () => {
-      component.error.set('Error');
-      component.successMessage.set('Success');
+  describe('Looking after someone', () => {
+    const page = () => fixture.nativeElement as HTMLElement;
+    const card = (name: string) =>
+      [...page().querySelectorAll('article')].find(a => a.textContent?.includes(name))!;
+    const press = async (name: string) => {
+      card(name).querySelector('button')!.click();
+      await settle();
+    };
 
-      component.clearMessages();
+    beforeEach(async () => {
+      const [ada, ben] = ['Ada', 'Ben'].map(name => ({
+        ...mockPresences[0],
+        id: name,
+        displayName: name,
+      }));
+      mockPresenceService.getPresencesByState.mockImplementation(async (state: string) =>
+        state === 'unclaimed' ? [ada, ben] : []
+      );
+      await settle();
+    });
 
-      expect(component.error()).toBeNull();
-      expect(component.successMessage()).toBeNull();
+    it('says on the card that was pressed that it did not work, and lets the person try again', async () => {
+      mockPresenceService.beginStewardship.mockRejectedValue({ status: 500 });
+      await press('Ben');
+
+      const alerts = [...page().querySelectorAll('[role=alert]')];
+      expect(alerts).toHaveLength(1);
+      expect(card('Ben').contains(alerts[0])).toBe(true);
+      expect(alerts[0].textContent).toContain('could not record that you look after Ben');
+      expect(card('Ben').querySelector('button')).not.toBeNull();
+    });
+
+    it('keeps the person at the card when it worked, even while they show only the unclaimed', async () => {
+      mockPresenceService.beginStewardship.mockResolvedValue({
+        ...mockPresences[1],
+        id: 'Ben',
+        displayName: 'Ben',
+        stewardId: 'human-me',
+      });
+      component.setFilter('unclaimed');
+      fixture.detectChanges();
+      await press('Ben');
+
+      expect(card('Ben').textContent).toContain('You look after this');
+      expect(card('Ben').contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.textContent).toContain('You now look after Ben.');
+    });
+  });
+
+  describe('When there is no list to show', () => {
+    const show = async () => {
+      await settle();
+      return (fixture.nativeElement as HTMLElement)
+        .querySelector('elohim-state-panel')
+        ?.getAttribute('state');
+    };
+
+    it('calls a read that failed a failure, and only a real answer of nobody empty', async () => {
+      mockPresenceService.getPresencesByState.mockRejectedValue({ status: 500 });
+      expect(await show()).toBe('could-not-load');
+
+      mockPresenceService.getPresencesByState.mockResolvedValue([]);
+      component.load();
+      expect(await show()).toBe('empty');
     });
   });
 });

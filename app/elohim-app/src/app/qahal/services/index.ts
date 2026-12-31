@@ -17,5 +17,5 @@ export { CollectiveService } from './collective.service';
 // composes the EconomicEvent (action: work, provider: humanId, receiver: entityId).
 // Route: POST /api/v1/mishpat/recognition/participation
 // The client-side WEIGHT_BY_LEVEL constant (F-POLICY-3) is retired with it.
-// Callers: reaction-bar.component.ts + graduated-feedback.component.ts (both updated in M-REA-3).
+// Caller: response-recorder.service.ts, for the reaction bar and the graduated feedback.
 export { BracketSynthesisService } from './bracket-synthesis.service';

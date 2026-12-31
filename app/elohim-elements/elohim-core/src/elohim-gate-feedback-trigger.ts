@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { property, state } from 'lit/decorators.js';
 
 import { CapabilityAwareElement } from './capability/index.js';
@@ -10,6 +10,8 @@ export type GateFeedbackType = 'flag' | 'challenge' | 'feedback' | 'report';
 export interface GateFeedbackMenuItem {
   type: GateFeedbackType;
   label: string;
+  /** What becomes of the words, said in the dialog before they are written. */
+  note?: string;
 }
 
 export interface GateFeedbackPostedEvent {
@@ -31,6 +33,8 @@ const MODAL_TITLES: Record<GateFeedbackType, string> = {
   report: 'Report Issue',
 };
 
+const NOT_SENT = 'That was not sent. Your words are still here, so you can try again.';
+
 const MODAL_PLACEHOLDERS: Record<GateFeedbackType, string> = {
   flag: 'Describe the issue...',
   challenge: 'State your case...',
@@ -41,12 +45,18 @@ const MODAL_PLACEHOLDERS: Record<GateFeedbackType, string> = {
 /**
  * <elohim-gate-feedback-trigger> — governance gate feedback trigger primitive.
  *
- * Renders a vertical-ellipsis trigger button that opens a dropdown menu of
- * feedback action types (Flag, Challenge, Feedback, Report). Selecting an
- * item opens a modal dialog with a text area for the feedback message.
+ * Renders a button that opens a menu of feedback action types (Flag,
+ * Challenge, Feedback, Report): a vertical ellipsis, or a button with words on
+ * it when `label` is set. Selecting an item opens a dialog with a text area.
+ * The dialog is a native modal: it sits above everything on the page, keeps the
+ * keyboard inside it, and gives it back to the button when it closes.
  *
  * Service dependencies are accepted as callbacks — no Angular DI. The element
  * dispatches events; callers handle the API submissions.
+ *
+ * When `onFeedbackSubmit` returns a promise, the words are the person's until it
+ * settles: the dialog closes once it resolves, and on a rejection it stays with
+ * the text in it and says that nothing was sent.
  *
  * Migrated from GateFeedbackTriggerComponent + GateFeedbackModalComponent
  * (app/elohim-app/elohim/components/gate-feedback/).
@@ -54,8 +64,9 @@ const MODAL_PLACEHOLDERS: Record<GateFeedbackType, string> = {
  * @element elohim-gate-feedback-trigger
  *
  * @prop {string} contentId - Content ID to attach the feedback to
+ * @prop {string} label - Words on the button (default: none, an ellipsis named 'Governance feedback')
  * @prop {GateFeedbackMenuItem[]} menuItems - Menu items to show
- * @prop {Function | null} onFeedbackSubmit - Called with the feedback text and type
+ * @prop {Function | null} onFeedbackSubmit - Called with the type, content ID and text; may return a promise
  *
  * @fires feedback-menu-open - when the menu opens
  * @fires feedback-type-selected - { detail: { type: GateFeedbackType } }
@@ -88,12 +99,13 @@ const MODAL_PLACEHOLDERS: Record<GateFeedbackType, string> = {
  * @cssprop --elohim-gate-submit-bg - Submit button background
  * @cssprop --elohim-gate-submit-fg - Submit button foreground
  * @cssprop --elohim-gate-submit-radius - Submit button radius
+ * @cssprop --elohim-focus-ring - Focus outline color shared by the structure elements (default: Highlight)
  *
- * @csspart trigger-btn - The vertical-ellipsis trigger button
+ * @csspart trigger-btn - The trigger button
  * @csspart menu - The dropdown menu container
  * @csspart menu-item - Each menu item button
- * @csspart modal-overlay - The modal backdrop overlay
- * @csspart modal-panel - The modal dialog panel
+ * @csspart modal-overlay - The dialog itself: it covers the page and draws the scrim
+ * @csspart modal-panel - The box that holds the dialog's content
  * @csspart modal-title - The modal heading
  * @csspart modal-textarea - The feedback textarea
  * @csspart submit-btn - The modal submit button
@@ -137,15 +149,31 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
       justify-content: center;
     }
 
-    .trigger-btn:hover,
-    .trigger-btn:focus-visible {
+    .trigger-btn.labelled {
+      border: var(
+        --elohim-gate-trigger-border,
+        1px solid color-mix(in oklch, currentcolor 45%, transparent)
+      );
+      border-radius: var(--elohim-gate-trigger-radius, 0.5rem);
+      padding-inline: 1rem;
+      color: var(--elohim-gate-trigger-hover-fg, CanvasText);
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 500;
+    }
+
+    .trigger-btn:hover {
       color: var(
         --elohim-gate-trigger-hover-fg,
         var(--elohim-gate-trigger-btn-hover-color, CanvasText)
       );
-      outline: 2px solid Highlight;
-      outline-offset: 1px;
-      border-radius: 0.25rem;
+    }
+
+    .trigger-btn:focus-visible,
+    .close-btn:focus-visible,
+    .submit-btn:focus-visible {
+      outline: 2px solid var(--elohim-focus-ring, Highlight);
+      outline-offset: 2px;
     }
 
     .menu {
@@ -179,30 +207,47 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
     }
 
     .menu-item:hover,
-    .menu-item:focus-visible {
+    .menu-item:focus {
       background: var(
         --elohim-gate-menu-item-hover-bg,
         color-mix(in oklch, Canvas 90%, CanvasText)
       );
-      outline: none;
+    }
+
+    .menu-item:focus-visible {
+      outline: 2px solid var(--elohim-focus-ring, Highlight);
+      outline-offset: -2px;
     }
 
     .modal-overlay {
       position: fixed;
       inset: 0;
+      box-sizing: border-box;
+      inline-size: 100%;
+      block-size: 100%;
+      max-inline-size: none;
+      max-block-size: none;
+      margin: 0;
+      padding: 1rem;
+      border: 0;
       background: var(--elohim-gate-scrim, rgb(0 0 0 / 50%));
       display: flex;
       align-items: center;
       justify-content: center;
-      z-index: 1000;
+    }
+
+    /* The scrim is the dialog's own ground, so a click on it is a click on the dialog. */
+    .modal-overlay::backdrop {
+      background: none;
     }
 
     .modal-panel {
+      box-sizing: border-box;
       background: var(--elohim-gate-modal-bg, Canvas);
       border-radius: var(--elohim-gate-modal-radius, 0.75rem);
       padding: 1.5rem;
-      inline-size: min(600px, calc(100vw - 2rem));
-      max-block-size: 90vh;
+      inline-size: min(600px, 100%);
+      max-block-size: 100%;
       overflow-y: auto;
       box-shadow: var(--elohim-gate-modal-shadow, 0 8px 32px rgb(0 0 0 / 20%));
       border: var(--elohim-gate-modal-border, none);
@@ -237,12 +282,8 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
       justify-content: center;
     }
 
-    .close-btn:hover,
-    .close-btn:focus-visible {
+    .close-btn:hover {
       color: var(--elohim-gate-modal-fg, CanvasText);
-      outline: 2px solid Highlight;
-      outline-offset: 1px;
-      border-radius: 0.25rem;
     }
 
     .modal-textarea {
@@ -251,16 +292,21 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
       padding-inline: 0.75rem;
       border: var(
         --elohim-gate-textarea-border,
-        1px solid color-mix(in oklch, currentcolor 25%, transparent)
+        1px solid color-mix(in oklch, currentcolor 55%, transparent)
       );
       border-radius: 0.25rem;
       font: inherit;
-      font-size: 0.875rem;
+      font-size: 1rem;
       resize: vertical;
       background: var(--elohim-gate-textarea-bg, Canvas);
       color: var(--elohim-gate-textarea-fg, CanvasText);
       box-sizing: border-box;
       min-block-size: 120px;
+      margin-block-end: 1rem;
+    }
+
+    .modal-note {
+      margin: 0;
       margin-block-end: 1rem;
     }
 
@@ -281,10 +327,9 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
       cursor: not-allowed;
     }
 
-    .submit-btn:focus-visible,
-    .close-btn:focus-visible {
-      outline: 2px solid Highlight;
-      outline-offset: 2px;
+    .modal-textarea:focus-visible {
+      outline: 2px solid var(--elohim-focus-ring, Highlight);
+      outline-offset: 1px;
     }
 
     @media (forced-colors: active) {
@@ -328,32 +373,73 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
 
   @property({ attribute: 'content-id' }) contentId = '';
 
+  /** Words on the button. Without them it is an ellipsis with a hidden name. */
+  @property() label = '';
+
   @property({ attribute: false })
   menuItems: GateFeedbackMenuItem[] = DEFAULT_MENU_ITEMS;
 
   @property({ attribute: false })
-  onFeedbackSubmit: ((type: GateFeedbackType, contentId: string, text: string) => void) | null =
-    null;
+  onFeedbackSubmit:
+    | ((type: GateFeedbackType, contentId: string, text: string) => void | Promise<unknown>)
+    | null = null;
 
   @state() private menuOpen = false;
   @state() private modalOpen = false;
   @state() private activeFeedbackType: GateFeedbackType = 'feedback';
   @state() private feedbackText = '';
   @state() private isSubmitting = false;
+  @state() private notSent = false;
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener('pointerdown', this.handleOutsidePointer, true);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    document.removeEventListener('pointerdown', this.handleOutsidePointer, true);
+  }
+
+  protected override willUpdate(changed: PropertyValues): void {
+    super.willUpdate(changed);
+    // Words about one thing are never sent about the next.
+    if (changed.get('contentId')) {
+      this.modalOpen = false;
+      this.isSubmitting = false;
+      this.clearDraft();
+    }
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    const state = changed as PropertyValues & Map<string, unknown>;
+    if (state.has('modalOpen') && this.modalOpen) {
+      const dialog = this.renderRoot.querySelector('dialog');
+      // Where there is no top layer (a test DOM), the dialog is at least shown.
+      if (typeof dialog?.showModal === 'function') dialog.showModal();
+      else dialog?.setAttribute('open', '');
+      this.renderRoot.querySelector('textarea')?.focus();
+    }
+    if (state.has('menuOpen') && this.menuOpen) this.items()[0]?.focus();
+  }
 
   override render() {
     return html`
       <button
-        class="trigger-btn"
+        class="trigger-btn ${this.label ? 'labelled' : ''}"
         part="trigger-btn"
         type="button"
-        aria-label="Governance feedback"
+        aria-label=${this.label ? nothing : 'Governance feedback'}
         aria-expanded=${this.menuOpen ? 'true' : 'false'}
         aria-haspopup="menu"
         data-testid="feedback-trigger-btn"
         @click=${this.toggleMenu}
       >
-        <elohim-icon name="more_vert"></elohim-icon>
+        ${this.label ||
+        html`
+          <elohim-icon name="more_vert"></elohim-icon>
+        `}
       </button>
 
       ${this.menuOpen
@@ -362,8 +448,10 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
               class="menu"
               part="menu"
               role="menu"
+              aria-label=${this.label || 'Governance feedback'}
               data-testid="feedback-trigger-menu"
               @keydown=${this.handleMenuKeydown}
+              @focusout=${this.handleMenuFocusOut}
             >
               ${this.menuItems.map(
                 item => html`
@@ -372,6 +460,7 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
                     part="menu-item"
                     type="button"
                     role="menuitem"
+                    tabindex="-1"
                     data-testid="feedback-menu-item-${item.type}"
                     @click=${() => this.openModal(item.type)}
                   >
@@ -389,32 +478,22 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
   private renderModal() {
     const title = MODAL_TITLES[this.activeFeedbackType];
     const placeholder = MODAL_PLACEHOLDERS[this.activeFeedbackType];
+    const note = this.menuItems.find(({ type }) => type === this.activeFeedbackType)?.note;
 
     return html`
-      <div
+      <dialog
         class="modal-overlay"
         part="modal-overlay"
         data-testid="feedback-modal-backdrop"
-        role="presentation"
+        aria-labelledby="gate-modal-title"
         @click=${this.handleOverlayClick}
-        @keydown=${(e: KeyboardEvent) => {
-          if (e.key === 'Escape') this.closeModal();
+        @keydown=${this.handleModalKeydown}
+        @cancel=${(e: Event) => {
+          e.preventDefault();
+          this.closeModal();
         }}
       >
-        <div
-          class="modal-panel"
-          part="modal-panel"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="gate-modal-title"
-          data-testid="feedback-modal-panel"
-          @click=${(e: Event) => e.stopPropagation()}
-          @keydown=${(e: KeyboardEvent) => {
-            // Keep clicks/keys inside the panel from reaching the overlay, but let
-            // Escape bubble so the overlay's close handler still fires.
-            if (e.key !== 'Escape') e.stopPropagation();
-          }}
-        >
+        <div class="modal-panel" part="modal-panel" data-testid="feedback-modal-panel">
           <div class="modal-header">
             <h3
               id="gate-modal-title"
@@ -428,23 +507,40 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
               class="close-btn"
               part="close-btn"
               type="button"
-              aria-label="Close modal"
+              aria-label="Close"
               data-testid="feedback-modal-close"
               @click=${this.closeModal}
             >
               <elohim-icon name="close"></elohim-icon>
             </button>
           </div>
+          ${note
+            ? html`
+                <p id="gate-modal-note" class="modal-note" data-testid="feedback-modal-note">
+                  ${note}
+                </p>
+              `
+            : nothing}
           <textarea
             class="modal-textarea"
             part="modal-textarea"
-            placeholder="${placeholder}"
+            aria-labelledby="gate-modal-title"
+            aria-describedby=${note ? 'gate-modal-note' : nothing}
+            ?readonly=${this.isSubmitting}
+            placeholder=${placeholder}
             data-testid="feedback-modal-textarea"
             .value=${this.feedbackText}
             @input=${(e: Event) => {
               this.feedbackText = (e.target as HTMLTextAreaElement).value;
             }}
           ></textarea>
+          ${this.notSent
+            ? html`
+                <p class="modal-note" role="alert" data-testid="feedback-modal-not-sent">
+                  ${NOT_SENT}
+                </p>
+              `
+            : nothing}
           <button
             class="submit-btn"
             part="submit-btn"
@@ -456,8 +552,18 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
             ${this.isSubmitting ? 'Submitting...' : 'Submit'}
           </button>
         </div>
-      </div>
+      </dialog>
     `;
+  }
+
+  private items(): HTMLElement[] {
+    return Array.from(this.renderRoot.querySelectorAll<HTMLElement>('.menu-item'));
+  }
+
+  /** The keyboard goes back to the button that opened the menu or the dialog. */
+  private async returnFocus(): Promise<void> {
+    await this.updateComplete;
+    this.renderRoot.querySelector<HTMLElement>('.trigger-btn')?.focus();
   }
 
   private toggleMenu(): void {
@@ -470,7 +576,6 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
   private openModal(type: GateFeedbackType): void {
     this.activeFeedbackType = type;
     this.menuOpen = false;
-    this.feedbackText = '';
     this.modalOpen = true;
 
     this.dispatchEvent(
@@ -482,9 +587,16 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
     );
   }
 
+  private clearDraft(): void {
+    this.feedbackText = '';
+    this.notSent = false;
+  }
+
   private closeModal(): void {
     this.modalOpen = false;
-    this.feedbackText = '';
+    // Closed while it is on its way, the words wait until the answer is known.
+    if (!this.isSubmitting) this.clearDraft();
+    void this.returnFocus();
     this.dispatchEvent(new CustomEvent('feedback-closed', { bubbles: true, composed: true }));
   }
 
@@ -494,32 +606,87 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
     }
   }
 
-  private handleMenuKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Escape') {
-      this.menuOpen = false;
-    }
+  /** Escape closes this dialog and nothing behind it. */
+  private handleModalKeydown(e: KeyboardEvent): void {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    this.closeModal();
   }
 
-  private submitFeedback(): void {
+  private handleMenuKeydown(e: KeyboardEvent): void {
+    const items = this.items();
+    const at = items.indexOf(e.target as HTMLElement);
+    const to: Record<string, number> = {
+      ArrowDown: (at + 1) % items.length,
+      ArrowUp: (at - 1 + items.length) % items.length,
+      Home: 0,
+      End: items.length - 1,
+    };
+    if (e.key === 'Escape') {
+      this.menuOpen = false;
+      void this.returnFocus();
+    } else if (to[e.key] !== undefined) {
+      items[to[e.key] ?? 0]?.focus();
+    } else {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  }
+
+  private handleMenuFocusOut(e: FocusEvent): void {
+    const next = e.relatedTarget as Node | null;
+    // Leaving for nothing at all is a click on the page, or the window losing focus.
+    if (next && !this.renderRoot.contains(next)) this.menuOpen = false;
+  }
+
+  private readonly handleOutsidePointer = (e: Event): void => {
+    if (this.menuOpen && !e.composedPath().includes(this)) this.menuOpen = false;
+  };
+
+  private async submitFeedback(): Promise<void> {
     const text = this.feedbackText.trim();
     if (!text || this.isSubmitting) return;
+    const { activeFeedbackType: type, contentId } = this;
 
     this.isSubmitting = true;
-
-    if (this.onFeedbackSubmit) {
-      this.onFeedbackSubmit(this.activeFeedbackType, this.contentId, text);
+    this.notSent = false;
+    // A caller that promises nothing is done at once.
+    let answer: void | Promise<unknown>;
+    try {
+      answer = this.onFeedbackSubmit?.(type, contentId, text);
+    } catch (error) {
+      answer = Promise.reject(error);
     }
-
     this.dispatchEvent(
       new CustomEvent('feedback-submit', {
-        detail: { type: this.activeFeedbackType, contentId: this.contentId, text },
+        detail: { type, contentId, text },
         bubbles: true,
         composed: true,
       })
     );
 
+    if (answer) {
+      const sent = await answer.then(
+        () => true,
+        () => false
+      );
+      if (this.contentId !== contentId) return;
+      if (!sent) {
+        this.isSubmitting = false;
+        this.notSent = true;
+        this.modalOpen = true;
+        // The button that had the keyboard was switched off while the words were on their way.
+        await this.updateComplete;
+        this.renderRoot.querySelector('textarea')?.focus();
+        return;
+      }
+    }
+
     this.isSubmitting = false;
-    this.closeModal();
+    if (this.modalOpen) this.closeModal();
+    else this.clearDraft();
   }
 }
 

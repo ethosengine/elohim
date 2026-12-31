@@ -1,40 +1,26 @@
 .delivery-shell {
-  min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--surface-primary, #fff);
+  min-height: 100vh;
+  background: var(--el-ground);
+  color: var(--el-text);
 }
 
 .delivery-content {
   flex: 1;
-  max-width: 960px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 2rem 1rem;
+  /* Room above for the record chip the doorway lays over the top of the page. */
+  padding-block: var(--el-space-2xl) var(--el-space-lg);
 }
 
-.error-state {
-  display: flex;
-  flex-direction: column;
+/* No bar here, so this is the one way home. */
+.home {
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-height: 60vh;
-  text-align: center;
-  color: var(--text-secondary, #666);
+  min-height: 44px;
+  color: var(--el-text-muted);
 }
 
-.error-state h1 {
-  font-size: 1.5rem;
-  margin-bottom: 0.5rem;
-  color: var(--text-primary, #1a1a1a);
-}
-
-.home-link {
-  margin-top: 1rem;
-  color: var(--lamad-accent-primary, #6366f1);
-  text-decoration: none;
-}
-
-.home-link:hover {
-  text-decoration: underline;
+.absence {
+  margin: auto;
+  padding: var(--el-space-sm);
 }

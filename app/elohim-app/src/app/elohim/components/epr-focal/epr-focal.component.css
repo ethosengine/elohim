@@ -2,52 +2,37 @@
 .epr-focal__loading {
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   height: var(--app-frame-height, auto);
   aspect-ratio: var(--app-frame-aspect, auto);
   min-height: var(--app-frame-min-height, 60vh);
   max-height: var(--app-frame-max-height, none);
-  text-align: center;
-  color: var(--text-secondary, var(--lamad-text-secondary));
-}
-
-.spinner {
-  width: 32px;
-  height: 32px;
-  border: 3px solid var(--lamad-border, #e2e8f0);
-  border-top-color: var(--lamad-accent-primary, #6366f1);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-  margin-bottom: 1rem;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.fallback-content {
-  padding: 2rem 0;
-}
-
-.fallback-content h1 {
-  font-size: 2rem;
-  margin-bottom: 0.5rem;
 }
 
 .fallback-meta {
-  color: var(--text-secondary, var(--lamad-text-secondary));
-  font-size: 0.875rem;
-  margin-bottom: 1.5rem;
+  margin: 0 0 1rem;
+  font-family: var(--el-font-ui);
+  color: var(--el-text-muted);
 }
 
 .plaintext-content pre,
 .fallback-content pre {
-  white-space: pre-wrap;
-  word-break: break-word;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  font-family: var(--el-font-mono);
   font-size: 0.875rem;
   line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.plaintext-content pre:focus-visible,
+.fallback-content pre:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
 }

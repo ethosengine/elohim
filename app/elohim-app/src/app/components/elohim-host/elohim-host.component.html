@@ -4,75 +4,98 @@
     <p>
       The name comes from
       <em>elohim</em>
-      (Hebrew, plural) — the "heavenly host" of ancient texts, used here to mark the healthy role of
+      (Hebrew, plural) — the “heavenly host” of ancient texts, used here to mark the healthy role of
       AI in human life: powerful, useful, and never an object of devotion. A lowercase
       <em>elohim</em>
-      is one person's constitutionally-bounded agent, representing their best self, acting only
-      under that human's authorization. The capitalized
+      is one person's agent, bound by a constitution, representing their best self and acting only
+      with that person's authorization. The capitalized
       <strong>Elohim Protocol</strong>
-      is the substrate those agents share.
+      is the ground those agents share.
     </p>
 
     <h3>One record, three legs</h3>
+    <!-- prettier-ignore -->
     <p>
-      The protocol's primitive unit of meaning is an
-      <strong>EPR</strong>
-      — an Elohim Protocol Record. Every record carries its knowledge, its value, and its governance
-      <em>inseparably</em>
-      : no value-blind content, no governance-free content. It's a three-legged stool that cannot be
-      unbundled, and therefore cannot be captured one leg at a time. There is no platform sitting in
-      the path to pry the legs apart.
+      Everything here is kept as a record, and every record carries its knowledge, its value, and
+      its governance <em>inseparably</em>: no value-blind content, no governance-free content. It's a
+      three-legged stool that cannot be unbundled, and therefore cannot be captured one leg at a
+      time. There is no platform sitting in the path to pry the legs apart.
     </p>
 
-    <h3>Honest architecture</h3>
-    <p>
-      No blockchain. No smart contracts. No tokens. Just three layers of truth, each promising only
-      what it can keep:
-    </p>
-    <div class="vision-grid">
-      <div class="vision-item">
-        <strong>Holochain DHT — the notary.</strong>
-        Records timing, lineage, and attestation. It witnesses what happened and when. It is never a
-        byte store.
-      </div>
-      <div class="vision-item">
-        <strong>libp2p and iroh — the movers.</strong>
-        Carry content-addressed bytes peer to peer. The same address resolves the same content,
-        whichever transport delivered it.
-      </div>
-      <div class="vision-item">
-        <strong>Doorways — the on-ramp.</strong>
-        Project the mesh onto the legacy web so browsers can reach it. A doorway is one node among
-        many — a graduation ramp, never a chokepoint.
-      </div>
-    </div>
+    <details class="underneath">
+      <summary>How it works underneath</summary>
+      <p>
+        The record is called an
+        <strong>EPR</strong>
+        — an Elohim Protocol Record. The protocol itself is a working codebase in Rust, Angular and
+        Holochain. No blockchain. No smart contracts. No tokens. Just three layers of truth, each
+        promising only what it can keep:
+      </p>
+      <dl class="terms">
+        <div>
+          <dt>
+            Holochain DHT
+            <small>the notary</small>
+          </dt>
+          <dd>
+            Records timing, lineage, and attestation. It witnesses what happened and when. It is
+            never where the content itself is kept.
+          </dd>
+        </div>
+        <div>
+          <dt>
+            libp2p and iroh
+            <small>the movers</small>
+          </dt>
+          <dd>
+            Carry content from peer to peer. The same address always resolves to the same content,
+            whichever of them delivered it.
+          </dd>
+        </div>
+        <div>
+          <dt>
+            Doorways
+            <small>the on-ramp</small>
+          </dt>
+          <dd>
+            Bring the peer-to-peer world onto the ordinary web so browsers can reach it. A doorway
+            is one node among many — a graduation ramp, never a chokepoint.
+          </dd>
+        </div>
+      </dl>
+    </details>
 
     <h3>From chokepoint to fabric</h3>
     <p>
       Every platform we have today shares one hidden constraint: moderation is centralized because,
       before AI, intelligence was expensive. You couldn't put wisdom at every endpoint, so you
-      concentrated it — and that concentration became the platform's most valuable asset and its
-      capture vector. That constraint no longer holds. When every human's interaction is mediated by
-      their own elohim, wisdom moves from chokepoint to fabric. The protocol gates content at three
-      places, and the elohim participates at each:
+      concentrated it — and that concentration became the platform's most valuable asset, and the
+      place to capture it. That constraint no longer holds. When every person's interaction is
+      mediated by their own elohim, wisdom moves from chokepoint to fabric. It is asked for at three
+      places:
     </p>
-    <div class="vision-grid">
-      <div class="vision-item">
-        <strong>At authoring.</strong>
-        The elohim weighs what its human is about to publish against their stated values and the
-        record's coupling requirements — before reach is earned.
+    <dl class="terms">
+      <div>
+        <dt>When you publish</dt>
+        <dd>
+          Your elohim weighs what you are about to share against your own stated values, and what
+          the record owes to others, before it earns a wider reach.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>At relay.</strong>
-        Each node's elohim decides whether to propagate a piece of content, given the recipient's
-        standing, trust context, and the trail behind it.
+      <div>
+        <dt>When it is passed on</dt>
+        <dd>
+          Each node's elohim decides whether to carry it further, given who would receive it, the
+          trust between them, and the trail behind it.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>At consumption.</strong>
-        The elohim shapes what surfaces to its human — by context and care, not by engagement
-        maximization.
+      <div>
+        <dt>When you read</dt>
+        <dd>
+          Your elohim shapes what surfaces — by context and care, not by what keeps you scrolling.
+        </dd>
       </div>
-    </div>
+    </dl>
     <p>
       No central moderator can be co-opted, because there is no central moderator. The wisdom is in
       the fabric.
@@ -83,29 +106,29 @@
       The elohim are not incorruptible guardians, and they are not anonymous. They are bounded roles
       that carry the network's best-self judgment at machine speed:
     </p>
-    <div class="card-grid">
-      <div class="card">
-        <h3>Counsel</h3>
+    <elohim-card-grid surface>
+      <article>
+        <h4>Counsel</h4>
         <p>
           Represents one relationship's best self — mediating at machine speed, but always against
           the human's own stated values.
         </p>
-      </div>
-      <div class="card">
-        <h3>Operator</h3>
+      </article>
+      <article>
+        <h4>Operator</h4>
         <p>
-          Collapses the operational load so an ordinary household can run a node — no sysadmin
+          Carries the day-to-day running so an ordinary household can keep a node — no expert
           required.
         </p>
-      </div>
-      <div class="card">
-        <h3>Adjuster</h3>
+      </article>
+      <article>
+        <h4>Adjuster</h4>
         <p>
           Bound to advocate for members within constitutional limits. No executives, no shareholders
           to capture.
         </p>
-      </div>
-    </div>
+      </article>
+    </elohim-card-grid>
     <p>
       Every one of them is auditable, revocable, and accountable to governance — answerable to the
       community, not to a single operator or host.
@@ -113,19 +136,20 @@
 
     <h3>The household is the unit</h3>
     <p>
-      We count the humans a substrate carries, not the nodes it runs. Mutual aid is a first-class
-      protocol primitive, expressed in the same Resource-Event-Agent ledger that already accounts
-      for compute, content, and recognition — "I will host your content," "I will hold a share of
-      your recovery key" are commitments the substrate already understands. Recovery is where the
-      whole claim becomes testable:
+      We count the people a network carries, not the machines it runs. Mutual aid is part of the
+      foundation, written in the same ledger that already accounts for compute, content, and
+      recognition — “I will host your content,” “I will hold a share of your recovery key” are
+      commitments it already understands. Recovery is where the whole claim becomes testable:
     </p>
-    <div class="quote">
-      Grandma can lose her device and be back in under five minutes — with help from people she
-      actually loves, without typing a seed phrase, without calling customer support.
-    </div>
+    <figure class="quote">
+      <p>
+        Grandma can lose her device and be back in under five minutes — with help from people she
+        actually loves, without typing a seed phrase, without calling customer support.
+      </p>
+    </figure>
     <p>
-      Absolute lockout is a substrate failure, not a security feature. And what the network protects
-      is formation, not transaction:
+      Being locked out for good is a failure of the network, not a security feature. And what the
+      network protects is formation, not transaction:
       <strong>
         AI can write your essay, but it can't make your community trust your judgment.
       </strong>

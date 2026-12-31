@@ -48,7 +48,7 @@ export class ElohimImagodeiIntrospectionPanel extends CapabilityAwareElement(Lit
     :host {
       display: block;
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, var(--el-text-strong, CanvasText));
     }
 
     h2 {
@@ -60,7 +60,7 @@ export class ElohimImagodeiIntrospectionPanel extends CapabilityAwareElement(Lit
 
     .subject-line {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
       margin-block-end: 0.5rem;
     }
 
@@ -80,7 +80,7 @@ export class ElohimImagodeiIntrospectionPanel extends CapabilityAwareElement(Lit
       font-weight: 600;
       margin-block: 0 0.5rem;
       margin-inline: 0;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid var(--elohim-color-border, var(--el-border, GrayText));
       padding-block-end: 0.25rem;
     }
 
@@ -95,32 +95,32 @@ export class ElohimImagodeiIntrospectionPanel extends CapabilityAwareElement(Lit
       padding-block: 0.3rem;
       padding-inline: 0.5rem;
       font-weight: 600;
-      background: var(--elohim-color-surface-1, #f7f7f5);
-      border: 1px solid var(--elohim-color-border, #ddd);
+      background: var(--elohim-color-surface-1, var(--el-surface-2, Canvas));
+      border: 1px solid var(--elohim-color-border, var(--el-border, GrayText));
     }
 
     td {
       padding-block: 0.3rem;
       padding-inline: 0.5rem;
-      border: 1px solid var(--elohim-color-border, #ddd);
+      border: 1px solid var(--elohim-color-border, var(--el-border, GrayText));
       vertical-align: top;
     }
 
     .visible-yes {
-      color: var(--elohim-color-healthy, #2a7a2a);
+      color: var(--elohim-color-healthy, var(--el-success, CanvasText));
       font-weight: 500;
     }
 
     .visible-no {
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
     }
 
     .stub-note {
       font-size: 0.75rem;
       font-style: italic;
-      color: var(--elohim-color-fg-2, #555);
-      background: var(--elohim-color-surface-1, #f7f7f5);
-      border: 1px dashed var(--elohim-color-border, #ccc);
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
+      background: var(--elohim-color-surface-1, var(--el-surface-2, Canvas));
+      border: 1px dashed var(--elohim-color-border, var(--el-border, GrayText));
       padding-block: 0.5rem;
       padding-inline: 0.75rem;
       border-radius: 4px;

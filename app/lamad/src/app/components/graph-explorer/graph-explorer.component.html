@@ -1,307 +1,264 @@
 <div class="graph-explorer">
-  <!-- Header with breadcrumbs and controls -->
-  <header class="explorer-header">
-    <nav class="breadcrumbs">
-      @for (crumb of breadcrumbs; track crumb.id; let last = $last) {
-        @if (!last) {
-          <button type="button" class="crumb" (click)="navigateToBreadcrumb(crumb)">
-            {{ crumb.title }}
-          </button>
-          <span class="crumb-separator">/</span>
-        } @else {
-          <span class="crumb current">{{ crumb.title }}</span>
-        }
-      }
-    </nav>
-
-    <div class="controls">
-      <!-- View mode toggle -->
-      <div class="view-mode-toggle">
-        <button
-          type="button"
-          class="toggle-btn"
-          [class.active]="viewMode === 'path-hierarchy'"
-          (click)="setViewMode('path-hierarchy')"
-          title="View by learning path structure"
-          data-testid="graph-view-hierarchy"
-        >
-          <span class="icon"><elohim-icon name="graph_1"></elohim-icon></span>
-          Hierarchy
-        </button>
-        <button
-          type="button"
-          class="toggle-btn"
-          [class.active]="viewMode === 'overview'"
-          (click)="setViewMode('overview')"
-          title="View flat overview"
-          data-testid="graph-view-overview"
-        >
-          <span class="icon"><elohim-icon name="circle"></elohim-icon></span>
-          Overview
-        </button>
-      </div>
-
-      @if (returnContext) {
-        <button
-          type="button"
-          class="control-btn return-to-path"
-          (click)="returnToPath()"
-          title="Return to path"
+  <elohim-page-header class="el-page">
+    @if (path(); as open) {
+      @if (returnStep() !== null) {
+        <a
+          slot="back"
+          [routerLink]="['/path', open.id, 'step', returnStep()]"
           data-testid="graph-return-to-path"
         >
-          <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
-          Return to Path
-        </button>
+          Back to your step
+        </a>
+      } @else {
+        <a slot="back" [routerLink]="['/path', open.id]" data-testid="graph-return-to-path">
+          Back to this path
+        </a>
       }
-      <button
-        type="button"
-        class="control-btn"
-        (click)="resetZoom()"
-        title="Reset zoom"
-        data-testid="graph-reset-zoom"
-      >
-        <span class="icon"><elohim-icon name="refresh"></elohim-icon></span>
-        Reset
-      </button>
-      <button
-        type="button"
-        class="control-btn"
-        routerLink="/"
-        title="Back to paths"
-        data-testid="graph-back-to-paths"
-      >
-        <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
-        Paths
-      </button>
-    </div>
-  </header>
+      <h1 slot="heading">Map of {{ open.title }}</h1>
+      <p slot="purpose">See how its chapters, lessons and steps fit together.</p>
+      <a slot="actions" routerLink="/explore">Choose another path</a>
+    } @else {
+      <a slot="back" routerLink="/" data-testid="graph-back-to-paths">Learning Paths</a>
+      <h1 slot="heading">Knowledge Graph</h1>
+      <p slot="purpose">See how a learning path fits together, and what you have read of it.</p>
+    }
+  </elohim-page-header>
 
-  <!-- Loading state -->
-  @if (isLoading) {
-    <div class="loading-state">
-      <div class="loading-spinner"></div>
-      <p>Loading knowledge graph...</p>
-    </div>
-  }
-
-  <!-- Error state -->
-  @if (error) {
-    <div class="error-state">
-      <h2>Unable to load graph</h2>
-      <p>{{ error }}</p>
-      <button
-        type="button"
-        class="btn btn-primary"
-        (click)="loadPathHierarchy(currentPathId)"
-        data-testid="graph-retry"
-      >
-        Retry
-      </button>
-    </div>
-  }
-
-  <!-- Graph container -->
-  <div #graphContainer class="graph-container" [class.hidden]="isLoading || error"></div>
-
-  <!-- Node tooltip / info panel -->
-  @if (hoveredNode || selectedNode) {
-    @let node = selectedNode || hoveredNode;
-    <div class="node-tooltip" [class.selected]="selectedNode" [class.cluster]="node?.isCluster">
-      <div class="tooltip-header">
-        @if (node?.isCluster) {
-          <span class="tooltip-type cluster-type">
-            {{ getClusterTypeLabel(node?.clusterType ?? null) }}
-          </span>
-        } @else {
-          <span class="tooltip-type">{{ node?.contentType }}</span>
+  @if (state() === 'choose') {
+    <div class="el-page">
+      <h2 class="choose-title">Which path would you like to see?</h2>
+      <elohim-card-grid surface>
+        @for (entry of paths(); track entry.id) {
+          <a class="path-choice" routerLink="/explore" [queryParams]="{ fromPath: entry.id }">
+            <h3>{{ entry.title }}</h3>
+            <p>{{ entry.stepCount === 1 ? '1 step' : entry.stepCount + ' steps' }}</p>
+          </a>
         }
-        <span [class]="'tooltip-state state-' + (node?.state || '')">
-          {{ getStateLabel(node?.state || '') }}
-        </span>
-      </div>
-
-      <h3 class="tooltip-title">{{ node?.title }}</h3>
-
-      @if (node?.description) {
-        <p class="tooltip-description">{{ node?.description }}</p>
-      }
-
-      <!-- Cluster-specific info -->
-      @if (node?.isCluster) {
-        <div class="cluster-info">
-          <div class="cluster-stats">
-            <div class="stat">
-              <span class="stat-value">{{ node?.totalConceptCount }}</span>
-              <span class="stat-label">concepts</span>
-            </div>
-            @if (node && node.totalConceptCount > 0) {
-              <div class="stat">
-                <span class="stat-value">{{ node.completedConceptCount }}</span>
-                <span class="stat-label">completed</span>
-              </div>
-              <div class="stat progress-stat">
-                <span class="stat-value">
-                  {{
-                    (node.completedConceptCount / node.totalConceptCount) * 100 | number: '1.0-0'
-                  }}%
-                </span>
-                <span class="stat-label">progress</span>
-              </div>
-            }
-            @if (node && node.externalConnectionCount > 0) {
-              <div class="stat connections-stat">
-                <span class="stat-value">{{ node.externalConnectionCount }}</span>
-                <span class="stat-label">connections</span>
-              </div>
-            }
-          </div>
-
-          <!-- Child count indicator -->
-          @if (node && node.childClusterIds.length > 0) {
-            <p class="cluster-children">
-              <span class="children-icon"><elohim-icon name="expand_more"></elohim-icon></span>
-              {{ node.childClusterIds.length }}
+      </elohim-card-grid>
+    </div>
+  } @else if (state() !== 'ready') {
+    <div class="el-page">
+      <elohim-state-panel [attr.state]="state()" no-retry>
+        @switch (state()) {
+          @case ('loading') {
+            <h2 slot="heading">Drawing the map</h2>
+          }
+          @case ('empty') {
+            <h2 slot="heading">
+              {{ path() ? 'This path has no steps yet' : 'There are no learning paths here yet' }}
+            </h2>
+            <p>
               {{
-                node.clusterType === 'chapter'
-                  ? 'modules'
-                  : node.clusterType === 'module'
-                    ? 'sections'
-                    : 'items'
+                path()
+                  ? 'There is nothing to draw until its author adds some.'
+                  : 'When somebody shares one, you can open its map here.'
               }}
             </p>
           }
-        </div>
-      }
-
-      @if (node?.state === 'locked') {
-        <div class="tooltip-locked">
-          <span class="lock-icon"><elohim-icon name="private"></elohim-icon></span>
-          Complete the Manifesto first to unlock
-        </div>
-      }
-
-      @if (selectedNode && selectedNode.state !== 'locked') {
-        <div class="tooltip-actions">
-          @if (selectedNode.isCluster) {
-            <!-- Cluster actions -->
-            @if (isClusterLoading(selectedNode)) {
-              <button type="button" class="btn btn-primary btn-small" disabled>
-                <span class="btn-spinner"></span>
-                Loading...
-              </button>
-            } @else if (canExpand(selectedNode)) {
-              <button
-                type="button"
-                class="btn btn-primary btn-small"
-                (click)="expandCluster(selectedNode.id)"
-              >
-                <span class="expand-icon">+</span>
-                Expand
-              </button>
-            } @else if (isExpanded(selectedNode)) {
-              <button
-                type="button"
-                class="btn btn-secondary btn-small"
-                (click)="collapseCluster(selectedNode.id)"
-              >
-                <span class="collapse-icon">-</span>
-                Collapse
-              </button>
-            }
-          } @else {
-            <!-- Concept actions -->
-            <button
-              type="button"
-              class="btn btn-primary btn-small"
-              (click)="navigateToContent(selectedNode.id)"
-            >
-              View Content
-            </button>
+          @case ('not-permitted') {
+            <h2 slot="heading">This path is not open to you yet</h2>
+            <p>Its steward has kept it to a smaller circle.</p>
           }
-        </div>
-      }
+          @default {
+            @if (choosing()) {
+              <h2 slot="heading">We couldn't load the learning paths</h2>
+            } @else {
+              <h2 slot="heading">We couldn't load this map</h2>
+              <p>The path may not exist here, or the connection may have failed.</p>
+            }
+          }
+        }
+        @if (state() === 'could-not-load') {
+          <button slot="action" type="button" (click)="tryAgain()" data-testid="graph-retry">
+            Try again
+          </button>
+        }
+        @if (choosing() && state() === 'empty') {
+          <a slot="action" routerLink="/search">Search the content</a>
+        } @else if (!choosing() && state() !== 'loading') {
+          <a slot="action" routerLink="/explore">Choose another path</a>
+        }
+      </elohim-state-panel>
     </div>
-  }
-
-  <!-- Legend -->
-  <div class="graph-legend" [class.expanded]="viewMode === 'path-hierarchy'">
-    <h4>Legend</h4>
-    <div class="legend-items">
-      <!-- Cluster levels (only in hierarchy mode) -->
-      @if (viewMode === 'path-hierarchy') {
-        <div class="legend-section">
-          <span class="legend-section-title">Hierarchy</span>
-          <div class="legend-item">
-            <span class="legend-cluster chapter"></span>
-            <span>Chapter</span>
-          </div>
-          <div class="legend-item">
-            <span class="legend-cluster module"></span>
-            <span>Module</span>
-          </div>
-          <div class="legend-item">
-            <span class="legend-cluster section"></span>
-            <span>Section</span>
-          </div>
-        </div>
-
-        <div class="legend-section">
-          <span class="legend-section-title">Connections</span>
-          <div class="legend-item">
-            <span class="legend-arrow"></span>
-            <span>Learning Path</span>
-          </div>
-        </div>
-      }
-
-      <div class="legend-section">
-        <span class="legend-section-title">Progress</span>
-        <div class="legend-item">
-          <span class="legend-dot unseen"></span>
-          <span>Not Started</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot in-progress"></span>
-          <span>In Progress</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot proficient"></span>
-          <span>Completed</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot recommended"></span>
-          <span>Recommended</span>
-        </div>
-        <div class="legend-item">
-          <span class="legend-dot locked"></span>
-          <span>Locked</span>
-        </div>
+  } @else if (root(); as whole) {
+    <div class="toolbar el-page">
+      <div class="view-choice" role="group" aria-label="Show as">
+        <button
+          type="button"
+          class="tool"
+          [attr.aria-pressed]="view() === 'map'"
+          (click)="setView('map')"
+          data-testid="graph-view-hierarchy"
+        >
+          <elohim-icon name="graph_1"></elohim-icon>
+          Map
+        </button>
+        <button
+          type="button"
+          class="tool"
+          [attr.aria-pressed]="view() === 'list'"
+          (click)="setView('list')"
+          data-testid="graph-view-overview"
+        >
+          <elohim-icon name="format_list_bulleted"></elohim-icon>
+          List
+        </button>
       </div>
-    </div>
-  </div>
 
-  <!-- Instructions -->
-  <div class="instructions">
-    <p>
-      @if (viewMode === 'path-hierarchy') {
-        <strong>Click</strong>
-        to select &bull;
-        <strong>Double-click</strong>
-        cluster to expand &bull;
-        <strong>Drag</strong>
-        to reposition &bull;
-        <strong>Scroll</strong>
-        to zoom
-      } @else {
-        <strong>Click</strong>
-        a node to select &bull;
-        <strong>Double-click</strong>
-        to navigate &bull;
-        <strong>Drag</strong>
-        to reposition &bull;
-        <strong>Scroll</strong>
-        to zoom
+      <details class="key">
+        <summary class="tool">What the marks mean</summary>
+        <ul>
+          @for (mark of marks; track mark) {
+            <li>
+              <elohim-icon [class]="'mark-' + mark" [attr.name]="markIcon(mark)"></elohim-icon>
+              {{ markWords(mark) }}
+            </li>
+          }
+        </ul>
+      </details>
+
+      @if (view() === 'map') {
+        <div class="zoom" role="group" aria-label="Size of the map">
+          <button type="button" class="tool" (click)="zoomBy(0.8)" aria-label="Smaller">
+            <span aria-hidden="true">−</span>
+          </button>
+          <button type="button" class="tool" (click)="zoomBy(1.25)" aria-label="Larger">
+            <span aria-hidden="true">+</span>
+          </button>
+          <button type="button" class="tool" (click)="fit()" data-testid="graph-reset-zoom">
+            Fit
+          </button>
+        </div>
       }
-    </p>
-  </div>
+    </div>
+
+    @if (view() === 'map') {
+      <div class="map-frame" #frame>
+        <svg #canvas role="group" [attr.aria-label]="'Map of ' + whole.name">
+          <g [attr.transform]="transform()">
+            @for (link of map()!.links; track link.key) {
+              <path class="map-link" [attr.d]="link.d"></path>
+            }
+            @for (placed of map()!.nodes; track placed.node.key) {
+              <g
+                [attr.class]="'map-node mark-' + placed.node.mark"
+                [class.selected]="placed.node.key === selectedKey()"
+                [attr.transform]="'translate(' + placed.x + ',' + placed.y + ')'"
+                role="button"
+                tabindex="0"
+                [attr.aria-label]="nodeLabel(placed.node)"
+                [attr.aria-expanded]="placed.node.children.length ? isOpen(placed.node) : null"
+                [attr.aria-pressed]="
+                  placed.node.children.length ? null : placed.node.key === selectedKey()
+                "
+                (click)="choose(placed.node)"
+                (keydown)="onNodeKey($event, placed.node)"
+              >
+                <rect class="map-target" x="-16" y="-26" width="264" height="52" rx="8"></rect>
+                <circle class="map-dot" r="10"></circle>
+                @switch (placed.node.mark) {
+                  @case ('read') {
+                    <path class="map-sign" d="M-4.5,0.5L-1.5,3.5L4.5,-3"></path>
+                  }
+                  @case ('part-read') {
+                    <path class="map-half" d="M0,-10A10,10 0 0 0 0,10Z"></path>
+                  }
+                  @case ('held') {
+                    <path
+                      class="map-sign"
+                      d="M-4,-1H4V5H-4ZM-2.5,-1V-3A2.5,2.5 0 0 1 2.5,-3V-1"
+                    ></path>
+                  }
+                }
+                <text x="20" [attr.y]="placed.lines.length > 1 ? -4 : 5" aria-hidden="true">
+                  @for (line of placed.lines; track $index) {
+                    <tspan x="20" [attr.dy]="$index === 0 ? 0 : 18">{{ line }}</tspan>
+                  }
+                </text>
+              </g>
+            }
+          </g>
+        </svg>
+      </div>
+
+      <div class="about el-page" role="status">
+        @if (selected(); as node) {
+          <h2>{{ node.name }}</h2>
+          <p class="about-facts">
+            {{ node.facts ? node.facts : markWords(node.mark) }}
+          </p>
+          @if (node.description) {
+            <p>{{ node.description }}</p>
+          }
+          @if (node.kind === 'step') {
+            <p class="about-links">
+              <a [routerLink]="['/path', path()!.id, 'step', node.stepIndex]">Open this step</a>
+              @if (node.mark !== 'held') {
+                <a [attr.href]="eprHref(node.contentId!)">Open on its own page</a>
+              }
+            </p>
+          }
+        } @else {
+          <p class="about-facts">
+            Choose a chapter or lesson to open it. Move the map by dragging, or by touch.
+          </p>
+        }
+      </div>
+    } @else {
+      <div class="el-page">
+        <ng-container
+          [ngTemplateOutlet]="branch"
+          [ngTemplateOutletContext]="{ $implicit: whole }"
+        />
+      </div>
+    }
+  }
 </div>
+
+<ng-template #branch let-parent>
+  <ul class="tree-list">
+    @for (node of parent.children; track node.key) {
+      <li>
+        @if (node.kind === 'step') {
+          <a
+            class="tree-row"
+            [routerLink]="['/path', path()!.id, 'step', node.stepIndex]"
+            [class.selected]="node.key === selectedKey()"
+          >
+            <elohim-icon
+              [class]="'mark-' + node.mark"
+              [attr.name]="markIcon(node.mark)"
+            ></elohim-icon>
+            <span class="tree-words">
+              {{ node.name }}
+              <span class="tree-facts">{{ markWords(node.mark) }}</span>
+            </span>
+          </a>
+        } @else {
+          <button
+            type="button"
+            class="tree-row"
+            [attr.aria-expanded]="isOpen(node)"
+            (click)="toggle(node)"
+          >
+            <elohim-icon
+              [class]="'mark-' + node.mark"
+              [attr.name]="markIcon(node.mark)"
+            ></elohim-icon>
+            <span class="tree-words">
+              {{ node.name }}
+              <span class="tree-facts">{{ node.facts }}</span>
+            </span>
+            <elohim-icon class="tree-turn" name="expand_more"></elohim-icon>
+          </button>
+          @if (isOpen(node)) {
+            <ng-container
+              [ngTemplateOutlet]="branch"
+              [ngTemplateOutletContext]="{ $implicit: node }"
+            />
+          }
+        }
+      </li>
+    }
+  </ul>
+</ng-template>

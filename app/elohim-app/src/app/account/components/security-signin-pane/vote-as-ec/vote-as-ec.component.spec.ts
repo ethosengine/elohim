@@ -91,7 +91,7 @@ describe('VoteAsEcComponent', () => {
   });
 
   it('should display vote-error on 503 (service returns false + error signal)', async () => {
-    const errorMsg = '[M5 stub — recovery voting lands in Phase 11]';
+    const errorMsg = 'This is not built yet, so nothing was changed.';
     mockRevocationService.voteOnRecovery = async () => {
       mockRevocationService.error.set(errorMsg);
       return false;
@@ -124,6 +124,6 @@ describe('VoteAsEcComponent', () => {
       '[data-testid="vote-error"]'
     );
     expect(errorEl).toBeTruthy();
-    expect(errorEl?.textContent).toContain('Phase 11');
+    expect(errorEl?.textContent).toContain('nothing was changed');
   });
 });

@@ -53,26 +53,32 @@ describe('EprResolveRedirectComponent', () => {
     expect(fixture.componentInstance).toBeTruthy();
   });
 
-  it('navigates to /epr/{id} for a plain epr: URI (shell owns universal route)', async () => {
-    await setupWith('epr:manifesto-foundations');
-    expect(routerNavSpy).toHaveBeenCalledWith(['/epr', 'manifesto-foundations']);
+  it.each([
+    'epr:manifesto',
+    'web+epr:manifesto',
+    'web+epr://manifesto',
+    'web+epr:epr:manifesto',
+    'web+epr://epr:manifesto',
+  ])('opens the record that %s names, in place of this page', async uri => {
+    await setupWith(uri);
+    expect(routerNavSpy).toHaveBeenCalledWith(['/epr', 'manifesto'], { replaceUrl: true });
   });
 
-  it('strips the web+epr: prefix before resolving', async () => {
-    await setupWith('web+epr:rea-foundations');
-    expect(routerNavSpy).toHaveBeenCalledWith(['/epr', 'rea-foundations']);
-  });
-
-  it('falls back to /epr/{id} when uri param is absent', async () => {
-    await setupWith('');
-    // parseEpr('') → id '' — eprToRoute with ownsUniversalRoute → ['/epr', '']
-    // The navigate call must still be made (no crash)
-    expect(routerNavSpy).toHaveBeenCalled();
-  });
+  it.each(['', 'web+epr:', 'web+epr://'])(
+    'says the link is incomplete, and goes nowhere, when all it holds is "%s"',
+    async uri => {
+      await setupWith(uri);
+      fixture.detectChanges();
+      expect(routerNavSpy).not.toHaveBeenCalled();
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('h1')?.textContent).toContain("doesn't say where it goes");
+      expect(root.querySelector('a[href="/"]')).not.toBeNull();
+    }
+  );
 
   it('handles a bare epr: URI with a fragment', async () => {
     await setupWith('epr:elohim-protocol#step/2');
     // step fragment implies path contentType; shell has no path claim → /epr/{id}
-    expect(routerNavSpy).toHaveBeenCalledWith(['/epr', 'elohim-protocol']);
+    expect(routerNavSpy).toHaveBeenCalledWith(['/epr', 'elohim-protocol'], { replaceUrl: true });
   });
 });

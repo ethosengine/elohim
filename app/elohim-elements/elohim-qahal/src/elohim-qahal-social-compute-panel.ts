@@ -80,7 +80,7 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
       font-weight: 600;
       margin-block: 0 0.5rem;
       margin-inline: 0;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     section {
@@ -89,7 +89,7 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
 
     .hub-status {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .health {
@@ -97,21 +97,21 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     }
 
     .health[data-health='healthy'] {
-      color: var(--elohim-color-healthy, #2a7a2a);
+      color: var(--elohim-color-healthy, CanvasText);
     }
 
     .health[data-health='degraded'] {
-      color: var(--elohim-color-degraded, #a07000);
+      color: var(--elohim-color-degraded, CanvasText);
     }
 
     .health[data-health='down'] {
-      color: var(--elohim-color-down, #c0392b);
+      color: var(--elohim-color-down, CanvasText);
     }
 
     .active-ratio {
       font-size: 0.75rem;
       font-weight: 400;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-inline-start: 0.5rem;
     }
 
@@ -127,7 +127,8 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     .steward-item {
       padding-block: 0.5rem;
       padding-inline: 0;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
     }
 
     .steward-item:last-child {
@@ -146,38 +147,38 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     }
 
     .health-marker[data-health='healthy'] {
-      color: var(--elohim-color-healthy, #2a7a2a);
+      color: var(--elohim-color-healthy, CanvasText);
     }
 
     .health-marker[data-health='degraded'] {
-      color: var(--elohim-color-degraded, #a07000);
+      color: var(--elohim-color-degraded, CanvasText);
     }
 
     .health-marker[data-health='down'] {
-      color: var(--elohim-color-down, #c0392b);
+      color: var(--elohim-color-down, CanvasText);
     }
 
     .steward-name {
       font-size: 0.875rem;
       font-weight: 500;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .steward-meta {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-inline-start: auto;
     }
 
     .replicating {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       padding-inline-start: 1.5rem;
     }
 
     .reciprocal-item {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
       padding-block: 0.35rem;
       padding-inline: 0;
     }
@@ -185,28 +186,29 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     .note {
       font-size: 0.75rem;
       font-weight: 400;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-inline-start: 0.5rem;
     }
 
     .recovery {
-      border-block-start: 1px solid var(--elohim-color-border, #ddd);
+      border-block-start: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       padding-block-start: 0.75rem;
     }
 
     .readiness {
       font-size: 0.875rem;
       font-weight: 500;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
       margin-block-end: 0.5rem;
     }
 
     .readiness-ready {
-      color: var(--elohim-color-healthy, #2a7a2a);
+      color: var(--elohim-color-healthy, CanvasText);
     }
 
     .readiness-not-ready {
-      color: var(--elohim-color-degraded, #a07000);
+      color: var(--elohim-color-degraded, CanvasText);
     }
 
     .drill-list {
@@ -219,7 +221,7 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
 
     .drill-list li {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       padding-block: 0.2rem;
       padding-inline: 0;
     }

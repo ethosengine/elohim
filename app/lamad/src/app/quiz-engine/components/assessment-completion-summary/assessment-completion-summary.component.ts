@@ -2,12 +2,12 @@
  * Assessment Completion Summary — Common feedback interface for both
  * discovery and mastery assessment completion.
  *
- * Discovery mode: records attestation, shows personalized result ("You're an ISTP!"),
+ * Discovery mode: records attestation, shows personalized result ("You're a match for Value Scanner!"),
  * hex badge preview, subscale breakdown bars.
  *
  * Mastery mode: shows score/pass-fail, XP/streak preview, dashboard link.
  *
- * Reflection mode: shows generic completion with profile link.
+ * Reflection mode: says the questions are answered; nothing is graded or kept.
  */
 
 import { CommonModule } from '@angular/common';
@@ -23,8 +23,10 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
+import { LAMAD_AGENT, signedInPersonId } from '../../../interfaces/agent.interface';
 import {
   LAMAD_ELOHIM_PRESENCE,
+  LAMAD_EPR_NAV,
   type ILamadElohimPresence,
   type LamadPresenceMoment,
 } from '../../../interfaces/cross-pillar.interface';
@@ -78,9 +80,9 @@ export interface SubscaleBar {
         <div class="result-icon" data-testid="completion-icon">
           <elohim-icon [attr.name]="icon()"></elohim-icon>
         </div>
-        <h4 class="result-title" data-testid="completion-headline">
+        <h3 class="result-title" data-testid="completion-headline">
           {{ headline() }}
-        </h4>
+        </h3>
         <p class="result-description" data-testid="completion-description">
           {{ description() }}
         </p>
@@ -106,7 +108,7 @@ export interface SubscaleBar {
       <!-- Discovery: Subscale Breakdown -->
       @if (mode() === 'discovery' && subscaleBars().length > 0) {
         <div class="subscale-breakdown" data-testid="completion-subscales">
-          <h5 class="subscale-heading">Your Profile</h5>
+          <h4 class="subscale-heading">How your answers add up</h4>
           @for (bar of subscaleBars(); track bar.key) {
             <div class="subscale-row" [attr.data-testid]="'subscale-' + bar.key">
               <span class="subscale-label">
@@ -140,36 +142,30 @@ export interface SubscaleBar {
         @if (learnerProfile$ | async; as profile) {
           <div class="mastery-preview" data-testid="completion-mastery-preview">
             <div class="preview-item">
-              <span
-                class="preview-icon material-icons"
-                [style.color]="profile.learnerLevel.color"
-                aria-hidden="true"
-              >
-                {{ profile.learnerLevel.icon }}
+              <span class="preview-icon">
+                <elohim-icon [attr.name]="profile.learnerLevel.icon"></elohim-icon>
               </span>
               <div class="preview-content">
                 <strong>{{ profile.learnerLevel.label }}</strong>
-                <span class="preview-detail">{{ profile.totalXP | number }} XP</span>
+                <span class="preview-detail">{{ profile.totalXP | number }} points</span>
               </div>
             </div>
             <div class="preview-item">
-              <span
-                class="preview-icon material-icons streak-fire"
-                [class.streak-active]="profile.streak.todayActive"
-                aria-hidden="true"
-              >
-                local_fire_department
+              <span class="preview-icon">
+                <elohim-icon name="local_fire_department"></elohim-icon>
               </span>
               <div class="preview-content">
-                <strong>{{ profile.streak.currentStreak }} Day Streak</strong>
-                <span class="preview-detail">Best: {{ profile.streak.bestStreak }} days</span>
+                <strong>{{ dayCount(profile.streak.currentStreak) }} in a row</strong>
+                <span class="preview-detail">
+                  Longest run: {{ dayCount(profile.streak.bestStreak) }}
+                </span>
               </div>
             </div>
             <div class="preview-item">
-              <span class="preview-icon material-icons" aria-hidden="true">emoji_events</span>
+              <span class="preview-icon"><elohim-icon name="learning"></elohim-icon></span>
               <div class="preview-content">
-                <strong>{{ profile.totalMasteredNodes }} Mastered</strong>
-                <span class="preview-detail">{{ profile.nodesAboveGate }} above gate</span>
+                <strong>{{ profile.nodesAboveGate }} you can apply</strong>
+                <span class="preview-detail">{{ profile.totalMasteredNodes }} seen</span>
               </div>
             </div>
           </div>
@@ -188,48 +184,52 @@ export interface SubscaleBar {
       <!-- Elohim Presence Insight -->
       @if (elohimLoading()) {
         <div class="elohim-insight loading" data-testid="elohim-insight-loading">
-          <span class="insight-icon">...</span>
-          <span class="insight-text">Elohim is reflecting...</span>
+          <span class="insight-text">Looking for a next step for you...</span>
         </div>
       }
       @if (elohimMoment(); as moment) {
         <div class="elohim-insight" data-testid="elohim-insight">
           <div class="insight-header">
             <span class="insight-icon"><elohim-icon name="auto_awesome"></elohim-icon></span>
-            <span class="insight-label">Elohim Insight</span>
+            <span class="insight-label">A suggestion for you</span>
           </div>
           <p class="insight-message" data-testid="elohim-insight-message">
             {{ moment.message }}
           </p>
           <details class="insight-reasoning" data-testid="elohim-insight-reasoning">
-            <summary>Constitutional Reasoning</summary>
+            <summary>Why this was suggested</summary>
             <p class="reasoning-principle">
               {{ moment.reasoning.primaryPrinciple }}
             </p>
             <p class="reasoning-interpretation">
               {{ moment.reasoning.interpretation }}
             </p>
-            @if (moment.cost) {
-              <span class="reasoning-cost">
-                {{ moment.cost.tokensProcessed }} tokens | {{ moment.cost.timeMs }}ms
-              </span>
-            }
           </details>
         </div>
       }
 
       <!-- Navigation -->
       <div class="completion-nav" data-testid="completion-nav">
-        <button
-          class="profile-link"
-          (click)="viewProfile.emit()"
-          data-testid="completion-profile-link"
-        >
-          {{ profileLinkLabel() }}
-        </button>
-        <button class="btn btn-primary" (click)="continue.emit()" data-testid="completion-continue">
-          Continue
-        </button>
+        @if (profileLink(); as link) {
+          <a
+            class="profile-link"
+            [href]="link.href"
+            (click)="followProfileLink($event, link.href)"
+            data-testid="completion-profile-link"
+          >
+            {{ link.label }}
+          </a>
+        }
+        @if (canContinue()) {
+          <button
+            type="button"
+            class="btn btn-primary"
+            (click)="continue.emit()"
+            data-testid="completion-continue"
+          >
+            Continue
+          </button>
+        }
       </div>
     </div>
   `,
@@ -243,7 +243,7 @@ export interface SubscaleBar {
       /* Result Card */
       .result-card {
         background: var(--el-surface);
-        border-radius: 12px;
+        border-radius: var(--el-radius-md);
         padding: 2rem;
         margin-bottom: 1.5rem;
         box-shadow: var(--el-shadow-soft);
@@ -303,7 +303,6 @@ export interface SubscaleBar {
         color: var(--badge-color, var(--el-action));
         font-size: 1rem;
         font-weight: 700;
-        letter-spacing: 0.05em;
       }
 
       .hex-badge__icon {
@@ -329,7 +328,8 @@ export interface SubscaleBar {
       .subscale-row {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        flex-wrap: wrap;
+        gap: 0.25rem 0.5rem;
         margin-bottom: 0.5rem;
       }
 
@@ -341,11 +341,10 @@ export interface SubscaleBar {
         display: flex;
         align-items: center;
         gap: 0.25rem;
-        min-width: 110px;
-        font-size: 0.8rem;
+        flex: 0 1 11rem;
+        font-size: 0.875rem;
         font-weight: 500;
         color: var(--el-text-strong);
-        white-space: nowrap;
       }
 
       .subscale-icon {
@@ -353,7 +352,7 @@ export interface SubscaleBar {
       }
 
       .subscale-bar {
-        flex: 1;
+        flex: 1 1 7rem;
         height: 8px;
         background: var(--el-surface-3);
         border-radius: 4px;
@@ -369,7 +368,7 @@ export interface SubscaleBar {
       .subscale-percent {
         min-width: 36px;
         text-align: right;
-        font-size: 0.75rem;
+        font-size: 0.875rem;
         font-weight: 600;
         color: var(--el-text);
       }
@@ -444,14 +443,6 @@ export interface SubscaleBar {
         color: var(--el-text-muted);
       }
 
-      .streak-fire {
-        color: var(--el-text-muted);
-      }
-
-      .streak-active {
-        color: var(--el-caution) !important;
-      }
-
       /* Navigation */
       .completion-nav {
         display: flex;
@@ -462,17 +453,14 @@ export interface SubscaleBar {
       }
 
       .profile-link {
-        background: none;
-        border: none;
-        color: var(--el-action);
-        font-size: 0.9rem;
-        font-weight: 500;
-        cursor: pointer;
-        padding: 0.5rem;
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 44px;
+        color: var(--el-link);
       }
 
       .profile-link:hover {
-        text-decoration: underline;
+        color: var(--el-link-hover);
       }
 
       /* Elohim Insight */
@@ -539,29 +527,23 @@ export interface SubscaleBar {
         margin: 0 0 0.25rem;
       }
 
-      .reasoning-cost {
-        font-size: 0.7rem;
-        color: var(--el-text);
-        font-family: var(--el-font-mono);
-      }
-
       .btn {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         padding: 0.75rem 2rem;
         border: none;
-        border-radius: 8px;
-        font-size: 1rem;
+        border-radius: var(--el-radius-md);
+        font: inherit;
         font-weight: 500;
         cursor: pointer;
-        transition:
-          background-color 0.2s,
-          transform 0.1s;
+        transition: background-color 0.2s;
       }
 
-      .btn:not(:disabled):active {
-        transform: scale(0.98);
+      .btn:focus-visible,
+      .profile-link:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
 
       .btn-primary {
@@ -580,7 +562,12 @@ export interface SubscaleBar {
 export class AssessmentCompletionSummaryComponent implements OnInit {
   private readonly discoveryService = inject(DiscoveryAttestationService);
   private readonly masteryStats = inject(MasteryStatsService);
-  private readonly presenceService = inject<ILamadElohimPresence>(LAMAD_ELOHIM_PRESENCE);
+  /** A suggestion is an extra. Without somebody to ask, the result stands on its own. */
+  private readonly presenceService = inject<ILamadElohimPresence>(LAMAD_ELOHIM_PRESENCE, {
+    optional: true,
+  });
+  private readonly agent = inject(LAMAD_AGENT, { optional: true });
+  private readonly eprNav = inject(LAMAD_EPR_NAV, { optional: true });
 
   /** Elohim presence moment after discovery completion */
   readonly elohimMoment = signal<LamadPresenceMoment | null>(null);
@@ -621,6 +608,9 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
   /** Total question count */
   readonly totalCount = input<number>(0);
 
+  /** Whether there is a next step to go to. False on a page that shows only this quiz. */
+  readonly canContinue = input(false);
+
   /** Active recommendations for failed mastery quizzes */
   readonly recommendations = input<ContentRecommendation[]>([]);
 
@@ -629,11 +619,11 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
   /** User clicks Continue */
   readonly continue = output<void>();
 
-  /** User clicks profile/dashboard link */
-  readonly viewProfile = output<void>();
-
   /** Emitted when a recommendation is dismissed */
   readonly dismissRecommendation = output<string>();
+
+  /** A visitor's result is kept apart, and no profile will show it. */
+  private readonly signedIn = computed(() => !!this.agent && !!signedInPersonId(this.agent));
 
   // ─── Observables ─────────────────────────────────────────────────────────────
 
@@ -652,9 +642,10 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
     const m = this.mode();
     if (m === 'mastery') return this.passed() ? 'check_circle' : 'learning';
     if (m === 'discovery') {
-      const inst = this.instrument();
-      const cat = inst?.config.category ?? 'personality';
-      return getCategoryIcon(cat);
+      return (
+        this.badgeDisplay()?.icon ??
+        getCategoryIcon(this.instrument()?.config.category ?? 'personality')
+      );
     }
     return 'check_circle';
   });
@@ -665,7 +656,7 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
     if (m === 'mastery') return this.passed() ? 'Well Done!' : 'Keep Learning';
     if (m === 'discovery') {
       const pt = this.primaryType();
-      if (pt) return `You're ${addArticle(pt.name)}!`;
+      if (pt) return `You're a match for ${pt.name}!`;
       return 'Assessment Complete';
     }
     return 'Assessment Complete';
@@ -679,11 +670,13 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
     }
     if (m === 'discovery') {
       const pt = this.primaryType();
-      return pt
-        ? `Your responses reveal ${pt.name} as your primary result.`
-        : 'Thank you for completing this reflection.';
+      if (!pt) return 'There is no single result from these answers, so nothing was kept.';
+      const kept = this.signedIn()
+        ? 'This result is kept on this device.'
+        : 'You are not signed in, so it will not be on anyone’s profile.';
+      return `Your answers point to ${pt.name} most strongly. ${kept}`;
     }
-    return 'Your responses contribute to your learning profile.';
+    return 'There are no right answers here, so nothing is graded.';
   });
 
   /** Badge display for hex badge preview (discovery mode) */
@@ -711,7 +704,7 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
           key,
           name: def?.name ?? key,
           icon: subscaleIcon(def?.icon),
-          color: def?.color ?? '#888',
+          color: def?.color ?? 'var(--el-action)',
           score: value,
           percent: (value / total) * 100,
         };
@@ -719,17 +712,20 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
       .sort((a, b) => b.score - a.score);
   });
 
-  /** Profile link label (mode-specific) */
-  readonly profileLinkLabel = computed(() => {
-    return this.mode() === 'discovery' ? 'View on your profile' : 'View your Dashboard';
+  /** Where this result can be seen again, or null when there is no such page. */
+  readonly profileLink = computed<{ href: string; label: string } | null>(() => {
+    if (this.mode() === 'mastery') {
+      return { href: '/lamad/me', label: 'View your Dashboard' }; // route-literal-ok: a page of this app, reached from two bundles
+    }
+    return this.recordedResult() && this.signedIn()
+      ? { href: '/identity/profile', label: 'View on your profile' }
+      : null;
   });
 
   // ─── State ───────────────────────────────────────────────────────────────────
 
   /** The recorded discovery result (set during ngOnInit) */
-  private recordedResultValue: DiscoveryResult | null = null;
-
-  private readonly recordedResult = computed(() => this.recordedResultValue);
+  private readonly recordedResult = signal<DiscoveryResult | null>(null);
 
   // ─── Lifecycle ───────────────────────────────────────────────────────────────
 
@@ -740,6 +736,21 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
     }
   }
 
+  /** Plain clicks stay in the app; a modified click keeps the browser's own behaviour. */
+  followProfileLink(event: MouseEvent, href: string): void {
+    if (!this.eprNav || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) {
+      return;
+    }
+    event.preventDefault();
+    // A bundle's router knows its own pages without the mount it is served under.
+    const own = href.replace(/^\/lamad(?=\/)/, ''); // route-literal-ok: strips this bundle's own mount
+    this.eprNav.navigate(own !== href && this.eprNav.ownsPath(own) ? own : href);
+  }
+
+  dayCount(days: number): string {
+    return `${days} ${days === 1 ? 'day' : 'days'}`;
+  }
+
   // ─── Private ─────────────────────────────────────────────────────────────────
 
   private recordAttestation(): void {
@@ -748,21 +759,24 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
     const scores = this.subscaleScores();
     if (!instId || !pt || !scores) return;
 
-    this.recordedResultValue = this.discoveryService.recordFromCompletion({
-      contentNodeId: this.contentNodeId(),
-      assessmentTitle: this.title(),
-      instrumentId: instId,
-      subscaleScores: scores,
-      primaryType: pt,
-    });
+    this.recordedResult.set(
+      this.discoveryService.recordFromCompletion({
+        contentNodeId: this.contentNodeId(),
+        assessmentTitle: this.title(),
+        instrumentId: instId,
+        subscaleScores: scores,
+        primaryType: pt,
+      })
+    );
   }
 
   private requestElohimInsight(): void {
     const nodeId = this.contentNodeId();
-    if (!nodeId) return;
+    const learnerId = this.agent && signedInPersonId(this.agent);
+    if (!this.presenceService || !nodeId || !learnerId) return;
 
     this.elohimLoading.set(true);
-    this.presenceService.onDiscoveryCompleted(nodeId, this.title(), 'current-user').subscribe({
+    this.presenceService.onDiscoveryCompleted(nodeId, this.title(), learnerId).subscribe({
       next: response => {
         this.elohimLoading.set(false);
         if (response.status === 'fulfilled') {
@@ -783,18 +797,4 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
       error: () => this.elohimLoading.set(false),
     });
   }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Helpers
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Prefix a name with "a" or "an" for the headline.
- * Simple heuristic: use "an" before vowel sounds.
- */
-function addArticle(name: string): string {
-  const first = name.charAt(0).toLowerCase();
-  const article = 'aeiou'.includes(first) ? 'an' : 'a';
-  return `${article} ${name}`;
 }

@@ -7,16 +7,17 @@
  * - Shows live metrics when service returns posture
  * - Shows unavailable state when service returns null
  * - data-testids present for all expected metrics
- * - formatPressure and pressureClass helpers
+ * - formatPressure and pressureTone helpers
  * - Household-grouped breakdown renders household rows
- * - Household rows show peer count and commitment count
+ * - Household rows show names, unseen devices and commitment count
+ * - Households without devices share one line; a failure is not "none"
  */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { NetworkHealthTabComponent } from './network-health-tab.component';
 import {
@@ -202,7 +203,7 @@ describe('NetworkHealthTabComponent', () => {
 
     it('should NOT show the empty/offline message', () => {
       const el: HTMLElement = fixture.nativeElement;
-      expect(el.textContent).not.toContain('No peers visible yet');
+      expect(el.textContent).not.toContain('No answer about other devices yet');
     });
   });
 
@@ -221,7 +222,9 @@ describe('NetworkHealthTabComponent', () => {
 
     it('should show an honest empty/offline message', () => {
       const el: HTMLElement = fixture.nativeElement;
-      expect(el.textContent).toContain('No peers visible yet');
+      expect(el.textContent).toContain('No answer about other devices yet');
+      // The service answers null for a failure too, so the page must not claim either one.
+      expect(el.textContent).toContain('or the node could not count them');
     });
 
     it('should NOT carry stale "coming in F2" / "coming soon" copy', () => {
@@ -289,8 +292,107 @@ describe('NetworkHealthTabComponent', () => {
       expect(el.querySelector('[data-testid="peer-row-uhCAkABC123"]')).toBeTruthy();
     });
 
+    it('should call the household by its name, not its id', () => {
+      const row = fixture.nativeElement.querySelector(
+        '[data-testid="household-row-household-matthew"]'
+      );
+      expect(row.textContent).toContain('Matthew Household');
+      expect(row.textContent).not.toContain('household-matthew');
+      expect(row.textContent).not.toContain('uhCAkABC123');
+    });
+
+    it('says what kind a device is, and keeps its host name under Details', () => {
+      const row = fixture.nativeElement.querySelector('[data-testid="peer-row-uhCAkABC123"]');
+      const details = row.querySelector('details');
+      expect(details.open).toBe(false);
+      expect(details.textContent).toContain('matthew-nuc');
+      details.remove();
+      expect(row.textContent).toContain('Small home server');
+      expect(row.textContent).not.toContain('matthew-nuc');
+    });
+
     it('should report householdCount = 1', () => {
       expect(component.householdCount).toBe(1);
+    });
+  });
+
+  // =========================================================================
+  // What the node really answers
+  // =========================================================================
+
+  describe('with households that have little to show', () => {
+    const unseen = structuredClone(MOCK_HOUSEHOLD_DEVICES);
+    unseen.devices.push({ ...unseen.devices[0], peer: null });
+
+    beforeEach(async () => {
+      networkPostureMock = { get: () => of({ ...MOCK_POSTURE, storagePressure: 0 }) };
+      collectiveMock = {
+        listCollectives: () =>
+          of(
+            ['matthew', 'ada', 'ben', 'cleo'].map(who => ({
+              ...MOCK_COLLECTIVES[0],
+              id: `household-${who}`,
+              name: `The ${who} household`,
+            }))
+          ),
+      };
+      householdDevicesMock = {
+        list: id => {
+          if (id === 'household-matthew') return of(unseen);
+          if (id === 'household-cleo') return throwError(() => new Error('down'));
+          return of({ householdId: id, devices: [] });
+        },
+      };
+      await buildFixture();
+      fixture.detectChanges();
+      // The node answers with a bare list, not `{ items }`.
+      httpMock
+        .expectOne(req => req.url.includes('/api/v1/commitments'))
+        .flush([
+          { provider: 'uhCAkABC123', state: 'active' },
+          { provider: 'uhCAkABC123', state: 'active' },
+          { provider: 'somebody-else', state: 'active' },
+        ]);
+      fixture.detectChanges();
+    });
+
+    it('counts the commitments of a bare list', () => {
+      expect(fixture.nativeElement.textContent).toContain('2 promises to keep something');
+    });
+
+    it('lists a device that registered but was never seen, and says so', () => {
+      expect(component.withDevices()[0].devices.map(d => d.status)).toEqual([
+        'Online',
+        'Not seen yet',
+      ]);
+    });
+
+    it('puts the households without devices on one line, apart from those it could not read', () => {
+      const text = (fixture.nativeElement.textContent as string).replace(/\s+/g, ' ');
+      expect(text).toContain(
+        "2 households have no device yet. We couldn't load the devices of 1 household."
+      );
+      expect(fixture.nativeElement.querySelectorAll('.household')).toHaveLength(1);
+    });
+
+    it('does not report the storage placeholder as "0% full"', () => {
+      const room = fixture.nativeElement.querySelector('[data-testid="posture-storage-pressure"]');
+      expect(room.textContent).toContain('not measured yet');
+      expect(room.textContent).not.toContain('0%');
+    });
+  });
+
+  describe('when the households cannot be read', () => {
+    it('says so instead of "no household"', async () => {
+      networkPostureMock = { get: () => of(MOCK_POSTURE) };
+      collectiveMock = { listCollectives: () => throwError(() => new Error('down')) };
+      householdDevicesMock = { list: () => of(MOCK_HOUSEHOLD_DEVICES) };
+      await buildFixture();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain("We couldn't load the households");
+      expect(
+        fixture.nativeElement.querySelector('[data-testid="household-groups-empty"]')
+      ).toBeNull();
     });
   });
 
@@ -351,7 +453,7 @@ describe('NetworkHealthTabComponent', () => {
     });
   });
 
-  describe('pressureClass()', () => {
+  describe('pressureTone()', () => {
     beforeEach(async () => {
       networkPostureMock = { get: () => of(MOCK_POSTURE) };
       collectiveMock = { listCollectives: () => of([]) };
@@ -359,24 +461,24 @@ describe('NetworkHealthTabComponent', () => {
       await buildFixture();
     });
 
-    it('should return pressure-ok for low pressure', () => {
-      expect(component.pressureClass(0.3)).toBe('pressure-ok');
+    it('should return plain for low pressure', () => {
+      expect(component.pressureTone(0.3)).toBe('plain');
     });
 
-    it('should return pressure-warning for medium pressure', () => {
-      expect(component.pressureClass(0.7)).toBe('pressure-warning');
+    it('should return caution for medium pressure', () => {
+      expect(component.pressureTone(0.7)).toBe('caution');
     });
 
-    it('should return pressure-critical for high pressure', () => {
-      expect(component.pressureClass(0.9)).toBe('pressure-critical');
+    it('should return error for high pressure', () => {
+      expect(component.pressureTone(0.9)).toBe('error');
     });
 
-    it('should treat 0.6 boundary as pressure-warning', () => {
-      expect(component.pressureClass(0.6)).toBe('pressure-warning');
+    it('should treat 0.6 boundary as caution', () => {
+      expect(component.pressureTone(0.6)).toBe('caution');
     });
 
-    it('should treat 0.85 boundary as pressure-critical', () => {
-      expect(component.pressureClass(0.85)).toBe('pressure-critical');
+    it('should treat 0.85 boundary as error', () => {
+      expect(component.pressureTone(0.85)).toBe('error');
     });
   });
 
@@ -392,9 +494,9 @@ describe('NetworkHealthTabComponent', () => {
       await buildFixture();
     });
 
-    it('should handle ngOnDestroy without error', () => {
+    it('should be destroyed without error', () => {
       fixture.detectChanges();
-      expect(() => component.ngOnDestroy()).not.toThrow();
+      expect(() => fixture.destroy()).not.toThrow();
     });
   });
 });

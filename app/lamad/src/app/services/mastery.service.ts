@@ -20,36 +20,10 @@ import { map } from 'rxjs/operators';
 
 import { Observable, forkJoin, of } from 'rxjs';
 
-import type { ContentMasteryView } from '@elohim/storage-client/generated';
 import { LAMAD_STORAGE_API } from '../interfaces/storage.interface';
 
-/**
- * Mastery level constants (Bloom's Taxonomy)
- */
-export const MasteryLevels = {
-  NOT_STARTED: 'not_started',
-  AWARE: 'aware',
-  UNDERSTANDING: 'understanding',
-  APPLYING: 'applying',
-  ANALYZING: 'analyzing',
-  EVALUATING: 'evaluating',
-  MASTERED: 'mastered',
-} as const;
-
-export type MasteryLevelType = (typeof MasteryLevels)[keyof typeof MasteryLevels];
-
-/**
- * Mastery level ordering for comparison
- */
-export const MASTERY_LEVEL_ORDER: Record<MasteryLevelType, number> = {
-  not_started: 0,
-  aware: 1,
-  understanding: 2,
-  applying: 3,
-  analyzing: 4,
-  evaluating: 5,
-  mastered: 6,
-};
+import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
+import type { ContentMasteryView } from '@elohim/storage-client/generated';
 
 @Injectable({
   providedIn: 'root',
@@ -105,13 +79,6 @@ export class MasteryService {
   }
 
   /**
-   * Get mastery records at or above a minimum level.
-   */
-  getMasteryAtLevel(humanId: string, minLevel: MasteryLevelType): Observable<ContentMasteryView[]> {
-    return this.storageApi.getMasteryRecords({ humanId, minLevel });
-  }
-
-  /**
    * Get content items that need refresh (freshness decayed).
    */
   getRefreshNeeded(humanId: string): Observable<ContentMasteryView[]> {
@@ -147,7 +114,7 @@ export class MasteryService {
   updateMasteryLevel(
     humanId: string,
     contentId: string,
-    masteryLevel: MasteryLevelType
+    masteryLevel: MasteryLevel
   ): Observable<ContentMasteryView> {
     return this.storageApi.upsertMastery({
       humanId,
@@ -180,59 +147,11 @@ export class MasteryService {
   // ===========================================================================
 
   /**
-   * Compare mastery levels.
-   * Returns true if level1 >= level2.
-   */
-  isMasteryAtLeast(level1: MasteryLevelType, level2: MasteryLevelType): boolean {
-    return MASTERY_LEVEL_ORDER[level1] >= MASTERY_LEVEL_ORDER[level2];
-  }
-
-  /**
-   * Get the next mastery level.
-   */
-  getNextLevel(currentLevel: MasteryLevelType): MasteryLevelType | null {
-    const levels = Object.values(MasteryLevels);
-    const currentIndex = levels.indexOf(currentLevel);
-    if (currentIndex < 0 || currentIndex >= levels.length - 1) {
-      return null;
-    }
-    return levels[currentIndex + 1];
-  }
-
-  /**
-   * Calculate mastery progress as a percentage (0-100).
-   */
-  getMasteryProgress(level: MasteryLevelType): number {
-    const order = MASTERY_LEVEL_ORDER[level];
-    const maxOrder = MASTERY_LEVEL_ORDER.mastered;
-    return Math.round((order / maxOrder) * 100);
-  }
-
-  /**
    * Check if content has been started (any engagement).
    */
   hasStarted(mastery: ContentMasteryView | null): boolean {
     if (!mastery) return false;
     return mastery.masteryLevel !== 'not_started';
-  }
-
-  /**
-   * Check if content is fully mastered.
-   */
-  isMastered(mastery: ContentMasteryView | null): boolean {
-    if (!mastery) return false;
-    return mastery.masteryLevel === 'mastered';
-  }
-
-  /**
-   * Sort mastery records by level (highest first).
-   */
-  sortByLevel(records: ContentMasteryView[]): ContentMasteryView[] {
-    return [...records].sort((a, b) => {
-      const levelA = MASTERY_LEVEL_ORDER[a.masteryLevel as MasteryLevelType] ?? 0;
-      const levelB = MASTERY_LEVEL_ORDER[b.masteryLevel as MasteryLevelType] ?? 0;
-      return levelB - levelA;
-    });
   }
 
   /**

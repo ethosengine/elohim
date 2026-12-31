@@ -10,15 +10,18 @@
  *    (NOT a blank/raw-JSON fallback).
  */
 
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { signal } from '@angular/core';
 import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { RouterModule } from '@angular/router';
 import { ActivatedRoute } from '@angular/router';
-import { of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 
 import { EprRawNodeComponent } from './epr-raw-node.component';
 import { SeoService } from '../../../services/seo.service';
 import { StorageClientService } from '../../services/storage-client.service';
+import { AuthService } from '@app/imagodei/services/auth.service';
 import { byteCidOfText } from '@app/testing/byte-cid';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -65,15 +68,20 @@ function makeNode(overrides: Record<string, unknown> = {}): Record<string, unkno
 }
 
 function setup(
-  getContentReturn: unknown,
+  answer: Observable<unknown>,
   resourceId = 'fair-exchange'
-): { fixture: ComponentFixture<EprRawNodeComponent> } {
-  const storageMock = { getContent: vi.fn().mockReturnValue(of(getContentReturn)) };
+): { fixture: ComponentFixture<EprRawNodeComponent>; get: ReturnType<typeof vi.fn> } {
+  const get = vi.fn().mockReturnValue(answer);
 
   TestBed.configureTestingModule({
     imports: [EprRawNodeComponent, RouterModule.forRoot([])],
     providers: [
-      { provide: StorageClientService, useValue: storageMock },
+      { provide: HttpClient, useValue: { get } },
+      {
+        provide: StorageClientService,
+        useValue: { getStorageBaseUrl: () => 'https://doorway.test' },
+      },
+      { provide: AuthService, useValue: { isAuthenticated: signal(false) } },
       {
         provide: ActivatedRoute,
         useValue: { snapshot: { paramMap: new Map([['resourceId', resourceId]]) } },
@@ -83,7 +91,7 @@ function setup(
 
   const fixture = TestBed.createComponent(EprRawNodeComponent);
   fixture.detectChanges();
-  return { fixture };
+  return { fixture, get };
 }
 
 // ── Suite ─────────────────────────────────────────────────────────────────────
@@ -97,30 +105,20 @@ describe('EprRawNodeComponent', () => {
 
   describe('loaded node', () => {
     it('renders the root inspector with its testid', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       expect(query(fixture, 'epr-raw-node')).toBeTruthy();
     });
 
-    it('fetches via StorageClientService.getContent with the route resourceId', () => {
-      const storageMock = { getContent: vi.fn().mockReturnValue(of(makeNode())) };
-      TestBed.configureTestingModule({
-        imports: [EprRawNodeComponent, RouterModule.forRoot([])],
-        providers: [
-          { provide: StorageClientService, useValue: storageMock },
-          {
-            provide: ActivatedRoute,
-            useValue: { snapshot: { paramMap: new Map([['resourceId', 'reciprocity']]) } },
-          },
-        ],
-      });
-      const fixture = TestBed.createComponent(EprRawNodeComponent);
-      fixture.detectChanges();
-
-      expect(storageMock.getContent).toHaveBeenCalledWith('reciprocity');
+    it('asks the doorway for the record the address names', () => {
+      const { get } = setup(of(makeNode()), 'reciprocity');
+      expect(get).toHaveBeenCalledWith(
+        'https://doorway.test/db/content/reciprocity',
+        expect.anything()
+      );
     });
 
     it('shows identity, type, reach and validation as stored', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const body = text(fixture);
 
       expect(body).toContain('fair-exchange'); // id / address
@@ -132,7 +130,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('links the blobCid to /blob/{hash}', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const link = query(fixture, 'epr-raw-blob-link') as HTMLAnchorElement | null;
 
       expect(link).toBeTruthy();
@@ -142,7 +140,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('renders one /epr/{relatedId} link per relatedNodeId', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const links = queryAll(fixture, 'epr-raw-relation-link');
 
       expect(links.length).toBe(2);
@@ -153,10 +151,12 @@ describe('EprRawNodeComponent', () => {
 
     it('reads the relations from metadata, where the storage view carries them', () => {
       const { fixture } = setup(
-        makeNode({
-          relatedNodeIds: undefined,
-          metadata: { relatedNodeIds: ['manifesto', 'governance-epic'] },
-        })
+        of(
+          makeNode({
+            relatedNodeIds: undefined,
+            metadata: { relatedNodeIds: ['manifesto', 'governance-epic'] },
+          })
+        )
       );
       const hrefs = Array.from(queryAll(fixture, 'epr-raw-relation-link')).map(a =>
         a.getAttribute('href')
@@ -167,30 +167,30 @@ describe('EprRawNodeComponent', () => {
 
     it('has a way back to the page, and names the record in the tab', () => {
       const setTitle = vi.spyOn(SeoService.prototype, 'setTitle');
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const back = query(fixture, 'epr-raw-back')!;
       expect(back.getAttribute('href')).toBe('/epr/fair-exchange');
       expect(back.textContent).toContain('Fair Exchange');
-      expect(setTitle).toHaveBeenCalledWith('Raw node: Fair Exchange');
+      expect(setTitle).toHaveBeenCalledWith('Raw record: Fair Exchange');
       setTitle.mockRestore();
     });
 
     it('says what the bytes link gives you', () => {
-      const { fixture } = setup(makeNode({ contentFormat: 'html5-app' }));
+      const { fixture } = setup(of(makeNode({ contentFormat: 'html5-app' })));
       expect(query(fixture, 'epr-raw-blob-link')?.textContent).toContain(
         'Download the files (zip)'
       );
     });
 
     it('renders an empty-relations note when there are no related nodes', () => {
-      const { fixture } = setup(makeNode({ relatedNodeIds: [] }));
+      const { fixture } = setup(of(makeNode({ relatedNodeIds: [] })));
 
       expect(queryAll(fixture, 'epr-raw-relation-link').length).toBe(0);
       expect(query(fixture, 'epr-raw-relations-empty')).toBeTruthy();
     });
 
     it('renders provenance including createdAt and createdBy', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const prov = query(fixture, 'epr-raw-provenance');
 
       expect(prov).toBeTruthy();
@@ -199,7 +199,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('says no signer is recorded, beside the author the record declares', () => {
-      const { fixture } = setup(makeNode({ createdBy: null }));
+      const { fixture } = setup(of(makeNode({ createdBy: null })));
       const prov = query(fixture, 'epr-raw-provenance');
 
       expect(prov!.textContent).toContain('no signer recorded');
@@ -208,7 +208,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('renders metadata object keys as a definition list', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const meta = query(fixture, 'epr-raw-metadata');
 
       expect(meta).toBeTruthy();
@@ -219,7 +219,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('uses real heading structure (one h1, multiple h2)', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       const h1s = fixture.nativeElement.querySelectorAll('h1');
       const h2s = fixture.nativeElement.querySelectorAll('h2');
 
@@ -232,7 +232,7 @@ describe('EprRawNodeComponent', () => {
 
   describe('dhtAnchorHash gap', () => {
     it('renders "not yet anchored" (NOT an error) when dhtAnchorHash is null', () => {
-      const { fixture } = setup(makeNode({ dhtAnchorHash: null }));
+      const { fixture } = setup(of(makeNode({ dhtAnchorHash: null })));
 
       expect(query(fixture, 'epr-raw-error')).toBeNull();
       expect(query(fixture, 'epr-raw-node')).toBeTruthy();
@@ -240,7 +240,7 @@ describe('EprRawNodeComponent', () => {
     });
 
     it('shows the anchor hash when present', () => {
-      const { fixture } = setup(makeNode());
+      const { fixture } = setup(of(makeNode()));
       expect(text(fixture)).toContain('uhCkk-anchor');
     });
   });
@@ -249,7 +249,7 @@ describe('EprRawNodeComponent', () => {
 
   describe('not found', () => {
     it('renders a clear not-found state with the requested id when node is null', () => {
-      const { fixture } = setup(null, 'ghost-id');
+      const { fixture } = setup(of(null), 'ghost-id');
 
       const notFound = query(fixture, 'epr-raw-not-found');
       expect(notFound).toBeTruthy();
@@ -259,6 +259,16 @@ describe('EprRawNodeComponent', () => {
       // not a raw-JSON / blank fallback
       expect(query(fixture, 'epr-raw-metadata')).toBeNull();
       expect(text(fixture)).not.toContain('{');
+    });
+
+    it('says a held record is not open yet, and offers signing in', () => {
+      const refused = throwError(() => new HttpErrorResponse({ status: 403 }));
+      const { fixture } = setup(refused, 'elohim-lamad');
+      const held = query(fixture, 'epr-raw-held');
+      expect(held?.textContent).toContain('This record is not open to you yet');
+      expect(query(fixture, 'epr-raw-sign-in')?.getAttribute('href')).toBe(
+        '/identity/login?returnUrl=%2Fepr%2Felohim-lamad%2Fraw'
+      );
     });
   });
 });

@@ -33,8 +33,9 @@ export class ElohimQahalSidebar extends CapabilityAwareElement(LitElement) {
       display: block;
       padding-block: 1rem;
       padding-inline: 1rem;
-      background: var(--elohim-color-surface-1, #fafafa);
-      border-inline-end: 1px solid var(--elohim-color-border, #ddd);
+      background: var(--elohim-color-surface-1, color-mix(in oklch, CanvasText 3%, Canvas));
+      border-inline-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       block-size: 100%;
       overflow-y: auto;
     }
@@ -52,7 +53,8 @@ export class ElohimQahalSidebar extends CapabilityAwareElement(LitElement) {
 
     .section-divider {
       border: 0;
-      border-block-start: 1px solid var(--elohim-color-border, #ddd);
+      border-block-start: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       margin-block: 0.75rem;
     }
   `;

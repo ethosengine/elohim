@@ -1,11 +1,12 @@
-import { Component } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+
+import 'elohim-core/register';
 
 // @coverage: 100.0% (2026-02-24)
 
 @Component({
   selector: 'app-design-principles',
-  imports: [],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './design-principles.component.html',
-  styleUrl: './design-principles.component.css',
 })
 export class DesignPrinciplesComponent {}

@@ -24,17 +24,19 @@ import { ContentIOService } from '../../services/content-io.service';
   template: `
     <button
       *ngIf="canDownload"
+      type="button"
       class="download-btn"
       (click)="download()"
       [disabled]="downloading"
       [title]="'Download as ' + formatLabel"
       data-testid="content-download"
     >
-      <span class="icon">
-        <elohim-icon [attr.name]="downloading ? 'hourglass_top' : 'download'"></elohim-icon>
-      </span>
+      <elohim-icon [attr.name]="downloading ? 'hourglass_top' : 'download'"></elohim-icon>
       <span class="label">{{ formatLabel }}</span>
     </button>
+    <p class="download-problem" role="status">
+      {{ failed ? "This couldn't be downloaded. Try again in a moment." : '' }}
+    </p>
   `,
   styles: [
     `
@@ -42,32 +44,41 @@ import { ContentIOService } from '../../services/content-io.service';
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
-        padding: 0.5rem 1rem;
-        background: var(--lamad-bg-secondary, #f3f4f6);
-        color: var(--lamad-text-primary, #1f2937);
-        border: 1px solid var(--lamad-border, #e5e7eb);
-        border-radius: 0.5rem;
-        font-size: 0.875rem;
+        min-height: 44px;
+        padding: 0 1rem;
+        background: var(--el-surface);
+        color: var(--el-text-strong);
+        border: 1px solid var(--el-border-strong);
+        border-radius: var(--el-radius-md);
+        font-family: var(--el-font-ui);
+        font-size: 1rem;
+        font-weight: 500;
         cursor: pointer;
-        transition: all 0.15s ease;
       }
 
       .download-btn:hover:not(:disabled) {
-        background: var(--lamad-bg-tertiary, #e5e7eb);
-        border-color: var(--lamad-accent-primary, #6366f1);
+        background: var(--el-surface-hover);
+      }
+
+      .download-btn:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
 
       .download-btn:disabled {
-        opacity: 0.6;
-        cursor: not-allowed;
+        color: var(--el-text-muted);
+        cursor: default;
       }
 
-      .icon {
-        font-size: 1rem;
+      .download-problem {
+        margin: 0;
+        color: var(--el-error);
+        font-family: var(--el-font-ui);
+        font-size: 0.875rem;
       }
 
-      .label {
-        font-weight: 500;
+      .download-problem:not(:empty) {
+        margin-top: 0.5rem;
       }
     `,
   ],
@@ -76,6 +87,8 @@ export class ContentDownloadComponent {
   @Input() node!: ContentNode;
 
   downloading = false;
+  /** The last try gave the person nothing. */
+  failed = false;
 
   private readonly contentIO = inject(ContentIOService);
   private readonly registry = inject(ContentFormatRegistryService);
@@ -105,6 +118,7 @@ export class ContentDownloadComponent {
     if (!this.canDownload || this.downloading) return;
 
     this.downloading = true;
+    this.failed = false;
 
     try {
       await this.contentIO.downloadAsFormat(
@@ -122,7 +136,7 @@ export class ContentDownloadComponent {
         this.node.contentFormat
       );
     } catch {
-      // Download failed - browser download or format export error, silently handled
+      this.failed = true;
     } finally {
       this.downloading = false;
     }

@@ -1,7 +1,7 @@
-<div class="interview-container">
+<div class="interview-container el-page el-page--reading">
   <!-- Header -->
   <div class="interview-header">
-    <span class="material-icons header-icon" aria-hidden="true">record_voice_over</span>
+    <elohim-icon class="header-icon" name="record_voice_over"></elohim-icon>
     <h1>Recovery Interviews</h1>
     <p class="subtitle">Help verify identity recovery requests</p>
   </div>
@@ -9,7 +9,7 @@
   <!-- Error Display -->
   @if (error()) {
     <div class="error-banner" role="alert">
-      <span class="material-icons" aria-hidden="true">error_outline</span>
+      <elohim-icon name="error_outline"></elohim-icon>
       <span>{{ error() }}</span>
       <button type="button" class="dismiss-btn" (click)="clearError()">Dismiss</button>
     </div>
@@ -27,9 +27,7 @@
           (click)="loadPendingRequests()"
           [disabled]="isLoading()"
         >
-          <span class="material-icons" [class.spinning]="isLoading()" aria-hidden="true">
-            refresh
-          </span>
+          <elohim-icon [class.spinning]="isLoading()" name="refresh"></elohim-icon>
         </button>
       </div>
 
@@ -42,7 +40,7 @@
 
       @if (!isLoading() && pendingRequests().length === 0) {
         <div class="empty-state">
-          <span class="material-icons" aria-hidden="true">inbox</span>
+          <elohim-icon name="inbox"></elohim-icon>
           <h3>No Pending Requests</h3>
           <p>There are no recovery requests needing interviews right now.</p>
         </div>
@@ -77,11 +75,11 @@
 
               <div class="request-meta">
                 <span class="meta-item">
-                  <span class="material-icons" aria-hidden="true">schedule</span>
+                  <elohim-icon name="schedule"></elohim-icon>
                   Expires in {{ request.expiresIn | number: '1.0-0' }} hours
                 </span>
                 <span class="meta-item">
-                  <span class="material-icons" aria-hidden="true">event</span>
+                  <elohim-icon name="event"></elohim-icon>
                   {{ request.createdAt | date: 'short' }}
                 </span>
               </div>
@@ -89,7 +87,7 @@
               <div class="request-actions">
                 @if (request.alreadyAttested) {
                   <span class="already-attested-label">
-                    <span class="material-icons" aria-hidden="true">check</span>
+                    <elohim-icon name="check"></elohim-icon>
                     Already Attested
                   </span>
                 } @else {
@@ -99,7 +97,7 @@
                     (click)="startInterview(request.requestId)"
                     [disabled]="isLoading()"
                   >
-                    <span class="material-icons" aria-hidden="true">play_arrow</span>
+                    <elohim-icon name="play_arrow"></elohim-icon>
                     Start Interview
                   </button>
                 }
@@ -124,9 +122,7 @@
       @if (getCurrentQuestion(); as question) {
         <div class="question-card">
           <div class="question-type">
-            <span class="material-icons" aria-hidden="true">
-              {{ getQuestionTypeDisplay(question.type).icon }}
-            </span>
+            <elohim-icon [attr.name]="getQuestionTypeDisplay(question.type).icon"></elohim-icon>
             <span>{{ getQuestionTypeDisplay(question.type).label }}</span>
           </div>
 
@@ -134,7 +130,7 @@
 
           @if (question.expectedContext) {
             <p class="question-context">
-              <span class="material-icons" aria-hidden="true">lightbulb</span>
+              <elohim-icon name="lightbulb"></elohim-icon>
               {{ question.expectedContext }}
             </p>
           }
@@ -157,7 +153,7 @@
               (click)="previousQuestion()"
               [disabled]="currentQuestionIndex() === 0"
             >
-              <span class="material-icons" aria-hidden="true">arrow_back</span>
+              <elohim-icon name="arrow_back"></elohim-icon>
               Previous
             </button>
             <button
@@ -170,7 +166,7 @@
                 Finish Interview
               } @else {
                 Next Question
-                <span class="material-icons" aria-hidden="true">arrow_forward</span>
+                <elohim-icon name="arrow_forward"></elohim-icon>
               }
             </button>
           </div>
@@ -178,7 +174,7 @@
       }
 
       <button type="button" class="abandon-btn" (click)="abandonInterview()">
-        <span class="material-icons" aria-hidden="true">close</span>
+        <elohim-icon name="close"></elohim-icon>
         Abandon Interview
       </button>
     </div>
@@ -196,21 +192,21 @@
       <div class="decision-selector">
         <label class="decision-option" [class.selected]="decision === 'affirm'">
           <input type="radio" name="decision" value="affirm" [(ngModel)]="decision" />
-          <span class="material-icons" aria-hidden="true">check_circle</span>
+          <elohim-icon name="check_circle"></elohim-icon>
           <span class="decision-label">Affirm</span>
           <span class="decision-description">I believe this is the legitimate identity owner</span>
         </label>
 
         <label class="decision-option" [class.selected]="decision === 'deny'">
           <input type="radio" name="decision" value="deny" [(ngModel)]="decision" />
-          <span class="material-icons" aria-hidden="true">cancel</span>
+          <elohim-icon name="cancel"></elohim-icon>
           <span class="decision-label">Deny</span>
           <span class="decision-description">I do not believe this is the legitimate owner</span>
         </label>
 
         <label class="decision-option" [class.selected]="decision === 'abstain'">
           <input type="radio" name="decision" value="abstain" [(ngModel)]="decision" />
-          <span class="material-icons" aria-hidden="true">remove_circle</span>
+          <elohim-icon name="remove_circle"></elohim-icon>
           <span class="decision-label">Abstain</span>
           <span class="decision-description">I cannot make a determination</span>
         </label>
@@ -247,7 +243,7 @@
       <!-- Submit Buttons -->
       <div class="attestation-actions">
         <button type="button" class="btn btn-secondary" (click)="viewMode.set('interview')">
-          <span class="material-icons" aria-hidden="true">arrow_back</span>
+          <elohim-icon name="arrow_back"></elohim-icon>
           Back to Interview
         </button>
         <button

@@ -297,7 +297,7 @@ describe('EprRelationshipCardComponent', () => {
   it.each([
     ['missing', 'Not here yet'],
     ['forbidden', 'Not shared with you'],
-    ['error', 'Could not load this one'],
+    ['error', "We couldn't load this one"],
   ])('says so in words when the head is %s, and the link still works', async (state, words) => {
     mockResolution.resolveHead.mockResolvedValue({ state });
     mockResilience.getContentResilience.mockReturnValue(of(null));

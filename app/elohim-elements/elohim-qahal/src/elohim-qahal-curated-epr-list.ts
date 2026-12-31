@@ -64,15 +64,15 @@ export class ElohimQahalCuratedEprList extends CapabilityAwareElement(LitElement
       font-size: 0.875rem;
       text-align: start;
       border-radius: 0.375rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     button:hover {
-      background: var(--elohim-color-surface-2, #ebebe8);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
     }
 
     button:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, Highlight);
       outline-offset: 2px;
     }
 
@@ -82,7 +82,7 @@ export class ElohimQahalCuratedEprList extends CapabilityAwareElement(LitElement
 
     .empty-note {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
     }
   `;

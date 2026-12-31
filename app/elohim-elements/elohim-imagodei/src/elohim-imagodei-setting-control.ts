@@ -40,7 +40,7 @@ export class ElohimImagodeiSettingControl extends CapabilityAwareElement(LitElem
       display: block;
       padding-block: 0.75rem;
       padding-inline: 0;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid var(--elohim-color-border, var(--el-border, GrayText));
     }
 
     :host(:last-child) {
@@ -61,18 +61,18 @@ export class ElohimImagodeiSettingControl extends CapabilityAwareElement(LitElem
     .name {
       font-size: 0.875rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, var(--el-text-strong, CanvasText));
     }
 
     .description {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
       margin-block-start: 0.125rem;
     }
 
     .value-cell {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, var(--el-text-strong, CanvasText));
       min-inline-size: 8rem;
       text-align: end;
     }
@@ -84,35 +84,35 @@ export class ElohimImagodeiSettingControl extends CapabilityAwareElement(LitElem
       padding-block: 0.1rem;
       padding-inline: 0.35rem;
       border-radius: 4px;
-      background: var(--elohim-color-surface-2, #eee);
-      color: var(--elohim-color-fg-2, #555);
+      background: var(--elohim-color-surface-2, var(--el-surface-2, Canvas));
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
       text-transform: capitalize;
     }
 
     .source-badge[data-source='steward'] {
-      background: var(--elohim-color-protected-bg, #fef3c7);
-      color: var(--elohim-color-protected-fg, #92400e);
+      background: var(--elohim-color-protected-bg, var(--el-caution-soft, Canvas));
+      color: var(--elohim-color-protected-fg, var(--el-caution, CanvasText));
     }
 
     .source-badge[data-source='system'] {
-      background: var(--elohim-color-surface-3, #e0e0e0);
-      color: var(--elohim-color-fg-3, #444);
+      background: var(--elohim-color-surface-3, var(--el-surface-3, Canvas));
+      color: var(--elohim-color-fg-3, var(--el-text, CanvasText));
     }
 
     .edit-btn {
       font-size: 0.8rem;
       padding-block: 0.3rem;
       padding-inline: 0.75rem;
-      border: 1px solid var(--elohim-color-border, #ccc);
-      background: var(--elohim-color-surface-0, #fff);
+      border: 1px solid var(--elohim-color-border, var(--el-border, GrayText));
+      background: var(--elohim-color-surface-0, var(--el-surface, Canvas));
       border-radius: 4px;
       cursor: pointer;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, var(--el-text-strong, CanvasText));
       white-space: nowrap;
     }
 
     .edit-btn:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, var(--el-focus-ring, Highlight));
       outline-offset: 2px;
     }
   `;

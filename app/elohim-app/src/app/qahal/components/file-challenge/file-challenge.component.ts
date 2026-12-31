@@ -1,223 +1,206 @@
-/**
- * FileChallengeComponent - Form for filing a governance challenge against an entity.
- *
- * Standalone, signal-based component with inline template.
- * Collects grounds, evidence, standing basis, and optional requested outcome,
- * then calls GovernanceApiService.fileChallenge().
- */
+import 'elohim-core/register';
 
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  computed,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { failureKind } from '@app/elohim/utils';
 
 import { GovernanceApiService } from '@elohim/service';
 
-import type { ChallengeView, FileChallengeInputView } from '@elohim/storage-client/generated';
+import { GROUNDS_OPTIONS, OUTCOME_OPTIONS, STANDING_OPTIONS } from '../../utils/plain-words';
+import { SignInStepComponent } from '../sign-in-step/sign-in-step.component';
 
-/** Challenge grounds options matching the protocol's governance model. */
-const GROUNDS_OPTIONS = [
-  { value: 'factual-error', label: 'Factual Error' },
-  { value: 'misapplication', label: 'Misapplication' },
-  { value: 'bias', label: 'Bias' },
-  { value: 'inconsistency', label: 'Inconsistency' },
-  { value: 'outdated', label: 'Outdated' },
-  { value: 'harmful', label: 'Harmful' },
-  { value: 'procedural', label: 'Procedural' },
-] as const;
+import type { ChallengeView } from '@elohim/storage-client/generated';
 
-/** Standing basis options — how the challenger has standing to file. */
-const STANDING_OPTIONS = [
-  { value: 'steward', label: 'Steward of this content' },
-  { value: 'learner', label: 'Active learner' },
-  { value: 'community-member', label: 'Community member' },
-  { value: 'subject-expert', label: 'Subject matter expert' },
-] as const;
+/** Enough words for whoever answers to know what to look at. */
+const EVIDENCE_LENGTH = 100;
 
-/** Requested outcome options. */
-const OUTCOME_OPTIONS = [
-  { value: '', label: 'No specific outcome requested' },
-  { value: 'correction', label: 'Correction' },
-  { value: 'retraction', label: 'Retraction' },
-  { value: 'review', label: 'Review by stewards' },
-  { value: 'amendment', label: 'Amendment' },
-] as const;
-
+/**
+ * The form for questioning one thing. The page or dialog around it gives the heading.
+ *
+ * A challenge is kept under the name of the person who files it, so nobody signed
+ * in means a way to sign in and no form.
+ */
 @Component({
   selector: 'app-file-challenge',
   standalone: true,
-  imports: [FormsModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [FormsModule, SignInStepComponent],
   template: `
-    <form class="file-challenge-form" (ngSubmit)="onSubmit()">
-      <h3 class="form-title">File a Challenge</h3>
+    @if (!me.isSignedIn()) {
+      <app-sign-in-step
+        heading="Sign in to file a challenge"
+        reason="A challenge is kept under your own name, so whoever answers knows who to answer."
+      />
+    } @else {
+      <form (ngSubmit)="onSubmit()">
+        <label>
+          What is wrong?
+          <select
+            [ngModel]="grounds()"
+            (ngModelChange)="grounds.set($event)"
+            name="grounds"
+            required
+          >
+            <option value="" disabled>Choose the closest</option>
+            @for (opt of groundsOptions; track opt.value) {
+              <option [value]="opt.value">{{ opt.label }}</option>
+            }
+          </select>
+        </label>
 
-      <label class="field">
-        <span class="field-label">Grounds</span>
-        <select [ngModel]="grounds()" (ngModelChange)="grounds.set($event)" name="grounds" required>
-          <option value="" disabled>Select grounds for challenge</option>
-          @for (opt of groundsOptions; track opt.value) {
-            <option [value]="opt.value">{{ opt.label }}</option>
-          }
-        </select>
-      </label>
+        <div class="field">
+          <label [attr.for]="evidenceId">Tell us what you saw, and why it matters</label>
+          <textarea
+            [id]="evidenceId"
+            [ngModel]="evidence()"
+            (ngModelChange)="evidence.set($event)"
+            name="evidence"
+            required
+            rows="6"
+            [attr.aria-describedby]="evidenceId + '-hint'"
+          ></textarea>
+          <small [id]="evidenceId + '-hint'">{{ evidenceHint() }}</small>
+        </div>
 
-      <label class="field">
-        <span class="field-label">Evidence</span>
-        <textarea
-          [ngModel]="evidence()"
-          (ngModelChange)="evidence.set($event)"
-          name="evidence"
-          required
-          [minlength]="100"
-          rows="6"
-          placeholder="Provide detailed evidence supporting your challenge (minimum 100 characters)..."
-        ></textarea>
-        @if (evidence().length > 0 && evidence().length < 100) {
-          <span class="field-hint field-hint--warning">
-            {{ 100 - evidence().length }} more characters required
-          </span>
+        <label>
+          How are you connected to it?
+          <select
+            [ngModel]="standingBasis()"
+            (ngModelChange)="standingBasis.set($event)"
+            name="standingBasis"
+            required
+          >
+            <option value="" disabled>Choose the closest</option>
+            @for (opt of standingOptions; track opt.value) {
+              <option [value]="opt.value">{{ opt.label }}</option>
+            }
+          </select>
+        </label>
+
+        <label>
+          What would you like to happen? (optional)
+          <select
+            [ngModel]="requestedOutcome()"
+            (ngModelChange)="requestedOutcome.set($event)"
+            name="requestedOutcome"
+          >
+            @for (opt of outcomeOptions; track opt.value) {
+              <option [value]="opt.value">{{ opt.label }}</option>
+            }
+          </select>
+        </label>
+
+        @if (errorMessage()) {
+          <p class="error" role="alert">{{ errorMessage() }}</p>
         }
-      </label>
 
-      <label class="field">
-        <span class="field-label">Standing Basis</span>
-        <select
-          [ngModel]="standingBasis()"
-          (ngModelChange)="standingBasis.set($event)"
-          name="standingBasis"
-          required
-        >
-          <option value="" disabled>How do you have standing to file?</option>
-          @for (opt of standingOptions; track opt.value) {
-            <option [value]="opt.value">{{ opt.label }}</option>
-          }
-        </select>
-      </label>
-
-      <label class="field">
-        <span class="field-label">Requested Outcome (optional)</span>
-        <select
-          [ngModel]="requestedOutcome()"
-          (ngModelChange)="requestedOutcome.set($event)"
-          name="requestedOutcome"
-        >
-          @for (opt of outcomeOptions; track opt.value) {
-            <option [value]="opt.value">{{ opt.label }}</option>
-          }
-        </select>
-      </label>
-
-      @if (errorMessage()) {
-        <div class="form-error">{{ errorMessage() }}</div>
-      }
-
-      <button type="submit" class="submit-btn" [disabled]="!canSubmit() || submitting()">
-        @if (submitting()) {
-          Filing...
-        } @else {
-          File Challenge
-        }
-      </button>
-    </form>
+        <button type="submit" [disabled]="!canSubmit()">
+          {{ submitting() ? 'Filing' : 'File this challenge' }}
+        </button>
+      </form>
+    }
   `,
   styles: `
     :host {
       display: block;
     }
 
-    .file-challenge-form {
-      display: flex;
-      flex-direction: column;
-      gap: 1rem;
-      padding: 1rem;
+    form {
+      display: grid;
+      justify-items: start;
+      gap: var(--el-space-md);
     }
 
-    .form-title {
-      margin: 0 0 0.5rem;
-      font-size: 1.125rem;
-      font-weight: 600;
-      color: var(--text-primary, #333);
-    }
-
+    label,
     .field {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-    }
-
-    .field-label {
-      font-size: 0.8125rem;
-      font-weight: 500;
-      color: var(--text-secondary, #666);
-    }
-
-    .field-hint {
-      font-size: 0.75rem;
-      color: var(--text-tertiary, #999);
-    }
-
-    .field-hint--warning {
-      color: var(--warning, #e6a23c);
+      display: grid;
+      gap: var(--el-space-2xs);
+      inline-size: 100%;
+      color: var(--el-text-strong);
     }
 
     select,
     textarea {
-      padding: 0.5rem;
-      border: 1px solid var(--border-color, #ddd);
-      border-radius: 4px;
-      font-size: 0.875rem;
-      font-family: inherit;
-      background: var(--surface, #fff);
-      color: var(--text-primary, #333);
+      box-sizing: border-box;
+      inline-size: 100%;
+      min-block-size: 2.75rem;
+      padding: var(--el-space-xs);
+      border: 1px solid var(--el-border-control);
+      border-radius: var(--el-radius-sm);
+      background: var(--el-surface);
+      color: var(--el-text-strong);
+      font: inherit;
     }
 
     textarea {
       resize: vertical;
-      min-height: 6rem;
     }
 
-    .form-error {
-      padding: 0.5rem 0.75rem;
-      border-radius: 4px;
-      background: var(--error-bg, #fef0f0);
-      color: var(--error, #f56c6c);
-      font-size: 0.8125rem;
-    }
-
-    .submit-btn {
-      align-self: flex-start;
-      padding: 0.5rem 1.25rem;
-      border: none;
-      border-radius: 4px;
-      background: var(--primary, #409eff);
-      color: var(--el-on-action);
+    small {
+      color: var(--el-text-muted);
       font-size: 0.875rem;
-      font-weight: 500;
+    }
+
+    .error {
+      margin: 0;
+      color: var(--el-error);
+    }
+
+    button {
+      min-block-size: 2.75rem;
+      padding: var(--el-space-xs) var(--el-space-md);
+      border: 1px solid transparent;
+      border-radius: var(--el-radius-md);
+      background: var(--el-action);
+      color: var(--el-on-action);
+      font: inherit;
+      font-weight: 600;
       cursor: pointer;
-      transition: opacity 0.2s;
     }
 
-    .submit-btn:hover:not(:disabled) {
-      opacity: 0.85;
+    button:hover:enabled {
+      background: var(--el-action-hover);
     }
 
-    .submit-btn:disabled {
-      opacity: 0.5;
+    button:disabled {
+      border-color: var(--el-border-control);
+      background: var(--el-surface-2);
+      color: var(--el-text-muted);
       cursor: not-allowed;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--el-focus-ring);
+      outline-offset: 2px;
     }
   `,
 })
 export class FileChallengeComponent {
-  /** The type of entity being challenged (e.g. 'content', 'path'). */
+  private static nextId = 0;
+
+  /** The type of thing being challenged (e.g. 'content', 'path'). */
   entityType = input.required<string>();
 
-  /** The unique identifier of the entity being challenged. */
+  /** The id of the thing being challenged. */
   entityId = input.required<string>();
 
-  /** Emitted when a challenge is successfully filed. */
+  /** Emitted once the node has kept the challenge. */
   challengeFiled = output<ChallengeView>();
 
   private readonly governanceApi = inject(GovernanceApiService);
+  protected readonly me = inject(SignedInPersonService);
 
-  // --- Form state ---
+  readonly evidenceId = `challenge-evidence-${FileChallengeComponent.nextId++}`;
   readonly grounds = signal('');
   readonly evidence = signal('');
   readonly standingBasis = signal('');
@@ -225,45 +208,49 @@ export class FileChallengeComponent {
   readonly submitting = signal(false);
   readonly errorMessage = signal('');
 
-  // --- Options for template ---
   readonly groundsOptions = GROUNDS_OPTIONS;
   readonly standingOptions = STANDING_OPTIONS;
   readonly outcomeOptions = OUTCOME_OPTIONS;
 
-  /** Form is valid when required fields are filled and evidence meets minimum length. */
+  readonly evidenceHint = computed(() => {
+    const missing = EVIDENCE_LENGTH - this.evidence().trim().length;
+    if (missing === EVIDENCE_LENGTH) return `At least ${EVIDENCE_LENGTH} characters.`;
+    return missing > 0 ? `${missing} more characters to go.` : 'That is enough to file it.';
+  });
+
   readonly canSubmit = computed(
     () =>
       this.grounds().length > 0 &&
-      this.evidence().length >= 100 &&
+      this.evidence().trim().length >= EVIDENCE_LENGTH &&
       this.standingBasis().length > 0 &&
       !this.submitting()
   );
 
-  private static readonly CURRENT_USER_ID = 'current-user';
-
   async onSubmit(): Promise<void> {
-    if (!this.canSubmit()) return;
+    const challengerId = this.me.humanId();
+    if (!challengerId || !this.canSubmit()) return;
 
     this.submitting.set(true);
     this.errorMessage.set('');
-
-    const input: FileChallengeInputView = {
-      entityType: this.entityType(),
-      entityId: this.entityId(),
-      challengerId: FileChallengeComponent.CURRENT_USER_ID,
-      standingBasis: this.standingBasis(),
-      groundsPrimary: this.grounds(),
-      groundsSecondary: null,
-      evidence: this.evidence(),
-      requestedOutcome: this.requestedOutcome() || null,
-    };
-
     try {
-      const challenge = await this.governanceApi.fileChallenge(input);
-      this.challengeFiled.emit(challenge);
+      const challenge = await this.governanceApi.fileChallenge({
+        entityType: this.entityType(),
+        entityId: this.entityId(),
+        challengerId,
+        standingBasis: this.standingBasis(),
+        groundsPrimary: this.grounds(),
+        groundsSecondary: null,
+        evidence: this.evidence().trim(),
+        requestedOutcome: this.requestedOutcome() || null,
+      });
       this.resetForm();
-    } catch {
-      this.errorMessage.set('Failed to file challenge. Please try again.');
+      this.challengeFiled.emit(challenge);
+    } catch (error) {
+      this.errorMessage.set(
+        failureKind(error) === 'not-permitted'
+          ? 'Your challenge was not filed. You may not question this one.'
+          : 'Your challenge was not filed. Your words are still here, so you can try again.'
+      );
     } finally {
       this.submitting.set(false);
     }

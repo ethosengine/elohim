@@ -7,11 +7,18 @@ import { firstValueFrom, forkJoin, of, throwError } from 'rxjs';
 import { ContentNode, ContentRelationshipType } from '@app/lamad/models/content-node.model';
 
 import { UpdateContentPatch } from '../../elohim/interfaces';
+import {
+  SignedInPersonService,
+  type SignedInPerson,
+} from '../../elohim/services/signed-in-person.service';
 import { StorageApiService } from '../../elohim/services/storage-api.service';
 import { isSettledAnswer } from '../../elohim/utils/request-failure';
-import { WorkStoryStatus } from '../models/work-story.model';
+import { isAssignedTo, parseWorkStoryMeta } from '../models/work-story.model';
 
 import type { ContentWithTagsView } from '@elohim/storage-client/generated';
+
+const STORY = 'work-story';
+const PROJECT = 'work-project';
 
 function toContentNode(view: ContentWithTagsView): ContentNode {
   return {
@@ -32,42 +39,56 @@ function toContentNode(view: ContentWithTagsView): ContentNode {
 @Injectable({ providedIn: 'root' })
 export class AvodahApiService {
   private readonly storageApi = inject(StorageApiService);
+  private readonly me = inject(SignedInPersonService);
 
   async getProjects(): Promise<ContentNode[]> {
-    const views = await firstValueFrom(
-      this.storageApi.getContents({ contentType: 'work-project' })
-    );
+    const views = await firstValueFrom(this.storageApi.getContents({ contentType: PROJECT }));
     return views.map(toContentNode);
   }
 
   async getStoriesForProject(projectId: string): Promise<ContentNode[]> {
-    const views = await firstValueFrom(this.storageApi.getContents({ contentType: 'work-story' }));
+    const views = await firstValueFrom(this.storageApi.getContents({ contentType: STORY }));
     return views
       .filter(v => ((v.metadata ?? {}) as ContentNode['metadata'])['projectId'] === projectId)
       .map(toContentNode);
   }
 
-  async updateStoryStatus(storyId: string, status: string, isTerminal = false): Promise<void> {
+  /** Every story given to this person, in any project they can read. */
+  async getStoriesAssignedTo(person: SignedInPerson): Promise<ContentNode[]> {
+    const views = await firstValueFrom(this.storageApi.getContents({ contentType: STORY }));
+    return views
+      .map(toContentNode)
+      .filter(story => isAssignedTo(parseWorkStoryMeta(story.metadata), person));
+  }
+
+  async updateStoryStatus(storyId: string, status: string): Promise<void> {
     await firstValueFrom(this.storageApi.updateContent(storyId, { metadata: { status } }));
-    if (isTerminal) {
-      await firstValueFrom(
-        this.storageApi.createEconomicEvent({
-          action: 'work',
-          contentId: storyId,
-        } as never)
-      );
-    }
+  }
+
+  /**
+   * Record that the signed-in person did this work.
+   *
+   * subject: avodah-domain-gospel (a finished story is a contribution event). The
+   * node refuses an event that names nobody. Like every other completion in the
+   * app, this one names the person who did it on both sides.
+   */
+  async recordWork(storyId: string): Promise<void> {
+    const { humanId } = this.me.require();
+    await firstValueFrom(
+      this.storageApi.createEconomicEvent({
+        action: 'work',
+        provider: humanId,
+        receiver: humanId,
+        contentId: storyId,
+      })
+    );
   }
 
   async updateStoryField(storyId: string, patch: UpdateContentPatch): Promise<void> {
     await firstValueFrom(this.storageApi.updateContent(storyId, patch));
   }
 
-  async createStory(
-    projectId: string,
-    title: string,
-    status: WorkStoryStatus = 'backlog'
-  ): Promise<ContentNode> {
+  async createStory(projectId: string, title: string, status = 'backlog'): Promise<ContentNode> {
     // eslint-disable-next-line sonarjs/pseudo-random -- ID suffix for local uniqueness, not security
     const id = `story-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const view = await firstValueFrom(
@@ -75,7 +96,7 @@ export class AvodahApiService {
         id,
         title,
         schemaVersion: 1,
-        contentType: 'work-story',
+        contentType: STORY,
         contentFormat: 'text',
         reach: 'private',
         metadata: {
@@ -103,23 +124,39 @@ export class AvodahApiService {
         relationshipType: ContentRelationshipType.ATTACHED_TO,
       })
     );
-    if (relationships.length === 0) return [];
+    const contents = await this.getContentByIds(relationships.map(r => r.targetId));
+    return relationships.flatMap((r, index) => {
+      const content = contents[index];
+      return content ? [{ relationshipId: r.id, content }] : [];
+    });
+  }
 
+  /**
+   * Read each item by its id, in the order asked. Null stands for one that is gone
+   * or held from this person; any other failure is the caller's.
+   */
+  async getContentByIds(ids: string[]): Promise<(ContentNode | null)[]> {
+    if (ids.length === 0) return [];
     const views = await firstValueFrom(
       forkJoin(
-        relationships.map(r =>
+        ids.map(id =>
           this.storageApi
-            .getContent(r.targetId)
+            .getContent(id)
             .pipe(
               catchError(error => (isSettledAnswer(error) ? of(null) : throwError(() => error)))
             )
         )
       )
     );
-    return relationships.flatMap((r, index) => {
-      const view = views[index];
-      return view ? [{ relationshipId: r.id, content: toContentNode(view) }] : [];
-    });
+    return views.map(view => (view ? toContentNode(view) : null));
+  }
+
+  /** Content whose title or description holds these words, leaving out projects and stories. */
+  async findContent(words: string): Promise<ContentNode[]> {
+    const views = await firstValueFrom(this.storageApi.getContents({ search: words }));
+    return views
+      .map(toContentNode)
+      .filter(c => c.contentType !== STORY && c.contentType !== PROJECT);
   }
 
   async attachContent(storyId: string, contentId: string): Promise<void> {

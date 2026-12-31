@@ -1,145 +1,115 @@
-<!-- Agency Progression Stepper -->
-<div class="agency-stepper" role="list" aria-label="Agency progression">
-  @for (stage of stages; track stage.stage) {
-    <div class="step" [ngClass]="getStepperClass(stage)" role="listitem">
-      <div
-        class="step-indicator"
+<section class="part" aria-labelledby="agency-heading">
+  <h2 id="agency-heading">Where your account lives</h2>
+
+  <div class="panel">
+    <div class="row spread">
+      <h3>{{ agencyInfo().label }}</h3>
+      <span class="tag" [class.good]="connectionStatus().state === 'connected'">
+        {{ connectionWords() }}
+      </span>
+    </div>
+    <p>{{ agencyInfo().description }}</p>
+    <div class="choices">
+      <div class="stack">
+        <h4>What this gives you</h4>
+        <ul>
+          @for (benefit of agencyInfo().benefits; track benefit) {
+            <li>{{ benefit }}</li>
+          }
+        </ul>
+      </div>
+      <div class="stack">
+        <h4>What to know</h4>
+        <ul>
+          @for (limitation of agencyInfo().limitations; track limitation) {
+            <li>{{ limitation }}</li>
+          }
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <h3>The ways to have an account</h3>
+  <ol class="ways">
+    @for (stage of stages; track stage.stage) {
+      <li
+        [class.here]="stage.stage === agencyInfo().stage"
         [attr.aria-current]="stage.stage === agencyInfo().stage ? 'step' : null"
       >
-        <span class="material-icons step-icon" aria-hidden="true">{{ stage.icon }}</span>
-      </div>
-      <span class="step-label">{{ stage.label }}</span>
-    </div>
-    @if (stage.order < 4) {
-      <div class="step-connector" [class.completed]="stage.order < agencyInfo().order"></div>
+        <elohim-icon [attr.name]="stage.icon"></elohim-icon>
+        <span>
+          {{ stage.label }}
+          @if (stage.stage === agencyInfo().stage) {
+            <span class="quiet">You are here</span>
+          }
+        </span>
+      </li>
     }
-  }
-</div>
+  </ol>
+</section>
 
-<!-- Agency Stage Card -->
-<div class="agency-stage-card">
-  <div class="stage-header">
-    <span class="material-icons stage-icon" aria-hidden="true">{{ agencyInfo().icon }}</span>
-    <div class="stage-info">
-      <span class="stage-badge" [ngClass]="getStageBadgeClass()">{{ agencyInfo().label }}</span>
-      <span class="stage-tagline">{{ agencyInfo().tagline }}</span>
-    </div>
-    <div class="connection-status">
-      <span class="status-dot" [ngClass]="getStatusDotClass()"></span>
-      <span class="status-label">{{ connectionStatus().label }}</span>
-    </div>
-  </div>
-  <p class="stage-description">{{ agencyInfo().description }}</p>
-
-  <div class="stage-details">
-    <div class="benefits">
-      <h4>Benefits</h4>
-      <ul>
-        @for (benefit of agencyInfo().benefits; track benefit) {
-          <li>
-            <span class="material-icons benefit-icon" aria-hidden="true">check_circle</span>
-            {{ benefit }}
-          </li>
-        }
-      </ul>
-    </div>
-    <div class="limitations">
-      <h4>Current Limitations</h4>
-      <ul>
-        @for (limitation of agencyInfo().limitations; track limitation) {
-          <li>
-            <span class="material-icons limitation-icon" aria-hidden="true">info</span>
-            {{ limitation }}
-          </li>
-        }
-      </ul>
-    </div>
-  </div>
-</div>
-
-<!-- Upgrade Section -->
-@if (canUpgrade() || (agencyState().currentStage === 'hosted' && !isTauriApp())) {
-  <div class="upgrade-section" id="upgrade">
-    @if (agencyState().currentStage === 'hosted' && !isTauriApp()) {
-      @if (moveToNodeUrl(); as url) {
-        <a [href]="url" data-testid="move-to-node-entry">Move this account onto my node</a>
-      }
-    }
-    <span class="section-title">Upgrade to {{ nextStageLabel() }}</span>
+@if (canUpgrade() || canMoveToNode()) {
+  <section class="part" id="upgrade" aria-labelledby="upgrade-heading">
     @if (nextStageInfo(); as info) {
-      <p class="section-description">{{ info.description }}</p>
-      <ul class="upgrade-benefits">
-        @for (benefit of info.benefits; track benefit) {
-          <li>{{ benefit }}</li>
-        }
-      </ul>
+      <h2 id="upgrade-heading">Next: {{ info.label }}</h2>
+      <p>{{ info.description }}</p>
+    } @else {
+      <h2 id="upgrade-heading">Move your account</h2>
+    }
+
+    @if (canMoveToNode()) {
+      @if (moveToNodeUrl(); as url) {
+        <div class="actions">
+          <a class="button primary" [href]="url" data-testid="move-to-node-entry">
+            Move this account onto my own device
+          </a>
+        </div>
+      }
     }
 
     @if (isGraduationEligible()) {
       @if (graduationStatus() === 'confirmed') {
-        <div class="graduation-success">
-          <span class="material-icons" aria-hidden="true">verified</span>
-          <div>
-            <strong>Stewardship confirmed!</strong>
-            <p>Your keys are now on your device. The doorway conductor has been retired.</p>
-          </div>
-        </div>
+        <p class="notice good">
+          Your keys are now on this device, and the doorway no longer holds them.
+        </p>
       } @else {
-        <div class="graduation-form">
-          <p class="graduation-prompt">
-            Enter your password to sign the stewardship confirmation. This moves your identity to
-            your device and frees doorway capacity.
+        <form class="panel" (ngSubmit)="onConfirmGraduation()">
+          <p>
+            Your keys are ready on this device. Enter your password to say this device looks after
+            your account from now on.
           </p>
-          <div class="form-group">
+          <div class="field">
             <label for="graduationPassword">Password</label>
             <input
               id="graduationPassword"
+              name="graduationPassword"
               type="password"
+              autocomplete="current-password"
               [(ngModel)]="graduationPassword"
               [disabled]="graduationStatus() === 'confirming'"
-              placeholder="Your doorway password"
             />
           </div>
           @if (graduationError()) {
-            <div class="error-banner" role="alert">
-              <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
-              <span>{{ graduationError() }}</span>
-            </div>
+            <p class="notice problem" role="alert">
+              That did not work, so nothing has moved. Check your password and try again.
+            </p>
           }
-          <button
-            type="button"
-            class="btn btn-primary"
-            (click)="onConfirmGraduation()"
-            [disabled]="graduationStatus() === 'confirming' || !graduationPassword"
-          >
-            @if (graduationStatus() === 'confirming') {
-              <span class="spinner"></span>
-              Confirming...
-            } @else {
-              Confirm Stewardship
-            }
-          </button>
-        </div>
+          <div class="actions">
+            <button
+              type="submit"
+              class="button primary"
+              [disabled]="graduationStatus() === 'confirming' || !graduationPassword"
+            >
+              {{ graduationStatus() === 'confirming' ? 'Moving your keys' : 'Use this device' }}
+            </button>
+          </div>
+        </form>
       }
+    } @else if (!isTauriApp()) {
+      <p class="quiet">
+        This needs the Elohim app on your own device. There is no public download yet: ask the
+        people who run your doorway.
+      </p>
     }
-
-    @if (!isTauriApp()) {
-      <div class="upgrade-browser-info">
-        <p>To upgrade to App Steward, download the Elohim desktop app:</p>
-        <ol class="upgrade-steps">
-          <li>Download and install the Elohim app</li>
-          <li>Login to your doorway from the app</li>
-          <li>Confirm stewardship to take control of your keys</li>
-        </ol>
-        <a
-          href="https://elohim.host/download"
-          target="_blank"
-          rel="noopener"
-          class="btn btn-secondary"
-        >
-          Download Elohim App
-        </a>
-      </div>
-    }
-  </div>
+  </section>
 }

@@ -44,7 +44,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Creativity',
     description: 'Finding new ways to look at things, imagination and independent thinking',
     dimension: STRENGTHS_DIMENSION,
-    color: '#F59E0B',
+    color: 'var(--el-caution)',
     icon: 'palette',
   },
   {
@@ -52,7 +52,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Curiosity',
     description: 'Being curious about the world, seeking new experiences and knowledge',
     dimension: STRENGTHS_DIMENSION,
-    color: '#3B82F6',
+    color: 'var(--el-info)',
     icon: 'search',
   },
   {
@@ -60,7 +60,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Fairness',
     description: 'Treating all people fairly, giving everyone a chance',
     dimension: STRENGTHS_DIMENSION,
-    color: '#8B5CF6',
+    color: 'var(--el-rest)',
     icon: 'balance',
   },
   {
@@ -68,7 +68,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Kindness',
     description: 'Being generous and helpful to others, showing compassion',
     dimension: STRENGTHS_DIMENSION,
-    color: '#EC4899',
+    color: 'var(--el-error)',
     icon: 'care',
   },
   {
@@ -76,7 +76,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Perseverance',
     description: 'Finishing what you start, persistence through challenges',
     dimension: STRENGTHS_DIMENSION,
-    color: '#10B981',
+    color: 'var(--el-success)',
     icon: 'landscape',
   },
   {
@@ -84,7 +84,7 @@ export const STRENGTHS_FINDER_SUBSCALES: SubscaleDefinition[] = [
     name: 'Hope',
     description: 'Finding the positive in difficult situations, optimism about the future',
     dimension: STRENGTHS_DIMENSION,
-    color: '#06B6D4',
+    color: 'var(--el-action)',
     icon: 'star',
   },
 ];

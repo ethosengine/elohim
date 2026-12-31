@@ -42,7 +42,9 @@ describe('ContentBackendService SSR stability', () => {
       });
     const result = await resultPromise;
 
-    expect(fetchVerified).toHaveBeenCalledWith('bafkr4ifn4fixwexqhfpp2zcrpzisi5pdooettkasrdfoeh4ona6btf3wlq');
+    expect(fetchVerified).toHaveBeenCalledWith(
+      'bafkr4ifn4fixwexqhfpp2zcrpzisi5pdooettkasrdfoeh4ona6btf3wlq'
+    );
     expect(result?.content).toBe(manifesto);
   });
 
@@ -125,6 +127,26 @@ describe('ContentBackendService transformContent', () => {
   });
 });
 
+describe('ContentBackendService lists', () => {
+  it('tells a failed read from an empty answer only where it is asked to', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        {
+          provide: ELOHIM_CLIENT,
+          useValue: { query: vi.fn().mockRejectedValue(new Error('offline')) },
+        },
+        { provide: BLOB_FETCHER, useValue: {} },
+        { provide: LAMAD_STORAGE_CLIENT, useValue: {} },
+      ],
+    });
+    const service = TestBed.inject(ContentBackendService);
+    await expect(firstValueFrom(service.listContent({}))).rejects.toThrow('offline');
+    await expect(firstValueFrom(service.queryContent({}))).resolves.toEqual([]);
+  });
+});
+
 describe('ContentBackendService getContent — held by reach', () => {
   it('raises ContentHeldError on a 403 instead of answering null', async () => {
     // The shape ElohimClient throws (ElohimHttpError: status + raw body); duck-typed here so
@@ -158,7 +180,9 @@ describe('ContentBackendService getContent — held by reach', () => {
   it('still answers null for an outage, so a missing page stays a placeholder', async () => {
     const get = vi
       .fn()
-      .mockRejectedValue(Object.assign(new Error('HTTP 502'), { status: 502, body: 'bad gateway' }));
+      .mockRejectedValue(
+        Object.assign(new Error('HTTP 502'), { status: 502, body: 'bad gateway' })
+      );
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),

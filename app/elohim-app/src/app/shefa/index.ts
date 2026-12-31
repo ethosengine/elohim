@@ -33,6 +33,7 @@ export type {
   ComputeUsageSnapshot,
   ComputeEventPayload,
   ICustodianMetrics,
+  CustodianAlert,
   CustodianMetrics,
   IDataProtection,
   IComputeDashboard,

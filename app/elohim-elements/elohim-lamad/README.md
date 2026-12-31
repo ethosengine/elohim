@@ -1,12 +1,12 @@
 # elohim-lamad
 
-Learning pillar styles. Content viewer, learning paths, concept cards, quiz engine, content-io, and learner dashboard.
+Learning pillar styles. Learning paths, concept cards, quiz engine, content-io, and learner dashboard.
 
 ## Source
 
-- `app/elohim-app/src/app/lamad/components/*`
-- `app/elohim-app/src/app/lamad/quiz-engine/components/*`
-- `app/elohim-app/src/app/lamad/content-io/components/*`
+- `app/lamad/src/app/components/*`
+- `app/lamad/src/app/quiz-engine/components/*`
+- `app/lamad/src/app/content-io/components/*`
 
 Source tree is preserved as subdirectories.
 

@@ -49,6 +49,12 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
   relationshipType: RelationshipType;
 }
 
+/** More neighbours than this and their names would print over one another. */
+const MAX_NAMED_NEIGHBOURS = 5;
+
+/** Room kept between a mark and the edge of the map. */
+const EDGE_ROOM = 16;
+
 /**
  * MiniGraphComponent - Compact D3.js neighborhood visualization.
  *
@@ -79,36 +85,39 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
   imports: [CommonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <div class="mini-graph-container" [style.height.px]="height">
+    <div class="mini-graph-container" [style.height.px]="isEmpty ? null : height">
       @if (isLoading) {
         <div class="loading-overlay">
-          <span class="loading-spinner"></span>
+          <span class="loading-spinner" role="status" aria-label="Loading the map"></span>
         </div>
       }
 
       @if (isEmpty && !isLoading) {
         <div class="empty-state">
-          <span>No connections</span>
+          <span>
+            {{ failed ? "We couldn't load the map." : 'Nothing is linked to this yet.' }}
+          </span>
         </div>
       }
 
-      <div #graphContainer class="graph-viewport"></div>
+      <div #graphContainer class="graph-viewport" [hidden]="isEmpty"></div>
 
       @if (hoveredNode && !hoveredNode.isFocus) {
         <div class="node-tooltip" [style.left.px]="tooltipX" [style.top.px]="tooltipY">
           <span class="tooltip-title">{{ hoveredNode.title }}</span>
-          <span class="tooltip-type">{{ hoveredNode.contentType }}</span>
         </div>
       }
 
-      <button
-        class="expand-button"
-        (click)="onExpandClick()"
-        title="Explore in full graph"
-        aria-label="Open full graph explorer"
-      >
-        <elohim-icon name="open_in_full"></elohim-icon>
-      </button>
+      @if (!isEmpty) {
+        <button
+          type="button"
+          class="expand-button"
+          (click)="onExpandClick()"
+          aria-label="Open in the full graph"
+        >
+          <elohim-icon name="open_in_full"></elohim-icon>
+        </button>
+      }
     </div>
   `,
   styles: [
@@ -126,8 +135,12 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
         height: 100%;
       }
 
-      .loading-overlay,
       .empty-state {
+        padding: var(--el-space-md);
+        text-align: center;
+      }
+
+      .loading-overlay {
         position: absolute;
         inset: 0;
         display: flex;
@@ -182,23 +195,18 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
         text-overflow: ellipsis;
       }
 
-      .tooltip-type {
-        font-size: 0.6875rem;
-        color: var(--el-text-muted);
-      }
-
       .expand-button {
         position: absolute;
-        bottom: 0.5rem;
-        right: 0.5rem;
-        width: 1.75rem;
-        height: 1.75rem;
+        bottom: 0.25rem;
+        right: 0.25rem;
+        width: 2.75rem;
+        height: 2.75rem;
         display: flex;
         align-items: center;
         justify-content: center;
         background: var(--el-surface);
         border: 1px solid var(--el-border);
-        border-radius: var(--el-radius-sm);
+        border-radius: var(--el-radius-md);
         cursor: pointer;
         font-size: 1rem;
         color: var(--el-text);
@@ -223,6 +231,11 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
 
       :host ::ng-deep .node-circle:hover {
         stroke-width: 3px;
+      }
+
+      :host ::ng-deep .node-circle:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
 
       :host ::ng-deep .node-circle.focus {
@@ -261,7 +274,7 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
       }
 
       :host ::ng-deep .node-label {
-        font-size: 10px;
+        font-size: 11px;
         fill: var(--el-text-strong);
         text-anchor: middle;
         pointer-events: none;
@@ -293,6 +306,8 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
 
   isLoading = true;
   isEmpty = false;
+  /** The map is blank because it could not be read, not because nothing is linked. */
+  failed = false;
   hoveredNode: MiniGraphNode | null = null;
   tooltipX = 0;
   tooltipY = 0;
@@ -308,6 +323,8 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
 
   ngAfterViewInit(): void {
     this.initializeSvg();
+    // A neighbourhood read before can arrive before there is anything to draw it on.
+    this.renderGraph();
   }
 
   ngOnChanges(changes: SimpleChanges): void {
@@ -347,6 +364,8 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
       .select(container)
       .append('svg')
       .attr('class', 'mini-graph-svg')
+      .attr('role', 'group')
+      .attr('aria-label', 'Concept map')
       .attr('width', '100%')
       .attr('height', '100%')
       .attr('viewBox', `${-this.width / 2} ${-this.height / 2} ${this.width} ${this.height}`);
@@ -371,6 +390,7 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
   private loadNeighborhood(): void {
     this.isLoading = true;
     this.isEmpty = false;
+    this.failed = false;
     this.cdr.markForCheck();
 
     this.relatedConceptsService
@@ -390,6 +410,7 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
         error: _err => {
           this.isLoading = false;
           this.isEmpty = true;
+          this.failed = true;
           this.cdr.markForCheck();
         },
       });
@@ -406,6 +427,8 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
 
     // Prepare nodes
     const nodes: D3Node[] = [{ ...this.graphData.focus }, ...this.graphData.neighbors];
+
+    const named = this.graphData.neighbors.length <= MAX_NAMED_NEIGHBOURS;
 
     // Prepare links (convert string IDs to node references)
     const links: D3Link[] = this.graphData.edges.map(edge => ({
@@ -426,7 +449,7 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
       )
       .force('charge', d3.forceManyBody().strength(-150))
       .force('center', d3.forceCenter(0, 0))
-      .force('collision', d3.forceCollide().radius(25));
+      .force('collision', d3.forceCollide().radius(named ? 32 : 16));
 
     // Pin focus node to center
     const focusNode = nodes.find(n => n.isFocus);
@@ -457,35 +480,49 @@ export class MiniGraphComponent implements OnChanges, OnDestroy, AfterViewInit {
       .append('circle')
       .attr('class', d => `node-circle ${d.isFocus ? 'focus' : 'neighbor'}`)
       .attr('r', d => (d.isFocus ? 14 : 10))
+      .attr('tabindex', d => (d.isFocus ? null : 0))
+      .attr('role', d => (d.isFocus ? 'img' : 'link'))
+      .attr('aria-label', d => (d.isFocus ? `${d.title}, this lesson` : d.title))
+      .on('keydown', (event: KeyboardEvent, d) => {
+        if (!d.isFocus && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          this.nodeSelected.emit(d.id);
+        }
+      })
       .on('click', (_event, d) => {
         if (!d.isFocus) {
           this.nodeSelected.emit(d.id);
         }
       })
-      .on('mouseenter', (event: MouseEvent, d) => {
+      .on('mouseenter focus', (_event, d) => {
         this.hoveredNode = d;
-        const rect = this.graphContainer.nativeElement.getBoundingClientRect();
-        this.tooltipX = event.clientX - rect.left;
-        this.tooltipY = event.clientY - rect.top;
+        this.tooltipX = this.width / 2 + (d.x ?? 0);
+        this.tooltipY = this.height / 2 + (d.y ?? 0);
         this.cdr.markForCheck();
       })
-      .on('mouseleave', () => {
+      .on('mouseleave blur', () => {
         this.hoveredNode = null;
         this.cdr.markForCheck();
       });
 
-    // Add labels for focus node
     nodesGroup
       .selectAll<SVGTextElement, D3Node>('text')
-      .data(nodes.filter(n => n.isFocus))
+      .data(named ? nodes.filter(n => !n.isFocus) : [])
       .enter()
       .append('text')
       .attr('class', 'node-label')
-      .attr('dy', 28)
-      .text(d => this.truncateLabel(d.title, 15));
+      .attr('dy', 22)
+      .attr('aria-hidden', 'true')
+      .text(d => this.truncateLabel(d.title, 16));
 
     // Update positions on tick
+    const across = this.width / 2 - EDGE_ROOM;
+    const down = this.height / 2 - EDGE_ROOM;
     this.simulation.on('tick', () => {
+      for (const node of nodes) {
+        node.x = Math.max(-across, Math.min(across, node.x ?? 0));
+        node.y = Math.max(-down, Math.min(down, node.y ?? 0));
+      }
       edgeSelection
         .attr('x1', d => (d.source as D3Node).x ?? 0)
         .attr('y1', d => (d.source as D3Node).y ?? 0)

@@ -16,7 +16,7 @@ describe('DoorwayLayoutComponent', () => {
     expect(el.querySelector('router-outlet')).toBeTruthy();
   });
 
-  it('exposes a Dashboard and Configuration nav link', async () => {
+  it('links to the pages that exist, and not to a configuration page that does not', async () => {
     await TestBed.configureTestingModule({
       imports: [DoorwayLayoutComponent],
       providers: [provideRouter([])],
@@ -27,7 +27,6 @@ describe('DoorwayLayoutComponent', () => {
       '[data-testid="doorway-sidenav"] a'
     );
     const texts = Array.from(links).map(l => l.textContent?.trim() ?? '');
-    expect(texts).toContain('Dashboard');
-    expect(texts).toContain('Configuration');
+    expect(texts).toEqual(['Dashboard', 'Elohim']);
   });
 });

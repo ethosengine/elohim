@@ -38,7 +38,7 @@
           <path d="M8 5v14l11-7z" />
         </svg>
         <p class="external-embed__flag">Outside content</p>
-        <h3 class="external-embed__title">{{ embedTitle() }}</h3>
+        <h2 class="external-embed__title">{{ embedTitle() }}</h2>
 
         @if (recognised()) {
           <p
@@ -61,16 +61,14 @@
             Play from {{ providerName() }}
           </button>
         } @else {
+          <!-- prettier-ignore -->
           <p
             class="external-embed__note"
             [id]="disclosureId"
             data-testid="external-embed-disclosure"
           >
             This points at
-            <span class="external-embed__host">
-              {{ sourceHost() || 'an address we could not read' }}
-            </span>
-            , which isn't one of the few outside hosts this place will open. Nothing is loaded from
+            <span class="external-embed__host">{{ sourceHost() || 'an address we could not read' }}</span>, which isn't one of the few outside hosts this place will open. Nothing is loaded from
             it here.
           </p>
           <button

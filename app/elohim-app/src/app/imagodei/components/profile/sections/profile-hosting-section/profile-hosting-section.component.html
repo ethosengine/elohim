@@ -1,102 +1,49 @@
-<div class="hosting-section">
-  <span class="section-title">
-    <span class="material-icons section-title-icon" aria-hidden="true">cloud</span>
-    Hosting Account
-  </span>
+<section class="part" aria-labelledby="hosting-heading">
+  <h2 id="hosting-heading">What you use at your doorway</h2>
 
-  <!-- Usage Gauges -->
-  <div class="usage-gauges">
-    <div class="usage-gauge">
-      <div class="gauge-header">
-        <span class="gauge-label">Storage</span>
-        <span class="gauge-value">
-          {{ formatBytes(account().storageBytes) }} / {{ formatBytes(account().storageLimit) }}
-        </span>
-      </div>
-      <div class="gauge-bar">
-        <div
-          class="gauge-fill"
-          [class.normal]="storageLevel() === 'normal'"
-          [class.warning]="storageLevel() === 'warning'"
-          [class.critical]="storageLevel() === 'critical'"
-          [style.width.%]="account().storagePercent"
-        ></div>
-      </div>
-    </div>
-
-    <div class="usage-gauge">
-      <div class="gauge-header">
-        <span class="gauge-label">Queries (daily)</span>
-        <span class="gauge-value">
-          {{ formatNumber(account().projectionQueries) }} /
-          {{ formatNumber(account().dailyQueryLimit) }}
-        </span>
-      </div>
-      <div class="gauge-bar">
-        <div
-          class="gauge-fill"
-          [class.normal]="queriesLevel() === 'normal'"
-          [class.warning]="queriesLevel() === 'warning'"
-          [class.critical]="queriesLevel() === 'critical'"
-          [style.width.%]="account().queriesPercent"
-        ></div>
-      </div>
-    </div>
-
-    <div class="usage-gauge">
-      <div class="gauge-header">
-        <span class="gauge-label">Bandwidth (daily)</span>
-        <span class="gauge-value">
-          {{ formatBytes(account().bandwidthBytes) }} /
-          {{ formatBytes(account().dailyBandwidthLimit) }}
-        </span>
-      </div>
-      <div class="gauge-bar">
-        <div
-          class="gauge-fill"
-          [class.normal]="bandwidthLevel() === 'normal'"
-          [class.warning]="bandwidthLevel() === 'warning'"
-          [class.critical]="bandwidthLevel() === 'critical'"
-          [style.width.%]="account().bandwidthPercent"
-        ></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Account Details -->
-  <div class="account-details">
-    <div class="detail-row">
-      <span class="detail-label">Permission</span>
-      <span class="detail-value">{{ account().permissionLevel }}</span>
-    </div>
-    <div class="detail-row">
-      <span class="detail-label">Member since</span>
-      <span class="detail-value">{{ formatDate(account().createdAt) }}</span>
-    </div>
-    <div class="detail-row">
-      <span class="detail-label">Last login</span>
-      <span class="detail-value">{{ formatDate(account().lastLoginAt) }}</span>
-    </div>
-  </div>
-
-  <!-- Agency Pipeline Stepper -->
-  <div class="agency-stepper">
-    <span class="stepper-title">Stewardship Progress</span>
-    <div class="stepper-track">
-      @for (step of agencySteps(); track step.label) {
-        <div class="stepper-step" [class.complete]="step.complete" [class.active]="step.active">
-          <span class="step-dot"></span>
-          <span class="step-label">{{ step.label }}</span>
+  <div class="panel">
+    @for (use of uses(); track use.label) {
+      <div class="use">
+        <div class="row spread">
+          <span [id]="'use-' + use.id">{{ use.label }}</span>
+          <span class="quiet">{{ use.words }}</span>
         </div>
-      }
-    </div>
+        @if (use.limited) {
+          <meter
+            [attr.aria-labelledby]="'use-' + use.id"
+            min="0"
+            max="100"
+            [value]="use.percent"
+          ></meter>
+          @if (use.level !== 'normal') {
+            <p class="notice caution">
+              {{ use.level === 'critical' ? 'Almost all used.' : 'Most of this is used.' }}
+            </p>
+          }
+        }
+      </div>
+    }
+    <dl class="facts">
+      <div>
+        <dt>Account opened</dt>
+        <dd>{{ formatDate(account().createdAt) }}</dd>
+      </div>
+      <div>
+        <dt>Last signed in</dt>
+        <dd>{{ formatDate(account().lastLoginAt) }}</dd>
+      </div>
+      <div>
+        <dt>Your keys</dt>
+        <dd>{{ keys() }}</dd>
+      </div>
+    </dl>
+    @if (accountUrl(); as url) {
+      <div class="actions">
+        <a class="button" [href]="url" target="_blank" rel="noopener">
+          Manage it at the doorway
+          <elohim-icon name="open_in_new" label="(opens in a new tab)"></elohim-icon>
+        </a>
+      </div>
+    }
   </div>
-
-  <!-- Doorway Account Link -->
-  @if (accountUrl(); as url) {
-    <a [href]="url" target="_blank" rel="noopener" class="account-link">
-      Manage account on doorway
-      <span class="material-icons" aria-hidden="true">open_in_new</span>
-    </a>
-  }
-</div>
+</section>

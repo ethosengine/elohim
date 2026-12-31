@@ -35,7 +35,8 @@ function externalReferences(root: HTMLElement): string[] {
     for (const attr of FETCHING_ATTRS) {
       const value = el.getAttribute(attr);
       if (!value) continue;
-      if (/^(https?:)?\/\//i.test(value)) found.push(`${el.tagName.toLowerCase()}[${attr}]=${value}`);
+      if (/^(https?:)?\/\//i.test(value))
+        found.push(`${el.tagName.toLowerCase()}[${attr}]=${value}`);
     }
   }
   return found;

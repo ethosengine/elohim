@@ -60,7 +60,8 @@ export class ElohimQahalGraphDiscoveryPanel extends CapabilityAwareElement(LitEl
     .suggestion-item {
       padding-block: 0.5rem;
       padding-inline: 0;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
     }
 
     .suggestion-item:last-child {
@@ -76,7 +77,7 @@ export class ElohimQahalGraphDiscoveryPanel extends CapabilityAwareElement(LitEl
     .suggestion-kind {
       font-size: 0.75rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       text-transform: uppercase;
       letter-spacing: 0.04em;
       flex-shrink: 0;
@@ -85,28 +86,29 @@ export class ElohimQahalGraphDiscoveryPanel extends CapabilityAwareElement(LitEl
     .suggestion-label {
       font-size: 0.875rem;
       font-weight: 500;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
       flex: 1 1 auto;
     }
 
     .suggestion-relevance {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       flex-shrink: 0;
     }
 
     .empty-note {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
       margin-block-end: 1rem;
     }
 
     .stub-note {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
-      border-block-start: 1px solid var(--elohim-color-border, #ddd);
+      border-block-start: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       padding-block-start: 0.75rem;
       padding-block-end: 0;
       padding-inline: 0;

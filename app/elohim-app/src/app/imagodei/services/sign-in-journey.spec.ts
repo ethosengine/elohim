@@ -23,18 +23,18 @@ import { AgentService } from '@app/elohim/services/agent.service';
 import { DataLoaderService } from '@app/elohim/services/data-loader.service';
 import { EprNavService } from '@app/elohim/services/epr-nav.service';
 import { HolochainClientService } from '@app/elohim/services/holochain-client.service';
-import { ContentMasteryService } from '@app/lamad/services/content-mastery.service';
+import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
 
 import { LoginComponent } from '../components/login/login.component';
 import { identityGuard } from '../guards/identity.guard';
 import { IDENTITY_API } from '../interfaces/identity.interface';
+import { VISITOR_MASTERY } from '../interfaces/visitor-mastery.interface';
 
 import { AuthService } from './auth.service';
 import { DoorwayRegistryService } from './doorway-registry.service';
 import { IdentityApiService } from './identity-api.service';
 import { SessionHumanService } from './session-human.service';
 import { SessionMigrationService } from './session-migration.service';
-import { signInRefusedInterceptor } from './sign-in-refused.interceptor';
 
 const HOUR = 3600_000;
 const ME = '/api/v1/identity/me';
@@ -95,6 +95,7 @@ describe('signing in', () => {
         provideRouter([]),
         provideHttpClient(withInterceptors([signInRefusedInterceptor])),
         provideHttpClientTesting(),
+        { provide: SIGN_IN_KEEPER, useExisting: AuthService },
         { provide: IDENTITY_API, useExisting: IdentityApiService },
         { provide: EprNavService, useValue: nav },
         { provide: ActivatedRoute, useValue: { queryParams: of({ returnUrl: '/account' }) } },
@@ -119,7 +120,7 @@ describe('signing in', () => {
           useValue: { getLocalProgress: () => null, getAgentProgress: () => of(null) },
         },
         {
-          provide: ContentMasteryService,
+          provide: VISITOR_MASTERY,
           useValue: { migrateToBackend: async () => ({ success: true, migrated: 0 }) },
         },
       ],

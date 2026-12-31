@@ -4,24 +4,19 @@ import { pageTitle } from '@app/elohim/utils/page-title';
 import { identityGuard } from '@app/imagodei/guards/identity.guard';
 
 /**
- * Community routing - Community context app
+ * Community's pages.
  *
  * Routes:
  * - /community - Community home (landing page)
  * - /community/directory - Community directory
  * - /community/collective/:id - Collective detail
- * - /community/governance/sensemaking - Sensemaking page (query: entityType, entityId)
- * - /community/governance/challenges - Challenge list
+ * - /community/governance/sensemaking - Where people agree about one thing (query: entityType, entityId)
+ * - /community/governance/challenges - Challenges to one thing (query: entityType, entityId)
  * - /community/governance/challenges/new - File a new challenge
  * - /community/governance/challenges/:id - Challenge detail
  *
  * - /community/governance/disposition - Governance disposition profile
  * - /community/governance/proxy-votes - Proxy vote notifications
- *
- * Future routes:
- * - /community/human - Community-specific profile settings
- * - /community/governance - Governance dashboard
- * - /community/places - Place-based community coordination
  */
 export const COMMUNITY_ROUTES: Routes = [
   {
@@ -40,7 +35,7 @@ export const COMMUNITY_ROUTES: Routes = [
         ...pageTitle('Community', {
           seo: {
             description:
-              'Community coordination layer implementing consent-based relationships and collective governance.',
+              'The people, households and groups of your community, and how you decide things together.',
           },
         }),
       },
@@ -58,7 +53,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/collective-detail/collective-detail.component').then(
             m => m.CollectiveDetailComponent
           ),
-        ...pageTitle('Community: Collective'),
+        ...pageTitle('Community: Household or group'),
       },
       {
         path: 'governance/sensemaking',
@@ -66,7 +61,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/sensemaking-page/sensemaking-page.component').then(
             m => m.SensemakingPageComponent
           ),
-        ...pageTitle('Community: Sensemaking'),
+        ...pageTitle('Community: Where people agree'),
       },
       {
         path: 'governance/challenges',

@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+
+import 'elohim-core/register';
 
 import { EprRelationshipCardComponent } from '@app/elohim/components/epr-relationship-card/epr-relationship-card.component';
 
@@ -7,8 +9,8 @@ import type { EprRelationship } from '@app/elohim/models/epr-head.model';
 @Component({
   selector: 'app-path-forward',
   imports: [EprRelationshipCardComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './path-forward.component.html',
-  styleUrl: './path-forward.component.css',
 })
 export class PathForwardComponent {
   /**

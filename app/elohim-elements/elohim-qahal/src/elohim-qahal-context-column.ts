@@ -29,8 +29,9 @@ export class ElohimQahalContextColumn extends CapabilityAwareElement(LitElement)
       display: block;
       padding-block: 1rem;
       padding-inline: 1rem;
-      background: var(--elohim-color-surface-1, #fafafa);
-      border-inline-start: 1px solid var(--elohim-color-border, #ddd);
+      background: var(--elohim-color-surface-1, color-mix(in oklch, CanvasText 3%, Canvas));
+      border-inline-start: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       block-size: 100%;
       overflow-y: auto;
     }
@@ -44,7 +45,7 @@ export class ElohimQahalContextColumn extends CapabilityAwareElement(LitElement)
       font-weight: 600;
       margin-block: 0 0.5rem;
       margin-inline: 0;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }

@@ -60,20 +60,21 @@ export class ElohimQahalStandingInspectorPanel extends CapabilityAwareElement(Li
       text-align: start;
       padding-block: 0.375rem;
       padding-inline: 0.5rem;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
     }
 
     .breakdown-table th {
       font-size: 0.75rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
 
     .breakdown-table td {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .breakdown-table tr:last-child td {
@@ -82,9 +83,10 @@ export class ElohimQahalStandingInspectorPanel extends CapabilityAwareElement(Li
 
     .stub-note {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
-      border-block-start: 1px solid var(--elohim-color-border, #ddd);
+      border-block-start: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       padding-block-start: 0.75rem;
       padding-block-end: 0;
       padding-inline: 0;

@@ -1,0 +1,106 @@
+<div class="search-page el-page el-page--reading">
+  <elohim-page-header>
+    <h1 slot="heading">Search</h1>
+    <p slot="purpose">Find learning paths, lessons and other content by the words in them.</p>
+  </elohim-page-header>
+
+  <form role="search" class="search-form" (submit)="submit($event, box.value)">
+    <label for="search-box">Words to look for</label>
+    <div class="search-row">
+      <input
+        #box
+        id="search-box"
+        type="search"
+        autocomplete="off"
+        [value]="query()"
+        data-testid="search-input"
+      />
+      <button type="submit" data-testid="search-submit">Search</button>
+    </div>
+  </form>
+
+  <!-- Always here, so that a new answer is announced; the panel announces its own states. -->
+  <p class="sr-only" role="status">
+    {{ results().length > 0 ? countWords() + ' for “' + query() + '”' : '' }}
+  </p>
+
+  @if (results().length > 0) {
+    <section class="results-section" aria-labelledby="results-title">
+      <h2 id="results-title">{{ countWords() }} for “{{ query() }}”</h2>
+      <ul class="results-list">
+        @for (result of results(); track result.id) {
+          <li class="result">
+            <h3>
+              @if (getNodeCommands(result); as commands) {
+                <a [routerLink]="commands" data-testid="result-card">{{ result.title }}</a>
+              } @else {
+                <a [attr.href]="getNodeHref(result)" data-testid="result-card">
+                  {{ result.title }}
+                </a>
+              }
+            </h3>
+            <p class="result-type">
+              <elohim-icon [attr.name]="getNodeTypeIcon(result.contentType)"></elohim-icon>
+              {{ typeWords(result.contentType) }}
+            </p>
+            @if (result.description) {
+              <p class="result-words">{{ result.description }}</p>
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  } @else {
+    <elohim-state-panel [attr.state]="panel().state" (retry)="retry()">
+      <h2 slot="heading">{{ panel().heading }}</h2>
+      @if (panel().words) {
+        <p>{{ panel().words }}</p>
+      }
+      @if (panel().state === 'empty') {
+        <a slot="action" routerLink="/">See the learning paths</a>
+      }
+    </elohim-state-panel>
+  }
+
+  @if (testRecordCount() > 0) {
+    <p class="hidden-note" data-testid="search-test-records">
+      @if (showTestRecords()) {
+        {{ testRecordCount() }} of these
+        {{ testRecordCount() === 1 ? 'is a record' : 'are records' }}
+        left by automated tests.
+      } @else {
+        {{ testRecordCount() }}
+        {{ testRecordCount() === 1 ? 'record' : 'records' }} left by automated tests
+        {{ testRecordCount() === 1 ? 'is' : 'are' }} not shown.
+      }
+      <button type="button" (click)="showTestRecords.set(!showTestRecords())">
+        {{ showTestRecords() ? 'Hide them' : 'Show them' }}
+      </button>
+    </p>
+  }
+
+  @if (provenance(); as provenance) {
+    <details class="search-provenance" data-testid="search-provenance">
+      <summary>About this search</summary>
+      @if (provenance.rankingKnown) {
+        <p>
+          A peer put the matches in this order. Its recipe is
+          <code>{{ provenance.recipeCid }}</code>
+        </p>
+      } @else {
+        <p>No order was worked out for this search.</p>
+      }
+      @if (provenance.omissions.length + provenance.unresolved.length > 0) {
+        <p id="search-omissions-title">What it leaves out or could not do:</p>
+        <ul aria-labelledby="search-omissions-title">
+          @for (line of provenance.omissions; track $index) {
+            <li>{{ line }}</li>
+          }
+          @for (line of provenance.unresolved; track $index) {
+            <li>{{ line }}</li>
+          }
+        </ul>
+      }
+    </details>
+  }
+</div>

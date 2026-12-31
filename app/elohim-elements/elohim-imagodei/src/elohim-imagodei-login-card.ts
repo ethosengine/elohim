@@ -164,7 +164,6 @@ export class ElohimImagodeiLoginCard extends CapabilityAwareElement(LitElement) 
       display: flex;
       align-items: center;
       gap: 0.5rem;
-      opacity: 0.6;
       font-size: 0.75rem;
     }
 

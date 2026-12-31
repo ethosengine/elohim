@@ -1,209 +1,122 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, input, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal } from '@angular/core';
 
 import { GovernanceApiService } from '@elohim/service';
+
+import { plainWords } from '../../utils/plain-words';
 
 import type { SignalAggregateView } from '@elohim/storage-client/generated';
 
 /**
- * FeedbackAggregateComponent — Visualizes aggregated governance signals.
+ * What people have said about one thing, once somebody has.
  *
- * Displays total signals, by-type breakdown, by-value distribution bars,
- * and consensus strength meter. Pure CSS — no charting library.
+ * How alike they feel is said only when there are at least two people to compare. When
+ * the numbers do not arrive it draws nothing: not knowing is not the same as nobody.
  */
 @Component({
   selector: 'app-feedback-aggregate',
   standalone: true,
-  imports: [CommonModule],
   template: `
     @if (aggregate()) {
-      <div class="feedback-aggregate">
-        <div class="aggregate-summary">
-          {{ toNumber(aggregate()!.totalSignals) }} signals from
-          {{ toNumber(aggregate()!.uniqueParticipants) }} participants
-        </div>
-
-        @if (typeBreakdown().length > 0) {
-          <div class="type-breakdown">
-            {{ typeBreakdownText() }}
-          </div>
-        }
-
-        @if (valueDistribution().length > 0) {
-          <div class="value-distribution">
-            @for (entry of valueDistribution(); track entry.label) {
-              <div class="value-row">
-                <span class="value-label">{{ entry.label }}</span>
-                <div class="value-bar-track">
-                  <div class="value-bar-fill" [style.width.%]="entry.percentage"></div>
-                </div>
-                <span class="value-count">
-                  {{ entry.count }} ({{ entry.percentage | number: '1.0-0' }}%)
-                </span>
-              </div>
-            }
-          </div>
-        }
-
-        <div class="consensus-section">
-          <div class="consensus-label">{{ consensusLabel() }}</div>
-          <div class="consensus-meter-track">
-            <div
-              class="consensus-meter-fill"
-              [style.width.%]="aggregate()!.consensusStrength * 100"
-            ></div>
-          </div>
-        </div>
-      </div>
+      @if (people() === 0) {
+        <p>No one has responded yet.</p>
+      } @else {
+        <p>
+          {{ people() === 1 ? '1 person has' : people() + ' people have' }} responded.
+          {{ agreement() }}
+        </p>
+        <ul>
+          @for (entry of values(); track entry.label) {
+            <li>
+              <span>{{ entry.label }}</span>
+              <progress
+                [value]="entry.count"
+                [max]="largest()"
+                [attr.aria-label]="entry.label"
+              ></progress>
+              <span>{{ entry.count }}</span>
+            </li>
+          }
+        </ul>
+      }
     }
   `,
-  styles: [
-    `
-      .feedback-aggregate {
-        display: flex;
-        flex-direction: column;
-        gap: 0.75rem;
-        font-size: 0.875rem;
-      }
+  styles: `
+    :host {
+      display: block;
+    }
 
-      .aggregate-summary {
-        font-weight: 600;
-      }
+    p,
+    ul {
+      margin: 0;
+      padding: 0;
+    }
 
-      .type-breakdown {
-        color: var(--text-secondary, #666);
-      }
+    ul {
+      display: grid;
+      gap: var(--el-space-2xs);
+      max-inline-size: 28rem;
+      padding-block-start: var(--el-space-xs);
+      list-style: none;
+    }
 
-      .value-distribution {
-        display: flex;
-        flex-direction: column;
-        gap: 0.375rem;
-      }
+    li {
+      display: grid;
+      grid-template-columns: 9rem 1fr 2rem;
+      align-items: center;
+      gap: var(--el-space-xs);
+      font-size: 0.875rem;
+    }
 
-      .value-row {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      .value-label {
-        min-width: 5rem;
-        text-transform: capitalize;
-      }
-
-      .value-bar-track {
-        flex: 1;
-        height: 0.5rem;
-        background: var(--surface-variant, #e0e0e0);
-        border-radius: 0.25rem;
-        overflow: hidden;
-      }
-
-      .value-bar-fill {
-        height: 100%;
-        background: var(--primary, #4a6fa5);
-        border-radius: 0.25rem;
-        transition: width 0.3s ease;
-      }
-
-      .value-count {
-        min-width: 5rem;
-        text-align: right;
-        font-size: 0.75rem;
-        color: var(--text-secondary, #666);
-      }
-
-      .consensus-section {
-        display: flex;
-        flex-direction: column;
-        gap: 0.25rem;
-      }
-
-      .consensus-label {
-        font-size: 0.75rem;
-        font-weight: 500;
-        color: var(--text-secondary, #666);
-      }
-
-      .consensus-meter-track {
-        height: 0.375rem;
-        background: var(--surface-variant, #e0e0e0);
-        border-radius: 0.1875rem;
-        overflow: hidden;
-      }
-
-      .consensus-meter-fill {
-        height: 100%;
-        background: linear-gradient(90deg, #a8d5a2, #4caf50);
-        border-radius: 0.1875rem;
-        transition: width 0.3s ease;
-      }
-    `,
-  ],
+    progress {
+      inline-size: 100%;
+      accent-color: var(--el-action);
+    }
+  `,
 })
-export class FeedbackAggregateComponent implements OnInit {
-  entityType = input.required<string>();
-  entityId = input.required<string>();
-
-  aggregate = signal<SignalAggregateView | null>(null);
+export class FeedbackAggregateComponent {
+  readonly entityType = input.required<string>();
+  readonly entityId = input.required<string>();
+  /** Raise it to read the numbers again. */
+  readonly refresh = input(0);
 
   private readonly governanceApi = inject(GovernanceApiService);
 
-  ngOnInit(): void {
-    // Angular never awaits ngOnInit, so returning a promise from it silently
-    // discards the result. Delegate and mark the hand-off explicitly.
-    void this.initialize();
+  readonly aggregate = signal<SignalAggregateView | null>(null);
+
+  // The node writes these as plain JSON numbers whatever the type says.
+  readonly people = computed(() => Number(this.aggregate()?.uniqueParticipants ?? 0));
+
+  readonly agreement = computed(() => {
+    const aggregate = this.aggregate();
+    if (!aggregate || this.people() < 2) return '';
+    if (aggregate.consensusStrength < 0.3) return 'They see it differently.';
+    return aggregate.consensusStrength <= 0.7 ? 'Some of them agree.' : 'Most of them agree.';
+  });
+
+  readonly values = computed(() =>
+    Object.entries(this.aggregate()?.byValue ?? {})
+      .map(([value, count]) => ({
+        // A graduated answer carries its question before a colon.
+        label: plainWords(value.slice(value.indexOf(':') + 1)),
+        count: Number(count ?? 0),
+      }))
+      .filter(({ count }) => count > 0)
+      .sort((a, b) => b.count - a.count)
+  );
+
+  readonly largest = computed(() => this.values()[0]?.count ?? 1);
+
+  constructor() {
+    effect(() => {
+      this.refresh();
+      void this.load(this.entityType(), this.entityId());
+    });
   }
 
-  private async initialize(): Promise<void> {
-    try {
-      const result = await this.governanceApi.getSignalAggregate(
-        this.entityType(),
-        this.entityId()
-      );
-      this.aggregate.set(result);
-    } catch {
-      // null aggregate keeps the panel hidden
-    }
-  }
-
-  toNumber(value: bigint): number {
-    return Number(value);
-  }
-
-  typeBreakdown(): { label: string; count: number }[] {
-    const agg = this.aggregate();
-    if (!agg) return [];
-    return Object.entries(agg.byType)
-      .filter(([, v]) => v !== undefined)
-      .map(([label, count]) => ({ label, count: Number(count!) }));
-  }
-
-  typeBreakdownText(): string {
-    return this.typeBreakdown()
-      .map(e => `${e.count} ${e.label}`)
-      .join(' \u00b7 ');
-  }
-
-  valueDistribution(): { label: string; count: number; percentage: number }[] {
-    const agg = this.aggregate();
-    if (!agg) return [];
-    const total = Number(agg.totalSignals);
-    if (total === 0) return [];
-    return Object.entries(agg.byValue)
-      .filter(([, v]) => v !== undefined)
-      .map(([label, count]) => {
-        const n = Number(count!);
-        return { label, count: n, percentage: (n / total) * 100 };
-      });
-  }
-
-  consensusLabel(): string {
-    const agg = this.aggregate();
-    if (!agg) return '';
-    const strength = agg.consensusStrength;
-    if (strength < 0.3) return 'Diverse views';
-    if (strength <= 0.7) return 'Mixed opinions';
-    return 'Strong consensus';
+  private async load(entityType: string, entityId: string): Promise<void> {
+    const aggregate = await this.governanceApi
+      .getSignalAggregate(entityType, entityId)
+      .catch(() => null);
+    if (this.entityId() === entityId) this.aggregate.set(aggregate);
   }
 }

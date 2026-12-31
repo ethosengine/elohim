@@ -137,6 +137,34 @@ describe('<elohim-graduated-feedback>', () => {
     expect(callbackData).to.exist;
   });
 
+  it('waits for a host that is still saving, and lets the person try again when it was not kept', async () => {
+    const el = await fixture<ElohimGraduatedFeedback>(html`
+      <elohim-graduated-feedback entity-id="garden-club"></elohim-graduated-feedback>
+    `);
+    expect(el.entityId).to.equal('garden-club');
+    el.addEventListener('feedback-submit', e => e.preventDefault());
+    const inside = (id: string) =>
+      el.shadowRoot!.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+    inside('position-useful').click();
+    await elementUpdated(el);
+    const button = inside('submit-feedback-btn');
+
+    button.click();
+    await elementUpdated(el);
+    expect(button.disabled).to.be.true;
+    expect(el.hasSubmitted).to.be.false;
+
+    el.settle(false);
+    await elementUpdated(el);
+    expect(button.disabled).to.be.false;
+    expect(button.textContent).to.contain('Submit');
+    expect(inside('position-useful').getAttribute('aria-checked')).to.equal('true');
+
+    button.click();
+    el.settle(true);
+    expect(el.hasSubmitted).to.be.true;
+  });
+
   it('shows community distribution bar when distribution + totalResponses are set', async () => {
     const el = await fixture<ElohimGraduatedFeedback>(html`
       <elohim-graduated-feedback

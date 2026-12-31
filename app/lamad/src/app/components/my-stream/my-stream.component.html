@@ -1,97 +1,86 @@
-<section class="my-stream" aria-labelledby="my-stream-title">
-  <header class="stream-header">
-    <div>
-      <h1 id="my-stream-title">My stream</h1>
-      <p class="stream-lede">
-        What you have looked at, kept on your node; not shared with other peers.
-      </p>
-    </div>
+<div class="my-stream el-page">
+  <elohim-page-header>
+    <a slot="back" routerLink="/me">Your learning</a>
+    <h1 slot="heading">Your stream</h1>
+    <p slot="purpose" class="stream-lede">
+      What you have looked at, kept on your node; not shared with other peers.
+    </p>
+  </elohim-page-header>
+
+  @if (view()) {
     <div class="stream-controls">
-      <label for="stream-lens-select">Lens</label>
+      <label for="stream-lens-select">Show</label>
       <select
         id="stream-lens-select"
         data-testid="stream-lens"
         [value]="lens()"
         (change)="onLensChange($event)"
       >
-        @for (option of lenses; track option) {
-          <option [value]="option" [selected]="option === lens()">
-            {{ option }}
-          </option>
+        @for (option of lenses; track option.id) {
+          <option [value]="option.id" [selected]="option.id === lens()">{{ option.label }}</option>
         }
       </select>
     </div>
-  </header>
-
-  @switch (state().status) {
-    @case ('loading') {
-      <p class="stream-status" role="status">Reading your stream…</p>
-    }
-    @case ('signed-out') {
-      <p class="stream-status" role="status" data-testid="stream-signed-out">
-        Sign in to see your stream. What you read is kept for you alone, so your
-        node only shows this to you.
-      </p>
-    }
-    @case ('error') {
-      <p class="stream-status" role="alert" data-testid="stream-error">
-        Your stream could not be read from your node right now.
-      </p>
-    }
   }
 
-  @if (state(); as current) {
-    @if (current.status === 'ready') {
-      <p class="stream-provenance" data-testid="stream-provenance">
-        Arranged by the recipe
-        <strong>{{ current.view.recipe.name }}</strong>
-        <code class="recipe-cid">{{ current.view.recipe.cid }}</code>
-        <span class="provenance-sep" aria-hidden="true">·</span>
-        lens
-        <strong>{{ current.view.lens }}</strong>
-        <span class="provenance-sep" aria-hidden="true">·</span>
-        window {{ current.view.window }}
-      </p>
-
-      @if (current.view.entries.length === 0) {
-        <p class="stream-empty" data-testid="stream-empty">
-          Nothing witnessed in the last {{ current.view.window }} under the
-          {{ current.view.lens }} lens.
-        </p>
-      } @else {
-        <ol class="stream-entries">
-          @for (entry of current.view.entries; track $index) {
-            <li class="stream-entry" data-testid="stream-entry">
-              @if (eprHref(entry.subjectCid); as href) {
-                <a class="entry-title" [attr.href]="href">{{ label(entry) }}</a>
-              } @else {
-                <span class="entry-title">{{ label(entry) }}</span>
-              }
-              <span class="entry-meta">
-                <time [attr.datetime]="isoOf(entry.observedAt)">
-                  {{ entry.observedAt * 1000 | date: 'medium' }}
-                </time>
-                <span class="entry-measure">
-                  <span class="visually-hidden">dwell</span>
-                  {{ formatDwell(entry.dwellMs) }}
-                </span>
-                <span class="entry-measure">
-                  <span class="visually-hidden">scrolled to</span>
-                  {{ entry.scrollDepthPct }}%
-                </span>
-              </span>
-            </li>
+  @if (view()?.entries?.length) {
+    <p class="stream-count">
+      {{ view()!.totalCount }} {{ view()!.totalCount === 1 ? 'record' : 'records' }} from the last
+      {{ windowWords() }}, newest first
+    </p>
+    <ol class="stream-entries">
+      @for (entry of view()!.entries; track $index) {
+        <li class="stream-entry" data-testid="stream-entry">
+          @if (eprHref(entry.subjectCid); as href) {
+            <a class="entry-title" [attr.href]="href">{{ label(entry) }}</a>
+          } @else {
+            <span class="entry-title">{{ label(entry) }}</span>
           }
-        </ol>
+          <span class="entry-meta">
+            <time [attr.datetime]="isoOf(entry.observedAt)">
+              {{ entry.observedAt * 1000 | date: 'medium' }}
+            </time>
+            <span>open for {{ formatDwell(entry.dwellMs) }}</span>
+            <span>read to {{ entry.scrollDepthPct }}%</span>
+          </span>
+        </li>
       }
+    </ol>
+  } @else {
+    <elohim-state-panel
+      [attr.state]="panel().state"
+      [attr.data-testid]="panel().testid"
+      (retry)="reload()"
+    >
+      <h2 slot="heading">{{ panel().heading }}</h2>
+      @if (panel().words) {
+        <p>{{ panel().words }}</p>
+      }
+      @if (state().status === 'signed-out') {
+        <a slot="action" [attr.href]="signInHref">Sign in</a>
+      }
+    </elohim-state-panel>
+  }
 
-      @if (current.view.omissions.length > 0) {
-        <ul class="stream-omissions" aria-label="What this view leaves out">
-          @for (line of current.view.omissions; track line) {
+  @if (view(); as current) {
+    <details class="stream-provenance" data-testid="stream-provenance">
+      <summary>How this list was made</summary>
+      <p>
+        Your node arranged it by the recipe
+        <strong>{{ current.recipe.name }}</strong>
+        , showing
+        <strong>{{ current.lens }}</strong>
+        over the last {{ windowWords() }}. The recipe's content address is
+        <code>{{ current.recipe.cid }}</code>
+      </p>
+      @if (current.omissions.length > 0) {
+        <p id="stream-omissions-title">What it leaves out or cannot vouch for:</p>
+        <ul aria-labelledby="stream-omissions-title">
+          @for (line of current.omissions; track line) {
             <li data-testid="stream-omission">{{ line }}</li>
           }
         </ul>
       }
-    }
+    </details>
   }
-</section>
+</div>

@@ -42,7 +42,7 @@ export class ElohimAgentService {
 
   constructor() {
     // Register MockBackend as default fallback.
-    // NativeBackend is registered lazily by ElohimConfigComponent
+    // NativeBackend is registered lazily by DoorwayElohimConfigComponent
     // when native backend is selected, to avoid network calls at init time.
     this.catalog.register(new MockBackend());
   }

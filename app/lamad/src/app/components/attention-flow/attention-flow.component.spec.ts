@@ -1,77 +1,80 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { RouterModule } from '@angular/router';
-import { of } from 'rxjs';
-import { vi } from 'vitest';
+import { provideRouter } from '@angular/router';
+
+import { of, throwError } from 'rxjs';
+import { vi, type Mock } from 'vitest';
+
+import { LAMAD_STORAGE_CLIENT } from '../../interfaces/storage.interface';
 
 import { AttentionFlowComponent } from './attention-flow.component';
-import { EventService } from '@elohim/rea-runtime';
-import { LAMAD_AGENT, type ILamadAgent } from '../../interfaces/agent.interface';
+
+const seen = (subjectCid: string, observedAt: number, title?: string) => ({
+  observedAt,
+  kind: 'lamad:content-viewed',
+  subjectCid,
+  title,
+  dwellMs: 4000,
+  scrollDepthPct: 50,
+});
+
+/** As the node answers: the newest first. */
+const ENTRIES = [
+  seen('concept-care', 1_790_000_300),
+  seen('concept-trust', 1_790_000_200, 'What trust is'),
+  seen('concept-care', 1_790_000_100),
+];
 
 describe('AttentionFlowComponent', () => {
-  let component: AttentionFlowComponent;
   let fixture: ComponentFixture<AttentionFlowComponent>;
+  let getObservationStream: Mock;
 
-  const mockEvents = [
-    {
-      id: 'evt-1',
-      lamadEventType: 'content-view',
-      contentId: 'concept-trust',
-      createdAt: '2026-04-01T10:00:00Z',
-    },
-    {
-      id: 'evt-2',
-      lamadEventType: 'content-view',
-      contentId: 'concept-governance',
-      createdAt: '2026-04-01T11:00:00Z',
-    },
-    {
-      id: 'evt-3',
-      lamadEventType: 'content-complete',
-      contentId: 'concept-trust',
-      createdAt: '2026-04-01T10:15:00Z',
-    },
-  ];
+  const page = (): HTMLElement => fixture.nativeElement as HTMLElement;
+  const panel = (): HTMLElement | null => page().querySelector('elohim-state-panel');
+  const rows = (): HTMLElement[] =>
+    Array.from(page().querySelectorAll<HTMLElement>('[data-testid="attention-event"]'));
 
-  beforeEach(async () => {
-    const mockEventService = {
-      getRecentEvents: vi.fn().mockReturnValue(of(mockEvents)),
-    };
-    const mockAgentService = {
-      getCurrentAgentId: vi.fn().mockReturnValue('agent-maya-123'),
-    };
-
-    await TestBed.configureTestingModule({
-      imports: [AttentionFlowComponent, RouterModule.forRoot([])],
+  function open(): void {
+    TestBed.configureTestingModule({
+      imports: [AttentionFlowComponent],
       providers: [
-        { provide: EventService, useValue: mockEventService },
-        { provide: LAMAD_AGENT, useValue: mockAgentService },
+        provideRouter([]),
+        { provide: LAMAD_STORAGE_CLIENT, useValue: { getObservationStream } },
       ],
-    }).compileComponents();
-
+    });
     fixture = TestBed.createComponent(AttentionFlowComponent);
-    component = fixture.componentInstance;
     fixture.detectChanges();
+  }
+
+  beforeEach(() => {
+    getObservationStream = vi.fn(() => of({ entries: ENTRIES }));
   });
 
-  it('creates', () => {
-    expect(component).toBeTruthy();
+  it('lists each thing opened once, latest first, by name and never by id', () => {
+    open();
+    expect(rows().map(row => row.querySelector('a')?.getAttribute('href'))).toEqual([
+      '/epr/concept-care',
+      '/epr/concept-trust',
+    ]);
+    expect(rows()[0].textContent).toContain('Something whose name has not arrived');
+    expect(rows()[1].textContent).toContain('What trust is');
+    expect(page().textContent).not.toContain('concept-');
   });
 
-  it('loads recent attention events', () => {
-    expect(component.events.length).toBe(3);
+  it('asks a visitor to sign in', () => {
+    getObservationStream.mockReturnValue(of(null));
+    open();
+    expect(panel()?.getAttribute('state')).toBe('not-permitted');
+    expect(panel()?.querySelector('a')?.getAttribute('href')).toContain('/identity/login');
   });
 
-  it('calculates unique content count', () => {
-    expect(component.uniqueContentCount).toBe(2);
-  });
+  it('never reads a failed answer as an empty history', () => {
+    getObservationStream.mockReturnValue(throwError(() => new Error('offline')));
+    open();
+    expect(panel()?.getAttribute('state')).toBe('could-not-load');
 
-  it('returns correct icon for content-view', () => {
-    expect(component.getEventIcon({ lamadEventType: 'content-view' } as any)).toBe('visibility');
-  });
-
-  it('returns correct label for content-complete', () => {
-    expect(component.getEventLabel({ lamadEventType: 'content-complete' } as any)).toBe(
-      'Completed',
-    );
+    getObservationStream.mockReturnValue(of({ entries: [] }));
+    panel()!.dispatchEvent(new Event('retry'));
+    fixture.detectChanges();
+    expect(panel()?.getAttribute('state')).toBe('empty');
   });
 });

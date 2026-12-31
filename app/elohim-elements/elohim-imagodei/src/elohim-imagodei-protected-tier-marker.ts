@@ -52,16 +52,16 @@ export class ElohimImagodeiProtectedTierMarker extends CapabilityAwareElement(Li
       border-radius: 999px;
       font-size: 0.75rem;
       font-weight: 600;
-      background: var(--elohim-color-protected-bg, #fef3c7);
-      color: var(--elohim-color-protected-fg, #92400e);
-      border: 1.5px solid var(--elohim-color-protected-border, #f59e0b);
+      background: var(--elohim-color-protected-bg, var(--el-caution-soft, Canvas));
+      color: var(--elohim-color-protected-fg, var(--el-caution, CanvasText));
+      border: 1.5px solid var(--elohim-color-protected-border, var(--el-caution-line, CanvasText));
       white-space: nowrap;
     }
 
     .unknown {
-      background: var(--elohim-color-surface-2, #eee);
-      color: var(--elohim-color-fg-2, #555);
-      border-color: var(--elohim-color-border, #ccc);
+      background: var(--elohim-color-surface-2, var(--el-surface-2, Canvas));
+      color: var(--elohim-color-fg-2, var(--el-text-muted, CanvasText));
+      border-color: var(--elohim-color-border, var(--el-border, GrayText));
     }
   `;
 

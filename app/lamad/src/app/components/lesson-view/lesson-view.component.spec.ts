@@ -30,11 +30,8 @@ class MockExplorationSidebarComponent {
   @Output() exploreInGraph = new EventEmitter<void>();
 }
 
-// Note: EprRelationshipsPanelComponent, GateFeedbackTriggerComponent, and
-// FeedbackMechanismGatewayComponent were removed in Slice 2.2b — replaced
-// with <elohim-epr-relationships-panel>, <elohim-gate-feedback-trigger>,
-// and <elohim-feedback-mechanism-gateway> Lit elements. CUSTOM_ELEMENTS_SCHEMA
-// on the component handles the unknown tags during tests.
+// <elohim-epr-relationships-panel> and <elohim-feedback-mechanism-gateway> are Lit
+// elements. CUSTOM_ELEMENTS_SCHEMA on the component handles the unknown tags during tests.
 
 // Mock renderer component
 @Component({
@@ -52,7 +49,11 @@ describe('LessonViewComponent', () => {
   let component: LessonViewComponent;
   let fixture: ComponentFixture<LessonViewComponent>;
   let rendererRegistrySpy: any;
-  let governanceApiSpy: { getMechanismSelection: Mock; getAccumulationStatus: Mock };
+  let governanceApiSpy: {
+    getMechanismSelection: Mock;
+    getAccumulationStatus: Mock;
+  };
+  let eprNavSpy: { navigate: Mock; ownsPath: Mock; recordHandoff: Mock };
 
   const mockContent: ContentNode = {
     id: 'test-concept',
@@ -81,6 +82,11 @@ describe('LessonViewComponent', () => {
       getRenderer: vi.fn(),
     };
     rendererRegistrySpy.getRenderer.mockReturnValue(null);
+    eprNavSpy = {
+      navigate: vi.fn(),
+      ownsPath: vi.fn(() => true),
+      recordHandoff: vi.fn(),
+    };
     governanceApiSpy = {
       getMechanismSelection: vi.fn().mockResolvedValue({ level: 1, renderTarget: 'angular' }),
       getAccumulationStatus: vi.fn().mockResolvedValue({
@@ -101,22 +107,26 @@ describe('LessonViewComponent', () => {
           useValue: {
             resolve: vi.fn().mockReturnValue(of(null)),
             resolveUrl: vi.fn().mockReturnValue({ ref: {}, url: '', route: null }),
-            resolveEprHead: vi.fn().mockReturnValue(of({
-              version: 1,
-              id: 'test-concept',
-              content: 'bafk-test',
-              lamad: { title: 'Test', contentType: 'concept' },
-              shefa: {},
-              qahal: {},
-              relationships: [{ type: 'TEACHES', target: 'bar' }],
-            })),
-            resolveInContext: vi.fn().mockReturnValue({ route: null, href: '/epr/bar', resolution: 'standalone' }),
+            resolveEprHead: vi.fn().mockReturnValue(
+              of({
+                version: 1,
+                id: 'test-concept',
+                content: 'bafk-test',
+                lamad: { title: 'Test', contentType: 'concept' },
+                shefa: {},
+                qahal: {},
+                relationships: [{ type: 'TEACHES', target: 'bar' }],
+              })
+            ),
+            resolveInContext: vi
+              .fn()
+              .mockReturnValue({ route: null, href: '/epr/bar', resolution: 'standalone' }),
             resolveBlobUrl: vi.fn().mockReturnValue(''),
           },
         },
         {
           provide: LAMAD_EPR_NAV,
-          useValue: { navigate: vi.fn(), ownsPath: vi.fn(() => true), recordHandoff: vi.fn() },
+          useValue: eprNavSpy,
         },
       ],
     })
@@ -149,10 +159,19 @@ describe('LessonViewComponent', () => {
       await fixture.whenStable();
       fixture.detectChanges();
 
-      expect(governanceApiSpy.getMechanismSelection).toHaveBeenCalledWith('content', 'test-concept');
+      expect(governanceApiSpy.getMechanismSelection).toHaveBeenCalledWith(
+        'content',
+        'test-concept'
+      );
       const gateway = (fixture.nativeElement as HTMLElement).querySelector(
         'elohim-feedback-mechanism-gateway'
-      ) as (HTMLElement & { selection: unknown; accumulationStatus: unknown; loading: boolean }) | null;
+      ) as
+        | (HTMLElement & {
+            selection: unknown;
+            accumulationStatus: unknown;
+            loading: boolean;
+          })
+        | null;
       expect(gateway).toBeTruthy();
       expect(gateway!.selection).toEqual({ level: 1, renderTarget: 'angular' });
       expect(gateway!.accumulationStatus).toEqual({
@@ -161,6 +180,25 @@ describe('LessonViewComponent', () => {
         settled: true,
       });
       expect(gateway!.loading).toBe(false);
+    });
+
+    it('sends a concern, and a look at where people differ, to the pages that do them', async () => {
+      fixture.componentRef.setInput('content', mockContent);
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+      const page = fixture.nativeElement as HTMLElement;
+
+      const concern = page.querySelector('[data-testid="lesson-feedback-trigger"]');
+      expect(concern?.textContent?.trim()).toBe('Raise a concern');
+      expect(concern?.getAttribute('href')).toBe('/epr/test-concept#governed');
+
+      page
+        .querySelector('elohim-feedback-mechanism-gateway')!
+        .dispatchEvent(new CustomEvent('sensemaking-navigate'));
+      expect(eprNavSpy.navigate).toHaveBeenCalledWith(
+        '/community/governance/sensemaking?entityType=content&entityId=test-concept'
+      );
     });
 
     it('omits the gateway when no governance view resolves', async () => {
@@ -238,13 +276,6 @@ describe('LessonViewComponent', () => {
       const compiled = fixture.nativeElement as HTMLElement;
       const badge = compiled.querySelector('.content-type-badge');
       expect(badge?.textContent).toContain('Concept');
-    });
-
-    it('should display tags (max 3)', () => {
-      fixture.detectChanges();
-      const compiled = fixture.nativeElement as HTMLElement;
-      const tags = compiled.querySelectorAll('.tag');
-      expect(tags.length).toBeLessThanOrEqual(3);
     });
 
     it('should use fallback for content without description', () => {
@@ -328,9 +359,9 @@ describe('LessonViewComponent', () => {
       expect(component.getContentTypeLabel()).toBe('Simulation');
     });
 
-    it('should return content type for unknown types', () => {
+    it('puts an unknown type in words', () => {
       component.content = { ...mockContent, contentType: 'custom-type' as any };
-      expect(component.getContentTypeLabel()).toBe('custom-type');
+      expect(component.getContentTypeLabel()).toBe('Custom type');
     });
 
     it('should handle discovery-assessment type', () => {
@@ -397,7 +428,7 @@ describe('LessonViewComponent', () => {
 
     it('should pass the content id to the sidebar', () => {
       const sidebar = fixture.debugElement.children[0].query(
-        el => el.name === 'app-exploration-sidebar',
+        el => el.name === 'app-exploration-sidebar'
       );
       expect(sidebar).toBeTruthy();
       const sidebarInstance = sidebar.componentInstance as MockExplorationSidebarComponent;
@@ -411,7 +442,7 @@ describe('LessonViewComponent', () => {
 
     it('should two-way bind the open state through the sidebar', () => {
       const sidebar = fixture.debugElement.children[0].query(
-        el => el.name === 'app-exploration-sidebar',
+        el => el.name === 'app-exploration-sidebar'
       );
       const sidebarInstance = sidebar.componentInstance as MockExplorationSidebarComponent;
 
@@ -425,7 +456,7 @@ describe('LessonViewComponent', () => {
     it('should re-emit exploreContent from the sidebar', () =>
       new Promise<void>(done => {
         const sidebar = fixture.debugElement.children[0].query(
-          el => el.name === 'app-exploration-sidebar',
+          el => el.name === 'app-exploration-sidebar'
         );
         const sidebarInstance = sidebar.componentInstance as MockExplorationSidebarComponent;
 
@@ -440,7 +471,7 @@ describe('LessonViewComponent', () => {
     it('should re-emit exploreInGraph from the sidebar', () =>
       new Promise<void>(done => {
         const sidebar = fixture.debugElement.children[0].query(
-          el => el.name === 'app-exploration-sidebar',
+          el => el.name === 'app-exploration-sidebar'
         );
         const sidebarInstance = sidebar.componentInstance as MockExplorationSidebarComponent;
 
@@ -728,31 +759,28 @@ describe('LessonViewComponent', () => {
   });
 
   describe('edge cases', () => {
-    it('should handle content with no tags', () => {
-      component.content = { ...mockContent, tags: [] };
-      fixture.detectChanges();
-      const compiled = fixture.nativeElement as HTMLElement;
-      const tags = compiled.querySelectorAll('.tag');
-      expect(tags.length).toBe(0);
-    });
-
-    it('should handle content with many tags (show only 3)', () => {
+    it('does not print the tags a record is filed under', () => {
       component.content = {
         ...mockContent,
-        tags: ['tag1', 'tag2', 'tag3', 'tag4', 'tag5'],
+        tags: ['policy_maker', 'generated'],
       };
       fixture.detectChanges();
-      const compiled = fixture.nativeElement as HTMLElement;
-      const tags = compiled.querySelectorAll('.tag');
-      expect(tags.length).toBe(3);
+      expect(fixture.nativeElement.textContent).not.toContain('policy_maker');
     });
 
-    it('should use content id as fallback title', () => {
+    it('says who can see it only when the record does', () => {
+      component.content = mockContent;
+      fixture.detectChanges();
+      const reach = fixture.nativeElement.querySelector('[data-testid="lesson-reach-badge"]');
+      expect(reach.textContent).toContain('Who can see this is not recorded');
+    });
+
+    it('never shows an id as the title', () => {
       component.content = { ...mockContent, title: undefined as any };
       fixture.detectChanges();
       const compiled = fixture.nativeElement as HTMLElement;
       const title = compiled.querySelector('.lesson-title');
-      expect(title?.textContent).toContain('test-concept');
+      expect(title?.textContent).toContain('A lesson with no name yet');
     });
 
     it('should handle renderer that does not support embedded mode', fakeAsync(() => {
@@ -899,21 +927,25 @@ describe('LessonViewComponent', () => {
       tick();
       fixture.detectChanges();
 
-      const panel = fixture.nativeElement.querySelector('[data-testid="lesson-relationships-panel"]');
+      const panel = fixture.nativeElement.querySelector(
+        '[data-testid="lesson-relationships-panel"]'
+      );
       expect(panel).toBeTruthy();
     }));
 
     it('does not render the panel when there are no relationships', fakeAsync(() => {
       const eprResolverSpy = TestBed.inject(LAMAD_EPR_RESOLVER);
-      (eprResolverSpy.resolveEprHead as Mock).mockReturnValue(of({
-        version: 1,
-        id: 'test-concept',
-        content: 'bafk-test',
-        lamad: { title: 'Test', contentType: 'concept' },
-        shefa: {},
-        qahal: {},
-        relationships: [],
-      }));
+      (eprResolverSpy.resolveEprHead as Mock).mockReturnValue(
+        of({
+          version: 1,
+          id: 'test-concept',
+          content: 'bafk-test',
+          lamad: { title: 'Test', contentType: 'concept' },
+          shefa: {},
+          qahal: {},
+          relationships: [],
+        })
+      );
 
       component.content = mockContent;
       component.ngOnChanges({
@@ -928,7 +960,9 @@ describe('LessonViewComponent', () => {
       tick();
       fixture.detectChanges();
 
-      const panel = fixture.nativeElement.querySelector('[data-testid="lesson-relationships-panel"]');
+      const panel = fixture.nativeElement.querySelector(
+        '[data-testid="lesson-relationships-panel"]'
+      );
       expect(panel).toBeNull();
     }));
   });

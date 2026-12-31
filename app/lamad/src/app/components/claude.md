@@ -10,11 +10,12 @@ UI components for learning experience.
 | `lamad-layout/` | Shell | Session human UI, upgrade prompts |
 | `path-overview/` | `/lamad/path/:id` | Path landing with step list |
 | `path-navigator/` | `/lamad/path/:id/step/:idx` | Step-by-step learning player |
-| `content-viewer/` | `/lamad/resource/:id` | Direct content access |
+| `legacy-resource-redirect/` | `/lamad/resource/:id` | Old address; leads to `/epr/:id` |
+| `content-editor-page/` | `/lamad/resource/:id/edit` | Content editor (signed in) |
 | `graph-explorer/` | `/lamad/explore` | D3.js knowledge graph |
-| `profile-page/` | `/lamad/me` | Human profile view |
-| `meaning-map/` | - | Card view for discovery |
-| `search/` | - | Content search interface |
+| `learner-dashboard/` | `/lamad/me` | What you started, learned, and what is due again |
+| `my-stream/` | `/lamad/me/stream` | What you looked at, kept on your own node |
+| `search/` | `/lamad/search` | Content search interface |
 
 ## Design Guidelines
 
@@ -33,12 +34,11 @@ UI components for learning experience.
 ### Test Attributes
 
 ```html
-data-cy="prev-button"
-data-cy="next-button"
-data-cy="complete-button"
-data-cy="step-list"
+data-testid="path-nav-prev"
+data-testid="path-nav-next"
+data-testid="path-nav-mark-complete"
 ```
 
 ## CSS Budget
 
-Content-viewer and lamad-layout exceed 6kb limit - cleanup needed.
+A component's styles warn above 10 kB and fail above 35 kB (`app/lamad/angular.json`).

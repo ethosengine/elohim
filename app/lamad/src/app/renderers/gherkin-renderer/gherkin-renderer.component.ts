@@ -48,34 +48,28 @@ interface GherkinFeature {
   imports: [CommonModule],
   template: `
     <div class="gherkin-container" [class.embedded]="embedded" *ngIf="feature">
-      <!-- Feature Header -->
       <header class="feature-header" *ngIf="feature.name">
-        <div class="feature-tags" *ngIf="feature.tags.length">
-          <span class="tag" *ngFor="let tag of feature.tags">{{ tag }}</span>
-        </div>
-        <h1 class="feature-title">
-          <span class="keyword">Feature:</span>
-          {{ feature.name }}
-        </h1>
-        <p class="feature-description" *ngIf="feature.description">
+        <h2 class="feature-title" *ngIf="!titleRepeats">{{ feature.name }}</h2>
+        <p class="feature-description" *ngIf="feature.description && !descriptionRepeats">
           {{ feature.description }}
         </p>
-        <div class="feature-stats">
-          <span class="stat">
-            {{ feature.scenarios.length }} scenario{{ feature.scenarios.length !== 1 ? 's' : '' }}
-          </span>
-          <span class="stat" *ngIf="totalSteps > 0">{{ totalSteps }} steps</span>
-        </div>
+        <p class="feature-stats">
+          {{ feature.scenarios.length }}
+          {{ feature.scenarios.length === 1 ? 'scenario' : 'scenarios' }}
+          <ng-container *ngIf="totalSteps > 0">
+            · {{ totalSteps }} {{ totalSteps === 1 ? 'step' : 'steps' }}
+          </ng-container>
+        </p>
+        <ng-container
+          *ngTemplateOutlet="tagsTemplate; context: { tags: feature.tags }"
+        ></ng-container>
       </header>
 
-      <!-- Background (if present) -->
       <section class="background-section" *ngIf="feature.background">
-        <div class="scenario-header">
-          <h2 class="scenario-title">
-            <span class="keyword">Background:</span>
-            {{ feature.background.name }}
-          </h2>
-        </div>
+        <h3 class="scenario-title">
+          <span class="keyword">Background</span>
+          {{ feature.background.name }}
+        </h3>
         <div class="steps">
           <ng-container *ngFor="let step of feature.background.steps">
             <ng-container *ngTemplateOutlet="stepTemplate; context: { step: step }"></ng-container>
@@ -83,27 +77,27 @@ interface GherkinFeature {
         </div>
       </section>
 
-      <!-- Scenarios -->
-      <section
-        class="scenario-section"
-        *ngFor="let scenario of feature.scenarios; let i = index"
-        [class.collapsed]="scenario.collapsed"
-      >
-        <div class="scenario-header" (click)="toggleScenario(i)">
-          <div class="scenario-tags" *ngIf="scenario.tags.length">
-            <span class="tag" *ngFor="let tag of scenario.tags">{{ tag }}</span>
-          </div>
-          <h2 class="scenario-title">
-            <span class="expand-icon">
-              <elohim-icon
-                [attr.name]="scenario.collapsed ? 'chevron_right' : 'expand_more'"
-              ></elohim-icon>
+      <section class="scenario-section" *ngFor="let scenario of feature.scenarios; let i = index">
+        <h3 class="scenario-title">
+          <button
+            type="button"
+            class="scenario-header"
+            [attr.aria-expanded]="!scenario.collapsed"
+            (click)="toggleScenario(i)"
+          >
+            <elohim-icon
+              class="scenario-chevron"
+              [attr.name]="scenario.collapsed ? 'chevron_right' : 'expand_more'"
+            ></elohim-icon>
+            <span class="scenario-name">
+              <span class="keyword">{{ getScenarioKeyword(scenario.type) }}</span>
+              {{ scenario.name }}
             </span>
-            <span class="keyword">{{ getScenarioKeyword(scenario.type) }}:</span>
-            {{ scenario.name }}
-          </h2>
-          <span class="step-count">{{ scenario.steps.length }} steps</span>
-        </div>
+            <span class="step-count">
+              {{ scenario.steps.length }} {{ scenario.steps.length === 1 ? 'step' : 'steps' }}
+            </span>
+          </button>
+        </h3>
 
         <div class="scenario-body" *ngIf="!scenario.collapsed">
           <div class="steps">
@@ -114,17 +108,22 @@ interface GherkinFeature {
             </ng-container>
           </div>
 
-          <!-- Examples table for Scenario Outline -->
-          <div class="examples" *ngIf="scenario.examples?.length">
-            <div class="example-block" *ngFor="let example of scenario.examples">
-              <h3 class="example-title">
-                <span class="keyword">Examples:</span>
-                {{ example.name }}
-              </h3>
-              <table class="data-table" *ngIf="example.table.length">
+          <div class="examples" *ngFor="let example of scenario.examples">
+            <h4 class="example-title">
+              <span class="keyword">Examples</span>
+              {{ example.name }}
+            </h4>
+            <div
+              class="table-wrapper"
+              tabindex="0"
+              role="group"
+              aria-label="Examples table"
+              *ngIf="example.table.length"
+            >
+              <table class="data-table">
                 <thead>
                   <tr>
-                    <th *ngFor="let cell of example.table[0]">{{ cell }}</th>
+                    <th scope="col" *ngFor="let cell of example.table[0]">{{ cell }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -135,35 +134,60 @@ interface GherkinFeature {
               </table>
             </div>
           </div>
+
+          <ng-container
+            *ngTemplateOutlet="tagsTemplate; context: { tags: scenario.tags }"
+          ></ng-container>
         </div>
       </section>
 
-      <!-- Step Template -->
+      <ng-template #tagsTemplate let-tags="tags">
+        <p class="tags" *ngIf="tags.length">
+          <span>Tags</span>
+          <span class="tag" *ngFor="let tag of tags">{{ tag }}</span>
+        </p>
+      </ng-template>
+
       <ng-template #stepTemplate let-step="step">
-        <div class="step">
-          <span class="step-keyword" [class]="'keyword-' + step.keyword.toLowerCase().trim()">
-            {{ step.keyword }}
-          </span>
+        <p class="step">
+          <span class="step-keyword">{{ step.keyword }}</span>
           <span class="step-text" [innerHTML]="highlightStepText(step.text)"></span>
+        </p>
+
+        <pre
+          class="doc-string"
+          tabindex="0"
+          role="group"
+          aria-label="Text for this step"
+          *ngIf="step.docString"
+          >{{ step.docString }}</pre
+        >
+
+        <div
+          class="table-wrapper step-table"
+          tabindex="0"
+          role="group"
+          aria-label="Table for this step"
+          *ngIf="step.dataTable?.length"
+        >
+          <table class="data-table">
+            <tbody>
+              <tr *ngFor="let row of step.dataTable">
+                <td *ngFor="let cell of row">{{ cell }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-
-        <!-- Doc String -->
-        <pre class="doc-string" *ngIf="step.docString">{{ step.docString }}</pre>
-
-        <!-- Data Table -->
-        <table class="data-table step-table" *ngIf="step.dataTable?.length">
-          <tbody>
-            <tr *ngFor="let row of step.dataTable">
-              <td *ngFor="let cell of row">{{ cell }}</td>
-            </tr>
-          </tbody>
-        </table>
       </ng-template>
     </div>
 
     <!-- Fallback for unparseable content -->
     <div class="gherkin-fallback" *ngIf="!feature && content">
-      <pre><code>{{ content }}</code></pre>
+      <pre
+        tabindex="0"
+        role="group"
+        aria-label="Text of this record"
+      ><code>{{ content }}</code></pre>
     </div>
   `,
   styleUrls: ['./gherkin-renderer.component.css'],
@@ -172,6 +196,8 @@ export class GherkinRendererComponent implements OnChanges {
   @Input() node!: ContentNode;
   /** When true, renderer adapts to fit within parent container */
   @Input() embedded = false;
+  /** The page around this one already shows the record's title as its h1. */
+  @Input() titleShown = false;
 
   feature: GherkinFeature | null = null;
   content = '';
@@ -182,6 +208,19 @@ export class GherkinRendererComponent implements OnChanges {
       this.content = typeof this.node.content === 'string' ? this.node.content : '';
       this.parseGherkin();
     }
+  }
+
+  /** The page has said this name already. */
+  get titleRepeats(): boolean {
+    return (
+      (this.titleShown || this.embedded) &&
+      this.feature?.name.toLowerCase() === this.node?.title?.trim().toLowerCase()
+    );
+  }
+
+  /** The page's purpose line is this same description. */
+  get descriptionRepeats(): boolean {
+    return this.titleShown && this.feature?.description === this.node?.description?.trim();
   }
 
   toggleScenario(index: number): void {

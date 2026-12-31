@@ -10,10 +10,9 @@
 
 import { TestBed } from '@angular/core/testing';
 
-import { ContentMasteryService } from '@app/lamad/services/content-mastery.service';
-
 import { HolochainClientService } from '../../elohim/services/holochain-client.service';
 import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
+import { VISITOR_MASTERY } from '../interfaces/visitor-mastery.interface';
 import type { SessionHuman } from '../models/session-human.model';
 
 import { SessionMigrationService } from './session-migration.service';
@@ -120,7 +119,7 @@ describe('SessionMigrationService', () => {
         { provide: SessionHumanService, useValue: mockSessionHumanService },
         { provide: IdentityService, useValue: mockIdentityService },
         { provide: SignedInPersonService, useValue: mockSignedIn },
-        { provide: ContentMasteryService, useValue: mockContentMasteryService },
+        { provide: VISITOR_MASTERY, useValue: mockContentMasteryService },
       ],
     });
 

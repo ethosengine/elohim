@@ -7,7 +7,7 @@ export type AccountFailure = 'signed-out' | 'not-permitted' | 'could-not-load';
 
 const WORDS: Record<AccountFailure, string> = {
   'signed-out': 'Your sign-in has ended. Sign in again to see your account.',
-  'not-permitted': 'This is not open to you.',
+  'not-permitted': 'This is not open to you yet.',
   'could-not-load': 'We could not reach your account just now. Try again in a moment.',
 };
 

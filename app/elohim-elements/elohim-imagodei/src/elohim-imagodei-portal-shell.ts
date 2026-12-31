@@ -114,7 +114,6 @@ export class ElohimImagodeiPortalShell extends CapabilityAwareElement(LitElement
 
     [part='footer'] {
       font-size: var(--elohim-portal-footer-size, 0.75rem);
-      opacity: 0.7;
     }
 
     [part='primary-region'][data-suppressed='true'] {

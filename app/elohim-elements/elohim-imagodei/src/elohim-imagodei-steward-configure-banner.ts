@@ -36,9 +36,9 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
       padding-block: 0.875rem;
       padding-inline: 1rem;
       border-radius: 6px;
-      background: var(--elohim-color-protected-bg, #fef3c7);
-      border: 1.5px solid var(--elohim-color-protected-border, #f59e0b);
-      color: var(--elohim-color-protected-fg, #92400e);
+      background: var(--elohim-color-protected-bg, var(--el-caution-soft, Canvas));
+      border: 1.5px solid var(--elohim-color-protected-border, var(--el-caution-line, CanvasText));
+      color: var(--elohim-color-protected-fg, var(--el-caution, CanvasText));
     }
 
     .banner-header {
@@ -61,8 +61,7 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
 
     .witness {
       font-size: 0.8rem;
-      color: var(--elohim-color-protected-fg, #92400e);
-      opacity: 0.85;
+      color: var(--elohim-color-protected-fg, var(--el-caution, CanvasText));
       margin-block-end: 0.75rem;
     }
 
@@ -74,8 +73,8 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
       font-size: 0.8rem;
       padding-block: 0.35rem;
       padding-inline: 0.875rem;
-      background: var(--elohim-color-protected-fg, #92400e);
-      color: #fff;
+      background: var(--elohim-color-protected-fg, var(--el-caution, CanvasText));
+      color: var(--el-surface, Canvas);
       border: 0;
       border-radius: 4px;
       cursor: pointer;
@@ -83,7 +82,7 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
     }
 
     .continue-btn:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, var(--el-focus-ring, Highlight));
       outline-offset: 2px;
     }
   `;

@@ -29,6 +29,7 @@ import {
   from,
   map,
   merge,
+  mergeMap,
   of,
   startWith,
   switchMap,
@@ -58,7 +59,7 @@ import { EprFocalComponent } from '../epr-focal/epr-focal.component';
 
 import { editInBundle, openInBundle } from './bundle-lens';
 import {
-  ConcernSubmit,
+  SendConcern,
   CopiesSummary,
   EprHomeLegsComponent,
   FoldRequest,
@@ -67,7 +68,6 @@ import {
 } from './epr-home-legs.component';
 import { SeeAlsoRow, mergeSeeAlso } from './epr-home-see-also';
 import {
-  SignalConcernKind,
   challengeInput,
   concernSignal,
   landedSummary,
@@ -78,6 +78,10 @@ import {
   EprHomeAtom,
   FoldLeg,
   LegAnchor,
+  OutlineLesson,
+  OutlinePart,
+  OutlineStep,
+  StepRecord,
   StewardRow,
   anchorWords,
   discussionTitle,
@@ -87,8 +91,11 @@ import {
   otherDoorways,
   plainTags,
   reachSubtitle,
+  stepName,
   toAtom,
+  toStepRecord,
 } from './epr-home.model';
+import { RecordAnswer, readRecord } from './read-record';
 
 import type { AttestationView } from '@app/generated/attestation-view';
 import type { ResilienceSnapshotView } from '@app/generated/resilience-snapshot-view';
@@ -102,23 +109,48 @@ import type {
   SignalAggregateView,
 } from '@elohim/storage-client/generated';
 import type { ResilienceView } from '@elohim/storage-client/generated/ResilienceView';
-import type { ReactionSubmitEvent } from 'elohim-core';
+import type { GateFeedbackType, ReactionSubmitEvent } from 'elohim-core';
 
 type LoadState =
   | { status: 'loading'; id: string }
   | { status: 'loaded'; id: string; atom: EprHomeAtom }
-  | { status: 'not-found'; id: string }
-  | { status: 'error'; id: string };
+  | { status: 'not-found' | 'held' | 'error'; id: string };
+
+/** The panel each state of the page is drawn with; "held" is not a failure to load. */
+const PANEL_STATE: Readonly<Record<LoadState['status'], string>> = {
+  loading: 'loading',
+  loaded: 'loading',
+  'not-found': 'empty',
+  held: 'not-permitted',
+  error: 'could-not-load',
+};
+
+/** The tab's title while there is no record to name it. */
+const ABSENCE_TITLES: Readonly<Partial<Record<LoadState['status'], string>>> = {
+  'not-found': 'Out of reach',
+  held: 'Not open to you yet',
+  error: "Couldn't load this",
+};
+
+/** Steps are read a few at a time: a part can hold a dozen, and each is its own request. */
+const STEPS_AT_ONCE = 4;
 
 /** The global focused-view effect (navigation hidden, scroll locked) the shell styles own. */
 const FOCUSED_VIEW_BODY_CLASS = 'focused-view-mode';
 
-/** What the person is told once a signal-kind concern has been recorded. */
-const CONCERN_RECORDED: Readonly<Record<SignalConcernKind, string>> = {
+/** The mark a first view leaves (AffinityTrackingService.trackView). */
+const SEEN_ONLY = 0.2;
+
+/** What the person is told once a concern has been recorded. */
+const CONCERN_RECORDED: Readonly<Record<GateFeedbackType, string>> = {
+  challenge: 'Your challenge was filed. It is listed here.',
   flag: 'Your flag was recorded.',
   feedback: 'Your feedback was recorded.',
   report: 'Your report was recorded.',
 };
+
+/** The side column on a wide page; on a narrow one it comes after the whole content. */
+const ABOUT_ID = 'about-this-record';
 
 /** The frame's scroller when Focus is on (fixed, overflow:auto). */
 const FOCUS_SCROLLER_CLASS = 'epr-home';
@@ -176,28 +208,32 @@ export class EprHomeComponent {
   /** True when the browser's Back or Forward brought us here, not a link. */
   private readonly viaHistory = signal(false);
 
+  private readonly retries = new Subject<void>();
+
   private readonly state = toSignal(
     this.route.paramMap.pipe(
       map(p => p.get('resourceId') ?? ''),
       distinctUntilChanged(),
       tap(() => this.viaHistory.set(this.cameThroughHistory())),
       switchMap(id =>
-        this.storage.getContent(id, !this.auth.isAuthenticated()).pipe(
-          map(
-            (raw): LoadState =>
-              raw === null
-                ? { status: 'not-found', id }
-                : { status: 'loaded', id, atom: toAtom(raw as unknown as Record<string, unknown>) }
-          ),
-          catchError(() => of<LoadState>({ status: 'error', id })),
-          startWith<LoadState>({ status: 'loading', id })
-        )
+        id
+          ? this.retries.pipe(
+              startWith(undefined),
+              switchMap(() => this.load(id))
+            )
+          : of<LoadState>({ status: 'not-found', id })
       )
     ),
     { initialValue: { status: 'loading', id: '' } as LoadState }
   );
 
   readonly resourceId = computed(() => this.state().id);
+  readonly stateTestId = computed(
+    () => `epr-home-${this.status() === 'not-found' ? 'gate' : this.status()}`
+  );
+  readonly panelState = computed(() => PANEL_STATE[this.status()]);
+  /** The record is here and its content is not: said in the content's place. */
+  readonly contentMissing = signal(false);
   readonly status = computed(() => this.state().status);
   readonly atom = computed<EprHomeAtom | null>(() => {
     const s = this.state();
@@ -585,11 +621,10 @@ export class EprHomeComponent {
     const a = this.atom();
     return a ? plainTags(a) : [];
   });
-  /** Above an app a description keeps to two lines, so the app starts sooner. */
-  readonly ledeFolds = computed(() => this.atom()?.shape === 'immersive');
+  /** A long description starts folded, so the record itself starts sooner. */
   readonly ledeOpen = signal(false);
   private readonly lede = viewChild<ElementRef<HTMLElement>>('lede');
-  /** Measured: two lines do not hold the whole description, so there is more to show. */
+  /** Measured: the fold does not hold the whole description, so there is more to show. */
   readonly ledeClipped = signal(false);
   readonly address = computed(() => eprToUniversalHref({ id: this.resourceId(), tier: 'head' }));
   /** This same address on the other doorways the app is configured with. */
@@ -599,6 +634,7 @@ export class EprHomeComponent {
     )
   );
   readonly searchHref = '/lamad/search'; // route-literal-ok: cross-bundle mount link, not a minted content link
+  readonly aboutHref = computed(() => `${this.address()}#${ABOUT_ID}`);
   /** The in-page address of "Who holds it" with its network detail open. */
   readonly holdsHref = computed(() => `${this.address()}#holds`);
 
@@ -631,6 +667,8 @@ export class EprHomeComponent {
   });
 
   readonly concernNote = signal<string | null>(null);
+  /** Said when a reaction was not saved. */
+  readonly reactionNote = signal<string | null>(null);
 
   readonly focused = signal(false);
 
@@ -644,7 +682,7 @@ export class EprHomeComponent {
    * prior stop, read directly.
    */
   readonly arrival = computed(() => {
-    const gate = this.status() === 'not-found';
+    const gate = this.status() !== 'loaded';
     // Back or Forward onto a gate: the top of the stack is where you were
     // headed, not where you came from, and nothing here knows the difference.
     if (gate && this.viaHistory()) return null;
@@ -654,6 +692,8 @@ export class EprHomeComponent {
     // right back at this same address. A page never names itself as its own
     // arrival.
     if (!prev || prev.url === this.address()) return null;
+    // An app's old address for this record only hands over to this page.
+    if (prev.url.endsWith(`/resource/${this.resourceId()}`)) return null; // route-literal-ok: recognises the retired address
     const label = (prev.label ?? prev.url).replace(/ \| Elohim Protocol$/, '').trim();
     return { href: prev.url, label: label || prev.url };
   });
@@ -664,12 +704,12 @@ export class EprHomeComponent {
     const a = this.atom();
     return a ? this.affinityService.getAffinity(a.id) : 0;
   });
-  readonly affinityPercent = computed(() => Math.round(this.affinity() * 100));
+  /** Opening a page records 0.2 for it, which says that it was seen and nothing more. */
   readonly affinityWord = computed(() => {
     const v = this.affinity();
-    if (v === 0) return 'Unseen';
+    if (v === 0) return 'Not seen yet';
     if (v > 0.9) return 'Got it';
-    return 'Practicing';
+    return v > SEEN_ONLY ? 'Practicing' : 'Seen';
   });
 
   /**
@@ -681,12 +721,61 @@ export class EprHomeComponent {
     const detail = (event as CustomEvent<ReactionSubmitEvent>).detail;
     const humanId = this.humanId();
     if (!humanId || !detail?.type) return;
+    const id = this.resourceId();
+    this.reactionNote.set(null);
     this.governance
       .recordSignal(reactionSignal(detail, humanId))
       .then(() => this.signalsRefresh.update(n => n + 1))
       .catch(() => {
-        // A reaction that did not land leaves the counts as they were.
+        if (this.resourceId() === id) {
+          this.reactionNote.set('That was not saved. Please try again.');
+        }
       });
+  }
+
+  // ── The steps of a path ────────────────────────────────────────────────────
+
+  private readonly stepRecords = signal<ReadonlyMap<string, StepRecord>>(new Map());
+  private readonly stepsAsked = new Set<string>();
+
+  /** A step's name and whether it opens are on its record, read when its part is opened. */
+  readSteps(part: OutlinePart, event: Event): void {
+    if (!(event.target as HTMLDetailsElement).open) return;
+    const ids = part.lessons
+      .flatMap(lesson => lesson.steps.map(step => step.id))
+      .filter(id => !this.stepsAsked.has(id));
+    for (const id of ids) this.stepsAsked.add(id);
+    from(ids)
+      .pipe(
+        mergeMap(
+          id => this.read(id).pipe(map(answer => [id, toStepRecord(answer)] as const)),
+          STEPS_AT_ONCE
+        ),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe(([id, record]) => {
+        // A failure may pass: opening the part again asks again.
+        if (record.standing === 'not-read') this.stepsAsked.delete(id);
+        this.stepRecords.update(known => new Map(known).set(id, record));
+      });
+  }
+
+  nameOf(step: OutlineStep, lesson: OutlineLesson): string {
+    return stepName(step, lesson, this.stepRecords().get(step.id));
+  }
+
+  /** Why a step will not open, said before anyone tries it. */
+  stepNote(step: OutlineStep): string | null {
+    switch (this.stepRecords().get(step.id)?.standing) {
+      case 'held':
+        return 'Not open to you yet';
+      case 'not-here':
+        return 'Not found from here';
+      case 'not-read':
+        return 'Could not be read';
+      default:
+        return null;
+    }
   }
 
   /** The atom whose witnessed view is open, so leaving it closes the right one. */
@@ -713,6 +802,8 @@ export class EprHomeComponent {
       this.resourceId();
       untracked(() => {
         this.concernNote.set(null);
+        this.reactionNote.set(null);
+        this.contentMissing.set(false);
         this.verifyState.set(null);
         this.resilienceWantedFor.set(null);
         this.seeAlsoWantedFor.set(null);
@@ -731,7 +822,7 @@ export class EprHomeComponent {
     // The tab title and the session nav stack are both keyed off the load
     // state: a loaded atom names itself (SEO + this doorway's own history —
     // §12.2, so the arrival chip / gate referrer downstream have a prior
-    // stop to name), the gate names itself "Out of reach" and records
+    // stop to name), a page with no record says which state it is in and records
     // nothing (an unreachable id isn't a place to come back to).
     effect(() => {
       const s = this.state();
@@ -745,8 +836,9 @@ export class EprHomeComponent {
           updatedAt: s.atom.updatedAt,
         });
         this.recordStop(this.address(), s.atom);
-      } else if (s.status === 'not-found') {
-        this.seoService.setTitle('Out of reach');
+      } else {
+        const title = ABSENCE_TITLES[s.status];
+        if (title) this.seoService.setTitle(title);
       }
     });
 
@@ -766,12 +858,12 @@ export class EprHomeComponent {
       }
     });
 
-    // Whether two lines hold the description depends on its words, the width
+    // Whether the fold holds the description depends on its words, the width
     // and the font, so it is measured, and only while it is folded.
     afterRenderEffect({
       read: onCleanup => {
         const el = this.lede()?.nativeElement;
-        if (!el || !this.ledeFolds() || this.ledeOpen()) return;
+        if (!el || this.ledeOpen()) return;
         const measure = (): void => {
           // Focus hides the description; a hidden one says nothing about its length.
           if (el.clientHeight > 0) this.ledeClipped.set(el.scrollHeight > el.clientHeight + 1);
@@ -821,6 +913,23 @@ export class EprHomeComponent {
     });
   }
 
+  retry(): void {
+    this.retries.next();
+  }
+
+  /** The focal slot is made again, and asks again. */
+  retryContent(): void {
+    this.contentMissing.set(false);
+  }
+
+  /** On a narrow page the record's details come after all of its text; this goes to them. */
+  toAbout(event: Event): void {
+    event.preventDefault();
+    const about = this.elRef.nativeElement.querySelector<HTMLElement>(`#${ABOUT_ID}`);
+    about?.scrollIntoView({ block: 'start' });
+    about?.focus({ preventScroll: true });
+  }
+
   onArrival(event: Event, href: string): void {
     event.preventDefault();
     this.eprNav.navigate(href);
@@ -859,36 +968,25 @@ export class EprHomeComponent {
       });
   }
 
-  /** A concern raised through the gate: a challenge is filed; every other kind is a signal. */
-  onConcern(concern: ConcernSubmit): void {
+  /**
+   * A concern raised through the gate: a challenge is filed; every other kind is a signal.
+   * It rejects when the node did not take it, and the dialog keeps the words.
+   */
+  readonly sendConcern: SendConcern = async (type, text) => {
     const id = this.atom()?.id;
     const humanId = this.humanId();
-    if (!id || !humanId) return;
-    if (concern.type === 'challenge') {
-      this.governance
-        .fileChallenge(challengeInput(id, concern.text, humanId))
-        .then(() => {
-          if (this.resourceId() !== id) return;
-          this.concernNote.set('Your challenge was filed. Its steward is asked to respond.');
-          this.challengesRefresh.update(n => n + 1);
-        })
-        .catch(() => {
-          if (this.resourceId() === id) this.concernNote.set("Couldn't file this from here.");
-        });
+    if (!id || !humanId) throw new Error('A concern needs a record and a signed-in person');
+    this.concernNote.set(null);
+    if (type === 'challenge') {
+      await this.governance.fileChallenge(challengeInput(id, text, humanId));
     } else {
-      const kind: SignalConcernKind = concern.type;
-      this.governance
-        .recordSignal(concernSignal(kind, id, concern.text, humanId))
-        .then(() => {
-          if (this.resourceId() !== id) return;
-          this.concernNote.set(CONCERN_RECORDED[kind]);
-          this.signalsRefresh.update(n => n + 1);
-        })
-        .catch(() => {
-          if (this.resourceId() === id) this.concernNote.set("Couldn't send this from here.");
-        });
+      await this.governance.recordSignal(concernSignal(type, id, text, humanId));
     }
-  }
+    if (this.resourceId() !== id) return;
+    this.concernNote.set(CONCERN_RECORDED[type]);
+    if (type === 'challenge') this.challengesRefresh.update(n => n + 1);
+    else this.signalsRefresh.update(n => n + 1);
+  };
 
   onFocalLoaded(): void {
     this.probeDepthAfterRender();
@@ -944,6 +1042,27 @@ export class EprHomeComponent {
           this.neighbourTitles.update(known => new Map(known).set(id, words));
         }
       });
+  }
+
+  private load(id: string): Observable<LoadState> {
+    return this.read(id).pipe(
+      map(
+        (answer): LoadState =>
+          answer.status === 'loaded'
+            ? { status: 'loaded', id, atom: toAtom(answer.raw) }
+            : { status: answer.status, id }
+      ),
+      startWith<LoadState>({ status: 'loading', id })
+    );
+  }
+
+  private read(id: string): Observable<RecordAnswer> {
+    return readRecord(
+      this.http,
+      this.storage.getStorageBaseUrl(),
+      id,
+      !this.auth.isAuthenticated()
+    );
   }
 
   /**

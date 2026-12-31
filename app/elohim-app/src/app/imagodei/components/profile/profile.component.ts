@@ -1,14 +1,10 @@
 /**
- * ProfileComponent - Tabbed profile view with sub-component sections.
- *
- * Features:
- * - 3-tab layout: Identity, Network, Data & Privacy
- * - Sub-component decomposition for each section
- * - Agency-stage conditional rendering
- * - Fragment navigation (#network, #data)
+ * ProfileComponent - who a person is here, where their account lives, and what is
+ * kept about them, one tab each. The address may name a tab: #network, #upgrade, #data.
  */
 
-import { CommonModule } from '@angular/common';
+import 'elohim-core/register';
+
 import {
   Component,
   OnInit,
@@ -19,7 +15,7 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterModule, ActivatedRoute } from '@angular/router';
+import { RouterModule, ActivatedRoute } from '@angular/router';
 
 // @coverage: 69.2% (2026-03-03)
 
@@ -37,13 +33,14 @@ import {
 } from '@app/imagodei/models/identity.model';
 import {
   type DiscoveryResult,
-  getCategoryIcon,
+  getResultIcon,
 } from '@app/lamad/quiz-engine/models/discovery-assessment.model';
 import { DiscoveryAttestationService } from '@app/lamad/quiz-engine/services/discovery-attestation.service';
 
 import { eprToUniversalHref } from '@elohim/service';
 
 import { AGENCY_STAGES, type AgencyStageInfo } from '../../models/agency.model';
+import { AccountPackageService } from '../../services/account-package.service';
 import { AgencyService } from '../../services/agency.service';
 import { AuthService } from '../../services/auth.service';
 import { DoorwayRegistryService } from '../../services/doorway-registry.service';
@@ -54,9 +51,15 @@ import { TauriAuthService } from '../../services/tauri-auth.service';
 
 import { ProfileAgencySectionComponent } from './sections/profile-agency-section/profile-agency-section.component';
 import { ProfileAttestationsSectionComponent } from './sections/profile-attestations-section/profile-attestations-section.component';
-import { ProfileDataSectionComponent } from './sections/profile-data-section/profile-data-section.component';
+import {
+  ProfileDataSectionComponent,
+  type ExportState,
+} from './sections/profile-data-section/profile-data-section.component';
 import { ProfileDiscoverySectionComponent } from './sections/profile-discovery-section/profile-discovery-section.component';
-import { ProfileDoorwaysSectionComponent } from './sections/profile-doorways-section/profile-doorways-section.component';
+import {
+  ProfileDoorwaysSectionComponent,
+  type DoorwayCheck,
+} from './sections/profile-doorways-section/profile-doorways-section.component';
 import { ProfileHeaderComponent } from './sections/profile-header/profile-header.component';
 import { ProfileHostingSectionComponent } from './sections/profile-hosting-section/profile-hosting-section.component';
 import { ProfileIdentitySectionComponent } from './sections/profile-identity-section/profile-identity-section.component';
@@ -64,12 +67,13 @@ import { ProfileNetworkSectionComponent } from './sections/profile-network-secti
 
 export type ProfileTab = 'identity' | 'network' | 'data';
 
+const NOT_SAVED = 'Your profile was not saved. What you wrote is still here, so you can try again.';
+
 @Component({
   selector: 'app-profile',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
-    CommonModule,
     FormsModule,
     RouterModule,
     ProfileHeaderComponent,
@@ -83,7 +87,23 @@ export type ProfileTab = 'identity' | 'network' | 'data';
     ProfileDataSectionComponent,
   ],
   templateUrl: './profile.component.html',
-  styleUrls: ['./profile.component.css'],
+  styleUrl: '../identity-page.css',
+  styles: `
+    .parts {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--el-space-lg);
+    }
+
+    /* Stays in the page so that it is announced, and takes no room while empty. */
+    .announce:empty {
+      display: none;
+    }
+
+    .announce .notice {
+      display: block;
+    }
+  `,
 })
 export class ProfileComponent implements OnInit, OnDestroy {
   private readonly identityService = inject(IdentityService);
@@ -95,16 +115,22 @@ export class ProfileComponent implements OnInit, OnDestroy {
   private readonly tauriAuth = inject(TauriAuthService);
   private readonly holochainService = inject(HolochainClientService);
   private readonly sessionHumanService = inject(SessionHumanService);
-  private readonly router = inject(Router);
+  private readonly accountPackage = inject(AccountPackageService);
   private readonly route = inject(ActivatedRoute);
   private readonly eprNav = inject(EprNavService);
   private readonly destroy$ = new Subject<void>();
 
-  readonly lamadProfileHref = '/lamad/human'; // route-literal-ok: sanctioned cross-bundle mount link (elohim-app gospel), not a minted content link
+  readonly lamadProfileHref = '/lamad/me'; // route-literal-ok: sanctioned cross-bundle mount link (elohim-app gospel), not a minted content link
 
   // ==========================================================================
   // Tab State
   // ==========================================================================
+
+  readonly tabs: readonly { id: ProfileTab; label: string }[] = [
+    { id: 'identity', label: 'About you' },
+    { id: 'network', label: 'Your account' },
+    { id: 'data', label: 'Your data' },
+  ];
 
   readonly activeTab = signal<ProfileTab>('identity');
 
@@ -116,6 +142,9 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readonly isSaving = signal(false);
   readonly error = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
+  readonly hostingFailed = signal(false);
+  readonly doorwayCheck = signal<DoorwayCheck>({ state: 'idle' });
+  readonly exportState = signal<ExportState>('idle');
 
   form = {
     displayName: '',
@@ -199,13 +228,13 @@ export class ProfileComponent implements OnInit, OnDestroy {
 
   readonly edgeNodeInfo = computed(() => this.holochainService.getDisplayInfo());
 
+  readonly notHostedHere = computed(() => this.holochainService.notHostedHere());
+
   readonly nextStageInfo = computed<AgencyStageInfo | null>(() => {
     const nextStage = this.agencyService.agencyState().migrationTarget;
     if (!nextStage) return null;
     return AGENCY_STAGES[nextStage];
   });
-
-  readonly nextStageLabel = computed(() => this.nextStageInfo()?.label ?? 'Next Stage');
 
   /** Whether the user is in a non-visitor mode (has at least a session) */
   readonly isNetworkUser = computed(() => {
@@ -279,14 +308,13 @@ export class ProfileComponent implements OnInit, OnDestroy {
     }
   }
 
-  private async loadHostingAccount(): Promise<void> {
+  async loadHostingAccount(): Promise<void> {
+    if (this.mode() !== 'hosted') return;
+    this.hostingFailed.set(false);
     try {
-      const mode = this.mode();
-      if (mode === 'hosted') {
-        await this.hostingAccountService.loadAccount();
-      }
-    } catch (error) {
-      console.warn('[Profile] Non-critical hosting account refresh failed:', error);
+      this.hostingFailed.set((await this.hostingAccountService.loadAccount()) === null);
+    } catch {
+      this.hostingFailed.set(true);
     }
   }
 
@@ -322,7 +350,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
 
   async saveProfile(): Promise<void> {
     if (!this.form.displayName.trim()) {
-      this.error.set('Display name is required.');
+      this.error.set('Your profile needs a name.');
       return;
     }
 
@@ -341,11 +369,9 @@ export class ProfileComponent implements OnInit, OnDestroy {
       await this.identityService.updateProfile(request);
 
       this.isEditing.set(false);
-      this.successMessage.set('Profile updated successfully!');
-      setTimeout(() => this.successMessage.set(null), 3000);
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to update profile';
-      this.error.set(errorMessage);
+      this.successMessage.set('Your profile is saved.');
+    } catch {
+      this.error.set(NOT_SAVED);
     } finally {
       this.isSaving.set(false);
     }
@@ -354,8 +380,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   async confirmGraduation(password: string): Promise<void> {
     const success = await this.tauriAuth.confirmStewardship(password);
     if (success) {
-      this.successMessage.set('Stewardship confirmed! Your keys are now on your device.');
-      setTimeout(() => this.successMessage.set(null), 5000);
+      this.successMessage.set('Your keys are now on your own device.');
     }
   }
 
@@ -364,16 +389,12 @@ export class ProfileComponent implements OnInit, OnDestroy {
     this.successMessage.set(null);
   }
 
-  goBack(): void {
-    void this.router.navigate(['/']);
-  }
-
   // ==========================================================================
   // Event Handlers (from sub-components)
   // ==========================================================================
 
   navigateToDiscovery(): void {
-    this.eprNav.navigate('/lamad/discovery'); // route-literal-ok: sanctioned EprNavService cross-bundle mount nav (elohim-app gospel), not a minted content link
+    this.eprNav.navigate('/lamad/search?q=discovery'); // route-literal-ok: sanctioned EprNavService cross-bundle mount nav (elohim-app gospel), not a minted content link
   }
 
   navigateToResource(contentNodeId: string): void {
@@ -385,20 +406,33 @@ export class ProfileComponent implements OnInit, OnDestroy {
   }
 
   getDiscoveryCategoryIcon(result: DiscoveryResult): string {
-    return getCategoryIcon(result.category);
+    return getResultIcon(result);
   }
 
   setDoorwayAsPrimary(doorwayUrl: string): void {
     this.doorwayRegistry.selectDoorwayByUrl(doorwayUrl);
   }
 
+  /** Ask an address whether it is a doorway, and tell the section what it said. */
   async validateDoorway(url: string): Promise<void> {
-    // Delegated to doorway-registry for validation
-    await this.doorwayRegistry.validateDoorway(url);
+    this.doorwayCheck.set({ state: 'checking' });
+    const answer = await this.doorwayRegistry.validateDoorway(url);
+    this.doorwayCheck.set(
+      answer.isValid && answer.doorway
+        ? { state: 'found', url: answer.doorway.url }
+        : { state: 'not-found' }
+    );
   }
 
-  addDoorway(url: string): void {
-    this.doorwayRegistry.selectDoorwayByUrl(url);
+  /** The registry takes up a doorway only once that address has proved it is one. */
+  async addDoorway(url: string): Promise<void> {
+    this.doorwayCheck.set({ state: 'checking' });
+    const added = await this.doorwayRegistry.selectProbedDoorwayUrl(url, true);
+    this.doorwayCheck.set({ state: added ? 'added' : 'not-found' });
+  }
+
+  clearDoorwayCheck(): void {
+    this.doorwayCheck.set({ state: 'idle' });
   }
 
   async reconnect(): Promise<void> {
@@ -406,26 +440,37 @@ export class ProfileComponent implements OnInit, OnDestroy {
     await this.holochainService.connect();
   }
 
-  exportData(): void {
-    const migration = this.sessionHumanService.prepareMigration();
-    if (migration) {
-      const blob = new Blob([JSON.stringify(migration, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: only reachable via exportData(), bound only to the profile card's (exportData) user-triggered event, never invoked during SSR render
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `elohim-identity-export.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+  /**
+   * Give a person their own record as a file. Someone signed in gets the record their
+   * account holds; a visitor gets what this browser kept for the visit.
+   */
+  async exportData(): Promise<void> {
+    this.exportState.set('working');
+    try {
+      const record = this.authService.isAuthenticated()
+        ? await this.accountPackage.exportOwnRecord()
+        : this.sessionHumanService.prepareMigration();
+      if (!record) {
+        this.exportState.set('nothing');
+        return;
+      }
+      this.download(record);
+      this.exportState.set('done');
+    } catch {
+      this.exportState.set('failed');
     }
   }
 
-  // ==========================================================================
-  // Helpers
-  // ==========================================================================
-
-  getReachLabel(reach: ProfileReach | undefined): string {
-    return reach ? getReachLabel(reach) : 'Not set';
+  private download(record: unknown): void {
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' })
+    );
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: only reachable from exportData(), which runs from a click and never during SSR render
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'my-elohim-record.json';
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   private parseAffinities(input: string): string[] {

@@ -23,7 +23,7 @@ import { Injectable, signal, inject } from '@angular/core';
 
 // @coverage: 14.8% (2026-02-24)
 
-import { Observable, of, BehaviorSubject, map, catchError, tap } from 'rxjs';
+import { Observable, of, BehaviorSubject, map, catchError, finalize, tap } from 'rxjs';
 
 import { LAMAD_STORAGE_API } from '../interfaces/storage.interface';
 
@@ -159,6 +159,9 @@ export class StewardshipAllocationService {
 
   /**
    * Get all allocations for a steward (their portfolio).
+   *
+   * A read that fails is an error here, never an empty portfolio: "you look
+   * after nothing" and "we could not find out" are different answers.
    */
   getStewardPortfolio(stewardPresenceId: string): Observable<StewardPortfolio> {
     this._loading.set(true);
@@ -175,17 +178,7 @@ export class StewardshipAllocationService {
         this._currentPortfolio$.next(portfolio);
         return portfolio;
       }),
-      tap(() => this._loading.set(false)),
-      catchError(_error => {
-        this._loading.set(false);
-        return of({
-          stewardPresenceId,
-          allocations: [],
-          totalRecognition: 0,
-          contentCount: 0,
-          activeDisputeCount: 0,
-        });
-      })
+      finalize(() => this._loading.set(false))
     );
   }
 

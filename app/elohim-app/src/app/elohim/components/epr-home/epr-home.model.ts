@@ -5,6 +5,9 @@
  * backend-owned and shown verbatim.
  */
 
+import { eprToUniversalHref, parseEpr } from '@elohim/service';
+
+import type { RecordAnswer } from './read-record';
 import type { ContentView } from '@app/generated/content-view';
 import type { ResilienceSnapshotView } from '@app/generated/resilience-snapshot-view';
 import type {
@@ -16,7 +19,15 @@ import type { ResilienceView } from '@elohim/storage-client/generated/Resilience
 
 export type FocalShape = 'immersive' | 'reading';
 
-const IMMERSIVE_FORMATS = new Set(['html5-app', 'video', 'audio', 'external', 'sophia-quiz-json']);
+const IMMERSIVE_FORMATS = new Set([
+  'html5-app',
+  'video',
+  'audio',
+  'external',
+  'sophia-quiz-json',
+  'sophia',
+  'perseus-quiz-json',
+]);
 
 export function focalShape(contentFormat: string): FocalShape {
   return IMMERSIVE_FORMATS.has(contentFormat) ? 'immersive' : 'reading';
@@ -83,6 +94,30 @@ export function otherDoorways(
   return known.filter((origin): origin is string => !!origin && origin !== here);
 }
 
+/** One step of a path. `title` is what the author wrote, which may be only its id again. */
+export interface OutlineStep {
+  id: string;
+  title: string | null;
+  /** Its place in its lesson, counted from 1. */
+  place: number;
+  href: string;
+}
+
+/** A run of steps; it has no title when the part lists its steps directly. */
+export interface OutlineLesson {
+  title: string | null;
+  steps: OutlineStep[];
+}
+
+/** One part of a path, with the records its steps open. */
+export interface OutlinePart {
+  title: string;
+  description: string;
+  lessons: OutlineLesson[];
+  /** Every step in every lesson of the part. */
+  stepCount: number;
+}
+
 export interface EprHomeAtom {
   id: string;
   title: string;
@@ -108,6 +143,12 @@ export interface EprHomeAtom {
   relatedIds: string[];
   tags: string[];
   version: string | null;
+  /** What a path is for, in its own words. */
+  purpose: string | null;
+  /** A path's parts and their steps; empty for every other kind of record. */
+  outline: OutlinePart[];
+  /** The stored bytes are the record's picture, not its content. */
+  bytesAreCover: boolean;
 }
 
 function str(v: unknown): string | null {
@@ -119,6 +160,104 @@ function versionOf(v: unknown): string | null {
   return str(v);
 }
 
+/** "[text](address)" as its text: these lines are shown as words, not as markdown. */
+function plainWords(line: string): string {
+  return line.replace(/\[([^[\]]*)\]\([^()]*\)/g, '$1');
+}
+
+interface PathPart {
+  title?: unknown;
+  description?: unknown;
+  sections?: unknown;
+  items?: unknown;
+}
+
+function list(v: unknown): unknown[] {
+  return Array.isArray(v) ? v : [];
+}
+
+/** The steps a part lists itself, then those of the parts inside it, in order. */
+function lessonsOf(part: PathPart, title: string | null): OutlineLesson[] {
+  const steps = list(part.items)
+    .map(item => (item ?? {}) as { ref?: unknown; title?: unknown })
+    .filter(item => str(item.ref))
+    .map((item, i): OutlineStep => {
+      const { id } = parseEpr(String(item.ref));
+      return {
+        id,
+        title: str(item.title),
+        place: i + 1,
+        href: eprToUniversalHref({ id, tier: 'head' }),
+      };
+    });
+  const inner = list(part.sections).map(entry => (entry ?? {}) as PathPart);
+  return [
+    ...(steps.length > 0 ? [{ title, steps }] : []),
+    ...inner.flatMap(section => lessonsOf(section, str(section.title))),
+  ];
+}
+
+/** What reading a step's record told us; its title is known only when it is open. */
+export type StepRecord =
+  | { standing: 'open'; title: string | null }
+  | { standing: 'held' | 'not-here' | 'not-read' };
+
+export function toStepRecord(answer: RecordAnswer): StepRecord {
+  switch (answer.status) {
+    case 'loaded':
+      return { standing: 'open', title: str(answer.raw['title']) };
+    case 'held':
+      return { standing: 'held' };
+    case 'not-found':
+      return { standing: 'not-here' };
+    default:
+      return { standing: 'not-read' };
+  }
+}
+
+const plain = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * The name a step goes by: what the author called it, else its record's own title, else
+ * its lesson's title when it is all the lesson holds, else its place. Never words made
+ * from its id. The learning app names steps by the same rule (path-outline.ts there).
+ */
+export function stepName(
+  step: OutlineStep,
+  lesson: OutlineLesson,
+  record: StepRecord | undefined
+): string {
+  const own = record?.standing === 'open' ? record.title : null;
+  const only = lesson.steps.length === 1 ? lesson.title : null;
+  const name = [step.title, own, only].find(title => title && plain(title) !== plain(step.id));
+  return name ?? `Step ${step.place}`;
+}
+
+/** A path's parts, read from its stored body; anything it cannot read is no outline. */
+export function pathOutline(body: unknown): OutlinePart[] {
+  let parsed = body;
+  if (typeof body === 'string') {
+    try {
+      parsed = JSON.parse(body); // the body is this record's own document, not a wire field
+    } catch {
+      return [];
+    }
+  }
+  return list((parsed as PathPart | null)?.sections).flatMap(entry => {
+    const part = (entry ?? {}) as PathPart;
+    const title = str(part.title);
+    const lessons = lessonsOf(part, null);
+    const stepCount = lessons.reduce((sum, lesson) => sum + lesson.steps.length, 0);
+    return title && stepCount > 0
+      ? [{ title, description: plainWords(str(part.description) ?? ''), lessons, stepCount }]
+      : [];
+  });
+}
+
 export function toAtom(raw: Record<string, unknown>): EprHomeAtom {
   const metadata = (raw['metadata'] as Record<string, unknown> | null) ?? {};
   const related = metadata['relatedNodeIds'];
@@ -127,7 +266,7 @@ export function toAtom(raw: Record<string, unknown>): EprHomeAtom {
   return {
     id: String(raw['id'] ?? ''),
     title: String(raw['title'] ?? raw['id'] ?? ''),
-    description: String(raw['description'] ?? ''),
+    description: plainWords(String(raw['description'] ?? '')),
     contentType: String(raw['contentType'] ?? ''),
     contentFormat,
     shape: focalShape(contentFormat),
@@ -151,6 +290,10 @@ export function toAtom(raw: Record<string, unknown>): EprHomeAtom {
       ? (raw['tags'] as unknown[]).filter((t): t is string => typeof t === 'string' && !!t)
       : [],
     version: versionOf(metadata['version']),
+    purpose: str(metadata['purpose']),
+    outline: raw['contentType'] === 'path' ? pathOutline(raw['contentBody']) : [],
+    bytesAreCover:
+      !!raw['blobCid'] && !!str(metadata['thumbnailUrl'])?.endsWith(String(raw['blobCid'])),
   };
 }
 
@@ -186,9 +329,11 @@ export function peerCount(n: number): string {
 }
 
 export interface HoldingWords {
-  /** 'unknown' = not yet asked (no snapshot request has resolved). 'known' =
-   * asked, whether that turned up a felt status or came back empty. */
-  state: 'unknown' | 'known';
+  /**
+   * 'unknown' = not asked yet, or the answer could not be read. 'unmeasured' = the node
+   * answered that it has not counted, so `has: 0` counts nothing. 'known' = it counted.
+   */
+  state: 'unknown' | 'unmeasured' | 'known';
   headline: string;
   has: number;
   wants: number;
@@ -214,9 +359,10 @@ export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined
     };
   }
   const felt = snapshot.feltStatus;
+  const counted = snapshot.distributionState === 'measured';
   if (!felt) {
     return {
-      state: 'known',
+      state: counted ? 'known' : 'unmeasured',
       headline: "We can't confirm this is backed up anywhere yet.",
       has: 0,
       wants: 3,
@@ -226,7 +372,7 @@ export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined
     };
   }
   return {
-    state: 'known',
+    state: counted || felt.floor.hasHouseholds > 0 ? 'known' : 'unmeasured',
     headline: felt.headline,
     has: felt.floor.hasHouseholds,
     wants: felt.floor.wantsHouseholds,
@@ -240,6 +386,7 @@ export function holdingWords(snapshot: ResilienceSnapshotView | null | undefined
 
 export function heldChip(words: HoldingWords): string {
   if (words.state === 'unknown') return words.headline;
+  if (words.state === 'unmeasured') return 'Who holds this is not confirmed yet';
   return words.has === 0
     ? 'Not yet held by any household'
     : `Held by ${words.has} of ${words.wants} households`;

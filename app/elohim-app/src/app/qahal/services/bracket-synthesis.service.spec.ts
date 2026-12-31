@@ -12,10 +12,10 @@ import type {
 const mockProposal: ProposalView = {
   id: 'prop-synth-1',
   contentId: 'entity-1',
-  proposerPresenceId: 'system-sensemaking',
+  proposerPresenceId: 'human-ada',
   proposalType: 'ranked-choice',
-  title: 'Community synthesis: What should we do about content entity-1?',
-  body: 'Ranked-choice vote on bridging statements identified through sensemaking',
+  title: 'What should we do about The Commons?',
+  body: 'Put these in order.',
   status: 'open',
   votesFor: 0,
   votesAgainst: 0,
@@ -29,6 +29,9 @@ const mockProposal: ProposalView = {
   quorumPercentage: null,
   passageThreshold: null,
 };
+
+/** The person who asks, and the title of what they ask about. */
+const ASKED = { proposerId: 'human-ada', about: 'The Commons' };
 
 const mockGovernanceApi = {
   createProposal: vi.fn().mockResolvedValue(mockProposal),
@@ -71,16 +74,17 @@ describe('BracketSynthesisService', () => {
   it('should create a proposal with ranked-choice mechanism', async () => {
     const result = makeSensemakingResult();
 
-    const proposal = await service.synthesizeBracket('content', 'entity-1', result);
+    const proposal = await service.synthesizeBracket('entity-1', result, ASKED);
 
     expect(mockGovernanceApi.createProposal).toHaveBeenCalledOnce();
     const input = mockGovernanceApi.createProposal.mock.calls[0][0];
     expect(input.votingMechanism).toBe('ranked-choice');
     expect(input.proposalType).toBe('ranked-choice');
     expect(input.contentId).toBe('entity-1');
-    expect(input.proposerPresenceId).toBe('system-sensemaking');
-    expect(input.title).toContain('content');
-    expect(input.title).toContain('entity-1');
+    // The person who asks is the proposer, and the question names the thing, not its id.
+    expect(input.proposerPresenceId).toBe('human-ada');
+    expect(input.title).toContain('The Commons');
+    expect(input.title).not.toContain('entity-1');
     expect(proposal).toEqual(mockProposal);
   });
 
@@ -127,7 +131,7 @@ describe('BracketSynthesisService', () => {
     }));
     mockGovernanceApi.createProposalOptions.mockResolvedValueOnce(mockOptions);
 
-    await service.synthesizeBracket('content', 'entity-1', result);
+    await service.synthesizeBracket('entity-1', result, ASKED);
 
     expect(mockGovernanceApi.createProposalOptions).toHaveBeenCalledOnce();
     const [proposalId, options] = mockGovernanceApi.createProposalOptions.mock.calls[0];
@@ -146,7 +150,7 @@ describe('BracketSynthesisService', () => {
   it('should create proposal without options when bridging statements are empty', async () => {
     const result = makeSensemakingResult([]);
 
-    await service.synthesizeBracket('content', 'entity-1', result);
+    await service.synthesizeBracket('entity-1', result, ASKED);
 
     expect(mockGovernanceApi.createProposal).toHaveBeenCalledOnce();
     expect(mockGovernanceApi.createProposalOptions).not.toHaveBeenCalled();
@@ -174,7 +178,7 @@ describe('BracketSynthesisService', () => {
 
     const result = makeSensemakingResult(bridging);
 
-    await service.synthesizeBracket('content', 'entity-1', result);
+    await service.synthesizeBracket('entity-1', result, ASKED);
 
     const [, options] = mockGovernanceApi.createProposalOptions.mock.calls[0];
     expect(options[0].label).toHaveLength(100);

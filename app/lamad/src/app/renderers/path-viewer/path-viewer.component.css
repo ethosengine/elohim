@@ -1,110 +1,87 @@
-/* =============================================================================
-   Path Viewer (epr-composite focal outline)
-   A legible table-of-contents lens, NOT the full path player.
-   ============================================================================= */
+/* A path as a readable list of contents, not the full player. */
 
 .path-outline {
-  display: block;
-  width: 100%;
   max-width: 60rem;
   margin: 0 auto;
-  color: var(--lamad-text-primary, inherit);
+  color: var(--el-text);
+  line-height: var(--el-leading-body);
 }
 
-.path-outline__header {
-  margin-bottom: 1.5rem;
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--el-text-strong);
+  line-height: 1.3;
+  text-wrap: balance;
 }
 
-.path-outline__title {
-  margin: 0 0 0.5rem;
+h1 {
+  font-family: var(--el-font-display);
   font-size: 1.75rem;
-  line-height: 1.2;
 }
 
-.path-outline__description {
-  margin: 0;
-  color: var(--lamad-text-secondary, inherit);
-  opacity: 0.85;
-}
-
-.path-outline__empty {
-  padding: 1rem 0;
-  font-style: italic;
-  color: var(--lamad-text-secondary, inherit);
-  opacity: 0.8;
-}
-
-/* Sections — an ordered table of contents. List markers suppressed; the h2
-   headings carry the structure. */
-.path-outline__sections {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.path-outline__section {
-  margin-bottom: 2rem;
-  border-top: 1px solid var(--lamad-border, rgb(0 0 0 / 10%));
-  padding-top: 1rem;
-}
-
-.path-outline__section-title {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  margin: 0 0 0.5rem;
+h2 {
   font-size: 1.25rem;
 }
 
-.path-outline__duration {
-  font-size: 0.8rem;
-  font-weight: 400;
-  opacity: 0.7;
+h3 {
+  margin-top: var(--el-space-md);
+  font-size: 1rem;
 }
 
-.path-outline__section-description {
-  margin: 0 0 0.75rem;
-  color: var(--lamad-text-secondary, inherit);
-  opacity: 0.85;
-}
-
-.path-outline__items {
+ol,
+ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.path-outline__item {
-  padding: 0.5rem 0;
+.description,
+.duration {
+  max-width: 70ch;
+  margin: var(--el-space-2xs) 0 0;
 }
 
-.path-outline__item-link {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  color: var(--lamad-accent-primary, inherit);
-  text-decoration: none;
+.duration {
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
 }
 
-.path-outline__item-link:hover,
-.path-outline__item-link:focus-visible {
-  text-decoration: underline;
+.section {
+  padding: var(--el-space-sm) 0;
+  border-top: 1px solid var(--el-border);
 }
 
-.path-outline__item-title {
+ol {
+  margin-top: var(--el-space-lg);
+}
+
+summary {
+  min-height: 44px;
+  cursor: pointer;
+}
+
+summary h2 {
+  display: inline;
+}
+
+summary .duration {
+  margin-left: var(--el-space-xs);
+}
+
+li .duration {
+  margin-left: var(--el-space-xs);
+}
+
+a {
+  display: inline-block;
+  padding: var(--el-space-2xs) 0;
+  color: var(--el-link);
+  overflow-wrap: anywhere;
+}
+
+.open-path {
+  margin-top: var(--el-space-sm);
   font-weight: 600;
-}
-
-.path-outline__item-role {
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  opacity: 0.65;
-}
-
-.path-outline__item-narrative {
-  margin: 0.25rem 0 0;
-  font-size: 0.9rem;
-  color: var(--lamad-text-secondary, inherit);
-  opacity: 0.85;
 }

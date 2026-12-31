@@ -1,32 +1,53 @@
-@switch (status()) {
-  @case ('loading') {
-    <div class="epr-home" data-testid="epr-home-loading" aria-busy="true">
-      <p class="epr-home__status">Reaching for this…</p>
-    </div>
-  }
-
-  @case ('error') {
-    <div class="epr-home" data-testid="epr-home-error" role="alert">
-      <h1 class="epr-home__title">Something went wrong reaching this</h1>
-      <p class="epr-home__status">
-        <code class="epr-home__mono">{{ resourceId() }}</code>
-      </p>
-    </div>
-  }
-
-  @case ('not-found') {
-    <div class="epr-home epr-home--gate" data-testid="epr-home-gate">
-      <p class="epr-home__eyebrow epr-home__eyebrow--warm">Out of reach from this doorway</p>
-      <h1 class="epr-home__title">We can't reach this one from here</h1>
-      <p class="epr-home__lede">
-        We couldn't find
-        <code class="epr-home__mono">{{ resourceId() }}</code>
-        from here. It may be mistyped, or held somewhere this doorway can't ask.
-      </p>
-      @if (arrival(); as from) {
-        <p class="epr-home__ui epr-home__ui--muted">You came from {{ from.label }}</p>
+@if (status() !== 'loaded') {
+  <!-- One panel whose state changes, so a move from waiting to an answer is announced. -->
+  <div class="epr-home epr-home--state" [attr.data-testid]="stateTestId()">
+    <elohim-state-panel
+      [attr.state]="panelState()"
+      [attr.aria-busy]="status() === 'loading' ? 'true' : null"
+      (retry)="retry()"
+    >
+      @switch (status()) {
+        @case ('loading') {
+          <h1 slot="heading">Opening this page…</h1>
+        }
+        @case ('error') {
+          <h1 slot="heading">We couldn't load this</h1>
+          <p>Something went wrong on the way. It may be back in a moment.</p>
+        }
+        @case ('held') {
+          <h1 slot="heading">This is not open to you yet</h1>
+          <p>
+            Its steward has kept it to a smaller circle.
+            @if (!signedIn()) {
+              If you are part of it, sign in to open it.
+            }
+          </p>
+        }
+        @default {
+          @if (resourceId()) {
+            <h1 slot="heading">We can't reach this one from here</h1>
+            <p>
+              Nothing we can open is kept at this address. It may be mistyped, or held somewhere
+              this doorway can't ask.
+            </p>
+          } @else {
+            <h1 slot="heading">There is no address here to open</h1>
+            <p>The link you followed does not name anything. Search may find what it meant.</p>
+          }
+        }
+      }
+      @if (status() === 'held' && !signedIn()) {
         <a
-          class="epr-home__btn epr-home__btn--primary"
+          slot="action"
+          routerLink="/identity/login"
+          [queryParams]="{ returnUrl: address() }"
+          [textContent]="'Sign in'"
+          data-testid="epr-home-held-sign-in"
+        ></a>
+      }
+      @if (status() !== 'loading' && arrival(); as from) {
+        <a
+          slot="action"
           [href]="from.href"
           (click)="onArrival($event, from.href)"
           data-testid="epr-home-gate-back"
@@ -34,314 +55,338 @@
           Back to {{ from.label }}
         </a>
       }
-      <nav class="epr-home__ways" aria-label="Ways on from here">
-        <a class="epr-home__link" routerLink="/" data-testid="epr-home-gate-home">Home</a>
-        <a class="epr-home__link" [href]="searchHref" data-testid="epr-home-gate-search">Search</a>
-        @for (other of elsewhere(); track other.href) {
-          <a class="epr-home__link" [href]="other.href" data-testid="epr-home-gate-elsewhere">
-            Try this address on {{ other.host }}
-          </a>
-        }
-      </nav>
-      <p class="epr-home__address" data-testid="epr-home-address">
-        Another doorway may be able to reach the same address
+      @if (status() !== 'loading') {
+        <a slot="action" routerLink="/" data-testid="epr-home-gate-home">Home</a>
+        <a slot="action" [href]="searchHref" data-testid="epr-home-gate-search">Search</a>
+      }
+    </elohim-state-panel>
+    @if ((status() === 'not-found' || status() === 'error') && resourceId()) {
+      <div class="epr-home__address" data-testid="epr-home-address">
+        <span>Another doorway may be able to reach the same address</span>
         <code class="epr-home__mono">{{ address() }}</code>
-      </p>
-    </div>
-  }
-
-  @case ('loaded') {
-    @if (atom(); as a) {
-      <div class="epr-home" data-testid="epr-home">
-        @if (focused()) {
-          <div class="epr-home__focus-bar">
-            <button
-              type="button"
-              class="epr-home__btn epr-home__btn--quiet epr-home__focus-exit"
-              data-testid="epr-home-focus-exit"
-              (click)="exitFocus()"
-            >
-              Leave focus
-            </button>
-          </div>
+        @if (status() === 'not-found') {
+          @for (other of elsewhere(); track other.href) {
+            <a class="epr-home__link" [href]="other.href" data-testid="epr-home-gate-elsewhere">
+              Try this address on {{ other.host }}
+            </a>
+          }
         }
+      </div>
+    }
+  </div>
+}
 
+@if (atom(); as a) {
+  <div class="epr-home" data-testid="epr-home">
+    @if (focused()) {
+      <div class="epr-home__focus-bar">
+        <button
+          type="button"
+          class="epr-home__btn epr-home__btn--quiet epr-home__focus-exit"
+          data-testid="epr-home-focus-exit"
+          (click)="exitFocus()"
+        >
+          Leave focus
+        </button>
+      </div>
+    }
+
+    <div class="epr-home__identity" [class.epr-home__identity--immersive]="a.shape === 'immersive'">
+      <elohim-page-header>
         @if (arrival(); as from) {
           <a
+            slot="back"
             class="epr-home__arrival"
             [href]="from.href"
             (click)="onArrival($event, from.href)"
             data-testid="epr-home-arrival"
           >
             <elohim-icon name="chevron_left"></elohim-icon>
-            {{ from.label }}
+            <span>{{ from.label }}</span>
           </a>
         }
-        <header
-          class="epr-home__identity"
-          [class.epr-home__identity--immersive]="a.shape === 'immersive'"
-        >
-          <p class="epr-home__eyebrow">
-            @for (part of eyebrow(); track $index) {
-              <span>{{ part }}</span>
-            }
+        <h1 slot="heading" data-testid="epr-home-title">{{ a.title }}</h1>
+        @if (a.description) {
+          <p
+            #lede
+            slot="purpose"
+            class="epr-home__lede"
+            id="epr-home-lede"
+            [class.epr-home__lede--folded]="!ledeOpen()"
+          >
+            {{ a.description }}
           </p>
-          <h1 class="epr-home__title" data-testid="epr-home-title">{{ a.title }}</h1>
-          @if (a.description) {
-            <p
-              #lede
-              class="epr-home__lede"
-              id="epr-home-lede"
-              [class.epr-home__lede--folded]="ledeFolds() && !ledeOpen()"
+          @if (ledeClipped()) {
+            <button
+              type="button"
+              slot="purpose"
+              class="epr-home__more"
+              aria-controls="epr-home-lede"
+              [attr.aria-expanded]="ledeOpen()"
+              (click)="ledeOpen.set(!ledeOpen())"
+              data-testid="epr-home-more"
             >
-              {{ a.description }}
-            </p>
-            @if (ledeFolds() && ledeClipped()) {
-              <button
-                type="button"
-                class="epr-home__more"
-                aria-controls="epr-home-lede"
-                [attr.aria-expanded]="ledeOpen()"
-                (click)="ledeOpen.set(!ledeOpen())"
-                data-testid="epr-home-more"
-              >
-                {{ ledeOpen() ? 'Less' : 'More' }}
-              </button>
-            }
+              {{ ledeOpen() ? 'Less' : 'More' }}
+            </button>
           }
-          <div class="epr-home__chips">
-            <span class="epr-home__chip epr-home__chip--reach" data-testid="epr-home-chip-reach">
-              {{ reachLabel() }}
-              @if (reachSub(); as sub) {
-                <small>· {{ sub }}</small>
-              }
-            </span>
-            <span class="epr-home__chip" data-testid="epr-home-chip-notarized">
-              {{ notarizedLabel() }}
-              @if (anchorSub(); as sub) {
-                <small>· {{ sub }}</small>
-              }
-            </span>
-            <a
-              class="epr-home__chip"
-              [class.epr-home__chip--warm]="heldWarm()"
-              [href]="holdsHref()"
-              (click)="openLeg($event, 'holds')"
-              data-testid="epr-home-chip-held"
-            >
-              {{ heldChipLabel() }}
-            </a>
-            @if (editLens(); as e) {
-              <a class="epr-home__btn epr-home__edit" [href]="e.href" data-testid="epr-home-edit">
-                Edit in {{ e.bundleName }}
-              </a>
-            }
-            @if (lens(); as l) {
-              <a
-                class="epr-home__btn epr-home__btn--primary epr-home__open"
-                [href]="l.href"
-                data-testid="epr-home-open-in-bundle"
-              >
-                Open in {{ l.bundleName }}
-                <elohim-icon name="open_in_new"></elohim-icon>
-              </a>
-            } @else if (!focused()) {
+        }
+        @if (lens(); as l) {
+          <a slot="actions" data-primary [href]="l.href" data-testid="epr-home-open-in-bundle">
+            Open in {{ l.bundleName }}
+            <elohim-icon name="open_in_new"></elohim-icon>
+          </a>
+        }
+        @if (editLens(); as e) {
+          <a slot="actions" [href]="e.href" data-testid="epr-home-edit">
+            Edit in {{ e.bundleName }}
+          </a>
+        }
+        @if (!lens() && !focused()) {
+          <button
+            type="button"
+            slot="actions"
+            class="epr-home__focus-enter"
+            (click)="toggleFocus()"
+            data-testid="epr-home-focus"
+          >
+            Focus
+          </button>
+        }
+      </elohim-page-header>
+      <p class="epr-home__eyebrow">
+        @for (part of eyebrow(); track $index) {
+          <span>{{ part }}</span>
+        }
+      </p>
+      <div class="epr-home__chips">
+        <span class="epr-home__chip epr-home__chip--reach" data-testid="epr-home-chip-reach">
+          {{ reachLabel() }}
+          @if (reachSub(); as sub) {
+            <small>· {{ sub }}</small>
+          }
+        </span>
+        <span class="epr-home__chip" data-testid="epr-home-chip-notarized">
+          {{ notarizedLabel() }}
+          @if (anchorSub(); as sub) {
+            <small>· {{ sub }}</small>
+          }
+        </span>
+        <a
+          class="epr-home__chip"
+          [class.epr-home__chip--warm]="heldWarm()"
+          [href]="holdsHref()"
+          (click)="openLeg($event, 'holds')"
+          data-testid="epr-home-chip-held"
+        >
+          {{ heldChipLabel() }}
+        </a>
+        <a class="epr-home__link epr-home__about" [href]="aboutHref()" (click)="toAbout($event)">
+          About this record
+        </a>
+      </div>
+    </div>
+
+    @if (a.shape === 'immersive') {
+      <section class="epr-home__focal epr-home__focal--immersive" data-testid="epr-home-focal">
+        <ng-container [ngTemplateOutlet]="content" [ngTemplateOutletContext]="{ $implicit: a }" />
+      </section>
+    }
+
+    <div class="epr-home__body" [class.epr-home__body--reading]="a.shape === 'reading'">
+      <div class="epr-home__main">
+        @if (signedIn()) {
+          <section class="epr-home__mark" data-testid="epr-home-your-mark">
+            <div class="epr-home__mark-head">
+              <h2>Your mark on it</h2>
+              <span class="epr-home__ui epr-home__ui--muted">{{ affinityWord() }}</span>
+            </div>
+            <div class="epr-home__mark-actions">
               <button
                 type="button"
-                class="epr-home__btn epr-home__btn--quiet epr-home__focus-enter"
-                (click)="toggleFocus()"
-                data-testid="epr-home-focus"
+                class="epr-home__btn"
+                [attr.aria-pressed]="affinityWord() === 'Practicing'"
+                (click)="markPracticing()"
+                data-testid="epr-home-mark-practicing"
               >
-                Focus
+                I'm practicing this
               </button>
-            }
-          </div>
-        </header>
-
-        @if (a.shape === 'immersive') {
-          <section class="epr-home__focal epr-home__focal--immersive" data-testid="epr-home-focal">
-            @if (lens(); as l) {
-              <div class="epr-home__focal-card" data-testid="epr-home-focal-claimed">
-                <p class="epr-home__eyebrow">
-                  A {{ a.contentType }} the {{ l.bundleName }} app teaches
-                </p>
-                <a
-                  class="epr-home__btn epr-home__btn--primary"
-                  [href]="l.href"
-                  data-testid="epr-home-focal-open"
-                >
-                  Open in {{ l.bundleName }}
-                  <elohim-icon name="open_in_new"></elohim-icon>
-                </a>
-              </div>
-            } @else {
-              <app-epr-focal
-                [slug]="a.id"
-                [anonymousPublicRead]="!signedIn()"
-                (nodeLoaded)="onFocalLoaded()"
-                (leaveFocus)="exitFocus()"
-                (openRecord)="openRecord($event)"
-              ></app-epr-focal>
-            }
+              <button
+                type="button"
+                class="epr-home__btn"
+                [attr.aria-pressed]="affinityWord() === 'Got it'"
+                (click)="markGotIt()"
+                data-testid="epr-home-mark-got-it"
+              >
+                I've got this now
+              </button>
+            </div>
+            <p class="epr-home__ui epr-home__ui--muted">
+              Kept on your device, shared only when you say so
+            </p>
+            <div class="epr-home__landed" data-testid="epr-home-reactions">
+              <h3 class="epr-home__subhead">How it landed</h3>
+              @if (canWrite()) {
+                <elohim-reaction-bar
+                  entity-type="content"
+                  [attr.entity-id]="a.id"
+                  [counts]="reactionCounts()"
+                  [showCounts]="true"
+                  (reaction-submit)="onReaction($event)"
+                ></elohim-reaction-bar>
+              }
+              <p class="epr-home__ui epr-home__ui--muted">{{ landedLine() }}</p>
+              <p class="epr-home__ui" role="status">{{ reactionNote() }}</p>
+            </div>
           </section>
         }
-
-        <div class="epr-home__body" [class.epr-home__body--reading]="a.shape === 'reading'">
-          <div class="epr-home__main">
-            @if (signedIn()) {
-              <section class="epr-home__mark" data-testid="epr-home-your-mark">
-                <div class="epr-home__mark-head">
-                  <h2>Your mark on it</h2>
+        @if (a.shape === 'reading') {
+          <section class="epr-home__focal epr-home__focal--reading" data-testid="epr-home-focal">
+            <ng-container
+              [ngTemplateOutlet]="content"
+              [ngTemplateOutletContext]="{ $implicit: a }"
+            />
+          </section>
+        }
+        @if (tags().length > 0) {
+          <p class="epr-home__tags" data-testid="epr-home-tags">
+            <span>Tags</span>
+            @for (tag of tags(); track tag) {
+              <span class="epr-home__tag" data-testid="epr-home-tag">{{ tag }}</span>
+            }
+          </p>
+        }
+        <section class="epr-home__conversation" data-testid="epr-home-conversation">
+          <h2 class="epr-home__section-title">Conversation</h2>
+          @if (discussionsState() === 'reading') {
+            <p class="epr-home__ui epr-home__ui--muted">Checking…</p>
+          } @else if (discussionsState() === 'unread') {
+            <p class="epr-home__ui epr-home__ui--muted">Couldn't read this from here.</p>
+          } @else if (discussions().length === 0) {
+            <p class="epr-home__ui epr-home__ui--muted">No one has spoken about this here yet.</p>
+          } @else {
+            <ul class="epr-home__discussions">
+              @for (d of discussions(); track d.id) {
+                <li class="epr-home__discussion" data-testid="epr-home-discussion">
+                  <span class="epr-home__discussion-title">{{ d.title }}</span>
                   <span class="epr-home__ui epr-home__ui--muted">
-                    {{ affinityWord() }} · {{ affinityPercent() }}%
+                    {{ d.messages }} {{ d.messages === 1 ? 'message' : 'messages' }}
+                    @if (d.status) {
+                      · {{ d.status }}
+                    }
+                    @if (d.category) {
+                      · {{ d.category }}
+                    }
                   </span>
-                </div>
-                <div class="epr-home__track">
-                  <div class="epr-home__track-fill" [style.width.%]="affinityPercent()"></div>
-                </div>
-                <div class="epr-home__mark-actions">
-                  <button
-                    type="button"
-                    class="epr-home__btn"
-                    (click)="markPracticing()"
-                    data-testid="epr-home-mark-practicing"
-                  >
-                    I'm practicing this
-                  </button>
-                  <button
-                    type="button"
-                    class="epr-home__btn"
-                    (click)="markGotIt()"
-                    data-testid="epr-home-mark-got-it"
-                  >
-                    I've got this now
-                  </button>
-                  <span class="epr-home__ui epr-home__ui--muted">
-                    Kept on your device, shared only when you say so
-                  </span>
-                </div>
-                <div class="epr-home__landed" data-testid="epr-home-reactions">
-                  <h3 class="epr-home__subhead">How it landed</h3>
-                  @if (canWrite()) {
-                    <elohim-reaction-bar
-                      entity-type="content"
-                      [attr.entity-id]="a.id"
-                      [counts]="reactionCounts()"
-                      [showCounts]="true"
-                      (reaction-submit)="onReaction($event)"
-                    ></elohim-reaction-bar>
-                  }
-                  <p class="epr-home__ui epr-home__ui--muted">{{ landedLine() }}</p>
-                </div>
-              </section>
-            }
-            @if (a.shape === 'reading') {
-              <section
-                class="epr-home__focal epr-home__focal--reading"
-                data-testid="epr-home-focal"
-              >
-                @if (lens(); as l) {
-                  <div class="epr-home__focal-card" data-testid="epr-home-focal-claimed">
-                    <p class="epr-home__eyebrow">
-                      A {{ a.contentType }} the {{ l.bundleName }} app teaches
-                    </p>
-                    <a
-                      class="epr-home__btn epr-home__btn--primary"
-                      [href]="l.href"
-                      data-testid="epr-home-focal-open"
-                    >
-                      Open in {{ l.bundleName }}
-                      <elohim-icon name="open_in_new"></elohim-icon>
-                    </a>
-                  </div>
-                } @else {
-                  <app-epr-focal
-                    [slug]="a.id"
-                    [anonymousPublicRead]="!signedIn()"
-                    (nodeLoaded)="onFocalLoaded()"
-                    (leaveFocus)="exitFocus()"
-                    (openRecord)="openRecord($event)"
-                  ></app-epr-focal>
-                }
-              </section>
-            }
-            @if (tags().length > 0) {
-              <p class="epr-home__tags" data-testid="epr-home-tags">
-                <span>Tags</span>
-                @for (tag of tags(); track tag) {
-                  <span class="epr-home__tag" data-testid="epr-home-tag">{{ tag }}</span>
-                }
-              </p>
-            }
-            <section class="epr-home__conversation" data-testid="epr-home-conversation">
-              <h2 class="epr-home__section-title">Conversation</h2>
-              @if (discussionsState() === 'reading') {
-                <p class="epr-home__ui epr-home__ui--muted">Checking…</p>
-              } @else if (discussionsState() === 'unread') {
-                <p class="epr-home__ui epr-home__ui--muted">Couldn't read this from here.</p>
-              } @else if (discussions().length === 0) {
-                <p class="epr-home__ui epr-home__ui--muted">
-                  No one has spoken about this here yet.
-                </p>
-              } @else {
-                <ul class="epr-home__discussions">
-                  @for (d of discussions(); track d.id) {
-                    <li class="epr-home__discussion" data-testid="epr-home-discussion">
-                      <span class="epr-home__discussion-title">{{ d.title }}</span>
-                      <span class="epr-home__ui epr-home__ui--muted">
-                        {{ d.messages }} {{ d.messages === 1 ? 'message' : 'messages' }}
-                        @if (d.status) {
-                          · {{ d.status }}
-                        }
-                        @if (d.category) {
-                          · {{ d.category }}
-                        }
-                      </span>
-                    </li>
-                  }
-                </ul>
+                </li>
               }
-              <!--
+            </ul>
+          }
+          <!--
                 "Start a conversation" is not offered yet: CreateDiscussionInputView
                 requires the client to supply the discussion's id, and the shell does
                 not mint entity identity. TODO(rust-migration): the discussions route
                 should assign the id (elohim-storage api/governance.rs POST /discussions).
               -->
-            </section>
-          </div>
-          <app-epr-home-legs
-            class="epr-home__rail"
-            [atom]="a"
-            [snapshot]="snapshot()"
-            [peersHolding]="peersHolding()"
-            [copies]="copies()"
-            [stewards]="stewards()"
-            [relationships]="relationships()"
-            [challenges]="challenges()"
-            [resilience]="resilienceDetailView()"
-            [verification]="verification()"
-            [attestations]="attestations()"
-            [governanceState]="governanceState()"
-            [seeAlso]="seeAlso()"
-            [titles]="neighbourTitles()"
-            [unlistedNames]="unlistedNames()"
-            [contributors]="contributors()"
-            [engagement]="engagement()"
-            [canWrite]="canWrite()"
-            [concernNote]="concernNote()"
-            [downloadHref]="downloadHref()"
-            [openFold]="openFold()"
-            (foldOpened)="onFoldOpened($event)"
-            (verify)="onVerify()"
-            (concern)="onConcern($event)"
-          ></app-epr-home-legs>
-        </div>
-
-        <footer class="epr-home__address" data-testid="epr-home-address">
-          <span>This address works on any doorway that can reach it</span>
-          <code class="epr-home__mono">{{ address() }}</code>
-        </footer>
+        </section>
       </div>
-    }
-  }
+      <app-epr-home-legs
+        class="epr-home__rail"
+        id="about-this-record"
+        tabindex="-1"
+        [atom]="a"
+        [snapshot]="snapshot()"
+        [peersHolding]="peersHolding()"
+        [copies]="copies()"
+        [stewards]="stewards()"
+        [relationships]="relationships()"
+        [challenges]="challenges()"
+        [resilience]="resilienceDetailView()"
+        [verification]="verification()"
+        [attestations]="attestations()"
+        [governanceState]="governanceState()"
+        [seeAlso]="seeAlso()"
+        [titles]="neighbourTitles()"
+        [unlistedNames]="unlistedNames()"
+        [contributors]="contributors()"
+        [engagement]="engagement()"
+        [canWrite]="canWrite()"
+        [concernNote]="concernNote()"
+        [downloadHref]="downloadHref()"
+        [openFold]="openFold()"
+        (foldOpened)="onFoldOpened($event)"
+        (verify)="onVerify()"
+        [sendConcern]="sendConcern"
+      ></app-epr-home-legs>
+    </div>
+
+    <footer class="epr-home__address" data-testid="epr-home-address">
+      <span>This address works on any doorway that can reach it</span>
+      <code class="epr-home__mono">{{ address() }}</code>
+    </footer>
+  </div>
 }
+
+<!-- The record itself, or what stands in its place -->
+<ng-template #content let-a>
+  @if (lens(); as l) {
+    <div class="epr-home__outline" data-testid="epr-home-focal-claimed">
+      @if (a.purpose) {
+        <p>{{ a.purpose }}</p>
+      }
+      @if (a.outline.length > 0) {
+        <h2 class="epr-home__section-title">What's in it</h2>
+        @for (part of a.outline; track $index) {
+          <details class="epr-home__part" (toggle)="readSteps(part, $event)">
+            <summary>
+              <span class="epr-home__part-name">{{ part.title }}</span>
+              <span class="epr-home__ui epr-home__ui--muted">
+                {{ part.stepCount }} {{ part.stepCount === 1 ? 'step' : 'steps' }}
+              </span>
+            </summary>
+            @if (part.description) {
+              <p>{{ part.description }}</p>
+            }
+            @for (lesson of part.lessons; track $index) {
+              @if (lesson.title) {
+                <h3 class="epr-home__lesson">{{ lesson.title }}</h3>
+              }
+              <ul>
+                @for (step of lesson.steps; track $index) {
+                  <li>
+                    <a class="epr-home__link" [routerLink]="step.href">
+                      {{ nameOf(step, lesson) }}
+                    </a>
+                    @if (stepNote(step); as note) {
+                      <span class="epr-home__ui epr-home__ui--muted">{{ note }}</span>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </details>
+        }
+      } @else {
+        <p>{{ l.bundleName }} opens it, and keeps your place as you go.</p>
+      }
+    </div>
+  } @else if (contentMissing()) {
+    <elohim-state-panel
+      state="could-not-load"
+      data-testid="epr-home-focal-problem"
+      (retry)="retryContent()"
+    >
+      <h2 slot="heading">We couldn't load the content</h2>
+      <p>The rest of this page is here. The content may be back in a moment.</p>
+    </elohim-state-panel>
+  } @else {
+    <app-epr-focal
+      [slug]="a.id"
+      [anonymousPublicRead]="!signedIn()"
+      (nodeLoaded)="onFocalLoaded()"
+      (failed)="contentMissing.set(true)"
+      (notFound)="contentMissing.set(true)"
+      (leaveFocus)="exitFocus()"
+      (openRecord)="openRecord($event)"
+    ></app-epr-focal>
+  }
+</ng-template>

@@ -326,6 +326,7 @@
   --elohim-contributor-card-fg: var(--el-text);
   --elohim-contributor-card-border: 1px solid var(--el-border);
   --elohim-contributor-card-radius: var(--el-radius-md);
+  --elohim-contributor-card-avatar-bg: var(--el-surface-2);
   --elohim-contributor-card-hover-bg: var(--el-surface-hover);
   --elohim-contributor-card-stats-fg: var(--el-text-muted);
   --elohim-resiliency-badge-held-fg: var(--el-success);

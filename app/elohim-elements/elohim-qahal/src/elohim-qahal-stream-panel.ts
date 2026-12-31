@@ -65,7 +65,8 @@ export class ElohimQahalStreamPanel extends CapabilityAwareElement(LitElement) {
     .stream-item {
       padding-block: 0.75rem;
       padding-inline: 0.75rem;
-      border-block-end: 1px solid var(--elohim-color-border, #ddd);
+      border-block-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
     }
 
     .stream-item:last-child {
@@ -73,13 +74,13 @@ export class ElohimQahalStreamPanel extends CapabilityAwareElement(LitElement) {
     }
 
     .stream-item[data-acknowledgment-pending] {
-      border: 1px dashed var(--elohim-color-accent, #99c);
+      border: 1px dashed var(--elohim-color-accent, Highlight);
       border-radius: 4px;
     }
 
     .stream-item[data-commons-elohim] {
-      background: var(--elohim-color-surface-1, #fafafa);
-      border-inline-start: 3px solid var(--elohim-color-accent, #99c);
+      background: var(--elohim-color-surface-1, color-mix(in oklch, CanvasText 3%, Canvas));
+      border-inline-start: 3px solid var(--elohim-color-accent, Highlight);
     }
 
     .stream-header {
@@ -91,7 +92,7 @@ export class ElohimQahalStreamPanel extends CapabilityAwareElement(LitElement) {
 
     .stream-timestamp {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       margin-inline-start: auto;
     }
 
@@ -99,7 +100,7 @@ export class ElohimQahalStreamPanel extends CapabilityAwareElement(LitElement) {
       font-size: 0.875rem;
       margin-block: 0.25rem;
       margin-inline: 0;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .stream-rea {
@@ -108,7 +109,7 @@ export class ElohimQahalStreamPanel extends CapabilityAwareElement(LitElement) {
 
     .stream-empty {
       font-size: 0.875rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
       padding-block: 1rem;
       padding-inline: 0;

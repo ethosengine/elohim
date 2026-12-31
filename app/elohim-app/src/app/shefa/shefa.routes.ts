@@ -3,24 +3,16 @@ import { Routes } from '@angular/router';
 import { pageTitle } from '@app/elohim/utils/page-title';
 import { identityGuard } from '@app/imagodei/guards/identity.guard';
 
+const loadPlaceholder = async () =>
+  import('./components/shared/shefa-placeholder.component').then(m => m.ShefaPlaceholderComponent);
+
+/** Working pages that several plans lead to. */
+const TO_HOME = { label: 'See what you gave and received', route: '/shefa' };
+const TO_RESOURCES = { label: 'Browse your resources', route: '/shefa/resources' };
+
 /**
- * Shefa routing - Economy context app
- *
- * Routes:
- * - /shefa - Economy home (landing page)
- * - /shefa/accounts - Plaid banking accounts (placeholder)
- * - /shefa/transactions - hREA economic events (placeholder)
- * - /shefa/devices - Device stewardship
- * - /shefa/cluster - Federated multi-device view (T44 — light-up-the-topology)
- * - /shefa/peers - Per-household reciprocation topology (T45)
- * - /shefa/reciprocity - Inflow/outflow reciprocity ledger (T46)
- * - /shefa/dashboard - Network health and custodian metrics (operator view)
- * - /shefa/resources/* - Property, Energy, Knowledge stewardship (placeholders)
- * - /shefa/exchange - Requests & Offers marketplace (placeholder)
- * - /shefa/insurance - Mutual insurance pools (placeholder)
- * - /shefa/constitutional - Constitutional spending limits (placeholder)
- * - /shefa/planning - Value flow planning (placeholder)
- * - /shefa/settings - Shefa settings (placeholder)
+ * Shefa's pages. A route with `data.placeholder` is only a plan: its page says it
+ * is not built, and it stays out of SHEFA_SECTIONS until it is.
  */
 export const SHEFA_ROUTES: Routes = [
   {
@@ -35,47 +27,31 @@ export const SHEFA_ROUTES: Routes = [
         ...pageTitle('Shefa', {
           seo: {
             description:
-              'Economic coordination layer implementing ValueFlows patterns for multi-dimensional value tracking.',
+              'What you have given and received, what you look after, and the households you share with.',
           },
         }),
       },
       {
         path: 'accounts',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Accounts', {
           placeholder: {
             title: 'Accounts',
-            description:
-              'Connect and manage your financial accounts through Plaid integration for a unified view of your economic resources.',
-            features: [
-              'Plaid banking integration',
-              'Multi-account overview',
-              'Balance tracking and history',
-              'Account categorization',
-            ],
+            intent:
+              'It is meant to bring the accounts you hold elsewhere, such as a bank account, next to what you hold here.',
+            instead: TO_HOME,
           },
         }),
       },
       {
         path: 'transactions',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Transactions', {
           placeholder: {
             title: 'Transactions',
-            description:
-              'Track economic events using hREA (Resource-Event-Agent) patterns for transparent, auditable value flows.',
-            features: [
-              'hREA economic event logging',
-              'Transaction categorization',
-              'Value flow visualization',
-              'Export and reporting',
-            ],
+            intent:
+              'It is meant to list every exchange you take part in, one line each, with a way to look closer.',
+            instead: TO_HOME,
           },
         }),
       },
@@ -94,7 +70,7 @@ export const SHEFA_ROUTES: Routes = [
         ...pageTitle('Shefa: Your devices', {
           seo: {
             description:
-              'Federated view of every device that signs as you — laptop, home server, phone, steward.',
+              'The devices that keep your things: whether each one is on, and how much room is left.',
           },
         }),
       },
@@ -107,7 +83,7 @@ export const SHEFA_ROUTES: Routes = [
         ...pageTitle('Shefa: Peer households', {
           seo: {
             description:
-              'Households you reciprocate with — who hosts your content, whose content you host, where the resilience cliffs are.',
+              'The households that keep copies for you, and the ones you keep copies for.',
           },
         }),
       },
@@ -119,18 +95,25 @@ export const SHEFA_ROUTES: Routes = [
           ),
         ...pageTitle('Shefa: Reciprocity', {
           seo: {
-            description: 'Your inflow + outflow hosting commitments and net reciprocation.',
+            description:
+              'What you and other households promised to keep for each other, and what is kept.',
           },
         }),
       },
       {
+        // components/journal-page is the unfinished editor. Nothing in the app makes a
+        // journal, its assistant answers with set phrases, and it hides a refused save.
         path: 'journal/:id',
         canActivate: [identityGuard],
-        loadComponent: async () =>
-          import('./components/journal-page/journal-page.component').then(
-            m => m.JournalPageComponent
-          ),
-        ...pageTitle('Shefa: Journal'),
+        loadComponent: loadPlaceholder,
+        ...pageTitle('Shefa: Journal', {
+          placeholder: {
+            title: 'Journal',
+            intent:
+              'It is meant for writing for yourself first, and then choosing what, if anything, to share.',
+            instead: TO_HOME,
+          },
+        }),
       },
       {
         path: 'dashboard',
@@ -140,7 +123,7 @@ export const SHEFA_ROUTES: Routes = [
           ),
         ...pageTitle('Shefa: Network health', {
           seo: {
-            description: 'Network health overview and custodian performance metrics for operators.',
+            description: 'How the households that keep content for each other are doing.',
           },
         }),
       },
@@ -158,61 +141,37 @@ export const SHEFA_ROUTES: Routes = [
       },
       {
         path: 'resources/property',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Property', {
           placeholder: {
             title: 'Property',
-            description:
-              'Manage real estate and physical property stewardship with transparent ownership records.',
-            features: [
-              'Property registry',
-              'Stewardship agreements',
-              'Maintenance scheduling',
-              'Community land trust integration',
-            ],
+            intent:
+              'It is meant for land, buildings and tools: who looks after them, and what has been agreed.',
+            instead: TO_RESOURCES,
           },
         }),
       },
       {
         path: 'resources/energy',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Energy', {
           placeholder: {
             title: 'Energy',
-            description:
-              'Track energy production, consumption, and sharing across the community network.',
-            features: [
-              'Solar and renewable tracking',
-              'Energy credit exchange',
-              'Grid contribution metrics',
-              'Consumption analytics',
-            ],
+            intent:
+              'It is meant to show the energy a household or a neighbourhood makes, uses and shares.',
+            instead: TO_RESOURCES,
           },
         }),
       },
       {
         path: 'resources/knowledge',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Knowledge', {
           placeholder: {
             title: 'Knowledge',
-            description:
-              'Value and steward intellectual contributions, curricula, and shared knowledge resources.',
-            features: [
-              'Knowledge asset registry',
-              'Contribution tracking',
-              'Curriculum stewardship',
-              'Attribution and provenance',
-            ],
+            intent:
+              'It is meant to show what you have written, taught or curated, and who has built on it.',
+            instead: TO_RESOURCES,
           },
         }),
       },
@@ -234,100 +193,62 @@ export const SHEFA_ROUTES: Routes = [
       },
       {
         path: 'exchange',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Exchange', {
           placeholder: {
             title: 'Exchange',
-            description:
-              'Create and browse exchanges within your community using ValueFlows intent patterns.',
-            features: [
-              'Post requests and offers',
-              'Matching algorithm',
-              'Commitment tracking',
-              'Fulfillment verification',
-            ],
+            intent:
+              'It is meant for asking for what you need and offering what you can spare, among people you know.',
+            instead: {
+              label: 'See what you and others keep for each other',
+              route: '/shefa/reciprocity',
+            },
           },
         }),
       },
       {
         path: 'insurance',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Mutual insurance', {
           placeholder: {
-            title: 'Mutual Insurance',
-            description:
-              'Participate in community mutual insurance pools for shared risk management.',
-            features: [
-              'Pool creation and membership',
-              'Risk assessment dashboard',
-              'Claims processing',
-              'Premium calculation',
-            ],
+            title: 'Mutual insurance',
+            intent: "It is meant for groups that agree to carry each other's losses.",
+            instead: { label: 'See your peer households', route: '/shefa/peers' },
           },
         }),
       },
       {
         path: 'constitutional',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Constitutional limits', {
           placeholder: {
-            title: 'Constitutional Limits',
-            description:
-              'Define and enforce constitutional spending and resource allocation limits for transparent governance.',
-            features: [
-              'Spending limit rules',
-              'Allocation constraints',
-              'Governance proposal integration',
-              'Audit trail and compliance',
-            ],
+            title: 'Constitutional limits',
+            intent:
+              'It is meant to show the floor nobody should fall below and the ceiling nobody should pass, as a community has agreed them.',
+            instead: TO_HOME,
           },
         }),
       },
       {
         path: 'planning',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Flow planning', {
           placeholder: {
-            title: 'Flow Planning',
-            description:
-              'Plan and simulate value flows to optimize resource allocation and economic coordination.',
-            features: [
-              'Value flow modeling',
-              'Scenario simulation',
-              'Resource optimization',
-              'Coordination planning',
-            ],
+            title: 'Flow planning',
+            intent:
+              'It is meant for planning ahead: what is coming in, what is going out, and what is left for later.',
+            instead: TO_HOME,
           },
         }),
       },
       {
         path: 'settings',
-        loadComponent: async () =>
-          import('./components/shared/shefa-placeholder.component').then(
-            m => m.ShefaPlaceholderComponent
-          ),
+        loadComponent: loadPlaceholder,
         ...pageTitle('Shefa: Settings', {
           placeholder: {
             title: 'Settings',
-            description: 'Configure your Shefa economy preferences and integrations.',
-            features: [
-              'Currency preferences',
-              'Notification settings',
-              'Integration connections',
-              'Privacy controls',
-            ],
+            intent: 'It is meant for choosing how Shefa counts and what it tells you.',
+            instead: { label: 'Open your account settings', route: '/account' },
           },
         }),
       },

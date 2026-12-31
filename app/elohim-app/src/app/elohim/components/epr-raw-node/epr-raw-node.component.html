@@ -1,186 +1,198 @@
-@switch (status()) {
-  @case ('loading') {
-    <div class="epr-raw" data-testid="epr-raw-loading" aria-busy="true">
-      <p class="epr-raw__status">Loading EPR…</p>
-    </div>
-  }
-
-  @case ('not-found') {
-    <div class="epr-raw" data-testid="epr-raw-not-found">
-      <h1 class="epr-raw__title">We can't reach this one from here</h1>
-      <p class="epr-raw__status">
-        We couldn't find
-        <code class="epr-raw__code">{{ resourceId }}</code>
-        from here. It may be mistyped, or held somewhere this doorway can't ask.
-      </p>
-      <a class="epr-raw__link" routerLink="/">Home</a>
-    </div>
-  }
-
-  @case ('error') {
-    <div class="epr-raw" data-testid="epr-raw-error" role="alert">
-      <h1 class="epr-raw__title">Could not load EPR</h1>
-      <p class="epr-raw__status">
-        Something went wrong fetching
-        <code class="epr-raw__code">{{ resourceId }}</code>
-      </p>
-      <a class="epr-raw__link" [routerLink]="['/epr', resourceId]" data-testid="epr-raw-back">
-        <elohim-icon name="chevron_left"></elohim-icon>
-        Back to the page
-      </a>
-    </div>
-  }
-
-  @case ('loaded') {
-    @if (node(); as n) {
-      <div class="epr-raw" data-testid="epr-raw-node">
-        <a class="epr-raw__link" [routerLink]="['/epr', n.id]" data-testid="epr-raw-back">
-          <elohim-icon name="chevron_left"></elohim-icon>
-          {{ n.title || 'Back to the page' }}
-        </a>
-        <h1 class="epr-raw__title">Raw node</h1>
-        <p class="epr-raw__subtitle">
-          Inspecting
-          <code class="epr-raw__code">{{ n.id }}</code>
-          as a protocol atom.
-        </p>
-
-        <!-- Identity -->
-        <section class="epr-raw__section" aria-labelledby="epr-raw-h-identity">
-          <h2 id="epr-raw-h-identity" class="epr-raw__heading">Identity</h2>
-          <dl class="epr-raw__dl">
-            <dt>Address</dt>
-            <dd>
-              <code class="epr-raw__code">{{ n.id }}</code>
-            </dd>
-
-            <dt>This version (CID)</dt>
-            <dd>
-              @if (n.blobCid) {
-                <code class="epr-raw__code">{{ n.blobCid }}</code>
-                <a
-                  class="epr-raw__link epr-raw__download"
-                  data-testid="epr-raw-blob-link"
-                  [href]="blobHref(n.blobCid)"
-                >
-                  {{ isApp() ? 'Download the files (zip)' : 'Open the stored bytes' }}
-                </a>
-              } @else {
-                <span class="epr-raw__muted">no blob</span>
-              }
-            </dd>
-
-            <dt>Size</dt>
-            <dd>
-              @if (n.contentSizeBytes !== null) {
-                {{ n.contentSizeBytes }} bytes
-              } @else {
-                <span class="epr-raw__muted">unknown</span>
-              }
-            </dd>
-          </dl>
-        </section>
-
-        <!-- Type -->
-        <section class="epr-raw__section" aria-labelledby="epr-raw-h-type">
-          <h2 id="epr-raw-h-type" class="epr-raw__heading">Type</h2>
-          <dl class="epr-raw__dl">
-            <dt>Content type</dt>
-            <dd>{{ n.contentType }}</dd>
-            <dt>Content format</dt>
-            <dd>{{ n.contentFormat }}</dd>
-          </dl>
-        </section>
-
-        <!-- Reach / validation -->
-        <section class="epr-raw__section" aria-labelledby="epr-raw-h-reach">
-          <h2 id="epr-raw-h-reach" class="epr-raw__heading">Reach &amp; validation</h2>
-          <dl class="epr-raw__dl">
-            <dt>Reach</dt>
-            <dd>{{ n.reach ?? 'unknown' }}</dd>
-            <dt>Validation status</dt>
-            <dd>{{ n.validationStatus ?? 'unknown' }}</dd>
-          </dl>
-        </section>
-
-        <!-- Relations -->
-        <section class="epr-raw__section" aria-labelledby="epr-raw-h-relations">
-          <h2 id="epr-raw-h-relations" class="epr-raw__heading">Relations</h2>
-          @if (n.relatedNodeIds.length > 0) {
-            <ul class="epr-raw__list" data-testid="epr-raw-relations">
-              @for (relId of n.relatedNodeIds; track relId) {
-                <li>
-                  <a
-                    class="epr-raw__link"
-                    data-testid="epr-raw-relation-link"
-                    [routerLink]="['/epr', relId]"
-                  >
-                    {{ relId }}
-                  </a>
-                </li>
-              }
-            </ul>
-          } @else {
-            <p class="epr-raw__muted" data-testid="epr-raw-relations-empty">
-              No related nodes recorded.
-            </p>
-          }
-        </section>
-
-        <!-- Provenance -->
-        <section
-          class="epr-raw__section"
-          data-testid="epr-raw-provenance"
-          aria-labelledby="epr-raw-h-provenance"
-        >
-          <h2 id="epr-raw-h-provenance" class="epr-raw__heading">Provenance</h2>
-          <dl class="epr-raw__dl">
-            <dt>Created by</dt>
-            <dd>
-              @if (n.createdBy) {
-                <code class="epr-raw__code">{{ n.createdBy }}</code>
-              } @else {
-                <span class="epr-raw__muted">no signer recorded</span>
-              }
-            </dd>
-
-            @if (author(); as by) {
-              <dt>Author, as declared</dt>
-              <dd>{{ by }}</dd>
+@if (status() !== 'loaded') {
+  <!-- One panel whose state changes, so a move from waiting to an answer is announced. -->
+  <div class="epr-raw epr-raw--state el-page" [attr.data-testid]="'epr-raw-' + status()">
+    <elohim-state-panel [attr.state]="panelState()" (retry)="retry()">
+      @switch (status()) {
+        @case ('loading') {
+          <h1 slot="heading">Opening this record…</h1>
+        }
+        @case ('held') {
+          <h1 slot="heading">This record is not open to you yet</h1>
+          <p>
+            Its steward has kept it to a smaller circle.
+            @if (!signedIn()) {
+              If you are part of it, sign in to open it.
             }
-
-            <dt>Created at</dt>
-            <dd>{{ n.createdAt }}</dd>
-
-            <dt>Updated at</dt>
-            <dd>{{ n.updatedAt }}</dd>
-
-            <dt>DHT anchor</dt>
-            <dd>
-              @if (n.dhtAnchorHash) {
-                <code class="epr-raw__code">{{ n.dhtAnchorHash }}</code>
-              } @else {
-                <span class="epr-raw__muted">not yet anchored</span>
-              }
-            </dd>
-          </dl>
-        </section>
-
-        <!-- Metadata -->
-        <section class="epr-raw__section" aria-labelledby="epr-raw-h-metadata">
-          <h2 id="epr-raw-h-metadata" class="epr-raw__heading">Metadata</h2>
-          @if (metadata().length > 0) {
-            <dl class="epr-raw__dl" data-testid="epr-raw-metadata">
-              @for (entry of metadata(); track entry.key) {
-                <dt>{{ entry.key }}</dt>
-                <dd>{{ entry.value }}</dd>
-              }
-            </dl>
-          } @else {
-            <p class="epr-raw__muted">No metadata recorded.</p>
+          </p>
+          @if (!signedIn()) {
+            <a
+              slot="action"
+              routerLink="/identity/login"
+              [queryParams]="{ returnUrl: address }"
+              [textContent]="'Sign in'"
+              data-testid="epr-raw-sign-in"
+            ></a>
           }
-        </section>
-      </div>
-    }
-  }
+        }
+        @case ('error') {
+          <h1 slot="heading">We couldn't load this record</h1>
+          <p>Something went wrong on the way. It may be back in a moment.</p>
+          <a slot="action" [routerLink]="['/epr', resourceId]" data-testid="epr-raw-back">
+            Its page
+          </a>
+        }
+        @default {
+          <h1 slot="heading">We can't reach this one from here</h1>
+          <p>
+            Nothing we can open is kept at
+            <code class="epr-raw__code">{{ resourceId }}</code>
+            . It may be mistyped, or held somewhere this doorway can't ask.
+          </p>
+        }
+      }
+      @if (status() !== 'loading') {
+        <a slot="action" routerLink="/">Home</a>
+        <a slot="action" [href]="searchHref">Search</a>
+      }
+    </elohim-state-panel>
+  </div>
+}
+
+@if (node(); as n) {
+  <div class="epr-raw el-page" data-testid="epr-raw-node">
+    <elohim-page-header>
+      <a slot="back" [routerLink]="['/epr', n.id]" data-testid="epr-raw-back">
+        <elohim-icon name="chevron_left"></elohim-icon>
+        {{ n.title || 'Back to the page' }}
+      </a>
+      <h1 slot="heading">Raw record</h1>
+      <p slot="purpose">Everything stored for this record, exactly as this doorway holds it.</p>
+    </elohim-page-header>
+
+    <!-- Identity -->
+    <section class="epr-raw__section" aria-labelledby="epr-raw-h-identity">
+      <h2 id="epr-raw-h-identity" class="epr-raw__heading">Identity</h2>
+      <dl class="epr-raw__dl">
+        <dt>Address</dt>
+        <dd>
+          <code class="epr-raw__code">{{ n.id }}</code>
+        </dd>
+
+        <dt>{{ bytesAreCover() ? 'Cover image (CID)' : 'This version (CID)' }}</dt>
+        <dd>
+          @if (n.blobCid) {
+            <code class="epr-raw__code">{{ n.blobCid }}</code>
+            <a
+              class="epr-raw__link epr-raw__download"
+              data-testid="epr-raw-blob-link"
+              [href]="blobHref(n.blobCid)"
+            >
+              {{ blobLabel() }}
+            </a>
+          } @else {
+            <span class="epr-raw__muted">no separate file</span>
+          }
+        </dd>
+
+        <dt>Size</dt>
+        <dd>
+          @if (n.contentSizeBytes !== null) {
+            {{ n.contentSizeBytes }} bytes
+          } @else {
+            <span class="epr-raw__muted">unknown</span>
+          }
+        </dd>
+      </dl>
+    </section>
+
+    <!-- Type -->
+    <section class="epr-raw__section" aria-labelledby="epr-raw-h-type">
+      <h2 id="epr-raw-h-type" class="epr-raw__heading">Type</h2>
+      <dl class="epr-raw__dl">
+        <dt>Content type</dt>
+        <dd class="epr-raw__data">{{ n.contentType }}</dd>
+        <dt>Content format</dt>
+        <dd class="epr-raw__data">{{ n.contentFormat }}</dd>
+      </dl>
+    </section>
+
+    <!-- Reach / validation -->
+    <section class="epr-raw__section" aria-labelledby="epr-raw-h-reach">
+      <h2 id="epr-raw-h-reach" class="epr-raw__heading">Reach &amp; validation</h2>
+      <dl class="epr-raw__dl">
+        <dt>Reach</dt>
+        <dd>{{ n.reach ?? 'unknown' }}</dd>
+        <dt>Validation status</dt>
+        <dd>{{ n.validationStatus ?? 'unknown' }}</dd>
+      </dl>
+    </section>
+
+    <!-- Relations -->
+    <section class="epr-raw__section" aria-labelledby="epr-raw-h-relations">
+      <h2 id="epr-raw-h-relations" class="epr-raw__heading">Relations</h2>
+      @if (n.relatedNodeIds.length > 0) {
+        <ul class="epr-raw__list" data-testid="epr-raw-relations">
+          @for (relId of n.relatedNodeIds; track relId) {
+            <li>
+              <a
+                class="epr-raw__link epr-raw__data"
+                data-testid="epr-raw-relation-link"
+                [routerLink]="['/epr', relId]"
+              >
+                {{ relId }}
+              </a>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="epr-raw__muted" data-testid="epr-raw-relations-empty">
+          No related records are named.
+        </p>
+      }
+    </section>
+
+    <!-- Provenance -->
+    <section
+      class="epr-raw__section"
+      data-testid="epr-raw-provenance"
+      aria-labelledby="epr-raw-h-provenance"
+    >
+      <h2 id="epr-raw-h-provenance" class="epr-raw__heading">Provenance</h2>
+      <dl class="epr-raw__dl">
+        <dt>Created by</dt>
+        <dd>
+          @if (n.createdBy) {
+            <code class="epr-raw__code">{{ n.createdBy }}</code>
+          } @else {
+            <span class="epr-raw__muted">no signer recorded</span>
+          }
+        </dd>
+
+        @if (author(); as by) {
+          <dt>Author, as declared</dt>
+          <dd>{{ by }}</dd>
+        }
+
+        <dt>Created at</dt>
+        <dd>{{ n.createdAt }}</dd>
+
+        <dt>Updated at</dt>
+        <dd>{{ n.updatedAt }}</dd>
+
+        <dt>DHT anchor</dt>
+        <dd>
+          @if (n.dhtAnchorHash) {
+            <code class="epr-raw__code">{{ n.dhtAnchorHash }}</code>
+          } @else {
+            <span class="epr-raw__muted">not yet anchored</span>
+          }
+        </dd>
+      </dl>
+    </section>
+
+    <!-- Metadata -->
+    <section class="epr-raw__section" aria-labelledby="epr-raw-h-metadata">
+      <h2 id="epr-raw-h-metadata" class="epr-raw__heading">Metadata</h2>
+      @if (metadata().length > 0) {
+        <dl class="epr-raw__dl" data-testid="epr-raw-metadata">
+          @for (entry of metadata(); track entry.key) {
+            <dt class="epr-raw__data">{{ entry.key }}</dt>
+            <dd class="epr-raw__data">{{ entry.value }}</dd>
+          }
+        </dl>
+      } @else {
+        <p class="epr-raw__muted">No metadata recorded.</p>
+      }
+    </section>
+  </div>
 }

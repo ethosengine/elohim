@@ -1864,6 +1864,10 @@
             {
               "description": "Override the degraded \"unavailable\" note color",
               "name": "--elohim-link-unavailable-fg"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
             }
           ],
           "cssParts": [
@@ -1874,6 +1878,14 @@
             {
               "description": "The interactive chip/button rendered at L2/L3",
               "name": "anchor"
+            },
+            {
+              "description": "The title line of a card",
+              "name": "title"
+            },
+            {
+              "description": "The description line of a card",
+              "name": "description"
             },
             {
               "description": "The <elohim-mention-base> rendered at L4 (degraded)",
@@ -1907,7 +1919,8 @@
               },
               "default": "'inline'",
               "description": "Visual variant (inline | chip | card | popover)",
-              "attribute": "display"
+              "attribute": "display",
+              "reflects": true
             },
             {
               "kind": "field",
@@ -1994,6 +2007,24 @@
                 }
               ],
               "description": "Test seam — directly set resolution state without going through the\nasync resolver. Tests and Storybook use this to exercise all load levels\nwithout needing a real network layer."
+            },
+            {
+              "kind": "method",
+              "name": "renderCard",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "unknown"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "title",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ]
             },
             {
               "kind": "method",
@@ -2180,7 +2211,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "<elohim-epr-popover> — three-pillar metadata popover primitive.\n\nShows a positioned popover with EPR Head metadata. Displays pillar-specific\ncontext from the three protocol pillars:\n- Lamad: title, content type, format, tags, description\n- Shefa: steward count\n- Qahal: reach level, constitutional layer\n\nDesigned to be used programmatically (positioned over anchors) by the\nmarkdown-renderer follow-up (Wave 3 / Slice 2.6 continuation) to render\n`<a data-epr=...>` anchor metadata popovers.\n\nDoes NOT modify `<elohim-epr-link>` — this is a separate, distinct primitive.\n\nMigrated/added from EprPopoverComponent (app/elohim-app/elohim/components/epr-popover)\nas the Slice 2.6 canary addition.",
+          "description": "<elohim-epr-popover> — three-pillar metadata popover primitive.\n\nShows a positioned popover with EPR Head metadata. Displays pillar-specific\ncontext from the three protocol pillars:\n- Lamad: title, kind (from the format, else the stored type), tags, description\n- Shefa: steward count\n- Qahal: reach level, constitutional layer\n\nDesigned to be used programmatically (positioned over anchors) by the\nmarkdown-renderer follow-up (Wave 3 / Slice 2.6 continuation) to render\n`<a data-epr=...>` anchor metadata popovers.\n\nDoes NOT modify `<elohim-epr-link>` — this is a separate, distinct primitive.\n\nMigrated/added from EprPopoverComponent (app/elohim-app/elohim/components/epr-popover)\nas the Slice 2.6 canary addition.",
           "name": "ElohimEprPopover",
           "cssProperties": [
             {
@@ -2240,12 +2271,16 @@
               "name": "--elohim-epr-layer-fg"
             },
             {
-              "description": "\"Open resource\" link color",
+              "description": "\"Open\" link color",
               "name": "--elohim-epr-link-color"
             },
             {
               "description": "Section divider color",
               "name": "--elohim-epr-divider-color"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
             }
           ],
           "cssParts": [
@@ -2254,16 +2289,12 @@
               "name": "popover"
             },
             {
-              "description": "The type + format header row",
+              "description": "The row that says what kind of thing it is",
               "name": "header"
             },
             {
-              "description": "The content type badge",
+              "description": "The kind, in words",
               "name": "type-badge"
-            },
-            {
-              "description": "The content format label",
-              "name": "format"
             },
             {
               "description": "The content title heading",
@@ -2298,7 +2329,7 @@
               "name": "layer-badge"
             },
             {
-              "description": "The \"Open resource\" link",
+              "description": "The \"Open\" link",
               "name": "link"
             }
           ],
@@ -2328,7 +2359,7 @@
                 "text": "string | null"
               },
               "default": "null",
-              "description": "Route href for the \"Open resource\" link (routerLink, in-bundle)",
+              "description": "Route href for the \"Open\" link (routerLink, in-bundle)",
               "attribute": "route"
             },
             {
@@ -2489,7 +2520,7 @@
                 "text": "string | null"
               },
               "default": "null",
-              "description": "Route href for the \"Open resource\" link (routerLink, in-bundle)",
+              "description": "Route href for the \"Open\" link (routerLink, in-bundle)",
               "fieldName": "route"
             },
             {
@@ -2917,7 +2948,7 @@
               },
               "default": "''",
               "description": "Entity type (e.g. 'content', 'proposal')",
-              "attribute": "entityType"
+              "attribute": "entity-type"
             },
             {
               "kind": "field",
@@ -2927,7 +2958,7 @@
               },
               "default": "''",
               "description": "Entity ID",
-              "attribute": "entityId"
+              "attribute": "entity-id"
             },
             {
               "kind": "field",
@@ -3069,7 +3100,7 @@
           ],
           "attributes": [
             {
-              "name": "entityType",
+              "name": "entity-type",
               "type": {
                 "text": "string"
               },
@@ -3078,7 +3109,7 @@
               "fieldName": "entityType"
             },
             {
-              "name": "entityId",
+              "name": "entity-id",
               "type": {
                 "text": "string"
               },
@@ -3165,7 +3196,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "<elohim-gate-feedback-trigger> — governance gate feedback trigger primitive.\n\nRenders a vertical-ellipsis trigger button that opens a dropdown menu of\nfeedback action types (Flag, Challenge, Feedback, Report). Selecting an\nitem opens a modal dialog with a text area for the feedback message.\n\nService dependencies are accepted as callbacks — no Angular DI. The element\ndispatches events; callers handle the API submissions.\n\nMigrated from GateFeedbackTriggerComponent + GateFeedbackModalComponent\n(app/elohim-app/elohim/components/gate-feedback/).",
+          "description": "<elohim-gate-feedback-trigger> — governance gate feedback trigger primitive.\n\nRenders a button that opens a menu of feedback action types (Flag,\nChallenge, Feedback, Report): a vertical ellipsis, or a button with words on\nit when `label` is set. Selecting an item opens a dialog with a text area.\nThe dialog is a native modal: it sits above everything on the page, keeps the\nkeyboard inside it, and gives it back to the button when it closes.\n\nService dependencies are accepted as callbacks — no Angular DI. The element\ndispatches events; callers handle the API submissions.\n\nWhen `onFeedbackSubmit` returns a promise, the words are the person's until it\nsettles: the dialog closes once it resolves, and on a rejection it stays with\nthe text in it and says that nothing was sent.\n\nMigrated from GateFeedbackTriggerComponent + GateFeedbackModalComponent\n(app/elohim-app/elohim/components/gate-feedback/).",
           "name": "ElohimGateFeedbackTrigger",
           "cssProperties": [
             {
@@ -3271,11 +3302,15 @@
             {
               "description": "Submit button radius",
               "name": "--elohim-gate-submit-radius"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
             }
           ],
           "cssParts": [
             {
-              "description": "The vertical-ellipsis trigger button",
+              "description": "The trigger button",
               "name": "trigger-btn"
             },
             {
@@ -3287,11 +3322,11 @@
               "name": "menu-item"
             },
             {
-              "description": "The modal backdrop overlay",
+              "description": "The dialog itself: it covers the page and draws the scrim",
               "name": "modal-overlay"
             },
             {
-              "description": "The modal dialog panel",
+              "description": "The box that holds the dialog's content",
               "name": "modal-panel"
             },
             {
@@ -3324,6 +3359,16 @@
             },
             {
               "kind": "field",
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Words on the button (default: none, an ellipsis named 'Governance feedback')",
+              "attribute": "label"
+            },
+            {
+              "kind": "field",
               "name": "menuItems",
               "type": {
                 "text": "GateFeedbackMenuItem[]"
@@ -3338,7 +3383,7 @@
                 "text": "Function | null"
               },
               "default": "null",
-              "description": "Called with the feedback text and type"
+              "description": "Called with the type, content ID and text; may return a promise"
             },
             {
               "kind": "field",
@@ -3386,9 +3431,39 @@
               "default": "false"
             },
             {
+              "kind": "field",
+              "name": "notSent",
+              "type": {
+                "text": "boolean"
+              },
+              "privacy": "private",
+              "default": "false"
+            },
+            {
               "kind": "method",
               "name": "renderModal",
               "privacy": "private"
+            },
+            {
+              "kind": "method",
+              "name": "items",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "HTMLElement[]"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "returnFocus",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<void>"
+                }
+              },
+              "description": "The keyboard goes back to the button that opened the menu or the dialog."
             },
             {
               "kind": "method",
@@ -3420,6 +3495,16 @@
             },
             {
               "kind": "method",
+              "name": "clearDraft",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
               "name": "closeModal",
               "privacy": "private",
               "return": {
@@ -3448,6 +3533,25 @@
             },
             {
               "kind": "method",
+              "name": "handleModalKeydown",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "KeyboardEvent"
+                  }
+                }
+              ],
+              "description": "Escape closes this dialog and nothing behind it."
+            },
+            {
+              "kind": "method",
               "name": "handleMenuKeydown",
               "privacy": "private",
               "return": {
@@ -3466,11 +3570,35 @@
             },
             {
               "kind": "method",
-              "name": "submitFeedback",
+              "name": "handleMenuFocusOut",
               "privacy": "private",
               "return": {
                 "type": {
                   "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "FocusEvent"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "field",
+              "name": "handleOutsidePointer",
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "method",
+              "name": "submitFeedback",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "Promise<void>"
                 }
               }
             },
@@ -3541,6 +3669,15 @@
               "default": "''",
               "description": "Content ID to attach the feedback to",
               "fieldName": "contentId"
+            },
+            {
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Words on the button (default: none, an ellipsis named 'Governance feedback')",
+              "fieldName": "label"
             }
           ],
           "mixins": [
@@ -3611,7 +3748,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "<elohim-graduated-feedback> — context-aware scaled feedback primitive.\n\nInspired by Loomio's Gradients of Agreement and Forby's ARCH voting.\nPositions are context-specific; intensity captures how strongly the\nrespondent feels (ARCH pattern); optional reasoning for deliberative\nengagement.\n\nService dependencies accepted as callbacks — no Angular DI.\n\nMigrated from GraduatedFeedbackComponent (app/elohim-app/qahal).",
+          "description": "<elohim-graduated-feedback> — context-aware scaled feedback primitive.\n\nInspired by Loomio's Gradients of Agreement and Forby's ARCH voting.\nPositions are context-specific; intensity captures how strongly the\nrespondent feels (ARCH pattern); optional reasoning for deliberative\nengagement.\n\nService dependencies accepted as callbacks — no Angular DI.\n\nAn answer counts as given at once, unless the host says it is still saving\nit. A host that saves calls `preventDefault()` on `feedback-submit` and then\n`settle(true)` or `settle(false)`; or its `onSubmit` returns a promise. Until\nthen the button reads \"Submitting...\" and what the person wrote stays.\n\nMigrated from GraduatedFeedbackComponent (app/elohim-app/qahal).",
           "name": "ElohimGraduatedFeedback",
           "cssProperties": [
             {
@@ -3746,7 +3883,7 @@
               },
               "default": "'content'",
               "description": "Entity type (e.g. 'content', 'proposal')",
-              "attribute": "entityType"
+              "attribute": "entity-type"
             },
             {
               "kind": "field",
@@ -3756,7 +3893,7 @@
               },
               "default": "''",
               "description": "Entity ID",
-              "attribute": "entityId"
+              "attribute": "entity-id"
             },
             {
               "kind": "field",
@@ -3835,7 +3972,7 @@
                 "text": "Function | null"
               },
               "default": "null",
-              "description": "Called when user submits feedback"
+              "description": "Called when user submits feedback; may return a promise that rejects when it was not saved"
             },
             {
               "kind": "field",
@@ -4012,6 +4149,24 @@
             },
             {
               "kind": "method",
+              "name": "settle",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "saved",
+                  "type": {
+                    "text": "boolean"
+                  }
+                }
+              ],
+              "description": "The host's word on the answer it is saving: kept, or not kept so that the person can try again."
+            },
+            {
+              "kind": "method",
               "name": "reset",
               "privacy": "private",
               "return": {
@@ -4064,7 +4219,7 @@
               "type": {
                 "text": "CustomEvent"
               },
-              "description": "{ detail: GraduatedFeedbackInput } when feedback is submitted"
+              "description": "{ detail: GraduatedFeedbackInput }, cancelable: call preventDefault() to answer later with settle()"
             },
             {
               "name": "feedback-reset",
@@ -4076,7 +4231,7 @@
           ],
           "attributes": [
             {
-              "name": "entityType",
+              "name": "entity-type",
               "type": {
                 "text": "string"
               },
@@ -4085,7 +4240,7 @@
               "fieldName": "entityType"
             },
             {
-              "name": "entityId",
+              "name": "entity-id",
               "type": {
                 "text": "string"
               },
@@ -5095,8 +5250,17 @@
         {
           "kind": "variable",
           "name": "ELOHIM_IDENTITY_ROUTES",
-          "default": "{ profile: '/identity/profile', account: '/account', learning: '/lamad/human', login: '/identity/login', register: '/identity/register', } as const satisfies ElohimIdentityRoutes",
+          "default": "{ profile: '/identity/profile', account: '/account', learning: '/lamad/me', login: '/identity/login', register: '/identity/register', } as const satisfies ElohimIdentityRoutes",
           "description": "Where the identity menu leads, the same from every place."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_SEARCH_ROUTE",
+          "type": {
+            "text": "string"
+          },
+          "default": "'/lamad/search'",
+          "description": "Where any page sends a person who wants to look for something. Lamad answers it."
         },
         {
           "kind": "function",
@@ -5179,6 +5343,14 @@
           "name": "ELOHIM_IDENTITY_ROUTES",
           "declaration": {
             "name": "ELOHIM_IDENTITY_ROUTES",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_SEARCH_ROUTE",
+          "declaration": {
+            "name": "ELOHIM_SEARCH_ROUTE",
             "module": "src/elohim-navigator-places.ts"
           }
         },
@@ -5517,7 +5689,7 @@
                 "text": "string"
               },
               "default": "''",
-              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar.",
+              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar. An app the doorway serves draws its own link before the bar instead: the doorway's page-info chip looks for one in the document, and goes in front of a link in here.",
               "attribute": "skip-to"
             },
             {
@@ -6265,7 +6437,7 @@
                 "text": "string"
               },
               "default": "''",
-              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar.",
+              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar. An app the doorway serves draws its own link before the bar instead: the doorway's page-info chip looks for one in the document, and goes in front of a link in here.",
               "fieldName": "skipTo"
             }
           ],
@@ -6725,7 +6897,7 @@
               "name": "--elohim-reaction-warning-color"
             },
             {
-              "description": "Mediation overlay scrim color",
+              "description": "Color behind the mediation dialog",
               "name": "--elohim-reaction-scrim"
             }
           ],
@@ -6751,11 +6923,11 @@
               "name": "count"
             },
             {
-              "description": "The mediation dialog overlay",
+              "description": "The native dialog, which covers the page",
               "name": "mediation-overlay"
             },
             {
-              "description": "The mediation dialog panel",
+              "description": "The panel inside it",
               "name": "mediation-dialog"
             }
           ],
@@ -6774,7 +6946,7 @@
               },
               "default": "'content'",
               "description": "Entity type for governance signals (e.g. 'content', 'proposal')",
-              "attribute": "entityType"
+              "attribute": "entity-type"
             },
             {
               "kind": "field",
@@ -6784,7 +6956,7 @@
               },
               "default": "''",
               "description": "Entity ID",
-              "attribute": "entityId"
+              "attribute": "entity-id"
             },
             {
               "kind": "field",
@@ -7074,7 +7246,7 @@
           ],
           "attributes": [
             {
-              "name": "entityType",
+              "name": "entity-type",
               "type": {
                 "text": "string"
               },
@@ -7083,7 +7255,7 @@
               "fieldName": "entityType"
             },
             {
-              "name": "entityId",
+              "name": "entity-id",
               "type": {
                 "text": "string"
               },
@@ -9569,6 +9741,14 @@
         },
         {
           "kind": "js",
+          "name": "ELOHIM_SEARCH_ROUTE",
+          "declaration": {
+            "name": "ELOHIM_SEARCH_ROUTE",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
           "name": "ELOHIM_PLACES",
           "declaration": {
             "name": "ELOHIM_PLACES",
@@ -9605,6 +9785,14 @@
           "declaration": {
             "name": "ElohimIdentityRoutes",
             "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "skipToMain",
+          "declaration": {
+            "name": "skipToMain",
+            "module": "./skip-to-main.js"
           }
         },
         {
@@ -11199,6 +11387,53 @@
           "declaration": {
             "name": "Session",
             "module": "src/session/session.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/skip-to-main.ts",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "skipToMain",
+          "return": {
+            "type": {
+              "text": "void"
+            }
+          },
+          "parameters": [
+            {
+              "name": "event",
+              "type": {
+                "text": "Event"
+              }
+            },
+            {
+              "name": "id",
+              "type": {
+                "text": "string"
+              }
+            },
+            {
+              "name": "root",
+              "default": "document",
+              "type": {
+                "text": "Document | ShadowRoot"
+              }
+            }
+          ],
+          "description": "Move the keyboard to the page's main region when a skip link is pressed. The\nlink's own address resolves against `<base href>` and would leave the page,\nso it is never followed, even when there is no main region to go to."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "skipToMain",
+          "declaration": {
+            "name": "skipToMain",
+            "module": "src/skip-to-main.ts"
           }
         }
       ]

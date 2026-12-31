@@ -15,14 +15,14 @@ import {
   imports: [CommonModule],
   template: `
     <div class="cbar" data-testid="commitment-bar">
-      <div class="bar">
+      <div class="bar" aria-hidden="true">
         <div class="fill" [style.width.%]="cappedPercent()"></div>
       </div>
       <span data-testid="commitment-bar-percent">{{ percent() | number: '1.0-0' }}%</span>
       @if (percent() > 100) {
         <span data-testid="commitment-bar-over-delivered">
           <elohim-icon name="star"></elohim-icon>
-          over-delivered
+          more than promised
         </span>
       }
     </div>
@@ -32,18 +32,24 @@ import {
       .cbar {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
+        flex-wrap: wrap;
+        gap: var(--el-space-xs);
+        color: var(--el-text);
       }
+
       .bar {
-        width: 100px;
-        height: 6px;
-        background: #eee;
-        border-radius: 3px;
+        flex: 1 1 6rem;
+        max-inline-size: 12rem;
+        block-size: 8px;
         overflow: hidden;
+        border: 1px solid var(--el-border-control);
+        border-radius: var(--el-radius-pill);
+        background: var(--el-surface-2);
       }
+
       .fill {
-        height: 100%;
-        background: var(--commitment-fill, #2a7);
+        block-size: 100%;
+        background: var(--el-accent);
       }
     `,
   ],

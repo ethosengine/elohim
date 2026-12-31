@@ -25,12 +25,12 @@ import { takeUntil } from 'rxjs/operators';
 
 import { Subject, Subscription } from 'rxjs';
 
-import 'elohim-core/register';
-
 import { marked } from 'marked';
 
 import {
+  LAMAD_EPR_NAV,
   LAMAD_EPR_RESOLVER,
+  type ILamadEprNav,
   type ILamadEprResolver,
 } from '../../interfaces/cross-pillar.interface';
 
@@ -45,10 +45,13 @@ import {
 import { ExplorationSidebarComponent } from '../exploration-sidebar/exploration-sidebar.component';
 
 import type { EprHead, EprRelationship } from '@elohim/storage-client';
-import { GovernanceApiService } from '@elohim/service';
+import { GovernanceApiService, eprToUniversalHref } from '@elohim/service';
 import type { AccumulationStatus, MechanismSelection } from 'elohim-core';
 
 import { reachIcon, type IconName } from 'elohim-core/icons';
+
+import { getContentTypeIcon } from '../../utils/content-icons';
+
 // TODO: Quiz engine requires Perseus/React dependencies - enable when ready
 // import { InlineQuizComponent, InlineQuizCompletionEvent } from '../../quiz-engine';
 
@@ -56,6 +59,12 @@ import { reachIcon, type IconName } from 'elohim-core/icons';
 interface InlineQuizCompletionEvent {
   streak: number;
   totalCorrect: number;
+}
+
+/** `experience-story` is a value in a record; "Experience story" is a word on a page. */
+function sentenceCase(value: string): string {
+  const text = value.replaceAll(/[-_]+/g, ' ').trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /**
@@ -106,54 +115,47 @@ interface InlineQuizCompletionEvent {
         <!-- Content header -->
         <header class="lesson-header">
           <div class="header-meta">
-            <span class="content-type-badge">{{ getContentTypeLabel() }}</span>
-            @if (content.tags.length) {
-              <div class="content-tags">
-                @for (tag of content.tags.slice(0, 3); track tag) {
-                  <span class="tag">{{ tag }}</span>
+            <p class="content-type-badge">
+              <elohim-icon [attr.name]="getTypeIcon()"></elohim-icon>
+              {{ getContentTypeLabel() }}
+            </p>
+            @for (flag of getFlags(); track flag.type) {
+              <p [class]="getFlagClass(flag.type)" data-testid="lesson-content-flag">
+                {{ getFlagLabel(flag.type) }}
+                @if (flag.reason) {
+                  <span class="flag-reason">{{ flag.reason }}</span>
                 }
-              </div>
+              </p>
             }
-            @if (getFlags().length) {
-              <div class="flag-tags">
-                @for (flag of getFlags(); track flag.type) {
-                  <span
-                    [class]="getFlagClass(flag.type)"
-                    [title]="flag.reason"
-                    data-testid="lesson-content-flag"
-                  >
-                    {{ getFlagLabel(flag.type) }}
-                  </span>
-                }
-              </div>
-            }
-            <elohim-gate-feedback-trigger
+            <!-- The record's own page is where a concern is sent, and where a visitor
+                 is asked to sign in first. This page has no way to send one. -->
+            <a
               class="lesson-feedback-trigger"
-              [attr.content-id]="content.id"
+              [attr.href]="concernHref()"
               data-testid="lesson-feedback-trigger"
-            ></elohim-gate-feedback-trigger>
+            >
+              <elohim-icon name="flag"></elohim-icon>
+              Raise a concern
+            </a>
           </div>
           <h1 class="lesson-title">
-            {{ content.title || content.id }}
-            <span
-              class="reach-badge"
-              [class]="'reach-badge reach-' + (content.reach || 'commons')"
-              [title]="getReachTooltip()"
-              data-testid="lesson-reach-badge"
-            >
-              <elohim-icon [attr.name]="getReachIcon()"></elohim-icon>
-            </span>
-            <span
-              class="resilience-info"
-              [title]="getResilienceTooltip()"
-              data-testid="lesson-resilience-info"
-            >
-              <elohim-icon [attr.name]="getResilienceIcon()"></elohim-icon>
-            </span>
+            {{ content.title || 'A lesson with no name yet' }}
           </h1>
           @if (descriptionHtml) {
             <p class="lesson-description" [innerHTML]="descriptionHtml"></p>
           }
+          <p class="lesson-facts">
+            <span data-testid="lesson-reach-badge">
+              <elohim-icon [attr.name]="getReachIcon()"></elohim-icon>
+              {{ getReachWords() }}
+            </span>
+            @if (getStewardWords(); as stewards) {
+              <span data-testid="lesson-resilience-info">
+                <elohim-icon name="stewardship"></elohim-icon>
+                {{ stewards }}
+              </span>
+            }
+          </p>
         </header>
 
         <!-- Dynamic content renderer -->
@@ -196,6 +198,7 @@ interface InlineQuizCompletionEvent {
             [selection]="mechanismSelection"
             [accumulationStatus]="accumulationStatus"
             [loading]="governanceLoading"
+            (sensemaking-navigate)="openSensemaking()"
           ></elohim-feedback-mechanism-gateway>
         }
 
@@ -251,114 +254,99 @@ interface InlineQuizCompletionEvent {
 
       .header-meta {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 0.75rem;
-        margin-bottom: 0.5rem;
+        gap: var(--el-space-xs) var(--el-space-sm);
+        margin-bottom: var(--el-space-xs);
       }
 
-      /* Push the feedback trigger to the right edge of the header row. */
+      .header-meta p {
+        margin: 0;
+      }
+
+      /* At the right edge of the header row. */
       .lesson-feedback-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--el-space-2xs);
+        min-height: 32px;
         margin-left: auto;
+        color: var(--el-link);
+        font: 500 0.875rem / 1.4 var(--el-font-ui);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
       }
 
       .content-type-badge {
-        display: inline-block;
-        padding: 0.25rem 0.625rem;
-        font-size: 0.6875rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        background: color-mix(in srgb, var(--lamad-accent-primary) 12%, transparent);
-        color: var(--lamad-accent-primary, #4f46e5);
-        border-radius: var(--radius-sm, 4px);
-      }
-
-      .content-tags {
-        display: flex;
-        gap: 0.375rem;
-      }
-
-      .tag {
-        padding: 0.125rem 0.5rem;
-        font-size: 0.6875rem;
-        background: var(--lamad-bg-tertiary, #e8eaed);
-        color: var(--lamad-text-secondary, #5f6368);
-        border-radius: var(--radius-sm, 4px);
+        display: inline-flex;
+        align-items: center;
+        gap: var(--el-space-2xs);
+        color: var(--el-text-muted);
+        font-size: 0.875rem;
       }
 
       .lesson-title {
-        margin: 0 0 0.5rem;
-        font-size: 1.5rem;
+        margin: 0 0 var(--el-space-xs);
+        color: var(--el-text-strong);
+        font-family: var(--el-font-display);
+        font-size: clamp(1.5rem, 1.2rem + 1.2vw, 2rem);
         font-weight: 600;
-        color: var(--lamad-text-primary, #202124);
-        line-height: 1.3;
+        line-height: 1.25;
         text-wrap: balance;
       }
 
-      .reach-badge,
-      .resilience-info {
-        font-size: 0.45em;
-        vertical-align: super;
-        cursor: help;
-        opacity: 0.7;
-        transition: opacity 0.2s;
-        margin-left: 0.2em;
-        letter-spacing: -0.1em;
-      }
-
-      .reach-badge:hover,
-      .resilience-info:hover {
-        opacity: 1;
-      }
-
-      .flag-tags {
-        display: flex;
-        gap: 0.4rem;
-        flex-wrap: wrap;
-        margin-top: 0.5rem;
-      }
-      .flag-tag {
-        padding: 0.2rem 0.6rem;
-        border-radius: 6px;
-        font-size: 0.75rem;
-        font-weight: 500;
-        cursor: help;
-        opacity: 0.85;
-      }
-      .flag-tag:hover {
-        opacity: 1;
-      }
-      .flag-disputed {
-        background: rgb(239 68 68 / 8%);
-        color: #dc2626;
-        border: 1px solid rgb(239 68 68 / 25%);
-      }
-      .flag-outdated {
-        background: rgb(245 158 11 / 8%);
-        color: #d97706;
-        border: 1px solid rgb(245 158 11 / 25%);
-      }
-      .flag-appeal-pending {
-        background: rgb(139 92 246 / 8%);
-        color: #7c3aed;
-        border: 1px solid rgb(139 92 246 / 25%);
-      }
-      .flag-under-review {
-        background: rgb(59 130 246 / 8%);
-        color: #2563eb;
-        border: 1px solid rgb(59 130 246 / 25%);
-      }
-      .flag-partial-revocation {
-        background: rgb(239 68 68 / 8%);
-        color: #dc2626;
-        border: 1px solid rgb(239 68 68 / 25%);
+      .lesson-title:focus {
+        outline: none;
       }
 
       .lesson-description {
         margin: 0;
-        font-size: 1rem;
-        color: var(--lamad-text-secondary, #5f6368);
-        line-height: 1.5;
+        color: var(--el-text-muted);
+        font-size: 1.0625rem;
+        line-height: var(--el-leading-body);
+      }
+
+      .lesson-facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--el-space-2xs) var(--el-space-md);
+        margin: var(--el-space-sm) 0 0;
+        color: var(--el-text-muted);
+        font-size: 0.875rem;
+      }
+
+      .lesson-facts span {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--el-space-2xs);
+      }
+
+      .flag-tag {
+        padding: var(--el-space-2xs) var(--el-space-xs);
+        color: var(--el-caution);
+        background: var(--el-caution-soft);
+        border: 1px solid var(--el-caution-line);
+        border-radius: var(--el-radius-sm);
+        font-size: 0.875rem;
+        font-weight: 600;
+      }
+
+      .flag-disputed,
+      .flag-partial-revocation {
+        color: var(--el-error);
+        background: var(--el-error-soft);
+        border-color: var(--el-error-line);
+      }
+
+      .flag-under-review,
+      .flag-appeal-pending {
+        color: var(--el-info);
+        background: var(--el-info-soft);
+        border-color: var(--el-info-line);
+      }
+
+      .flag-reason {
+        font-weight: 400;
       }
 
       .lesson-content {
@@ -375,11 +363,11 @@ interface InlineQuizCompletionEvent {
       }
 
       .raw-content {
-        font-family: monospace;
+        font-family: var(--el-font-mono);
         font-size: 0.875rem;
-        background: var(--lamad-bg-secondary, #f8f9fa);
+        background: var(--el-surface-2);
         padding: 1rem;
-        border-radius: var(--radius-md, 8px);
+        border-radius: var(--el-radius-md);
         overflow-x: auto;
         white-space: pre-wrap;
       }
@@ -393,8 +381,10 @@ interface InlineQuizCompletionEvent {
         overflow: visible;
       }
 
+      /* The host sets the measure and the gutter. */
       .lesson-view.flow .lesson-main {
         overflow: visible;
+        padding: 0;
       }
 
       /* The exploration sidebar's chrome (toggle/panel/backdrop/responsive
@@ -425,7 +415,7 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
 
   /**
    * Scroll model. 'fill' (default) makes this view a fixed-height box whose
-   * main column scrolls internally (content-viewer, focused view). 'flow' lets
+   * main column scrolls internally (an embedded activity in focused view). 'flow' lets
    * the document scroll and keeps the view free of inner overflow.
    */
   @Input() layout: 'fill' | 'flow' = 'fill';
@@ -484,6 +474,7 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
   private readonly rendererRegistry = inject(RendererRegistryService);
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly eprResolver: ILamadEprResolver = inject(LAMAD_EPR_RESOLVER);
+  private readonly eprNav: ILamadEprNav = inject(LAMAD_EPR_NAV);
 
   eprRelationships: EprRelationship[] = [];
 
@@ -554,6 +545,17 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
     this.practicedEarned.emit();
   }
 
+  /** "How it's governed" on the record's own page, where a concern can be sent. */
+  concernHref(): string {
+    return `${eprToUniversalHref({ id: this.content.id, tier: 'head' })}#governed`;
+  }
+
+  /** The page where people say where they agree and differ about this content. */
+  openSensemaking(): void {
+    const about = new URLSearchParams({ entityType: 'content', entityId: this.content.id });
+    this.eprNav.navigate(`/community/governance/sensemaking?${about}`);
+  }
+
   /**
    * Get display label for content type.
    */
@@ -573,49 +575,43 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
       role: 'Role',
       path: 'Path',
     };
-    return labels[this.content.contentType] || this.content.contentType;
+    return labels[this.content.contentType] ?? sentenceCase(this.content.contentType);
   }
 
-  /** Who can see this, drawn as on every other surface. */
+  getTypeIcon(): IconName {
+    return getContentTypeIcon(this.content.contentType);
+  }
+
+  /** Who can see this. A record that does not say is not a record that says everyone. */
   getReachIcon(): IconName | undefined {
-    return reachIcon(this.content?.reach ?? 'commons');
+    return this.content.reach ? reachIcon(this.content.reach) : 'visibility';
   }
 
-  /** Reach tooltip. */
-  getReachTooltip(): string {
-    const reach = (this.content?.reach as string) || 'commons';
-    const desc: Record<string, string> = {
-      commons: 'Commons — accessible to everyone',
-      public: 'Public — accessible to everyone',
-      community: 'Community — requires collective membership',
-      familiar: 'Familiar — requires shared collective with steward',
-      trusted: 'Trusted — requires relationship with steward',
-      intimate: 'Intimate — requires mutual intimate relationship',
-      private: 'Private — creator only',
-      self: 'Private — creator only',
+  getReachWords(): string {
+    const words: Record<string, string> = {
+      commons: 'Open to everyone',
+      public: 'Open to everyone',
+      community: 'Open to members of a community',
+      familiar: 'Open to people who share a circle with its steward',
+      trusted: 'Open to people its steward trusts',
+      intimate: 'Open to people close to its steward',
+      private: 'Open only to the person who made it',
+      self: 'Open only to the person who made it',
     };
-    return desc[reach] || `Reach: ${reach}`;
+    return words[this.content.reach ?? ''] ?? 'Who can see this is not recorded';
   }
 
-  /** Resilience icon — stewardship health. */
-  getResilienceIcon(): IconName {
-    const count = this.content?.stewardedBy?.length ?? 0;
-    if (count >= 3) return 'radio_button_checked';
-    if (count >= 1) return 'radio_button_partial';
-    return 'radio_button_unchecked';
+  /** How many people look after it, or null when the record does not say. */
+  getStewardWords(): string | null {
+    const stewards = this.content.stewardedBy;
+    if (!stewards) return null;
+    if (stewards.length === 0) return 'Nobody looks after this yet';
+    return stewards.length === 1
+      ? 'One person looks after this'
+      : `${stewards.length} people look after this`;
   }
 
-  /** Resilience tooltip. */
-  getResilienceTooltip(): string {
-    if (!this.content?.stewardedBy?.length) return 'No stewards assigned';
-    const stewards = this.content.stewardedBy
-      .sort((a, b) => b.affinity - a.affinity)
-      .map(s => `${s.humanId} (${s.role}, ${Math.round(s.affinity * 100)}%)`)
-      .join(', ');
-    return `Stewards: ${stewards}`;
-  }
-
-  /** Content flags as subtle tags. */
+  /** Notices put on this content by governance. */
   getFlags(): { type: string; reason: string; flaggedAt: string }[] {
     return this.content?.flags || [];
   }
@@ -628,7 +624,7 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
       'under-review': 'Under Review',
       'partial-revocation': 'Partial Revocation',
     };
-    return labels[type] || type;
+    return labels[type] ?? sentenceCase(type);
   }
 
   getFlagClass(type: string): string {
@@ -695,6 +691,10 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
     if ('embedded' in this.rendererRef.instance) {
       this.rendererRef.setInput('embedded', true);
     }
+    // This page shows the title and description, so the renderer must not repeat them.
+    if ('titleShown' in this.rendererRef.instance) {
+      this.rendererRef.setInput('titleShown', true);
+    }
     if ('tocGutter' in this.rendererRef.instance) {
       this.rendererRef.setInput('tocGutter', this.tocGutter);
     }
@@ -727,8 +727,8 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
   /**
    * Fetch the substrate's mechanism selection and accumulation status for this
    * content (the backend decides both; this only binds them to the element).
-   * .then/.catch rather than native await — see content-viewer's
-   * loadGovernanceViews for the zone.js phantom-rejection reason.
+   * .then/.catch rather than native await: zone.js reports a rejection that an
+   * await handles as uncaught.
    */
   private loadGovernanceViews(contentId: string): void {
     this.governanceLoading = true;

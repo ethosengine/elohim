@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { provideRouter } from '@angular/router';
 
 import { CapabilitiesDashboardComponent } from './capabilities-dashboard.component';
 import { STEWARDSHIP_POLICY } from '../../interfaces/stewardship-policy.interface';
@@ -78,7 +78,10 @@ describe('CapabilitiesDashboardComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [CapabilitiesDashboardComponent],
-      providers: [{ provide: STEWARDSHIP_POLICY, useValue: mockStewardshipService }],
+      providers: [
+        provideRouter([]),
+        { provide: STEWARDSHIP_POLICY, useValue: mockStewardshipService },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(CapabilitiesDashboardComponent);
@@ -315,13 +318,19 @@ describe('CapabilitiesDashboardComponent', () => {
   });
 
   describe('Time Status', () => {
-    it('should show ok status when allowed', () => {
+    it('says nothing about time on a bare "allowed", which a failed check also answers', () => {
       component.timeAccess.set({ status: 'allowed' });
+
+      expect(component.timeStatus()).toBeNull();
+    });
+
+    it('should show ok status when there is a figure for the time left', () => {
+      component.timeAccess.set({ status: 'allowed', remainingDaily: 30 });
 
       const status = component.timeStatus();
 
       expect(status?.status).toBe('ok');
-      expect(status?.message).toContain('allowed');
+      expect(status?.message).toContain('time left');
     });
 
     it('should show blocked status when outside window', () => {
@@ -330,7 +339,7 @@ describe('CapabilitiesDashboardComponent', () => {
       const status = component.timeStatus();
 
       expect(status?.status).toBe('blocked');
-      expect(status?.message).toContain('Outside allowed time window');
+      expect(status?.message).toContain('outside the hours');
     });
 
     it('should show blocked status when session limit reached', () => {
@@ -339,7 +348,7 @@ describe('CapabilitiesDashboardComponent', () => {
       const status = component.timeStatus();
 
       expect(status?.status).toBe('blocked');
-      expect(status?.message).toContain('Session time limit');
+      expect(status?.message).toContain('one session');
     });
 
     it('should show blocked status when daily limit reached', () => {
@@ -348,7 +357,7 @@ describe('CapabilitiesDashboardComponent', () => {
       const status = component.timeStatus();
 
       expect(status?.status).toBe('blocked');
-      expect(status?.message).toContain('Daily time limit');
+      expect(status?.message).toContain('for today');
     });
 
     it('should return null when no time access', () => {
@@ -478,34 +487,40 @@ describe('CapabilitiesDashboardComponent', () => {
     });
   });
 
-  describe('Actions', () => {
-    it('should handle file appeal action', () => {
-      const restriction = {
-        type: 'category' as const,
-        label: 'Violence content blocked',
-        description: 'Test',
-        canAppeal: true,
-      };
+  describe('What the page says', () => {
+    const show = async (policy: ComputedPolicy | null): Promise<string> => {
+      mockStewardshipService.getMyPolicy.mockReturnValue(Promise.resolve(policy));
+      mockStewardshipService.getMyStewards.mockReturnValue(Promise.resolve([]));
+      mockStewardshipService.checkTimeAccess.mockReturnValue(
+        Promise.resolve({ status: 'allowed' })
+      );
+      fixture.detectChanges();
+      await component.loadData();
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).textContent ?? '';
+    };
 
-      component.fileAppeal(restriction);
+    it('says it could not check when the limits could not be read, and never that there are none', async () => {
+      const text = await show(null);
 
-      // Should not throw - implementation pending
+      expect(component.panel()).toBe('could-not-load');
+      expect(text).toContain("couldn't load your limits");
+      expect(text).not.toMatch(/no limits are set|full access|access allowed/i);
     });
 
-    it('should handle contact steward action', () => {
-      component.stewards.set([mockGrant]);
+    it('says there are no limits only when a policy was read and holds none', async () => {
+      const text = await show({
+        ...mockPolicy,
+        blockedCategories: [],
+        disabledFeatures: [],
+        disabledRoutes: [],
+        sessionMaxMinutes: undefined,
+        dailyMaxMinutes: undefined,
+        ageRatingMax: undefined,
+        reachLevelMax: undefined,
+      });
 
-      component.contactSteward();
-
-      // Should not throw - implementation pending
-    });
-
-    it('should not attempt contact when no steward', () => {
-      component.stewards.set([]);
-
-      component.contactSteward();
-
-      // Should not throw
+      expect(text).toContain('No limits are set on your account.');
     });
   });
 

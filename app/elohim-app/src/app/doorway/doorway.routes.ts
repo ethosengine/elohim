@@ -3,16 +3,11 @@ import { Routes } from '@angular/router';
 import { pageTitle } from '@app/elohim/utils/page-title';
 
 /**
- * Doorway routing - Web hosting configuration for always-on nodes
+ * Doorway routing - the pages for the people who run a doorway.
  *
- * Routes:
- * - /doorway - Web hosting dashboard
- * - /doorway/config - SSL, domain, and proxy configuration
- *
- * Future routes:
- * - /doorway/ssl - SSL certificate management
- * - /doorway/domains - Custom domain configuration
- * - /doorway/logs - Access logs and diagnostics
+ * - /doorway - How the doorway is doing
+ * - /doorway/elohim - What answers when someone asks the elohim
+ * - /doorway/config - Goes to /doorway: there is nothing to configure here yet
  */
 export const DOORWAY_ROUTES: Routes = [
   {
@@ -31,31 +26,19 @@ export const DOORWAY_ROUTES: Routes = [
           ),
         ...pageTitle('Doorway', {
           seo: {
-            description:
-              'Configure web hosting, SSL, and domain settings for your always-on Holochain nodes.',
+            description: 'How this doorway is doing, for the people who run it.',
           },
         }),
       },
       {
         path: 'elohim',
         loadComponent: async () =>
-          import('../elohim/components/elohim-config/elohim-config.component').then(
-            m => m.ElohimConfigComponent
+          import('./components/doorway-elohim-config/doorway-elohim-config.component').then(
+            m => m.DoorwayElohimConfigComponent
           ),
         ...pageTitle('Doorway: Elohim'),
       },
-      {
-        path: 'config',
-        loadComponent: async () =>
-          import('./components/doorway-dashboard/doorway-dashboard.component').then(
-            m => m.DoorwayDashboardComponent
-          ),
-        ...pageTitle('Doorway: Configuration', {
-          seo: {
-            description: 'SSL certificates, custom domains, and reverse proxy settings.',
-          },
-        }),
-      },
+      { path: 'config', redirectTo: '', pathMatch: 'full' },
     ],
   },
 ];

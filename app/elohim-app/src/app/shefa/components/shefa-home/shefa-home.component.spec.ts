@@ -1,658 +1,201 @@
-/**
- * Shefa Home Component Tests
- */
-
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
+
+import { of, Subject, throwError } from 'rxjs';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { StorageApiService } from '@app/elohim/services/storage-api.service';
+import { RequestFailure } from '@app/elohim/utils';
+import type { EconomicEventView } from '@elohim/storage-client/generated';
+
 import { ShefaHomeComponent } from './shefa-home.component';
-import { ECONOMIC_EVENT_FACTORY } from '../../interfaces';
-import { HolochainClientService } from '@app/elohim/services/holochain-client.service';
-import { vi } from 'vitest';
+
+const ME = 'human-ada';
+
+const event = (over: Partial<EconomicEventView>): EconomicEventView =>
+  ({
+    id: 'e1',
+    action: 'use',
+    provider: ME,
+    receiver: 'a-content',
+    contentId: 'a-content',
+    resourceQuantityValue: null,
+    resourceQuantityUnit: null,
+    hasPointInTime: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+    note: null,
+    ...over,
+  }) as EconomicEventView;
 
 describe('ShefaHomeComponent', () => {
-  let component: ShefaHomeComponent;
   let fixture: ComponentFixture<ShefaHomeComponent>;
-  let mockEconomicService: any;
-  let mockHolochainClient: any;
+  const humanId = signal<string | null>(ME);
+  const storage = { getEconomicEvents: vi.fn(), getContent: vi.fn() };
 
-  beforeEach(async () => {
-    mockEconomicService = {
-      getEventsByProvider: vi.fn(),
-      getEventsByReceiver: vi.fn(),
-      getAppreciationsFor: vi.fn(),
-    };
-    mockEconomicService.getEventsByProvider.mockReturnValue(Promise.resolve([]));
-    mockEconomicService.getEventsByReceiver.mockReturnValue(Promise.resolve([]));
-    mockEconomicService.getAppreciationsFor.mockReturnValue(Promise.resolve([]));
+  const text = () => (fixture.nativeElement as HTMLElement).textContent!.replace(/\s+/g, ' ');
+  const panel = () => fixture.nativeElement.querySelector('elohim-state-panel') as HTMLElement;
 
-    mockHolochainClient = {
-      testAdminConnection: vi.fn(),
-      isConnected: vi.fn(),
-    };
-    mockHolochainClient.testAdminConnection.mockReturnValue(Promise.resolve({ success: false }));
-    mockHolochainClient.isConnected.mockReturnValue(false);
-
+  async function open(): Promise<void> {
     await TestBed.configureTestingModule({
       imports: [ShefaHomeComponent],
       providers: [
         provideRouter([]),
-        { provide: ECONOMIC_EVENT_FACTORY, useValue: mockEconomicService },
-        { provide: HolochainClientService, useValue: mockHolochainClient },
+        { provide: StorageApiService, useValue: storage },
+        {
+          provide: SignedInPersonService,
+          useValue: { humanId, isSignedIn: () => humanId() !== null },
+        },
       ],
     }).compileComponents();
-
     fixture = TestBed.createComponent(ShefaHomeComponent);
-    component = fixture.componentInstance;
-    // Don't call detectChanges here - let individual tests control it
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
-  // ==========================================================================
-  // Component Initialization
-  // ==========================================================================
-
-  describe('Initialization', () => {
-    it('should load data on init', async () => {
-      fixture.detectChanges(); // Triggers ngOnInit
-      await fixture.whenStable();
-
-      expect(mockEconomicService.getEventsByProvider).toHaveBeenCalled();
-      expect(mockEconomicService.getAppreciationsFor).toHaveBeenCalled();
-    });
-
-    it('should set loading state during init', () => {
-      expect(component.loading()).toBe(true);
-    });
-
-    it('should initialize with empty events array', () => {
-      expect(component.events()).toEqual([]);
-    });
-
-    it('should initialize with empty appreciations array', () => {
-      expect(component.appreciations()).toEqual([]);
-    });
-  });
-
-  // ==========================================================================
-  // Computed Stats
-  // ==========================================================================
-
-  describe('Computed Stats', () => {
-    it('should calculate total events count', () => {
-      component.events.set([
-        {
-          id: '1',
-          action: 'use',
-          provider: 'a',
-          receiver: 'b',
-          hasPointInTime: '',
-          state: 'validated',
-        },
-        {
-          id: '2',
-          action: 'produce',
-          provider: 'c',
-          receiver: 'd',
-          hasPointInTime: '',
-          state: 'validated',
-        },
-      ] as any);
-
-      expect(component.totalEvents()).toBe(2);
-    });
-
-    it('should calculate total appreciations count', () => {
-      component.appreciations.set([
-        {
-          id: '1',
-          appreciationOf: 'x',
-          appreciatedBy: 'a',
-          appreciationTo: 'b',
-          quantityValue: 10,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-        {
-          id: '2',
-          appreciationOf: 'y',
-          appreciatedBy: 'c',
-          appreciationTo: 'd',
-          quantityValue: 20,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-      ]);
-
-      expect(component.totalAppreciations()).toBe(2);
-    });
-
-    it('should calculate unique agents from events and appreciations', () => {
-      component.events.set([
-        {
-          id: '1',
-          action: 'use',
-          provider: 'agent-1',
-          receiver: 'agent-2',
-          hasPointInTime: '',
-          state: 'validated',
-        },
-        {
-          id: '2',
-          action: 'produce',
-          provider: 'agent-2',
-          receiver: 'agent-3',
-          hasPointInTime: '',
-          state: 'validated',
-        },
-      ] as any);
-
-      component.appreciations.set([
-        {
-          id: '1',
-          appreciationOf: 'x',
-          appreciatedBy: 'agent-1',
-          appreciationTo: 'agent-4',
-          quantityValue: 10,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-      ]);
-
-      expect(component.uniqueAgents()).toBe(4);
-    });
-
-    it('should calculate total recognition points', () => {
-      component.appreciations.set([
-        {
-          id: '1',
-          appreciationOf: 'x',
-          appreciatedBy: 'a',
-          appreciationTo: 'b',
-          quantityValue: 10,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-        {
-          id: '2',
-          appreciationOf: 'y',
-          appreciatedBy: 'c',
-          appreciationTo: 'd',
-          quantityValue: 25,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-        {
-          id: '3',
-          appreciationOf: 'z',
-          appreciatedBy: 'e',
-          appreciationTo: 'f',
-          quantityValue: 15,
-          quantityUnit: 'points',
-          note: null,
-          createdAt: '',
-        },
-      ]);
-
-      expect(component.totalRecognition()).toBe(50);
-    });
-
-    it('should handle zero recognition points', () => {
-      component.appreciations.set([]);
-      expect(component.totalRecognition()).toBe(0);
-    });
-  });
-
-  // ==========================================================================
-  // Data Loading - Success Cases
-  // ==========================================================================
-
-  /**
-   * Helper: wait for the component's loadData() to finish.
-   * ngOnInit calls `void this.loadData()` — an untracked promise.
-   * whenStable() may return before it resolves in sequential test runs.
-   * We hook into a loading→false transition via a signal watch.
-   */
-  async function waitForLoadData(): Promise<void> {
-    return new Promise<void>(resolve => {
-      if (!component.loading()) {
-        resolve();
-        return;
-      }
-      // Poll until loading becomes false
-      const interval = setInterval(() => {
-        if (!component.loading()) {
-          clearInterval(interval);
-          resolve();
-        }
-      }, 5);
-      // Timeout safety
-      setTimeout(() => {
-        clearInterval(interval);
-        resolve();
-      }, 2000);
-    });
+    await settle();
   }
 
-  describe('Data Loading - Success', () => {
-    beforeEach(() => {
-      mockEconomicService.getEventsByProvider.mockReturnValue(
-        Promise.resolve([
-          {
-            id: 'event-1',
-            action: 'use',
-            provider: 'p1',
-            receiver: 'r1',
-            hasPointInTime: new Date().toISOString(),
-            state: 'validated',
-          },
-        ] as any)
-      );
-      mockEconomicService.getEventsByReceiver.mockReturnValue(Promise.resolve([]));
+  async function settle(): Promise<void> {
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
 
-      mockEconomicService.getAppreciationsFor.mockReturnValue(
-        Promise.resolve([
-          {
-            id: 'app-1',
-            appreciationOf: 'content',
-            appreciatedBy: 'user1',
-            appreciationTo: 'user2',
-            quantityValue: 10,
-            quantityUnit: 'points',
-            note: null,
-            createdAt: new Date().toISOString(),
-          },
-        ])
-      );
-    });
-
-    it('should load events when service is available', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.events().length).toBeGreaterThan(0);
-    });
-
-    it('should load appreciations when service is available', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.appreciations().length).toBeGreaterThan(0);
-    });
-
-    it('should set loading to false after data loads', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.loading()).toBe(false);
-    });
-
-    it('should not set error on successful load', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.error()).toBeNull();
-    });
+  beforeEach(() => {
+    vi.clearAllMocks();
+    humanId.set(ME);
+    storage.getEconomicEvents.mockReturnValue(of([]));
+    storage.getContent.mockReturnValue(of(null));
   });
 
-  // ==========================================================================
-  // Data Loading - Error Cases
-  // ==========================================================================
-
-  describe('Data Loading - Errors', () => {
-    it('should load demo data when not connected', async () => {
-      mockHolochainClient.isConnected.mockReturnValue(false);
-      mockEconomicService.getEventsByProvider.mockReturnValue(Promise.resolve([]));
-      mockEconomicService.getEventsByReceiver.mockReturnValue(Promise.resolve([]));
-      mockEconomicService.getAppreciationsFor.mockReturnValue(Promise.resolve([]));
-
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.events().length).toBeGreaterThan(0);
-      expect(component.appreciations().length).toBeGreaterThan(0);
-    });
-
-    it('should load demo data when all API calls fail silently', async () => {
-      mockHolochainClient.isConnected.mockReturnValue(false);
-      mockEconomicService.getEventsByProvider.mockReturnValue(
-        Promise.reject(new Error('Connection failed'))
-      );
-      mockEconomicService.getEventsByReceiver.mockReturnValue(
-        Promise.reject(new Error('Connection failed'))
-      );
-      mockEconomicService.getAppreciationsFor.mockReturnValue(
-        Promise.reject(new Error('Connection failed'))
-      );
-
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      // Individual .catch() handlers swallow errors, returning empty arrays.
-      // Empty data + not connected = demo data loaded.
-      expect(component.events().length).toBeGreaterThan(0);
-      expect(component.loading()).toBe(false);
-    });
-
-    it('should set loading to false even on error', async () => {
-      mockEconomicService.getEventsByProvider.mockReturnValue(Promise.reject(new Error('Error')));
-      mockEconomicService.getEventsByReceiver.mockReturnValue(Promise.reject(new Error('Error')));
-      mockEconomicService.getAppreciationsFor.mockReturnValue(Promise.reject(new Error('Error')));
-
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      expect(component.loading()).toBe(false);
-    });
+  it('says nothing is recorded when the node holds no records, and shows no totals', async () => {
+    await open();
+    expect(panel().getAttribute('state')).toBe('empty');
+    expect(text()).toContain('Nothing is recorded for you yet');
+    expect(fixture.nativeElement.querySelector('.stat-value')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.moment')).toBeNull();
   });
 
-  // ==========================================================================
-  // Demo Data
-  // ==========================================================================
+  it('says it could not load when the request fails, and tries again when asked', async () => {
+    storage.getEconomicEvents.mockReturnValue(throwError(() => new RequestFailure('down', 503)));
+    await open();
+    expect(panel().getAttribute('state')).toBe('could-not-load');
+    expect(text()).not.toContain('Nothing is recorded');
+    expect(fixture.nativeElement.querySelector('.moment')).toBeNull();
 
-  describe('Demo Data Loading', () => {
-    it('should load demo events', () => {
-      component.loadDemoData();
-
-      expect(component.events().length).toBeGreaterThan(0);
-      expect(component.events()[0].id).toBeDefined();
-      expect(component.events()[0].action).toBeDefined();
-    });
-
-    it('should load demo appreciations', () => {
-      component.loadDemoData();
-
-      expect(component.appreciations().length).toBeGreaterThan(0);
-      expect(component.appreciations()[0].quantityValue).toBeDefined();
-    });
-
-    it('should create valid demo economic events', () => {
-      component.loadDemoData();
-
-      const event = component.events()[0];
-      expect(event.id).toBeTruthy();
-      expect(event.provider).toBeTruthy();
-      expect(event.receiver).toBeTruthy();
-      expect(event.hasPointInTime).toBeTruthy();
-    });
+    storage.getEconomicEvents.mockReturnValue(of([event({})]));
+    panel().dispatchEvent(new CustomEvent('retry'));
+    await settle();
+    expect(panel()).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.moment')).toHaveLength(1);
   });
 
-  // ==========================================================================
-  // User Actions
-  // ==========================================================================
-
-  describe('User Actions', () => {
-    it('should refresh data when refreshData is called', async () => {
-      // Wait for initial load to complete first
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      mockEconomicService.getEventsByProvider.mockClear();
-      mockEconomicService.getAppreciationsFor.mockClear();
-      mockEconomicService.getEventsByReceiver.mockClear();
-
-      // refreshData() calls `void this.loadData()` - hook loadData to detect when it runs
-      component.refreshData();
-      // loadData sets loading=true synchronously, so we wait for it to complete
-      await waitForLoadData();
-
-      expect(mockEconomicService.getEventsByProvider).toHaveBeenCalled();
-      expect(mockEconomicService.getAppreciationsFor).toHaveBeenCalled();
-    });
-
-    it('should test connection when testConnection is called', async () => {
-      mockHolochainClient.testAdminConnection.mockReturnValue(Promise.resolve({ success: true }));
-
-      await component.testConnection();
-
-      expect(mockHolochainClient.testAdminConnection).toHaveBeenCalled();
-    });
-
-    it('should show error when connection test fails', async () => {
-      mockHolochainClient.testAdminConnection.mockReturnValue(Promise.resolve({ success: false }));
-
-      await component.testConnection();
-
-      expect(component.error()).toContain('Could not connect');
-    });
-
-    it('should handle exception in testConnection', async () => {
-      mockHolochainClient.testAdminConnection.mockReturnValue(
-        Promise.reject(new Error('Network error'))
-      );
-
-      await component.testConnection();
-
-      expect(component.error()).toBe('Connection test failed');
-    });
-
-    it('should dismiss error when dismissError is called', () => {
-      component.error.set('Test error');
-      component.dismissError();
-
-      expect(component.error()).toBeNull();
-    });
+  it('asks a visitor to sign in and requests nothing', async () => {
+    humanId.set(null);
+    await open();
+    expect(storage.getEconomicEvents).not.toHaveBeenCalled();
+    expect(text()).toContain('Sign in to see what you gave and received');
+    expect(fixture.nativeElement.querySelector('a[slot="action"]').getAttribute('href')).toContain(
+      '/identity/login'
+    );
   });
 
-  // ==========================================================================
-  // Formatting Helpers
-  // ==========================================================================
-
-  describe('Formatting Helpers', () => {
-    describe('formatAction', () => {
-      it('should format "use" action', () => {
-        expect(component.formatAction('use')).toBe('Used Resource');
-      });
-
-      it('should format "produce" action', () => {
-        expect(component.formatAction('produce')).toBe('Produced');
-      });
-
-      it('should format "raise" action', () => {
-        expect(component.formatAction('raise')).toBe('Recognition');
-      });
-
-      it('should return original action for unknown actions', () => {
-        expect(component.formatAction('unknown')).toBe('unknown');
-      });
-    });
-
-    describe('getActionIcon', () => {
-      it('should return icon for "use"', () => {
-        expect(component.getActionIcon('use')).toBe('visibility');
-      });
-
-      it('should return icon for "produce"', () => {
-        expect(component.getActionIcon('produce')).toBe('provision');
-      });
-
-      it('should return default icon for unknown action', () => {
-        expect(component.getActionIcon('unknown')).toBe('circle');
-      });
-    });
-
-    describe('getActionClass', () => {
-      it('should replace hyphens with underscores', () => {
-        expect(component.getActionClass('deliver-service')).toBe('deliver_service');
-      });
-
-      it('should handle action without hyphens', () => {
-        expect(component.getActionClass('use')).toBe('use');
-      });
-    });
-
-    describe('shortenId', () => {
-      it('should return "Unknown" for empty string', () => {
-        expect(component.shortenId('')).toBe('Unknown');
-      });
-
-      it('should return full ID if length <= 16', () => {
-        expect(component.shortenId('short-id')).toBe('short-id');
-      });
-
-      it('should shorten long IDs', () => {
-        const longId = 'very-long-agent-id-12345678901234567890';
-        const shortened = component.shortenId(longId);
-
-        expect(shortened.length).toBeLessThan(longId.length);
-        expect(shortened).toContain('...');
-        expect(shortened).toContain(longId.slice(0, 8));
-      });
-    });
-
-    describe('formatTime', () => {
-      it('should return "Just now" for recent time', () => {
-        const now = new Date().toISOString();
-        expect(component.formatTime(now)).toBe('Just now');
-      });
-
-      it('should return minutes ago for times < 1 hour', () => {
-        const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-        const result = component.formatTime(tenMinutesAgo);
-
-        expect(result).toContain('m ago');
-      });
-
-      it('should return hours ago for times < 1 day', () => {
-        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
-        const result = component.formatTime(twoHoursAgo);
-
-        expect(result).toContain('h ago');
-      });
-
-      it('should return date for times > 1 day', () => {
-        const twoDaysAgo = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
-        const result = component.formatTime(twoDaysAgo);
-
-        expect(result).not.toContain('ago');
-      });
-
-      it('should return "Unknown" for invalid date string', () => {
-        expect(component.formatTime('invalid-date')).toBe('Unknown');
-      });
-    });
+  it('asks for the signed-in person, and asks again when another person signs in', async () => {
+    await open();
+    expect(storage.getEconomicEvents.mock.calls[0][0]).toMatchObject({ agentId: ME });
+    humanId.set('human-ben');
+    await settle();
+    expect(storage.getEconomicEvents.mock.lastCall![0]).toMatchObject({ agentId: 'human-ben' });
   });
 
-  // ==========================================================================
-  // Template Rendering
-  // ==========================================================================
+  it('shows what is waited for until the answer comes', async () => {
+    const answer = new Subject<EconomicEventView[]>();
+    storage.getEconomicEvents.mockReturnValue(answer);
+    await open();
+    expect(panel().getAttribute('state')).toBe('loading');
+    answer.next([]);
+    answer.complete();
+    await settle();
+    expect(panel().getAttribute('state')).toBe('empty');
+  });
 
-  describe('Template Rendering', () => {
-    it('should show loading state initially', () => {
-      // Component starts with loading = true
-      fixture.detectChanges();
-      const compiled = fixture.nativeElement;
-      const loadingOverlay = compiled.querySelector('.loading-overlay');
+  it('writes each record as a sentence, by title and never by id', async () => {
+    storage.getContent.mockImplementation((id: string) =>
+      of(id === 'a-content' ? { id, title: 'Tending a garden' } : null)
+    );
+    storage.getEconomicEvents.mockReturnValue(
+      of([
+        event({}),
+        event({
+          id: 'e2',
+          action: 'appreciate',
+          provider: 'human-ben',
+          receiver: ME,
+          contentId: null,
+          resourceQuantityValue: 5,
+          resourceQuantityUnit: 'recognition-points',
+          note: 'Thank you',
+        }),
+        event({ id: 'e3', contentId: 'gone-content', note: 'Signal harness: x' }),
+      ])
+    );
+    await open();
+    expect(text()).toContain('You used “Tending a garden”');
+    expect(text()).toContain('Someone appreciated something of yours');
+    expect(text()).toContain('5 recognition points · 2 hours ago');
+    expect(text()).toContain('Thank you');
+    for (const raw of ['a-content', 'gone-content', 'human-', 'Signal harness']) {
+      expect(text()).not.toContain(raw);
+    }
+  });
 
-      expect(loadingOverlay).toBeTruthy();
-    });
+  it('counts only what the records say', async () => {
+    storage.getEconomicEvents.mockReturnValue(
+      of([
+        event({}),
+        event({ id: 'e2', action: 'appreciate', provider: 'human-ben', receiver: ME }),
+        event({ id: 'e3', action: 'appreciate', receiver: 'human-ben' }),
+      ])
+    );
+    await open();
+    expect(fixture.componentInstance.stats().map(s => s.value)).toEqual(['3', '1', '1', '2']);
+  });
 
-    it('should show connection status', async () => {
-      mockHolochainClient.isConnected.mockReturnValue(true);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
+  it('calls a full page of records "or more", because older ones were not read', async () => {
+    storage.getEconomicEvents.mockReturnValue(
+      of(Array.from({ length: 100 }, (_, i) => event({ id: `e${i}` })))
+    );
+    await open();
+    expect(fixture.componentInstance.stats()[0].value).toBe('100 or more');
+  });
 
-      const statusElement = fixture.nativeElement.querySelector('.connection-status');
-      expect(statusElement.textContent).toContain('Connected');
-    });
+  it('keeps the records on screen when a refresh fails, and says so', async () => {
+    storage.getEconomicEvents.mockReturnValue(of([event({})]));
+    await open();
+    storage.getEconomicEvents.mockReturnValue(throwError(() => new RequestFailure('down', 503)));
+    fixture.nativeElement.querySelector('button[slot="actions"]').click();
+    await settle();
+    expect(fixture.nativeElement.querySelectorAll('.moment')).toHaveLength(1);
+    expect(text()).toContain("We couldn't refresh this");
+  });
 
-    it('should show disconnected status', async () => {
-      mockHolochainClient.isConnected.mockReturnValue(false);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      fixture.detectChanges();
+  it('says what was done in plain words, also for a kind of record it does not know', async () => {
+    storage.getEconomicEvents.mockReturnValue(
+      of([
+        event({ id: 'e1', action: 'produce' }),
+        event({ id: 'e2', action: 'deliver-service' }),
+        event({ id: 'e3', action: 'brand-new-kind' }),
+      ])
+    );
+    await open();
+    const said = Array.from<Element>(fixture.nativeElement.querySelectorAll('.moment-words'));
+    expect(said.map(line => line.textContent)).toEqual([
+      'You made something',
+      'You helped with something',
+      'You recorded something',
+    ]);
+  });
 
-      const statusElement = fixture.nativeElement.querySelector('.connection-status');
-      expect(statusElement.textContent).toContain('Disconnected');
-    });
-
-    it('should display stats grid when not loading', async () => {
-      // Trigger ngOnInit, wait for loadData() to complete (sets loading=false)
-      fixture.detectChanges();
-      await waitForLoadData();
-      fixture.detectChanges();
-
-      const statsGrid = fixture.nativeElement.querySelector('.stats-grid');
-      expect(statsGrid).toBeTruthy();
-    });
-
-    it('should display action buttons', async () => {
-      // Trigger ngOnInit, wait for loadData() to complete (sets loading=false)
-      fixture.detectChanges();
-      await waitForLoadData();
-      fixture.detectChanges();
-
-      const refreshButton = fixture.nativeElement.querySelector('.action-btn.primary');
-      expect(refreshButton).toBeTruthy();
-      expect(refreshButton.textContent).toContain('Refresh Data');
-    });
-
-    it('should show error banner when error is set', async () => {
-      // Trigger init and wait for it to settle
-      fixture.detectChanges();
-      await waitForLoadData();
-
-      // Set the error state
-      component.loading.set(false);
-      component.error.set('Test error message');
-      fixture.detectChanges();
-      await fixture.whenStable();
-
-      const errorBanner = fixture.debugElement.query(By.css('.error-banner'));
-      expect(errorBanner).toBeTruthy();
-      expect(errorBanner.nativeElement.textContent).toContain('Test error message');
-    });
-
-    it('should call refreshData when refresh button is clicked', async () => {
-      // Trigger ngOnInit, wait for loadData() to complete (sets loading=false)
-      fixture.detectChanges();
-      await waitForLoadData();
-      fixture.detectChanges();
-
-      const refreshSpy = vi.spyOn(component, 'refreshData').mockImplementation(() => {});
-
-      const refreshButton = fixture.nativeElement.querySelector('.action-btn.primary');
-      expect(refreshButton).toBeTruthy();
-      refreshButton.click();
-
-      expect(refreshSpy).toHaveBeenCalled();
-    });
-
-    // felt-resilience gap 1: the cluster + peer-topology surfaces must be
-    // reachable from the Shefa entry point, not URL-only.
-    it('should render a discoverable link to My Cluster (/shefa/cluster)', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-      fixture.detectChanges();
-
-      const clusterLink: HTMLAnchorElement = fixture.nativeElement.querySelector(
-        'a[data-testid="shefa-home-cluster"]'
-      );
-      expect(clusterLink).toBeTruthy();
-      expect(clusterLink.getAttribute('href')).toBe('/shefa/cluster');
-      expect(clusterLink.textContent).toContain('My Cluster');
-    });
-
-    it('should render a discoverable link to Peer Network (/shefa/peers)', async () => {
-      fixture.detectChanges();
-      await waitForLoadData();
-      fixture.detectChanges();
-
-      const peersLink: HTMLAnchorElement = fixture.nativeElement.querySelector(
-        'a[data-testid="shefa-home-peers"]'
-      );
-      expect(peersLink).toBeTruthy();
-      expect(peersLink.getAttribute('href')).toBe('/shefa/peers');
-      expect(peersLink.textContent).toContain('Peer Network');
-    });
+  it('says so when a record has no readable time', async () => {
+    storage.getEconomicEvents.mockReturnValue(of([event({ hasPointInTime: 'not a time' })]));
+    await open();
+    expect(text()).toContain('time not recorded');
+    expect(text()).not.toContain('NaN');
   });
 });

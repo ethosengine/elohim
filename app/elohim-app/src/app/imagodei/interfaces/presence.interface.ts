@@ -42,8 +42,8 @@ export interface IPresenceLifecycle {
   /** Create a new contributor presence for an absent contributor */
   createPresence(request: CreatePresenceRequest): Promise<ContributorPresenceView>;
 
-  /** Begin stewardship of an unclaimed presence */
-  beginStewardship(presenceId: string, commitmentNote?: string): Promise<ContributorPresenceView>;
+  /** Begin stewardship of an unclaimed presence, as the person who is signed in */
+  beginStewardship(presenceId: string): Promise<ContributorPresenceView>;
 
   /** Get presences I'm currently stewarding */
   getMyStewardedPresences(): Promise<ContributorPresenceView[]>;
@@ -54,10 +54,10 @@ export interface IPresenceLifecycle {
   /** Verify and finalize a claim */
   verifyClaim(presenceId: string): Promise<ContributorPresenceView>;
 
-  /** Get a presence by ID */
+  /** Get a presence by ID, or null when there is no such record */
   getPresenceById(id: string): Promise<ContributorPresenceView | null>;
 
-  /** Get presences by state */
+  /** Get presences by state. A read that fails rejects; it is never an empty list. */
   getPresencesByState(state: PresenceState): Promise<ContributorPresenceView[]>;
 }
 

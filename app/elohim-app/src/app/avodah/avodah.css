@@ -1,0 +1,76 @@
+/* What every Avodah page shares: its margins and its form controls. */
+
+:host {
+  display: block;
+  box-sizing: border-box;
+}
+
+:host(.page) {
+  padding-block: var(--el-space-lg) var(--el-space-2xl);
+}
+
+.button,
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  min-block-size: 44px;
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  max-inline-size: 100%;
+  padding-inline: var(--el-space-xs);
+
+  /* Smaller text makes a phone zoom in when the box is focused. */
+  font-size: 1rem;
+}
+
+textarea {
+  padding-block: var(--el-space-xs);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--el-space-2xs);
+  padding-inline: var(--el-space-sm);
+  border-radius: var(--el-radius-md);
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button:hover,
+.button:focus {
+  background: var(--el-surface-hover);
+}
+
+.button.primary {
+  border-color: var(--el-action);
+  background: var(--el-action);
+  color: var(--el-on-action);
+}
+
+.button.primary:hover,
+.button.primary:focus {
+  background: var(--el-action-hover);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--el-space-xs);
+}
+
+.quiet {
+  color: var(--el-text-muted);
+  font-size: 0.9375rem;
+}

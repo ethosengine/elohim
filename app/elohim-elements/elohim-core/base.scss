@@ -5,7 +5,7 @@
 // pillar-specific.
 //
 // Harvested from app/elohim-app/src/styles.css (universal reset, smooth-scroll,
-// focus-visible, skip-link, scrollbar, sr-only, touch-target, table-scroll,
+// focus-visible, scrollbar, sr-only, touch-target, table-scroll,
 // reduced-motion, focused-view).
 
 * {
@@ -33,38 +33,6 @@ html {
 
 :focus:not(:focus-visible) {
   outline: none;
-}
-
-/* ============================================================================
-   Accessibility: Skip Navigation Link
-   ============================================================================
-   Allows keyboard users to skip repetitive navigation and jump directly
-   to main content. Hidden until focused.
-   ============================================================================ */
-
-.skip-link {
-  position: absolute;
-  left: -10000px;
-  top: auto;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  z-index: 10000;
-}
-
-.skip-link:focus {
-  position: fixed;
-  left: 1rem;
-  top: 1rem;
-  width: auto;
-  height: auto;
-  padding: 0.75rem 1.5rem;
-  background: var(--el-action, ButtonFace);
-  color: var(--el-on-action, ButtonText);
-  font-weight: 600;
-  border-radius: var(--el-radius-md, 8px);
-  text-decoration: none;
-  box-shadow: var(--el-shadow-medium, none);
 }
 
 /* Custom scrollbar */

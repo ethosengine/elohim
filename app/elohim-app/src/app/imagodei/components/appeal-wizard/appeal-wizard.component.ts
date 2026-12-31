@@ -11,7 +11,9 @@
  * 4. Review and submit
  */
 
-import { CommonModule } from '@angular/common';
+import 'elohim-core/register';
+
+import { DatePipe } from '@angular/common';
 import {
   Component,
   OnInit,
@@ -23,7 +25,7 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, ActivatedRoute, RouterModule } from '@angular/router';
+import { ActivatedRoute, RouterModule } from '@angular/router';
 
 // @coverage: 98.1% (2026-02-24)
 
@@ -34,7 +36,9 @@ import {
   type AppealType,
   type FileAppealInput,
   type AuthorityBasis,
+  type StewardCapabilityTier,
   getAuthorityBasisLabel,
+  getStewardTierLabel,
 } from '../../models/stewardship.model';
 
 /** Appeal wizard step */
@@ -68,17 +72,19 @@ const APPEAL_GROUNDS: Record<AppealType, string[]> = {
   ],
 };
 
+const NOT_SENT =
+  'Your appeal was not recorded. What you wrote is still here, so you can try again.';
+
 @Component({
   selector: 'app-appeal-wizard',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [DatePipe, FormsModule, RouterModule],
   templateUrl: './appeal-wizard.component.html',
-  styleUrls: ['./appeal-wizard.component.css'],
+  styleUrl: '../identity-page.css',
 })
 export class AppealWizardComponent implements OnInit {
   private readonly stewardship = inject(STEWARDSHIP_POLICY);
-  private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
   // ===========================================================================
@@ -105,6 +111,9 @@ export class AppealWizardComponent implements OnInit {
 
   /** The grant being appealed */
   readonly grant = signal<StewardshipGrant | null>(null);
+
+  /** The appeal as the server recorded it. Null until it says it holds one. */
+  readonly filed = signal<StewardshipAppeal | null>(null);
 
   // Form state
   readonly appealType = signal<AppealType | null>(null);
@@ -179,24 +188,23 @@ export class AppealWizardComponent implements OnInit {
   readonly appealTypeOptions: { value: AppealType; label: string; description: string }[] = [
     {
       value: 'scope',
-      label: 'Scope Challenge',
-      description: 'The capabilities granted exceed what is necessary or appropriate.',
+      label: 'It covers too much',
+      description: 'It limits things it has no reason to.',
     },
     {
       value: 'excessive',
-      label: 'Excessive Restrictions',
-      description: 'Current restrictions are disproportionate to the stated need.',
+      label: 'It is too strict',
+      description: 'It goes further than the need it was set for.',
     },
     {
       value: 'invalid_evidence',
-      label: 'Invalid Evidence',
-      description:
-        'The evidence supporting this grant is invalid, outdated, or improperly obtained.',
+      label: 'It rests on something untrue',
+      description: 'What it was based on is wrong, out of date, or was got unfairly.',
     },
     {
       value: 'capability_request',
-      label: 'Capability Request',
-      description: 'Request to expand capabilities based on demonstrated responsibility.',
+      label: 'I am ready for more',
+      description: 'I have shown I can be trusted with what is limited.',
     },
   ];
 
@@ -326,6 +334,7 @@ export class AppealWizardComponent implements OnInit {
       // Build evidence JSON
       const evidence = {
         description: this.evidenceDescription(),
+        advocateNotes: this.wantsAdvocate() ? this.advocateNotes().trim() || undefined : undefined,
         submittedAt: new Date().toISOString(),
       };
 
@@ -340,16 +349,17 @@ export class AppealWizardComponent implements OnInit {
 
       const appeal = await this.stewardship.fileAppeal(input);
 
-      if (appeal) {
+      // The server can acknowledge an appeal without recording one. Only an
+      // appeal with an id exists, so only that is reported as filed.
+      if (appeal?.id) {
+        this.filed.set(appeal);
         this.appealFiled.emit(appeal);
-        // Navigate to confirmation
-        void this.router.navigate(['../appeal-filed', appeal.id], { relativeTo: this.route });
       } else {
-        this.error.set('Failed to file appeal. Please try again.');
+        this.error.set(NOT_SENT);
       }
     } catch (error) {
       console.error('[AppealWizard] Failed to submit appeal:', error);
-      this.error.set('Failed to submit appeal.');
+      this.error.set(NOT_SENT);
     } finally {
       this.isSubmitting.set(false);
     }
@@ -361,6 +371,10 @@ export class AppealWizardComponent implements OnInit {
 
   getAuthorityBasisLabel(basis: string): string {
     return getAuthorityBasisLabel(basis as AuthorityBasis);
+  }
+
+  getStewardTierLabel(tier: string): string {
+    return getStewardTierLabel(tier as StewardCapabilityTier);
   }
 
   clearError(): void {

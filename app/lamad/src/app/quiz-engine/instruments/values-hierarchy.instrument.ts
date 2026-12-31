@@ -43,7 +43,7 @@ export const VALUES_HIERARCHY_SUBSCALES: SubscaleDefinition[] = [
     name: 'Openness to Change',
     description: 'Valuing creativity, curiosity, independence, and stimulation',
     dimension: VALUES_DIMENSION,
-    color: '#F59E0B',
+    color: 'var(--el-caution)',
     icon: 'water',
   },
   {
@@ -51,7 +51,7 @@ export const VALUES_HIERARCHY_SUBSCALES: SubscaleDefinition[] = [
     name: 'Conservation',
     description: 'Valuing security, stability, tradition, and social harmony',
     dimension: VALUES_DIMENSION,
-    color: '#10B981',
+    color: 'var(--el-success)',
     icon: 'household',
   },
   {
@@ -59,7 +59,7 @@ export const VALUES_HIERARCHY_SUBSCALES: SubscaleDefinition[] = [
     name: 'Self-Transcendence',
     description: 'Valuing benevolence, universalism, and welfare of others',
     dimension: VALUES_DIMENSION,
-    color: '#8B5CF6',
+    color: 'var(--el-rest)',
     icon: 'everyone',
   },
   {
@@ -67,7 +67,7 @@ export const VALUES_HIERARCHY_SUBSCALES: SubscaleDefinition[] = [
     name: 'Self-Enhancement',
     description: 'Valuing personal achievement, success, and demonstrating competence',
     dimension: VALUES_DIMENSION,
-    color: '#EF4444',
+    color: 'var(--el-error)',
     icon: 'emoji_events',
   },
 ];

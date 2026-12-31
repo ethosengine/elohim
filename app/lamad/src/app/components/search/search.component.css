@@ -1,0 +1,140 @@
+.search-page {
+  padding-block: var(--el-space-lg) var(--el-space-2xl);
+}
+
+.search-form {
+  margin-block-end: var(--el-space-xl);
+}
+
+.search-form label {
+  display: block;
+  margin-block-end: var(--el-space-2xs);
+  color: var(--el-text-strong);
+}
+
+.search-row {
+  display: flex;
+  gap: var(--el-space-sm);
+}
+
+.search-row input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding-inline: var(--el-space-sm);
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-surface);
+  color: var(--el-text);
+  font: inherit;
+}
+
+.search-row button {
+  flex-shrink: 0;
+  min-block-size: 44px;
+  padding-inline: var(--el-space-lg);
+  border: 0;
+  border-radius: var(--el-radius-md);
+  background: var(--el-action);
+  color: var(--el-on-action);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.search-row button:hover {
+  background: var(--el-action-hover);
+}
+
+input:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
+}
+
+h2 {
+  margin: 0;
+  color: var(--el-text-strong);
+  font-size: 1.375rem;
+  overflow-wrap: anywhere;
+}
+
+.results-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result {
+  padding-block: var(--el-space-md);
+  border-block-end: 1px solid var(--el-border);
+  overflow-wrap: anywhere;
+}
+
+.result h3 {
+  margin: 0;
+  font-size: 1.125rem;
+}
+
+.result h3 a {
+  color: var(--el-link);
+}
+
+.result h3 a:hover {
+  color: var(--el-link-hover);
+}
+
+.result-type {
+  display: flex;
+  align-items: center;
+  gap: var(--el-space-2xs);
+  margin: var(--el-space-2xs) 0 0;
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
+}
+
+.result-words {
+  max-inline-size: 70ch;
+  margin: var(--el-space-2xs) 0 0;
+}
+
+.hidden-note,
+.search-provenance {
+  margin-block-start: var(--el-space-lg);
+  color: var(--el-text-muted);
+}
+
+.hidden-note button {
+  min-block-size: 44px;
+  padding: 0 var(--el-space-2xs);
+  border: 0;
+  background: none;
+  color: var(--el-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.search-provenance {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.search-provenance summary {
+  padding-block: var(--el-space-sm);
+  cursor: pointer;
+}
+
+.search-provenance p {
+  margin: 0 0 var(--el-space-sm);
+}
+
+.search-provenance ul {
+  margin: 0;
+  padding-inline-start: var(--el-space-lg);
+}
+
+.search-provenance code {
+  font-family: var(--el-font-mono);
+}

@@ -111,6 +111,10 @@ for cluster and peers, and most of the `PROFILE` block. In `epr-content.page.ts`
 waits for a toggle a path step no longer draws on a phone; fall back to `path-nav-explore-reopen`. The
 reciprocity counterparty step should read `data-household-id`, because the page now shows a name.
 
+The theme button now stands in the profile menu. In `features/elohim-core/chrome-preferences.feature`, two
+`@wip` scenarios click `nav-theme-inline`; click `profile-bubble` and then `nav-theme-toggle` instead.
+`THEME.TOGGLE` needs the same change.
+
 ## Content
 
 ### Row 15 — A path that lists only ids gets lesson names made from file names

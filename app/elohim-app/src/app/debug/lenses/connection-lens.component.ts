@@ -1,4 +1,3 @@
-import { CommonModule } from '@angular/common';
 import { Component, inject } from '@angular/core';
 
 import { environment } from '../../../environments/environment';
@@ -8,48 +7,57 @@ import { DebugContextService } from '../../elohim/services/debug-context.service
 @Component({
   selector: 'app-connection-lens',
   standalone: true,
-  imports: [CommonModule],
   template: `
     <dl class="debug-kv">
       <dt>Connection mode</dt>
       <dd>{{ ctx.mode() }}</dd>
-      <dt>Tauri (native)</dt>
+      <dt>Desktop app</dt>
       <dd>{{ ctx.isTauri() ? 'yes' : 'no' }}</dd>
-      <dt>Direct-to-storage</dt>
+      <dt>Talks straight to storage</dt>
       <dd>{{ ctx.isDirectStorage() ? 'yes' : 'no' }}</dd>
-      <dt>Storage base URL</dt>
-      <dd>{{ ctx.storageBaseUrl() || '(same-origin)' }}</dd>
-      <dt>Doorway URL</dt>
-      <dd>{{ doorwayUrl || '(same-origin)' }}</dd>
+      <dt>Storage address</dt>
+      <dd>{{ ctx.storageBaseUrl() || 'same address as this page' }}</dd>
+      <dt>Doorway address</dt>
+      <dd>{{ doorwayUrl || 'same address as this page' }}</dd>
       <dt>Environment</dt>
       <dd>{{ ctx.environmentName }}</dd>
       <dt>Production build</dt>
       <dd>{{ production ? 'yes' : 'no' }}</dd>
-      <dt>Git hash</dt>
+      <dt>Source commit</dt>
       <dd>{{ gitHash }}</dd>
     </dl>
   `,
-  styles: [
-    `
+  styles: `
+    .debug-kv {
+      display: grid;
+      grid-template-columns: max-content 1fr;
+      gap: var(--el-space-xs) var(--el-space-md);
+    }
+    dt {
+      color: var(--el-text-muted);
+    }
+    dd {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      color: var(--el-text-strong);
+    }
+    @media (width < 48rem) {
       .debug-kv {
-        display: grid;
-        grid-template-columns: max-content 1fr;
-        gap: 0.25rem 1rem;
-      }
-      dt {
-        font-weight: 600;
-        opacity: 0.8;
+        grid-template-columns: 1fr;
+        gap: 0;
       }
       dd {
-        margin: 0;
-        font-family: monospace;
+        margin-block-end: var(--el-space-xs);
       }
-    `,
-  ],
+    }
+  `,
 })
 export class ConnectionLensComponent {
   readonly ctx = inject(DebugContextService);
   readonly doorwayUrl = environment.doorwayUrl ?? '';
   readonly production = environment.production;
-  readonly gitHash = environment.gitHash;
+  /** CI writes the commit into the build; a build made by hand still holds the marker. */
+  readonly gitHash = environment.gitHash.includes('PLACEHOLDER')
+    ? 'not recorded in this build'
+    : environment.gitHash;
 }

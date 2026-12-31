@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, computed, inject, signal } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
@@ -28,6 +28,8 @@ export class FooterComponent {
   gitHash = environment.gitHash;
   githubCommitUrl = `https://github.com/ethosengine/elohim/commit/${environment.gitHash}`;
   buildInfo = signal<BuildInfo | null>(null);
+  /** What the server says it serves, else what this build was compiled from. */
+  readonly commit = computed(() => this.buildInfo()?.commit ?? this.gitHash);
 
   constructor() {
     if (environment.gitHash !== 'local-dev') {

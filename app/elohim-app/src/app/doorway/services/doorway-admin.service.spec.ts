@@ -73,8 +73,8 @@ describe('DoorwayAdminService', () => {
       };
 
       service.getNodes().subscribe(response => {
-        expect(response.total).toBe(2);
-        expect(response.nodes.length).toBe(2);
+        expect(response?.total).toBe(2);
+        expect(response?.nodes.length).toBe(2);
       });
 
       const req = httpMock.expectOne('/admin/nodes');
@@ -82,8 +82,8 @@ describe('DoorwayAdminService', () => {
       req.flush(mockResponse);
     });
 
-    it('should return fallback on error after retries', fakeAsync(() => {
-      let result: NodesResponse | undefined;
+    it('returns null, not an empty list, on error after retries', fakeAsync(() => {
+      let result: NodesResponse | null | undefined;
       service.getNodes().subscribe(response => {
         result = response;
       });
@@ -95,9 +95,7 @@ describe('DoorwayAdminService', () => {
         tick(0);
       }
 
-      expect(result).toBeDefined();
-      expect(result!.total).toBe(0);
-      expect(result!.nodes).toEqual([]);
+      expect(result).toBeNull();
     }));
   });
 

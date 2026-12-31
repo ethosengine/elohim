@@ -55,21 +55,18 @@ import type {
   template: `
     @if (recommendations.length > 0) {
       <section class="recommendation-list" data-testid="recommendation-list">
-        <h5 class="recommendation-heading" data-testid="recommendation-heading">
+        <h3 class="recommendation-heading" data-testid="recommendation-heading">
           {{ heading }}
-        </h5>
+        </h3>
         @for (rec of recommendations; track rec.contentId; let i = $index) {
           <div class="recommendation-item" [attr.data-testid]="'recommendation-item-' + i">
             <span class="recommendation-context" [attr.data-testid]="'recommendation-context-' + i">
               {{ getContextLabel(rec) }}
             </span>
-            <elohim-epr-link
-              [attr.epr]="'epr:' + rec.contentId"
-              display="card"
-            ></elohim-epr-link>
+            <elohim-epr-link [attr.epr]="'epr:' + rec.contentId" display="card"></elohim-epr-link>
             <button
+              type="button"
               class="recommendation-dismiss"
-              data-testid="recommendation-dismiss"
               [attr.data-testid]="'recommendation-dismiss-' + i"
               (click)="dismiss.emit(rec.contentId)"
               aria-label="Dismiss recommendation"
@@ -88,38 +85,45 @@ import type {
       }
 
       .recommendation-heading {
-        font-size: 0.9rem;
+        font-size: 1.125rem;
         font-weight: 600;
-        color: #374151;
+        color: var(--el-text-strong);
         margin: 0 0 0.75rem;
       }
 
       .recommendation-item {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        column-gap: 0.5rem;
         margin-bottom: 1rem;
-        position: relative;
       }
 
       .recommendation-context {
-        display: block;
-        font-size: 0.8rem;
-        color: #6b7280;
+        grid-column: 1 / -1;
+        font-size: 0.875rem;
+        color: var(--el-text-muted);
         margin-bottom: 0.25rem;
-        font-style: italic;
       }
 
       .recommendation-dismiss {
-        position: absolute;
-        top: 0.25rem;
-        right: 0.25rem;
+        min-block-size: 44px;
+        padding: 0.25rem 0.5rem;
         background: none;
         border: none;
-        font-size: 0.75rem;
-        color: #9ca3af;
+        color: var(--el-link);
+        font: inherit;
+        font-size: 0.875rem;
         cursor: pointer;
-        padding: 0.25rem 0.5rem;
       }
+
       .recommendation-dismiss:hover {
-        color: #6b7280;
+        color: var(--el-link-hover);
+      }
+
+      .recommendation-dismiss:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
     `,
   ],

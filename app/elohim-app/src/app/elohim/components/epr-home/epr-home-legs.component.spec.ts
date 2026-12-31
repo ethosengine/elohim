@@ -53,21 +53,6 @@ const snapshot = {
   },
 };
 
-const protectedSnapshot = {
-  contentId: 'evolution-of-trust',
-  feltStatus: {
-    headline: 'Held by 3 households — this is well protected',
-    reassurance: 'protected',
-    heldBy: [
-      { id: 'household-a', kind: 'household', label: 'Household A' },
-      { id: 'household-b', kind: 'household', label: 'Household B' },
-      { id: 'household-c', kind: 'household', label: 'Household C' },
-    ],
-    floor: { tier: 'standard', tierDeclared: false, wantsHouseholds: 3, hasHouseholds: 3 },
-    // suggestedAction intentionally absent — nothing to invite anyone to do.
-  },
-};
-
 /** Fills every ChallengeView field with an inert default so tests only spell out what they assert. */
 function makeChallenge(overrides: Partial<ChallengeView>): ChallengeView {
   return {
@@ -130,7 +115,7 @@ describe('EprHomeLegsComponent', () => {
     fixture.componentRef.setInput('atom', atom);
   });
 
-  it('Who holds it: the felt headline, the floor, the households, the action as plain text (not a button)', () => {
+  it('Who holds it: the felt headline, the floor, the households, and no action that nothing would carry out', () => {
     fixture.componentRef.setInput('snapshot', snapshot);
     fixture.componentRef.setInput('peersHolding', 5);
     fixture.detectChanges();
@@ -141,10 +126,8 @@ describe('EprHomeLegsComponent', () => {
     expect(leg.querySelector('.pips')?.textContent?.trim()).toBe('');
     expect(leg.textContent).toContain('Dowell Household');
     expect(leg.textContent).toContain('5 peers keep a copy');
-    expect(leg.textContent).toContain('Invite a household to help hold these');
+    expect(leg.textContent).not.toContain('Invite a household');
     expect(leg.textContent).not.toMatch(/\d+%/);
-    const invite = q(fixture, 'epr-home-invite-household')!;
-    expect(invite.tagName).toBe('P');
   });
 
   it('Who holds it: shows the checking line and no pips before a snapshot has been asked for', () => {
@@ -166,11 +149,16 @@ describe('EprHomeLegsComponent', () => {
   });
 
   it('Who holds it: collapses to one line when asked and nothing is found', () => {
-    fixture.componentRef.setInput('snapshot', { contentId: 'x' });
+    fixture.componentRef.setInput('snapshot', { contentId: 'x', distributionState: 'measured' });
     fixture.detectChanges();
     const leg = q(fixture, 'epr-home-leg-holds')!;
     expect(leg.textContent).toContain("We can't confirm this is backed up anywhere yet.");
     expect(leg.querySelectorAll('.pip').length).toBe(3);
+
+    // A node that has not counted has no "0 of 3" to draw.
+    fixture.componentRef.setInput('snapshot', { contentId: 'x', distributionState: 'unmeasured' });
+    fixture.detectChanges();
+    expect(leg.querySelectorAll('.pip').length).toBe(0);
   });
 
   it('Where this lives: names related records by title, marking one it could not find', () => {
@@ -191,6 +179,25 @@ describe('EprHomeLegsComponent', () => {
     expect(leg.textContent).toContain('Bidirectional trust');
     expect(leg.textContent).toContain('not found from here');
     expect(leg.querySelector('a[href="/epr/concept-bidirectional-trust"]')).not.toBeNull();
+  });
+
+  it('Where this lives: names that open come first, and none is shown as stored', () => {
+    fixture.componentRef.setInput('atom', {
+      ...atom,
+      relatedIds: ['value_scanner', 'manifesto'],
+    });
+    fixture.componentRef.setInput(
+      'titles',
+      new Map<string, string | null>([
+        ['value_scanner', null],
+        ['manifesto', 'Manifesto'],
+      ])
+    );
+    fixture.detectChanges();
+    const rows = [
+      ...fixture.nativeElement.querySelectorAll('[data-related-id] > span:first-child'),
+    ];
+    expect(rows.map((r: Element) => r.textContent)).toEqual(['Manifesto', 'Value scanner']);
   });
 
   it('Where this lives: a name its graph leaves out may not be reachable, until one answer or the other', () => {
@@ -317,7 +324,9 @@ describe('EprHomeLegsComponent', () => {
     ]);
     fixture.detectChanges();
     const leg = q(fixture, 'epr-home-leg-from')!;
-    expect(leg.textContent).toContain('matthew-dowell');
+    // An allocation without a name says so; the stored id is not a name.
+    expect(leg.textContent).toContain('name not recorded here');
+    expect(leg.textContent).not.toContain('matthew-dowell');
     expect(leg.textContent).toContain('original creator');
     expect(leg.textContent).toContain('github.com/ncase/trust');
     expect(leg.textContent).toContain('uhCkk_D-fLh9…KujiEm8f');
@@ -354,20 +363,14 @@ describe('EprHomeLegsComponent', () => {
     fixture.componentRef.setInput('canWrite', true);
     fixture.detectChanges();
     const raise = q(fixture, 'epr-home-raise-concern') as HTMLElement & {
-      menuItems: { type: string }[];
+      menuItems: { type: string; note?: string }[];
     };
     expect(raise.tagName.toLowerCase()).toBe('elohim-gate-feedback-trigger');
+    expect(raise.getAttribute('label')).toBe('Raise a concern');
     expect(raise.menuItems.map(m => m.type)).toEqual(['flag', 'challenge', 'feedback', 'report']);
+    // The node keeps each with the writer's account and hands it to anyone who asks.
+    expect(raise.menuItems.every(m => m.note?.includes('with your account'))).toBe(true);
     expect(fixture.nativeElement.innerHTML).not.toContain('/resource/');
-
-    const raised: unknown[] = [];
-    fixture.componentInstance.concern.subscribe(c => raised.push(c));
-    raise.dispatchEvent(
-      new CustomEvent('feedback-submit', {
-        detail: { type: 'challenge', contentId: 'evolution-of-trust', text: 'Outdated' },
-      })
-    );
-    expect(raised).toEqual([{ type: 'challenge', text: 'Outdated' }]);
   });
 
   it("How it's governed: signed out, one line instead of the trigger", () => {
@@ -710,9 +713,12 @@ describe('EprHomeLegsComponent', () => {
     expect(q(fixture, 'epr-home-leg-holds')?.textContent).not.toContain('peers keep a copy');
   });
 
-  it('Who holds it: no blank invite button when a protected atom has no suggested action', () => {
-    fixture.componentRef.setInput('snapshot', protectedSnapshot);
+  it('Where it came from: says so when the stored bytes are the cover, not the content', () => {
+    const cid = 'bafkr4idez22xnaj2qzvh3cqw6r2zy4xx2bc47s3w6rbdfgafr7565p2n4y';
+    fixture.componentRef.setInput('atom', { ...atom, blobCid: cid, bytesAreCover: true });
+    fixture.componentRef.setInput('downloadHref', `/blob/${cid}`);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-invite-household')).toBeNull();
+    expect(q(fixture, 'epr-home-download')?.textContent?.trim()).toBe('Download cover image');
+    expect(q(fixture, 'epr-home-version')).toBeNull();
   });
 });

@@ -9,13 +9,15 @@
  * Registered at composition root (app.config.ts):
  *   { provide: LAMAD_IDENTITY, useExisting: IdentityService }
  *
- * This guard intentionally does NOT replicate the AuthService settle-wait logic from
- * the imagodei guard — that logic belongs in the identity layer. The LAMAD_IDENTITY
- * token exposes isAuthenticated() which already reflects the settled state.
+ * The session shared with the shell answers first. The identity mode needs a
+ * conductor, which this bundle often has none of, so on its own it sends someone
+ * who is signed in back to the sign-in page.
  */
 
 import { inject } from '@angular/core';
 import { type CanActivateFn } from '@angular/router';
+
+import { OBSERVATION_BEARER } from '@elohim/rea-runtime';
 
 import { LAMAD_EPR_NAV, LAMAD_IDENTITY } from '../interfaces/cross-pillar.interface';
 import { isNetworkMode } from '../utils/identity.utils';
@@ -24,17 +26,16 @@ import { isNetworkMode } from '../utils/identity.utils';
 const LOGIN_ROUTE = '/identity/login';
 
 /**
- * Lamad route guard: requires network authentication (hosted or steward mode).
- *
- * Delegates identity state to the LAMAD_IDENTITY token — the concrete binding
- * (IdentityService) is registered in app.config.ts.
+ * Lamad route guard: somebody has to be signed in (a shared session, or hosted or steward mode).
  */
 export const lamadIdentityGuard: CanActivateFn = (_route, state): boolean => {
   const identityService = inject(LAMAD_IDENTITY);
   const eprNav = inject(LAMAD_EPR_NAV);
 
-  const mode = identityService.mode();
-  if (isNetworkMode(mode) && identityService.isAuthenticated()) {
+  const sessionToken = inject(OBSERVATION_BEARER);
+
+  const known = isNetworkMode(identityService.mode()) && identityService.isAuthenticated();
+  if (sessionToken() || known) {
     return true;
   }
 

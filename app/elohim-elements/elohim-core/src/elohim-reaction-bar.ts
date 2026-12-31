@@ -1,4 +1,4 @@
-import { css, html, LitElement, nothing } from 'lit';
+import { css, html, LitElement, nothing, type PropertyValues } from 'lit';
 import { property, state } from 'lit/decorators.js';
 
 import { CapabilityAwareElement } from './capability/index.js';
@@ -108,15 +108,15 @@ const DEFAULT_PERMITTED_TYPES: EmotionalReactionType[] = [
  * @cssprop --elohim-reaction-mediation-bg - Mediation dialog background
  * @cssprop --elohim-reaction-mediation-fg - Mediation dialog foreground text color
  * @cssprop --elohim-reaction-warning-color - Mediation indicator / warning color
- * @cssprop --elohim-reaction-scrim - Mediation overlay scrim color
+ * @cssprop --elohim-reaction-scrim - Color behind the mediation dialog
  *
  * @csspart bar - The reaction bar container
  * @csspart button - Each reaction button
  * @csspart icon - The reaction's <elohim-icon>
  * @csspart label - The reaction label span
  * @csspart count - The reaction count span
- * @csspart mediation-overlay - The mediation dialog overlay
- * @csspart mediation-dialog - The mediation dialog panel
+ * @csspart mediation-overlay - The native dialog, which covers the page
+ * @csspart mediation-dialog - The panel inside it
  *
  * @slot - No default slot; all content is generated from props
  *
@@ -207,22 +207,22 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
     }
 
     .mediation-overlay {
-      position: fixed;
-      inset: 0;
-      background: var(--elohim-reaction-scrim, rgb(0 0 0 / 50%));
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 1000;
+      box-sizing: border-box;
+      inline-size: min(90vw, 24rem);
+      margin: auto;
+      padding: 0;
+      border: 0;
+      border-radius: 0.5rem;
+      background: var(--elohim-reaction-mediation-bg, Canvas);
+      color: var(--elohim-reaction-mediation-fg, CanvasText);
+    }
+
+    .mediation-overlay::backdrop {
+      background: var(--elohim-reaction-scrim, color-mix(in oklch, black 50%, transparent));
     }
 
     .mediation-dialog {
-      background: var(--elohim-reaction-mediation-bg, Canvas);
-      color: var(--elohim-reaction-mediation-fg, CanvasText);
-      border-radius: 0.5rem;
       padding: 1.5rem;
-      max-inline-size: 24rem;
-      inline-size: 90%;
     }
 
     .mediation-dialog h3 {
@@ -251,7 +251,8 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
         --elohim-reaction-btn-border,
         1px solid color-mix(in oklch, currentColor 25%, transparent)
       );
-      background: Canvas;
+      background: var(--elohim-reaction-btn-bg, Canvas);
+      color: var(--elohim-reaction-btn-fg, CanvasText);
     }
 
     .mediation-proceed-btn {
@@ -266,10 +267,12 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
         1px solid color-mix(in oklch, currentColor 25%, transparent)
       );
       background: transparent;
+      color: inherit;
     }
 
     @media (pointer: coarse) {
-      .reaction-btn {
+      .reaction-btn,
+      .mediation-actions button {
         min-block-size: 44px;
         min-inline-size: 44px;
       }
@@ -293,7 +296,7 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
         outline: 2px solid Highlight;
       }
 
-      .mediation-dialog {
+      .mediation-overlay {
         background: Canvas;
         color: CanvasText;
         border: 1px solid CanvasText;
@@ -302,10 +305,10 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
   `;
 
   /** Entity type for governance signals */
-  @property() entityType = 'content';
+  @property({ attribute: 'entity-type' }) entityType = 'content';
 
   /** Entity ID for governance signals */
-  @property() entityId = '';
+  @property({ attribute: 'entity-id' }) entityId = '';
 
   /** Reaction constraints from content FeedbackProfile */
   @property({ attribute: false })
@@ -422,32 +425,16 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
   private renderMediationDialog() {
     const config = this.mediationConfig!;
     return html`
-      <div
+      <dialog
         class="mediation-overlay"
         part="mediation-overlay"
-        role="button"
-        tabindex="-1"
-        aria-label="Close mediation dialog"
+        aria-labelledby="mediation-title"
         data-testid="mediation-overlay"
-        @click=${this.closeMediationDialog}
-        @keydown=${(e: KeyboardEvent) => {
-          if (e.key === 'Escape') this.closeMediationDialog();
-        }}
+        closedby="any"
+        @close=${this.closeMediationDialog}
       >
-        <div
-          class="mediation-dialog"
-          part="mediation-dialog"
-          role="dialog"
-          aria-label="Mediation reflection"
-          data-testid="mediation-dialog"
-          @click=${(e: Event) => e.stopPropagation()}
-          @keydown=${(e: KeyboardEvent) => {
-            // Keep clicks/keys inside the dialog from reaching the overlay, but let
-            // Escape bubble so the overlay's close handler still fires.
-            if (e.key !== 'Escape') e.stopPropagation();
-          }}
-        >
-          <h3>A moment of reflection</h3>
+        <div class="mediation-dialog" part="mediation-dialog" data-testid="mediation-dialog">
+          <h3 id="mediation-title">A moment of reflection</h3>
           <p>${config.constitutionalReasoning}</p>
           <div class="mediation-actions">
             ${config.suggestedAlternatives?.length
@@ -486,8 +473,15 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
             </button>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
+  }
+
+  /** Modal: the browser moves focus in, keeps it there, and closes on Escape or a click beside it. */
+  protected override updated(changed: PropertyValues): void {
+    super.updated(changed);
+    const dialog = this.renderRoot.querySelector('dialog');
+    if (dialog && !dialog.open) dialog.showModal();
   }
 
   private handleReactionClick(
@@ -555,6 +549,8 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
   }
 
   private closeMediationDialog(): void {
+    // Closed before it leaves the page, so focus goes back to the reaction that opened it.
+    this.renderRoot.querySelector('dialog')?.close();
     this.showMediationDialog = false;
     this.mediationReaction = null;
     this.mediationConfig = null;

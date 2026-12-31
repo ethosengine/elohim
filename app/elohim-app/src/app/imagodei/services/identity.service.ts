@@ -111,7 +111,7 @@ const REGISTRATION_FAILED_MESSAGE = 'Registration failed. Please try again.';
 
 /** The person is signed in, but the page about them could not be fetched. */
 const PROFILE_FAILED_MESSAGE =
-  'We could not load your profile just now. You are still signed in. Try again in a moment.';
+  "We couldn't load your profile just now. You are still signed in. Try again in a moment.";
 
 /** An edit to the profile did not reach the server. */
 const PROFILE_UPDATE_FAILED_MESSAGE =

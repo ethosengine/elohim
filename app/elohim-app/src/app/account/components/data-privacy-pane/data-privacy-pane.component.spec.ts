@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 
 import { DataPrivacyPaneComponent } from './data-privacy-pane.component';
 
@@ -6,6 +7,7 @@ describe('DataPrivacyPaneComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [DataPrivacyPaneComponent],
+      providers: [provideRouter([])],
     }).compileComponents();
   });
 
@@ -24,10 +26,14 @@ describe('DataPrivacyPaneComponent', () => {
     expect(title?.textContent?.trim()).toBe('Data & privacy');
   });
 
-  it('should render M5 scaffold placeholder text', () => {
+  it('says in plain words that it is not built, and where to go instead', () => {
     const fixture = TestBed.createComponent(DataPrivacyPaneComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('M5 scaffold');
+    expect(el.textContent).not.toContain('scaffold');
+    expect(el.querySelector('elohim-state-panel')?.getAttribute('state')).toBe('not-built');
+    expect(el.querySelector('a[slot="action"]')?.getAttribute('href')).toBe(
+      '/identity/profile#data'
+    );
   });
 });

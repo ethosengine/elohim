@@ -10,6 +10,8 @@
 
 import { TestBed } from '@angular/core/testing';
 
+import { firstValueFrom } from 'rxjs';
+
 import { GovernanceSignalService } from './governance-signal.service';
 
 describe('GovernanceSignalService', () => {
@@ -378,5 +380,26 @@ describe('GovernanceSignalService', () => {
           error: done.fail,
         });
       }));
+  });
+
+  it('judges how well content teaches by the quizzes a person can fail, and no others', async () => {
+    localStorage.clear();
+    const finish = async (passed: boolean, assessmentMode: string): Promise<void> => {
+      await firstValueFrom(
+        service.recordInteractiveCompletion({
+          contentId: 'lesson',
+          interactionType: 'sophia-quiz',
+          passed,
+          details: { assessmentMode },
+        })
+      );
+    };
+    await finish(false, 'mastery');
+    await finish(true, 'discovery');
+    await finish(true, 'reflection');
+
+    const signals = await firstValueFrom(service.getContentSignals('lesson'));
+    expect(signals.effectivenessScore).toBe(0);
+    expect(signals.completionCount).toBe(3);
   });
 });

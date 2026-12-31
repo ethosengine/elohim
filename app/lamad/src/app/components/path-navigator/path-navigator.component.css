@@ -1,720 +1,355 @@
-/* =============================================================================
-   PathNavigator — the step-by-step learning player
-
-   Visual hierarchy (three surfaces):
-     1. PATH TOOLING (--lamad-bg-secondary)  the lesson rail, the breadcrumb bar,
-        the step-context strip, the mastery/navigation footer
-     2. CONTENT (--lamad-bg-primary)         the resource itself, set to a
-        reading measure (--reading-measure)
-     3. EXPLORE RAIL                          the concept neighbourhood, hosted
-        here as a page column so it sits at the viewport edge
-
-   Scroll model: the DOCUMENT scrolls at every width (mobile already did; the
-   old desktop-only inner scroller pinned the player to a hard-coded header
-   height and put the footer below the fold). Rails are sticky. Focused view
-   is the one exception — it pins the player to the viewport so iframes can
-   measure it (see "Focused View").
-
-   Width budget at 1920px: lesson rail 280 · reading track 1320 · explore rail 320.
-   Inside the track the prose keeps a ~80-character measure; on very wide
-   screens (>= 1800px) a gutter opens to the left of the measure and the
-   markdown renderer parks its Contents list there (see --markdown-toc-gutter).
-   ============================================================================= */
+/* The learning player: the lesson's steps, the step itself, and what it connects to.
+   The document scrolls at every width and the two rails stay beside it. Below 1024px the
+   rails are drawers over the lesson. */
 
 .path-player-container {
   --reading-measure: 46rem;
   --rail-width: 280px;
-  --explore-width: 320px;
-  --content-gutter: clamp(1rem, 3vw, 3rem);
+  --content-gutter: var(--el-page-gutter);
 
+  position: relative;
   display: flex;
   align-items: flex-start;
   min-height: 60vh;
-  background-color: var(--el-ground);
-  position: relative;
+  background: var(--el-ground);
 }
 
-/* =============================================================================
-   Focused View — pin the player to the viewport; only the content scrolls
-   ============================================================================= */
-
-.path-player-container.focused-view-active {
-  height: 100dvh;
-  overflow: hidden;
+.state-column {
+  padding-block: var(--el-space-lg) var(--el-space-2xl);
 }
 
-.path-player-container.focused-view-active .path-sidebar,
-.path-player-container.focused-view-active .sidebar-toggle,
-.path-player-container.focused-view-active .sidebar-expand-btn,
-.path-player-container.focused-view-active .sidebar-backdrop,
-.path-player-container.focused-view-active .explore-rail,
-.path-player-container.focused-view-active .explore-reopen,
-.path-player-container.focused-view-active .path-content-header,
-.path-player-container.focused-view-active .path-content-footer,
-.path-player-container.focused-view-active .learning-objectives,
-.path-player-container.focused-view-active .reflection-prompts,
-.path-player-container.focused-view-active .breadcrumb-trail {
-  display: none !important;
+.state-title,
+.step-closed h1 {
+  margin: 0 0 var(--el-space-md);
+  color: var(--el-text-strong);
+  font-family: var(--el-font-display);
+  font-size: 1.5rem;
+  line-height: 1.3;
+  text-wrap: balance;
 }
 
-.path-player-container.focused-view-active .main-content {
-  height: 100%;
-  overflow: hidden;
+h1:focus {
+  outline: none;
 }
 
-.path-player-container.focused-view-active .breadcrumbs {
-  position: static;
-  justify-content: flex-end;
-}
-
-.path-player-container.focused-view-active .content-scroll-container {
-  display: block;
-  height: calc(100% - 3rem);
-  overflow-y: auto;
-  padding: 0;
-}
-
-.path-player-container.focused-view-active .reading-column,
-.path-player-container.focused-view-active .content {
-  height: 100%;
-  padding: 0;
-  margin: 0;
-}
-
-.path-player-container.focused-view-active .content-inner {
-  --markdown-toc-gutter: 0px;
-
-  max-width: 100%;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  margin: 0;
-}
-
-.path-player-container.focused-view-active app-lesson-view {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* =============================================================================
-   PATH TOOLING: Lesson rail (left)
-   ============================================================================= */
+/* ---- The lesson's steps ------------------------------------------------- */
 
 .path-sidebar {
-  width: var(--rail-width);
-  flex-shrink: 0;
   position: sticky;
   top: var(--elohim-nav-block-size);
-  height: calc(100dvh - var(--elohim-nav-block-size));
+  z-index: 20;
+  flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--el-surface);
+  width: var(--rail-width);
+  height: calc(100dvh - var(--elohim-nav-block-size));
+  background: var(--el-surface);
   border-right: 1px solid var(--el-border);
-  transition:
-    width 0.3s ease,
-    transform 0.3s ease;
-  z-index: 20;
+}
+
+.sidebar-collapsed .path-sidebar {
+  display: none;
 }
 
 .sidebar-header {
-  padding: 1.25rem 1.25rem 1rem;
+  padding: var(--el-space-sm) var(--el-space-md) var(--el-space-md);
   border-bottom: 1px solid var(--el-border);
+}
+
+.sidebar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--el-space-sm);
 }
 
 .back-link {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  font-size: 0.8125rem;
+  gap: var(--el-space-xs);
+  min-height: 44px;
+  color: var(--el-link);
+  font-size: 0.875rem;
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
   color: var(--el-text);
-  text-decoration: none;
-  margin-bottom: 1rem;
+  background: none;
+  border: none;
+  border-radius: var(--el-radius-md);
   cursor: pointer;
+  font-size: 1.25rem;
 }
 
-.back-link:hover {
-  color: var(--el-action);
+.icon-button:hover {
+  background: var(--el-surface-hover);
 }
 
-.path-title-wrapper {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-  margin-bottom: 1rem;
-}
-
-.path-title {
-  font-size: 1.125rem;
-  font-weight: 700;
-  color: var(--el-text-strong);
+.lesson-chapter,
+.lesson-progress {
   margin: 0;
-  line-height: 1.4;
-}
-
-.path-progress-text {
-  font-size: 0.85rem;
-  font-weight: 500;
-  color: var(--el-text);
-  white-space: nowrap;
-}
-
-.lesson-title-wrapper {
-  margin-bottom: 1rem;
-}
-
-.lesson-context {
-  display: block;
-  font-size: 0.6875rem;
-  font-weight: 600;
   color: var(--el-text-muted);
-  margin-bottom: 0.375rem;
+  font-size: 0.8125rem;
 }
 
 .lesson-title {
-  font-size: 1.0625rem;
-  font-weight: 700;
+  margin: var(--el-space-2xs) 0;
   color: var(--el-text-strong);
-  margin: 0 0 0.25rem;
+  font-size: 1.125rem;
   line-height: 1.3;
   text-wrap: balance;
-}
-
-.lesson-section {
-  display: block;
-  font-size: 0.8125rem;
-  color: var(--el-text);
-  line-height: 1.4;
-}
-
-.lesson-progress {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.lesson-progress-bar {
-  flex: 1;
-  height: 5px;
-  background: var(--el-surface-3);
-  border-radius: 99px;
-  overflow: hidden;
-}
-
-.lesson-progress-fill {
-  height: 100%;
-  background: var(--el-action);
-  border-radius: 99px;
-  transition: width 0.3s ease;
-}
-
-.lesson-progress-text {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--el-text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 
 .sidebar-nav {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0.75rem 0;
+  padding: var(--el-space-xs) 0;
 }
 
-.concept-list {
-  list-style: none;
-  padding: 0;
+.step-list {
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.concept-item .concept-link {
-  border: none;
-  font: inherit;
-  background: none;
-  width: 100%;
-  text-align: left;
+.step-link {
   display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.625rem 1.25rem 0.625rem calc(1.25rem - 3px);
-  text-decoration: none;
+  align-items: flex-start;
+  gap: var(--el-space-sm);
+  min-height: 44px;
+  padding: var(--el-space-sm) var(--el-space-md);
   color: var(--el-text);
   font-size: 0.875rem;
-  cursor: pointer;
-  transition:
-    background-color 0.2s,
-    color 0.2s;
-  border-left: 3px solid transparent;
-}
-
-.concept-item:hover .concept-link {
-  background-color: var(--el-surface-hover);
-  color: var(--el-text-strong);
-}
-
-.concept-item.current .concept-link {
-  background-color: var(--el-action-soft);
-  color: var(--el-action);
-  font-weight: 600;
-  border-left-color: var(--el-action);
-}
-
-.concept-item.completed .concept-link {
-  color: var(--el-success);
-}
-
-.concept-item.completed.current .concept-link {
-  color: var(--el-action);
-}
-
-.status-icon {
-  flex-shrink: 0;
-  width: 1.25rem;
-  display: flex;
-  justify-content: center;
-}
-
-.concept-icon {
-  flex-shrink: 0;
-  width: 1.25rem;
-  display: flex;
-  justify-content: center;
-  font-size: 0.9rem;
-}
-
-.concept-label {
-  flex: 1;
   line-height: 1.4;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
+  text-decoration: none;
 }
 
-.checkmark {
-  color: var(--el-success);
-  font-weight: bold;
+.step-link:hover {
+  color: var(--el-text-strong);
+  background: var(--el-surface-hover);
 }
 
-.current-indicator {
-  color: var(--el-action);
-  font-size: 0.8rem;
+.step-link[aria-current] {
+  color: var(--el-text-strong);
+  font-weight: 600;
+  background: var(--el-action-soft);
+  box-shadow: inset 3px 0 0 var(--el-action);
 }
 
-.circle {
-  font-size: 1.2rem;
-  line-height: 1;
+.step-kind,
+.step-read {
+  flex-shrink: 0;
+  font-size: 1.125rem;
+}
+
+.step-kind {
   color: var(--el-text-muted);
 }
 
-/* Desktop collapse button (inside the rail) */
-.sidebar-collapse-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  padding: 0.625rem;
-  background: transparent;
-  border: none;
-  border-top: 1px solid var(--el-border);
-  cursor: pointer;
-  color: var(--el-text);
-  transition:
-    background-color 0.2s,
-    color 0.2s;
+.step-read {
+  color: var(--el-success);
 }
 
-.sidebar-collapse-btn:hover {
-  background-color: var(--el-surface-3);
-  color: var(--el-text-strong);
+.step-words {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
-.collapse-icon {
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-
-/* Desktop expand button (shown when the rail is collapsed) */
-.sidebar-expand-btn {
-  display: none;
-  position: fixed;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 25;
-  padding: 1rem 0.5rem;
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-left: none;
-  border-radius: 0 0.375rem 0.375rem 0;
-  cursor: pointer;
-  color: var(--el-text);
-  transition:
-    background-color 0.2s,
-    color 0.2s;
-}
-
-.sidebar-expand-btn:hover {
-  background-color: var(--el-surface-hover);
-  color: var(--el-text-strong);
-}
-
-.sidebar-expand-btn .expand-icon {
-  font-size: 1rem;
-  font-weight: bold;
-}
-
-.path-player-container.sidebar-collapsed .path-sidebar {
-  width: 0;
-  padding: 0;
-  overflow: hidden;
-  border-right: none;
-}
-
-.path-player-container.sidebar-collapsed .sidebar-expand-btn {
-  display: flex;
-}
-
-/* Mobile-only controls (hidden on desktop) */
-.sidebar-toggle {
-  display: none;
-  flex-shrink: 0;
-  width: 2.25rem;
-  height: 2.25rem;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 0.375rem;
-  cursor: pointer;
-  color: var(--el-text-strong);
+.step-note {
+  display: block;
+  color: var(--el-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
 }
 
 .sidebar-backdrop {
   display: none;
-  position: fixed;
-  inset: 0;
-  background: var(--el-scrim);
-  z-index: 15;
-  cursor: pointer;
 }
 
-/* =============================================================================
-   Main column
-   ============================================================================= */
+/* ---- The bar over the lesson -------------------------------------------- */
 
-.main-content {
+.player-column {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
 }
 
-/* Breadcrumb bar — sticky so context and the Focus toggle ride along */
-.breadcrumbs {
+.player-bar {
   position: sticky;
   top: var(--elohim-nav-block-size);
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  min-height: 3rem;
-  padding: 0.5rem var(--content-gutter);
-  background-color: var(--el-surface);
+  gap: var(--el-space-sm);
+  min-height: 3.5rem;
+  padding: var(--el-space-2xs) var(--content-gutter);
+  background: var(--el-surface);
   border-bottom: 1px solid var(--el-border);
-  font-size: 0.8125rem;
+}
+
+.bar-button {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--el-space-xs);
+  min-height: 44px;
+  padding: 0 var(--el-space-sm);
   color: var(--el-text);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-md);
+  cursor: pointer;
+  font: 500 1rem / 1.2 var(--el-font-ui);
+}
+
+.bar-button:hover {
+  color: var(--el-text-strong);
+  background: var(--el-surface-hover);
+}
+
+.bar-button[aria-expanded='true'] {
+  color: var(--el-text-strong);
+  background: var(--el-surface-3);
 }
 
 .breadcrumb-trail {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  flex: 1;
+  gap: var(--el-space-xs);
   min-width: 0;
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
   white-space: nowrap;
 }
 
 .breadcrumb-trail > a,
 .breadcrumb-trail > .crumb {
   min-width: 0;
-  flex: 0 1 auto;
+  padding: var(--el-space-2xs) 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.breadcrumbs a {
-  color: var(--el-text);
-  text-decoration: none;
-}
-
-.breadcrumbs a:hover {
-  text-decoration: underline;
-  color: var(--el-action);
-}
-
-.breadcrumbs .separator {
-  flex-shrink: 0;
-  color: var(--el-text-muted);
-}
-
-.breadcrumbs .current {
-  color: var(--el-text-strong);
-  font-weight: 500;
-  flex: 1 1 auto;
-}
-
-.breadcrumb-tools {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.breadcrumb-trail > a.crumb-far {
   flex-shrink: 0;
 }
 
-/* Reopen the explore rail once it has been closed on desktop */
-.explore-reopen {
+/* Beside two buttons on a phone there is no room for a path's title. */
+.crumb-short {
   display: none;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.5rem 0.875rem;
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 8px;
-  color: var(--el-text);
-  font-size: 0.8rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    border-color 0.2s,
-    color 0.2s;
 }
 
-.explore-reopen:hover {
-  border-color: var(--el-action);
-  color: var(--el-action);
+.breadcrumb-trail > a {
+  color: var(--el-link);
 }
 
-/* Reading track + explore rail */
-.content-scroll-container {
+/* ---- The step itself ----------------------------------------------------- */
+
+.content-row {
   display: flex;
   align-items: flex-start;
-  flex: 1;
 }
 
 .reading-column {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
-/* The explore rail is hosted by <app-exploration-sidebar> (display: contents);
-   its <aside> becomes the flex child. Below 1024px it is off-canvas. */
-.explore-rail {
-  display: contents;
-}
-
-/* =============================================================================
-   PATH TOOLING: Step context strip
-   One quiet line: where this step sits, and the way out to the resource itself.
-   The resource's own title/description render once, in the lesson header.
-   ============================================================================= */
-
-.path-content-header {
-  padding: 1rem var(--content-gutter) 0;
-}
-
-.path-content-header-inner {
-  max-width: var(--reading-measure);
+/* Everything in the reading column shares one measure and one left edge. */
+.step-strip,
+.content,
+.step-navigation {
+  box-sizing: border-box;
+  width: min(100%, var(--reading-measure) + 2 * var(--content-gutter));
   margin: 0 auto;
-  padding: 0 1.5rem;
+  padding-inline: var(--content-gutter);
 }
 
-.content-meta {
+.step-strip {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
   flex-wrap: wrap;
+  align-items: center;
+  gap: var(--el-space-2xs) var(--el-space-md);
+  padding-top: var(--el-space-md);
 }
 
 .step-position {
-  font-size: 0.75rem;
-  font-weight: 600;
+  flex: 1 1 auto;
+  margin: 0;
   color: var(--el-text-muted);
-  font-variant-numeric: tabular-nums;
+  font-size: 0.875rem;
 }
 
-.step-position .step-lesson {
-  text-transform: none;
-  letter-spacing: normal;
-  font-weight: 500;
-  color: var(--el-text);
-}
-
-.step-kicker {
-  margin: 0.5rem 0 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: var(--el-text-strong);
-}
-
-.step-narrative {
-  margin: 0.5rem 0 0;
-  font-size: 1rem;
-  line-height: 1.6;
-  color: var(--el-text);
-}
-
-.view-resource-link {
+.view-resource-link,
+.link-button {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  font-size: 0.8rem;
-  color: var(--el-action);
-  text-decoration: none;
-  padding: 0.25rem 0.5rem;
-  margin-right: -0.5rem;
-  border-radius: 4px;
-  transition:
-    background-color 0.2s,
-    text-decoration-color 0.2s;
-}
-
-.view-resource-link:hover {
-  background-color: var(--el-action-soft);
+  gap: var(--el-space-2xs);
+  min-height: 32px;
+  color: var(--el-link);
+  font: 500 0.875rem / 1.4 var(--el-font-ui);
   text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.view-resource-link .icon {
-  font-size: 0.75rem;
-  line-height: 1;
+.link-button {
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
 }
-
-/* =============================================================================
-   CONTENT: the resource itself
-   ============================================================================= */
 
 .content {
-  flex: 1;
-  padding: 0.5rem var(--content-gutter) 2.5rem;
-  background: var(--el-ground);
-}
-
-.content-inner {
-  max-width: var(--reading-measure);
-  margin: 0 auto;
-  line-height: 1.7;
+  padding-block: var(--el-space-md) var(--el-space-xl);
   color: var(--el-text);
+  line-height: var(--el-leading-body);
 }
 
-.nested-path-card {
-  margin: 1.5rem;
-  background-color: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 0.5rem;
-  padding: 2rem;
-  text-align: center;
-}
-
-.nested-path-card h3 {
-  margin-top: 0;
-  color: var(--el-text-strong);
-}
-
-.nested-path-meta {
-  display: flex;
-  justify-content: center;
-  gap: 1rem;
-  margin: 1.5rem 0;
-}
-
-.nested-path-meta .badge {
-  background-color: var(--el-surface);
-  border: 1px solid var(--el-border);
-  padding: 0.25rem 0.75rem;
-  border-radius: 99px;
-  font-size: 0.875rem;
-  color: var(--el-text);
-}
-
-/* Objectives + reflection share the lesson's inner 1.5rem inset so they align
-   with the lesson header and prose rendered by <app-lesson-view>. */
-.learning-objectives,
-.reflection-prompts {
-  margin: 2rem 1.5rem 0;
-  background-color: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 0.5rem;
-  padding: 1.25rem 1.5rem;
-}
-
-.learning-objectives h3,
-.reflection-prompts h3 {
-  font-size: 0.8125rem;
-  color: var(--el-text-strong);
-  margin: 0 0 0.75rem;
-}
-
-.learning-objectives ul,
-.reflection-prompts ul {
-  padding-left: 1.25rem;
-  margin: 0;
-  color: var(--el-text-strong);
-}
-
-.learning-objectives li,
-.reflection-prompts li {
-  margin-bottom: 0.5rem;
-}
-
-/* =============================================================================
-   PATH TOOLING: Footer — mastery in the middle, previous/next at the edges
-   ============================================================================= */
-
-.path-content-footer {
-  background-color: var(--el-surface);
-  border-top: 1px solid var(--el-border);
-  padding: 1.25rem var(--content-gutter);
-}
-
-.path-content-footer-inner {
-  max-width: var(--reading-measure);
-  margin: 0 auto;
-  padding: 0 1.5rem;
-}
+/* ---- Previous, read, next ------------------------------------------------ */
 
 .step-navigation {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
+  gap: var(--el-space-sm);
   align-items: center;
-  gap: 1rem;
+  padding-block: var(--el-space-md) var(--el-space-xl);
+  border-top: 1px solid var(--el-border);
 }
 
-.step-actions {
-  display: flex;
-  justify-content: center;
-}
-
-.btn-nav {
+.btn-nav,
+.btn-read {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.625rem 1.25rem;
-  background-color: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 0.375rem;
+  justify-content: center;
+  gap: var(--el-space-xs);
+  min-height: 44px;
+  padding: 0 var(--el-space-md);
   color: var(--el-text-strong);
-  font-weight: 500;
+  background: var(--el-surface);
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-md);
   cursor: pointer;
-  transition:
-    background-color 0.2s,
-    border-color 0.2s,
-    color 0.2s;
+  font: 500 1rem / 1.2 var(--el-font-ui);
+}
+
+.btn-nav:hover:not(:disabled),
+.btn-read:hover:not(:disabled) {
+  background: var(--el-surface-hover);
+}
+
+.btn-nav:disabled {
+  color: var(--el-text-muted);
+  background: none;
+  border-color: var(--el-border);
+  cursor: default;
 }
 
 .btn-prev {
@@ -722,250 +357,146 @@
 }
 
 .btn-next {
+  grid-column: 3;
   justify-self: end;
 }
 
-.btn-nav:hover:not(:disabled) {
-  background-color: var(--el-surface-hover);
-  border-color: var(--el-action);
-  color: var(--el-action);
+.undo {
+  color: var(--el-link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
-.btn-nav:disabled {
-  opacity: 50%;
-  cursor: not-allowed;
+.read-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--el-error);
+  text-align: center;
 }
 
-/* Bloom (mastery) button */
-.btn-bloom {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 0.75rem 1.75rem;
-  min-width: 220px;
-  border-radius: 12px;
-  border: 2px solid transparent;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-  position: relative;
+.read-problem:empty {
+  display: none;
+}
+
+/* The Explore rail is `display: contents`; its panel is the column beside the lesson. */
+.explore-rail {
+  display: contents;
+}
+
+/* ---- Focused view: the lesson alone -------------------------------------- */
+
+.focused-view-active .path-sidebar,
+.focused-view-active .sidebar-backdrop,
+.focused-view-active .bar-button,
+.focused-view-active .step-strip,
+.focused-view-active .crumb-far {
+  display: none;
+}
+
+.focused-view-active {
+  --reading-measure: 70ch;
+}
+
+/* An embedded activity is pinned to the window so it can measure it. */
+.focused-activity {
+  --content-gutter: 0px;
+  --reading-measure: 100vw;
+
+  height: 100dvh;
   overflow: hidden;
 }
 
-.bloom-content {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin-bottom: 0.125rem;
-}
-
-.bloom-icon {
-  font-size: 1.25rem;
-}
-
-.bloom-text {
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.bloom-hint {
-  font-size: 0.6875rem;
-}
-
-.bloom-not_started {
-  background: var(--el-surface);
-  color: var(--el-text);
-  border-color: var(--el-border);
-}
-
-.bloom-seen,
-.bloom-remember {
-  background: var(--el-info-soft);
-  color: var(--el-info);
-  border-color: var(--el-info);
-}
-
-.bloom-understand,
-.bloom-apply {
-  background: var(--el-success-soft);
-  color: var(--el-success);
-  border-color: var(--el-success);
-}
-
-.bloom-analyze,
-.bloom-evaluate {
-  background: var(--el-rest-soft);
-  color: var(--el-rest);
-  border-color: var(--el-rest);
-}
-
-.bloom-create {
-  background: var(--el-caution);
-  color: var(--el-on-action);
-  border-color: var(--el-caution);
-  box-shadow: var(--el-shadow-soft);
-}
-
-.btn-bloom:hover {
-  transform: translateY(-2px);
-  filter: brightness(1.05);
-}
-
-.btn-bloom:active {
-  transform: translateY(0);
-}
-
-/* =============================================================================
-   Loading & error
-   ============================================================================= */
-
-.loading-state,
-.error-state {
-  flex: 1;
+.focused-activity .player-column,
+.focused-activity .reading-column {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 4rem 2rem;
+  height: 100%;
 }
 
-.loading-spinner {
-  width: 40px;
-  height: 40px;
-  border: 3px solid var(--el-border);
-  border-top-color: var(--el-action);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-bottom: 1rem;
+.focused-activity .player-bar {
+  padding-inline: var(--el-space-md);
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.focused-activity .content-row,
+.focused-activity .content {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
 }
 
-/* =============================================================================
-   Wide desktop (>= 1800px): open a gutter left of the measure for the
-   markdown Contents list. --markdown-toc-gutter is the contract the renderer
-   reads (it parks .toc-sidebar in the gutter with a matching negative margin).
-   ============================================================================= */
+.focused-activity app-lesson-view {
+  display: block;
+  height: 100%;
+}
 
+.focused-activity .step-navigation {
+  display: none;
+}
+
+/* Wide enough for the lesson's Contents list beside the text. The markdown renderer reads
+   --markdown-toc-gutter and puts the list there. */
 @media (width >= 1800px) {
-  .path-player-container {
+  .path-player-container:not(.focused-view-active) {
     --markdown-toc-gutter: 14rem;
   }
 
-  .content-inner,
-  .path-content-header-inner,
-  .path-content-footer-inner {
-    max-width: calc(var(--reading-measure) + var(--markdown-toc-gutter));
-    padding-left: var(--markdown-toc-gutter);
-  }
-
-  .path-content-header-inner,
-  .path-content-footer-inner {
-    padding-left: calc(var(--markdown-toc-gutter) + 1.5rem);
+  .path-player-container:not(.focused-view-active) :is(.step-strip, .content, .step-navigation) {
+    width: min(
+      100%,
+      var(--reading-measure) + var(--markdown-toc-gutter) + 2 * var(--content-gutter)
+    );
+    padding-left: calc(var(--markdown-toc-gutter) + var(--content-gutter));
   }
 }
 
-/* =============================================================================
-   Desktop-only chrome
-   ============================================================================= */
-
-@media (width >= 1024px) {
-  .path-player-container.explore-closed .explore-reopen {
-    display: inline-flex;
-  }
-}
-
-/* =============================================================================
-   Tablet & mobile (< 1024px): lesson rail goes off-canvas, hamburger in the bar
-   ============================================================================= */
-
-@media (width <= 1023px) {
-  .sidebar-collapse-btn,
-  .sidebar-expand-btn {
-    display: none !important;
-  }
-
-  .sidebar-toggle {
-    display: flex;
-  }
-
-  .sidebar-backdrop {
-    display: block;
-  }
-
+@media (width < 1024px) {
   .path-sidebar {
     position: fixed;
     top: 0;
     left: 0;
-    height: 100dvh;
+    z-index: 1001;
     width: min(320px, 85vw);
-    z-index: 100;
+    height: 100dvh;
     box-shadow: var(--el-shadow-medium);
   }
 
-  .path-player-container.sidebar-collapsed .path-sidebar {
-    transform: translateX(-100%);
-    width: min(320px, 85vw);
-    padding: 0;
-    overflow: visible;
-    border-right: 1px solid var(--el-border);
-    box-shadow: none;
+  .sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: block;
+    background: var(--el-scrim);
   }
 
-  /* Mobile crumb: keep the path link and the current step, drop the middle */
-  .breadcrumb-trail > .crumb:not(.current),
-  .breadcrumb-trail > .separator.mid {
-    display: none;
-  }
-
-  .breadcrumb-trail > a:first-of-type {
-    display: none;
-  }
-
-  .breadcrumb-trail > a:first-of-type + .separator {
+  .crumb-far {
     display: none;
   }
 }
 
-@media (width <= 768px) {
-  .path-player-container {
-    --content-gutter: 1rem;
+@media (width <= 480px) {
+  .crumb-title {
+    display: none;
   }
 
-  .breadcrumbs {
-    font-size: 0.75rem;
-  }
-
-  .path-content-header-inner,
-  .path-content-footer-inner {
-    padding: 0;
-  }
-
-  .learning-objectives,
-  .reflection-prompts {
-    margin-left: 0;
-    margin-right: 0;
+  .crumb-short {
+    display: inline;
   }
 
   .step-navigation {
     grid-template-columns: 1fr 1fr;
   }
 
-  .step-actions {
+  .read-control {
     grid-column: 1 / -1;
-    order: -1;
+    grid-row: 1;
   }
 
-  .btn-bloom {
-    width: 100%;
-  }
-
+  .btn-read,
   .btn-nav {
     width: 100%;
-    justify-content: center;
+  }
+
+  .btn-next {
+    grid-column: 2;
   }
 }

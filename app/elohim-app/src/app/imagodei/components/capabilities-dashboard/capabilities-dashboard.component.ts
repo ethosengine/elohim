@@ -1,8 +1,8 @@
 /**
  * CapabilitiesDashboardComponent - Transparency view for device policies
  *
- * Shows the current user their active restrictions, time status, and
- * provides access to steward contact and appeal functions.
+ * Shows a person the limits on their account and how much time they have left.
+ * A limit that could not be read is unknown, and is never reported as freedom.
  *
  * Philosophy: "Everyone has limits - even the most capable benefit from
  * exploring their own constraints."
@@ -10,11 +10,12 @@
  * Features:
  * - Time status (session/daily remaining)
  * - Active restrictions with explanations
- * - Steward contact information
- * - Appeal filing access
+ * - Who looks after the account
  */
 
-import { CommonModule } from '@angular/common';
+import 'elohim-core/register';
+
+import { DatePipe } from '@angular/common';
 import {
   Component,
   OnInit,
@@ -53,9 +54,9 @@ interface RestrictionItem {
   selector: 'app-capabilities-dashboard',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, RouterModule],
+  imports: [DatePipe, RouterModule],
   templateUrl: './capabilities-dashboard.component.html',
-  styleUrls: ['./capabilities-dashboard.component.css'],
+  styleUrl: '../identity-page.css',
 })
 export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
   private readonly stewardship = inject(STEWARDSHIP_POLICY);
@@ -77,6 +78,15 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
   // ===========================================================================
   // Computed State
   // ===========================================================================
+
+  /**
+   * The state to show in place of the limits, or null when they were read. The
+   * policy service answers null for any failure, so null means unknown.
+   */
+  readonly panel = computed(() => {
+    if (this.isLoading()) return 'loading' as const;
+    return this.error() !== null || this.policy() === null ? ('could-not-load' as const) : null;
+  });
 
   /** Whether there are any active restrictions */
   readonly hasRestrictions = computed(() => {
@@ -112,20 +122,25 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
     return this.formatMinutes(ta.remainingDaily);
   });
 
-  /** Time status message */
+  /**
+   * What to say about time, or null for nothing. A failed check also answers
+   * "allowed", so that alone, without a figure, says nothing to the person.
+   */
   readonly timeStatus = computed(() => {
     const ta = this.timeAccess();
     if (!ta) return null;
 
     switch (ta.status) {
       case 'allowed':
-        return { status: 'ok', message: 'Access allowed' };
+        return ta.remainingSession === undefined && ta.remainingDaily === undefined
+          ? null
+          : { status: 'ok', message: 'You have time left.' };
       case 'outside_window':
-        return { status: 'blocked', message: 'Outside allowed time window' };
+        return { status: 'blocked', message: 'You are outside the hours set for your account.' };
       case 'session_limit':
-        return { status: 'blocked', message: 'Session time limit reached' };
+        return { status: 'blocked', message: 'You have used the time set for one session.' };
       case 'daily_limit':
-        return { status: 'blocked', message: 'Daily time limit reached' };
+        return { status: 'blocked', message: 'You have used the time set for today.' };
       default:
         return null;
     }
@@ -143,7 +158,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'category',
         label: `${this.formatCategory(cat)} content blocked`,
-        description: 'Content in this category is filtered by your policy.',
+        description: 'You will not be shown content of this kind.',
         canAppeal: true,
       });
     }
@@ -153,7 +168,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'feature',
         label: `${this.formatFeature(feat)} disabled`,
-        description: 'This feature is restricted by your policy.',
+        description: 'This is turned off for your account.',
         canAppeal: true,
       });
     }
@@ -163,7 +178,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'route',
         label: `${route} section disabled`,
-        description: 'Access to this area is restricted by your policy.',
+        description: 'You can not open this part of the app.',
         canAppeal: true,
       });
     }
@@ -173,7 +188,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'time',
         label: `Session limit: ${p.sessionMaxMinutes} minutes`,
-        description: 'Maximum time per session.',
+        description: 'The longest you can stay in one go.',
         canAppeal: true,
       });
     }
@@ -182,7 +197,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'time',
         label: `Daily limit: ${p.dailyMaxMinutes} minutes`,
-        description: 'Maximum time per day.',
+        description: 'The most time you can spend here in a day.',
         canAppeal: true,
       });
     }
@@ -192,7 +207,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'age_rating',
         label: `Age rating limit: ${p.ageRatingMax}`,
-        description: `Content rated above ${p.ageRatingMax} is filtered.`,
+        description: `You will not be shown content rated above ${p.ageRatingMax}.`,
         canAppeal: true,
       });
     }
@@ -202,7 +217,7 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
       items.push({
         type: 'reach',
         label: `Reach level limit: ${p.reachLevelMax}`,
-        description: `Content with reach above ${p.reachLevelMax} is filtered.`,
+        description: `You will not be shown content shared more widely than level ${p.reachLevelMax}.`,
         canAppeal: true,
       });
     }
@@ -274,23 +289,6 @@ export class CapabilitiesDashboardComponent implements OnInit, OnDestroy {
 
   refresh(): void {
     void this.loadData();
-  }
-
-  // ===========================================================================
-  // Actions
-  // ===========================================================================
-
-  /** File an appeal against a restriction */
-  fileAppeal(_restriction: RestrictionItem): void {
-    // Feature not yet implemented - needs appeal wizard routing integration
-  }
-
-  /** Contact steward */
-  contactSteward(): void {
-    const steward = this.primarySteward();
-    if (!steward) return;
-
-    // Feature not yet implemented - needs messaging service integration
   }
 
   // ===========================================================================

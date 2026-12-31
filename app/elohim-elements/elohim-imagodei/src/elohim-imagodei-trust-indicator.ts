@@ -117,7 +117,6 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
 
     [part='flywheel-hint'] {
       font-size: var(--elohim-trust-hint-size, 0.75rem);
-      opacity: 0.7;
       margin-inline-start: 0.25rem;
     }
 

@@ -12,7 +12,7 @@ import { COMMUNITY_SECTIONS } from './community-sections';
   imports: [RouterOutlet, ElohimNavigatorComponent],
   template: `
     <app-elohim-navigator context="community" [sections]="sections" sectionsLabel="Community">
-      <div class="community-main">
+      <div class="community-main el-page">
         <router-outlet></router-outlet>
       </div>
     </app-elohim-navigator>
@@ -20,12 +20,14 @@ import { COMMUNITY_SECTIONS } from './community-sections';
   styles: [
     `
       .community-main {
-        display: flex;
         flex: 1;
-        flex-direction: column;
-        inline-size: 100%;
-        max-inline-size: 1400px;
-        margin-inline: auto;
+        padding-block: var(--el-space-lg) var(--el-space-2xl);
+      }
+
+      @media (max-width: 48rem) {
+        .community-main {
+          padding-block: var(--el-space-md) var(--el-space-xl);
+        }
       }
     `,
   ],

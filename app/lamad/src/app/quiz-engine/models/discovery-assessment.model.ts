@@ -22,7 +22,7 @@
 import { type LocalityLevel } from '@elohim/storage-client';
 import { type ResearchConsentScope } from '@app/lamad/models/knowledge-map.model';
 
-import { getDisplayConfigByFramework } from '../instruments/instrument-registry';
+import { getDisplayConfigByFramework, getInstrument } from '../instruments/instrument-registry';
 
 import { isIconName, type IconName } from 'elohim-core/icons';
 
@@ -538,7 +538,7 @@ export function formatDiscoveryShort(result: DiscoveryResult): string {
     }
 
     default:
-      return result.primaryType.shortCode ?? result.primaryType.name.substring(0, 4);
+      return result.primaryType.shortCode ?? result.primaryType.name;
   }
 }
 
@@ -582,6 +582,17 @@ export function getCategoryIcon(category: DiscoveryCategory): string {
     spiritual: 'candle',
   };
   return icons[category] || 'psychology';
+}
+
+/**
+ * The icon for a result: that of the dimension it names, so a result and its row in the
+ * breakdown carry one icon. A result that is no single dimension takes its category's.
+ */
+export function getResultIcon(result: DiscoveryResult): string {
+  const dimension = getInstrument(result.assessmentId)?.subscales.find(
+    s => s.id === result.primaryType.typeId
+  );
+  return isIconName(dimension?.icon) ? dimension.icon : getCategoryIcon(result.category);
 }
 
 /**

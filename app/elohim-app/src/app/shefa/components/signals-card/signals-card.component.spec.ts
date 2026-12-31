@@ -2,18 +2,18 @@
  * SignalsCardComponent — unit tests
  *
  * Covers:
- * - Empty state renders "All distribution is within contract bounds."
+ * - Empty state renders "Every piece of content has all the homes it asked for."
  * - Non-empty: gap counts render per kind
  * - Filter-by-kind sectioning: only sections with gaps are rendered
- * - Loading state hides gap content
- * - Error state shows error message
+ * - Loading state hides gap content, and ends when a late answer comes
+ * - A failure says so in plain words, with a way to try again
  */
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 
 import { SignalsCardComponent } from './signals-card.component';
@@ -23,7 +23,7 @@ import type { PlacementGapView } from '@app/generated/placement-gap-view';
 const makeGap = (id: string, gapKind: PlacementGapView['gapKind']): PlacementGapView => ({
   id,
   contentId: `content-${id}`,
-  shardHash: `hash-${id}`,
+  shardCid: `hash-${id}`,
   requestedStewardCount: 3,
   achievedStewardCount: 1,
   contractCoverage: 0.33,
@@ -61,13 +61,13 @@ describe('SignalsCardComponent', () => {
   });
 
   describe('empty state', () => {
-    it('renders "All distribution is within contract bounds." when no gaps', () => {
+    it('renders "Every piece of content has all the homes it asked for." when no gaps', () => {
       resilienceMock.listPlacementGaps.mockReturnValue(of({ items: [], total: 0 }));
       fixture.detectChanges();
 
       const el: HTMLElement = fixture.nativeElement;
       expect(el.querySelector('[data-testid="shefa-signals-card"]')).toBeTruthy();
-      expect(el.textContent).toContain('All distribution is within contract bounds.');
+      expect(el.textContent).toContain('Every piece of content has all the homes it asked for.');
     });
 
     it('shows "0 placement gaps" in the subline', () => {
@@ -111,7 +111,9 @@ describe('SignalsCardComponent', () => {
       fixture.detectChanges();
 
       const el: HTMLElement = fixture.nativeElement;
-      expect(el.textContent).not.toContain('All distribution is within contract bounds.');
+      expect(el.textContent).not.toContain(
+        'Every piece of content has all the homes it asked for.'
+      );
     });
   });
 
@@ -125,7 +127,7 @@ describe('SignalsCardComponent', () => {
       const el: HTMLElement = fixture.nativeElement;
       const puSection = el.querySelector('.signal-peers-unavailable');
       expect(puSection).toBeTruthy();
-      expect(puSection?.textContent).toContain('recruit');
+      expect(puSection?.textContent).toContain('need to be online');
 
       expect(el.querySelector('.signal-contracts-short')).toBeNull();
       expect(el.querySelector('.signal-under-committed')).toBeNull();
@@ -140,7 +142,7 @@ describe('SignalsCardComponent', () => {
       const el: HTMLElement = fixture.nativeElement;
       const csSection = el.querySelector('.signal-contracts-short');
       expect(csSection).toBeTruthy();
-      expect(csSection?.textContent).toContain('propose contracts');
+      expect(csSection?.textContent).toContain('need to offer room');
 
       expect(el.querySelector('.signal-peers-unavailable')).toBeNull();
       expect(el.querySelector('.signal-under-committed')).toBeNull();
@@ -155,7 +157,7 @@ describe('SignalsCardComponent', () => {
       const el: HTMLElement = fixture.nativeElement;
       const ucSection = el.querySelector('.signal-under-committed');
       expect(ucSection).toBeTruthy();
-      expect(ucSection?.textContent).toContain('subsidize');
+      expect(ucSection?.textContent).toContain('fewer than');
 
       expect(el.querySelector('.signal-peers-unavailable')).toBeNull();
       expect(el.querySelector('.signal-contracts-short')).toBeNull();
@@ -196,38 +198,56 @@ describe('SignalsCardComponent', () => {
   });
 
   describe('loading state', () => {
-    it('hides gap content while loading', () => {
-      // Return an observable that never emits
-      resilienceMock.listPlacementGaps.mockReturnValue(new (require('rxjs').Subject)());
+    const state = () =>
+      fixture.nativeElement.querySelector('elohim-state-panel')?.getAttribute('state');
+
+    it('hides gap content while loading, and shows it when the answer comes', () => {
+      const answer = new Subject<{ items: PlacementGapView[]; total: number }>();
+      resilienceMock.listPlacementGaps.mockReturnValue(answer);
       fixture.detectChanges();
 
       const el: HTMLElement = fixture.nativeElement;
-      expect(el.textContent).toContain('Loading');
+      expect(state()).toBe('loading');
       expect(el.querySelector('.signal-peers-unavailable')).toBeNull();
-      expect(el.querySelector('.empty')).toBeNull();
+      expect(el.querySelector('.settled')).toBeNull();
+      expect(el.textContent).not.toContain('placement gap');
+
+      // Only the card's own state says it changed: nothing else marks it for a redraw.
+      answer.next({ items: [makeGap('g1', 'peers-unavailable')], total: 1 });
+      fixture.detectChanges();
+      expect(state()).toBeUndefined();
+      expect(el.textContent).toContain('1 placement gap');
     });
   });
 
   describe('error state', () => {
-    it('shows error message when service throws', () => {
+    it('says it could not load, without the raw error, and loads when asked again', () => {
       resilienceMock.listPlacementGaps.mockReturnValue(
         throwError(() => new Error('Network timeout'))
       );
       fixture.detectChanges();
 
       const el: HTMLElement = fixture.nativeElement;
-      expect(el.textContent).toContain('Signals unavailable');
-      expect(el.textContent).toContain('Network timeout');
+      const panel = el.querySelector('elohim-state-panel')!;
+      expect(panel.getAttribute('state')).toBe('could-not-load');
+      expect(el.textContent).toContain("We couldn't load where content is kept");
+      expect(el.textContent).not.toContain('Network timeout');
+
+      resilienceMock.listPlacementGaps.mockReturnValue(of({ items: [], total: 0 }));
+      panel.dispatchEvent(new CustomEvent('retry'));
+      fixture.detectChanges();
+      expect(el.querySelector('elohim-state-panel')).toBeNull();
+      expect(el.textContent).toContain('0 placement gaps');
     });
   });
 
   describe('byKind helper', () => {
     it('filters gaps by kind correctly', () => {
-      component.gaps = [
+      component.gaps.set([
         makeGap('g1', 'peers-unavailable'),
         makeGap('g2', 'contracts-short'),
         makeGap('g3', 'peers-unavailable'),
-      ];
+      ]);
 
       expect(component.byKind('peers-unavailable')).toHaveLength(2);
       expect(component.byKind('contracts-short')).toHaveLength(1);
@@ -235,8 +255,8 @@ describe('SignalsCardComponent', () => {
     });
 
     it('totalGaps returns gaps array length', () => {
-      component.gaps = [makeGap('g1', 'peers-unavailable'), makeGap('g2', 'contracts-short')];
-      expect(component.totalGaps).toBe(2);
+      component.gaps.set([makeGap('g1', 'peers-unavailable'), makeGap('g2', 'contracts-short')]);
+      expect(component.totalGaps()).toBe(2);
     });
   });
 });

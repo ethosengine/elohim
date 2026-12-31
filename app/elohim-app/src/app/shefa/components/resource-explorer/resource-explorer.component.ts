@@ -1,329 +1,213 @@
-import { DecimalPipe } from '@angular/common';
-import { Component, computed, inject, OnInit, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import 'elohim-core/register';
 
-import { firstValueFrom } from 'rxjs';
+import { Component, computed, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink, RouterLinkActive } from '@angular/router';
+
+import { catchError, map, startWith, switchMap } from 'rxjs/operators';
+
+import { combineLatest, Observable, of } from 'rxjs';
 
 import { LensRegistryService } from '@app/elohim/services/lens-registry.service';
-import { IdentityService } from '@app/imagodei/services/identity.service';
-import { HouseholdResilienceService } from '@app/lamad/services/household-resilience.service';
-import { StewardshipAllocationService } from '@app/lamad/services/stewardship-allocation.service';
-import { HouseholdDevicesService } from '@app/shefa/services/household-devices.service';
-import { ResourceExplorerService } from '@app/shefa/services/resource-explorer.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { failureKind } from '@app/elohim/utils/request-failure';
+import {
+  RESOURCE_CATEGORIES_NOT_HERE_YET,
+  ResourceExplorerService,
+} from '@app/shefa/services/resource-explorer.service';
 
-import { eprToUniversalHref } from '@elohim/service';
-
-import { ExplorerBreadcrumbComponent } from './explorer-breadcrumb.component';
 import { ExplorerGridComponent } from './explorer-grid.component';
-import { ExplorerSidebarComponent } from './explorer-sidebar.component';
-import { LensSwitcherComponent } from './lens-switcher.component';
+import { HouseholdCareComponent } from './household-care.component';
 
-import type { HouseholdResilienceView } from '@app/generated/household-resilience-view';
-import type { ExplorerBreadcrumb, ExplorerNode, LensDefinition } from '@app/shefa/models';
-import type { StewardshipAllocationView } from '@elohim/storage-client/generated';
+import type { ExplorerBreadcrumb, ExplorerNode, LensProvider } from '@app/shefa/models';
 
-const DEFAULT_LENS = 'folders';
-const ROOT_BREADCRUMB: ExplorerBreadcrumb = { id: null, title: 'My Resources' };
+type PageState =
+  | 'loading'
+  | 'ready'
+  | 'empty'
+  | 'could-not-load'
+  | 'not-permitted'
+  | 'not-built'
+  | 'no-such-folder';
 
+interface View {
+  state: PageState;
+  lens: string;
+  trail: ExplorerBreadcrumb[];
+  nodes: ExplorerNode[];
+}
+
+/** The address of what the reader's household looks after. */
+const CARE = 'stewarded';
+
+const PURPOSE = 'Everything in the commons that you can open and read, sorted by kind.';
+const CARE_PURPOSE = 'What your household has agreed to keep safe for the commons.';
+
+/**
+ * Resources: the commons as folders, and one folder at a time.
+ *
+ * The address says where a person is, so Back, Forward and a shared link all
+ * lead to the same place. An address that names a lens this app does not have
+ * opens the first level.
+ */
 @Component({
   selector: 'app-resource-explorer',
   standalone: true,
-  imports: [
-    DecimalPipe,
-    ExplorerSidebarComponent,
-    ExplorerBreadcrumbComponent,
-    LensSwitcherComponent,
-    ExplorerGridComponent,
-  ],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [RouterLink, RouterLinkActive, ExplorerGridComponent, HouseholdCareComponent],
   template: `
-    <div class="explorer-container" [class.sidebar-collapsed]="!sidebarOpen()">
-      <!-- Mobile toggle -->
-      <button
-        type="button"
-        class="sidebar-toggle"
-        (click)="toggleSidebar()"
-        aria-label="Toggle resource tree"
-        data-testid="explorer-sidebar-toggle"
-      >
-        <span class="material-icons" aria-hidden="true">menu</span>
-      </button>
+    <elohim-page-header>
+      @if (inFolder()) {
+        <a slot="back" routerLink="/shefa/resources">All resources</a>
+      }
+      <h1 slot="heading">{{ title() }}</h1>
+      @if (!inFolder()) {
+        <p slot="purpose">{{ purpose() }}</p>
+      }
+    </elohim-page-header>
 
-      <!-- Mobile backdrop -->
-      <div
-        class="sidebar-backdrop"
-        (click)="toggleSidebar()"
-        role="presentation"
-        aria-hidden="true"
-        data-testid="explorer-sidebar-backdrop"
-      ></div>
+    @if (signedIn() && !inFolder()) {
+      <elohim-subnav class="views" label="Resources">
+        <a
+          routerLink="/shefa/resources"
+          routerLinkActive
+          ariaCurrentWhenActive="page"
+          [routerLinkActiveOptions]="{ exact: true }"
+        >
+          In the commons
+        </a>
+        <a
+          routerLink="/shefa/resources/stewarded"
+          routerLinkActive
+          ariaCurrentWhenActive="page"
+          data-testid="stewarded-tab"
+        >
+          In your household’s care
+        </a>
+      </elohim-subnav>
+    }
 
-      <!-- Sidebar tree -->
-      <app-explorer-sidebar
-        [tree]="tree()"
-        [activeFolderId]="currentFolderId()"
-        [activeLens]="activeLens()"
-        [activeLensLabel]="activeLensLabel()"
-        [lenses]="lenses()"
-        (folderSelected)="navigateToFolder($event)"
-        (collapseClicked)="toggleSidebar()"
-      />
-
-      <!-- Desktop expand button -->
-      <button
-        type="button"
-        class="sidebar-expand-btn"
-        (click)="toggleSidebar()"
-        aria-label="Expand sidebar"
-        data-testid="explorer-sidebar-expand"
-      >
-        <span class="material-icons" aria-hidden="true">chevron_right</span>
-      </button>
-
-      <!-- Main content -->
-      <div class="explorer-main">
-        <div class="explorer-toolbar">
-          <app-lens-switcher
-            [lenses]="lenses()"
-            [activeLens]="activeLens()"
-            (lensChanged)="switchLens($event)"
-          />
-          <div class="breadcrumb-area">
-            <app-explorer-breadcrumb
-              [breadcrumbs]="breadcrumbs()"
-              (navigate)="navigateToFolder($event)"
-            />
-          </div>
-        </div>
-
-        <div class="explorer-content">
-          @if (activeLens() === 'category:content') {
-            @if (isLoading()) {
-              <div class="loading-state">Loading stewarded content...</div>
-            } @else {
-              <div class="stewarded-list" data-testid="stewarded-content-list">
-                @for (item of stewardedItems(); track item.contentId) {
-                  <div class="stewarded-item" [attr.data-testid]="'stewarded-' + item.contentId">
-                    <span class="title">{{ item.contentId }}</span>
-                    <span class="ratio">{{ item.allocationRatio * 100 | number: '1.0-0' }}%</span>
-                    @let r = resilienceByContent()[item.contentId];
-                    @if (r) {
-                      <span
-                        class="resilience-badge"
-                        [attr.data-testid]="'resilience-' + item.contentId"
-                        [class]="'resilience-' + r.protectionStatus"
-                      >
-                        {{ r.protectionStatus }} — {{ r.householdsStewarding }} households
-                      </span>
-                    }
-                  </div>
-                }
-                @if (stewardedItems().length === 0) {
-                  <div class="empty-state" data-testid="stewarded-empty">
-                    No stewarded content yet.
-                  </div>
-                }
-              </div>
-            }
-          } @else if (isLoading()) {
-            <div class="loading-state">Loading resources...</div>
-          } @else {
-            <app-explorer-grid
-              [folders]="childFolders()"
-              [files]="childFiles()"
-              (folderClicked)="navigateToFolder($event)"
-              (fileClicked)="openFile($event)"
-            />
+    @if (view().lens === care) {
+      <app-household-care />
+    } @else if (panel(); as state) {
+      <elohim-state-panel [attr.state]="state" (retry)="reload()">
+        @switch (view().state) {
+          @case ('loading') {
+            <h2 slot="heading">Opening the commons</h2>
           }
-        </div>
-      </div>
-    </div>
+          @case ('empty') {
+            <h2 slot="heading">Nothing is shared here yet</h2>
+            <p>When somebody adds something to the commons, you will find it on this page.</p>
+          }
+          @case ('could-not-load') {
+            <h2 slot="heading">We couldn't load the commons</h2>
+            <p>We could not reach it just now. Try again in a moment.</p>
+          }
+          @case ('not-built') {
+            <h2 slot="heading">This part is not built yet</h2>
+            <p>Only things to read and learn from are kept here today.</p>
+          }
+          @case ('no-such-folder') {
+            <h2 slot="heading">There is no folder at this address</h2>
+            <p>It may have been renamed. Everything is listed under all resources.</p>
+          }
+        }
+        @if (offersWayBack()) {
+          <a slot="action" routerLink="/shefa/resources">See all resources</a>
+        }
+      </elohim-state-panel>
+    } @else {
+      <app-explorer-grid [nodes]="view().nodes" [lens]="view().lens" />
+      @if (!inFolder()) {
+        <p class="not-yet">Not kept here yet: {{ notHereYet }}.</p>
+      }
+    }
   `,
   styleUrl: './resource-explorer.component.css',
 })
-export class ResourceExplorerComponent implements OnInit {
-  private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
+export class ResourceExplorerComponent {
   private readonly lensRegistry = inject(LensRegistryService);
-  private readonly explorerService = inject(ResourceExplorerService);
-  private readonly identityService = inject(IdentityService);
-  private readonly householdDevices = inject(HouseholdDevicesService);
-  private readonly stewardshipAllocation = inject(StewardshipAllocationService);
-  private readonly householdResilience = inject(HouseholdResilienceService);
+  private readonly folders = inject(ResourceExplorerService);
+  private readonly tries = signal(0);
 
-  readonly sidebarOpen = signal(true);
-  readonly activeLens = signal(DEFAULT_LENS);
-  readonly currentFolderId = signal<string | null>(null);
-  readonly breadcrumbs = signal<ExplorerBreadcrumb[]>([ROOT_BREADCRUMB]);
-  readonly tree = signal<ExplorerNode[]>([]);
-  readonly currentChildren = signal<ExplorerNode[]>([]);
-  readonly isLoading = signal(true);
-
-  /** Stewarded content items for category:content lens */
-  readonly stewardedItems = signal<StewardshipAllocationView[]>([]);
-
-  /** Per-content resilience data keyed by contentId */
-  readonly resilienceByContent = signal<Record<string, HouseholdResilienceView>>({});
-
-  readonly lenses = computed<LensDefinition[]>(() => this.lensRegistry.lensDefinitions());
-
-  readonly activeLensLabel = computed(() => {
-    const lens = this.lenses().find(l => l.type === this.activeLens());
-    return lens?.label ?? 'Resources';
-  });
-
-  readonly childFolders = computed(() =>
-    this.currentChildren().filter(n => n.nodeType === 'folder')
+  readonly care = CARE;
+  readonly signedIn = inject(SignedInPersonService).isSignedIn;
+  readonly notHereYet = new Intl.ListFormat('en', { type: 'conjunction' }).format(
+    RESOURCE_CATEGORIES_NOT_HERE_YET.map(c => c.title.toLowerCase())
   );
 
-  readonly childFiles = computed(() => this.currentChildren().filter(n => n.nodeType === 'file'));
+  readonly view = toSignal(
+    combineLatest([inject(ActivatedRoute).paramMap, toObservable(this.tries)]).pipe(
+      switchMap(([params]) => this.open(params.get('lensType'), params.get('folderId')))
+    ),
+    { initialValue: { state: 'loading', lens: '', trail: [], nodes: [] } as View }
+  );
 
-  ngOnInit(): void {
-    // Read route params
-    const lensType = this.route.snapshot.paramMap.get('lensType');
-    const folderId = this.route.snapshot.paramMap.get('folderId');
+  readonly inFolder = computed(() => this.view().trail.length > 1);
+  readonly purpose = computed(() => (this.view().lens === CARE ? CARE_PURPOSE : PURPOSE));
+  readonly title = computed(() => this.view().trail.at(-1)?.title ?? 'Resources');
 
-    if (lensType) {
-      this.activeLens.set(lensType);
-    }
-    if (folderId) {
-      this.currentFolderId.set(decodeURIComponent(folderId));
-    }
+  /** The panel to show in place of the folders, or null when there is something to list. */
+  readonly panel = computed(() => {
+    const { state } = this.view();
+    if (state === 'ready') return null;
+    return state === 'no-such-folder' ? 'empty' : state;
+  });
 
-    if (this.activeLens() === 'category:content') {
-      void this.loadStewardedContent();
-    } else {
-      this.loadTree();
-    }
+  /** An address that leads nowhere has only the root in its trail, and still needs the way back. */
+  readonly offersWayBack = computed(() => {
+    const { state, trail } = this.view();
+    return trail.length > 0 && state !== 'loading';
+  });
+
+  reload(): void {
+    this.tries.update(n => n + 1);
   }
 
-  private async loadStewardedContent(): Promise<void> {
-    this.isLoading.set(true);
-    const humanId = this.identityService.identity().humanId;
-    if (!humanId) {
-      this.isLoading.set(false);
-      return;
+  private open(lensType: string | null, folderId: string | null): Observable<View> {
+    if (lensType === CARE) return of({ state: 'ready', lens: CARE, trail: [], nodes: [] });
+
+    const named = lensType ? this.lensRegistry.getProvider(lensType) : undefined;
+    const provider: LensProvider = named ?? this.folders;
+    const lens = provider.type;
+    if (!named || !folderId) return this.read(provider.getTree(), lens, []);
+
+    const unbuilt = RESOURCE_CATEGORIES_NOT_HERE_YET.find(
+      c => folderId === `category:${c.category}`
+    );
+    if (unbuilt) {
+      const trail = [
+        { id: null, title: 'Resources' },
+        { id: folderId, title: unbuilt.title },
+      ];
+      return of({ state: 'not-built', lens, trail, nodes: [] });
     }
 
-    const householdId = await firstValueFrom(this.householdDevices.resolveHouseholdId(humanId));
-    if (!householdId) {
-      this.isLoading.set(false);
-      return;
-    }
-
-    const items = await firstValueFrom(this.stewardshipAllocation.listForHousehold(householdId));
-    this.stewardedItems.set(items);
-    this.isLoading.set(false);
-
-    // Load resilience badges for each item (fire-and-forget per item)
-    for (const item of items) {
-      this.householdResilience.get(item.contentId, householdId).subscribe(hr => {
-        this.resilienceByContent.update(m => ({ ...m, [item.contentId]: hr }));
-      });
-    }
+    return provider
+      .getBreadcrumbs(folderId)
+      .pipe(switchMap(trail => this.read(provider.getChildren(folderId), lens, trail)));
   }
 
-  toggleSidebar(): void {
-    this.sidebarOpen.update(v => !v);
-  }
-
-  switchLens(lensType: string): void {
-    this.activeLens.set(lensType);
-    this.currentFolderId.set(null);
-    this.breadcrumbs.set([ROOT_BREADCRUMB]);
-    this.loadTree();
-    this.updateRoute();
-  }
-
-  navigateToFolder(folderId: string | null): void {
-    this.currentFolderId.set(folderId);
-    this.isLoading.set(true);
-
-    const provider = this.lensRegistry.getProvider(this.activeLens());
-    if (!provider) {
-      this.isLoading.set(false);
-      return;
-    }
-
-    if (folderId) {
-      provider.getChildren(folderId).subscribe({
-        next: children => {
-          this.currentChildren.set(children);
-          this.isLoading.set(false);
-        },
-        error: () => this.isLoading.set(false),
-      });
-      provider.getBreadcrumbs(folderId).subscribe(crumbs => {
-        this.breadcrumbs.set(crumbs);
-      });
-    } else {
-      // Navigate to root
-      this.breadcrumbs.set([ROOT_BREADCRUMB]);
-      provider.getTree().subscribe({
-        next: nodes => {
-          this.currentChildren.set(nodes);
-          this.isLoading.set(false);
-        },
-        error: () => this.isLoading.set(false),
-      });
-    }
-
-    this.updateRoute();
-
-    // Close sidebar on mobile
-    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only shefa dashboard surface; navigateToFolder is only invoked from template (click)-driven outputs (folderSelected/navigate/folderClicked), never during SSR bootstrap
-    if (window.innerWidth <= 1024) {
-      this.sidebarOpen.set(false);
-    }
-  }
-
-  openFile(resourceId: string): void {
-    // The shell owns the universal address, so an in-bundle navigation is right.
-    void this.router.navigateByUrl(eprToUniversalHref({ id: resourceId, tier: 'head' }));
-  }
-
-  private loadTree(): void {
-    this.isLoading.set(true);
-    const provider = this.lensRegistry.getProvider(this.activeLens());
-    if (!provider) {
-      this.isLoading.set(false);
-      return;
-    }
-
-    provider.getTree().subscribe({
-      next: nodes => {
-        this.tree.set(nodes);
-
-        // If no folder is selected, show root items in grid
-        if (this.currentFolderId()) {
-          // Load the selected folder's children
-          provider.getChildren(this.currentFolderId()!).subscribe({
-            next: children => {
-              this.currentChildren.set(children);
-              this.isLoading.set(false);
-            },
-            error: () => this.isLoading.set(false),
-          });
-        } else {
-          this.currentChildren.set(nodes);
-          this.isLoading.set(false);
-        }
-      },
-      error: () => this.isLoading.set(false),
+  private read(
+    nodes$: Observable<ExplorerNode[]>,
+    lens: string,
+    trail: ExplorerBreadcrumb[]
+  ): Observable<View> {
+    const at = (state: PageState, nodes: ExplorerNode[] = []): View => ({
+      state,
+      lens,
+      trail,
+      nodes,
     });
-  }
-
-  private updateRoute(): void {
-    const lens = this.activeLens();
-    const folder = this.currentFolderId();
-
-    const segments = ['/shefa/resources'];
-    if (lens !== DEFAULT_LENS) {
-      segments.push(lens);
-    }
-    if (folder) {
-      segments.push(encodeURIComponent(folder));
-    }
-
-    void this.router.navigate(segments, { replaceUrl: true });
+    // A folder the lens does not know has only the root in its trail.
+    const nothing: PageState = trail.length === 1 ? 'no-such-folder' : 'empty';
+    return nodes$.pipe(
+      map(nodes => at(nodes.length > 0 ? 'ready' : nothing, nodes)),
+      startWith(at('loading')),
+      catchError((error: unknown) => {
+        const kind = failureKind(error);
+        return of(at(kind === 'not-permitted' ? kind : 'could-not-load'));
+      })
+    );
   }
 }

@@ -1,5 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { beforeEach, describe, it, expect } from 'vitest';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 import { ContentNode, ContentMetadata } from '@app/lamad/models/content-node.model';
 import { StoryCardComponent } from './story-card.component';
 
@@ -25,6 +28,35 @@ const MOCK_STORY: ContentNode = {
 };
 
 describe('StoryCardComponent', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        {
+          provide: SignedInPersonService,
+          useValue: {
+            person: signal({ humanId: 'human-ada', agentPubKey: null, displayName: 'Ada' }),
+          },
+        },
+      ],
+    });
+  });
+
+  it('never shows the id of the person it was given to', () => {
+    const fixture = TestBed.createComponent(StoryCardComponent);
+    const givenTo = (assigneeId: string) => {
+      fixture.componentRef.setInput('story', {
+        ...MOCK_STORY,
+        metadata: { ...MOCK_STORY.metadata, assigneeId },
+      });
+      fixture.detectChanges();
+      return (fixture.nativeElement as HTMLElement).textContent;
+    };
+    expect(givenTo('human-ada')).toContain('Given to you');
+    expect(givenTo('human-eve-firstwoman')).toContain('Given to someone else');
+    expect(givenTo('human-eve-firstwoman')).not.toContain('human-eve');
+  });
+
   it('creates', () => {
     const fixture = TestBed.createComponent(StoryCardComponent);
     fixture.componentRef.setInput('story', MOCK_STORY);

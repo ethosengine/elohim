@@ -64,27 +64,17 @@ export class DoorwayAdminService {
   // ============================================================================
 
   /**
-   * Get all nodes with detailed resource and social metrics
+   * Get all nodes with detailed resource and social metrics. Null when the list could
+   * not be read, which is not the same as a doorway with no nodes.
    */
-  getNodes(): Observable<NodesResponse> {
-    return this.http.get<NodesResponse>(`${this.baseUrl}/admin/nodes`).pipe(
-      timeout(this.timeout),
-      retry(2),
-      catchError(
-        this.handleError<NodesResponse>('getNodes', {
-          total: 0,
-          byStatus: {
-            online: 0,
-            degraded: 0,
-            offline: 0,
-            failed: 0,
-            discovering: 0,
-            registering: 0,
-          },
-          nodes: [],
-        })
-      )
-    );
+  getNodes(): Observable<NodesResponse | null> {
+    return this.http
+      .get<NodesResponse>(`${this.baseUrl}/admin/nodes`)
+      .pipe(
+        timeout(this.timeout),
+        retry(2),
+        catchError(this.handleError<NodesResponse | null>('getNodes', null))
+      );
   }
 
   /**

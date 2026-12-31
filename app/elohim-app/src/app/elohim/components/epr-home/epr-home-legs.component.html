@@ -7,7 +7,7 @@
         type="button"
         class="fold-toggle"
         [attr.aria-expanded]="isOpen('holds')"
-        aria-controls="epr-home-fold-holds"
+        [attr.aria-controls]="isOpen('holds') ? 'epr-home-fold-holds' : null"
         (click)="toggle('holds')"
         data-testid="epr-home-fold-toggle-holds"
       >
@@ -32,9 +32,6 @@
       <div class="leg__row leg__row--muted">
         {{ peerCount(peers) }} {{ peers === 1 ? 'keeps' : 'keep' }} a copy
       </div>
-    }
-    @if (holding().state === 'known' && holding().action) {
-      <p class="leg__line" data-testid="epr-home-invite-household">{{ holding().action }}</p>
     }
     @if (isOpen('holds')) {
       <div class="fold" id="epr-home-fold-holds" data-testid="epr-home-fold-holds">
@@ -145,7 +142,7 @@
         type="button"
         class="fold-toggle"
         [attr.aria-expanded]="isOpen('lives')"
-        aria-controls="epr-home-fold-lives"
+        [attr.aria-controls]="isOpen('lives') ? 'epr-home-fold-lives' : null"
         (click)="toggle('lives')"
         data-testid="epr-home-fold-toggle-lives"
       >
@@ -153,7 +150,13 @@
       </button>
     </div>
     @if (relationships().length === 0 && related().length === 0) {
-      <p class="leg__line">Not on a learning path yet.</p>
+      <p class="leg__line">
+        {{
+          atom().outline.length > 0
+            ? 'Its steps are on this page.'
+            : 'Nothing is linked to this yet.'
+        }}
+      </p>
     }
     @if (relationships().length > 0) {
       <div data-testid="viewer-relationships-panel" aria-label="Related concepts">
@@ -227,7 +230,7 @@
         type="button"
         class="fold-toggle"
         [attr.aria-expanded]="isOpen('governed')"
-        aria-controls="epr-home-fold-governed"
+        [attr.aria-controls]="isOpen('governed') ? 'epr-home-fold-governed' : null"
         (click)="toggle('governed')"
         data-testid="epr-home-fold-toggle-governed"
       >
@@ -258,10 +261,11 @@
     }
     @if (canWrite()) {
       <div class="leg__actions">
-        <span class="leg__ui leg__ui--muted">Raise a concern</span>
         <elohim-gate-feedback-trigger
+          #raise
+          label="Raise a concern"
           [attr.content-id]="atom().id"
-          (feedback-submit)="onConcern($event)"
+          [menuItems]="concernKinds"
           data-testid="epr-home-raise-concern"
         ></elohim-gate-feedback-trigger>
       </div>
@@ -319,7 +323,7 @@
         type="button"
         class="fold-toggle"
         [attr.aria-expanded]="isOpen('from')"
-        aria-controls="epr-home-fold-from"
+        [attr.aria-controls]="isOpen('from') ? 'epr-home-fold-from' : null"
         (click)="toggle('from')"
         data-testid="epr-home-fold-toggle-from"
       >
@@ -335,7 +339,11 @@
       <div class="leg__row leg__row--stack" data-testid="epr-home-steward">
         <span class="leg__row">
           <span class="leg__ui leg__ui--muted">Steward</span>
-          <span>{{ s.displayName ?? s.stewardPresenceId }}</span>
+          @if (s.displayName) {
+            <span>{{ s.displayName }}</span>
+          } @else {
+            <span class="leg__ui leg__ui--muted">name not recorded here</span>
+          }
           <span class="pill">{{ contribution(s) }} · since {{ since(s) }}</span>
         </span>
         @if (share(s); as sh) {
@@ -421,12 +429,12 @@
     }
     <div class="leg__actions">
       @if (downloadHref(); as dl) {
-        <a class="leg__link leg__ui" [href]="dl" download data-testid="epr-home-download">
+        <a class="leg__link leg__link--action" [href]="dl" download data-testid="epr-home-download">
           {{ downloadLabel() }}
         </a>
       }
-      <a class="leg__link leg__ui" [href]="rawHref()">
-        Raw node
+      <a class="leg__link leg__link--action" [href]="rawHref()">
+        Raw record
         <elohim-icon name="chevron_right"></elohim-icon>
       </a>
     </div>
@@ -449,7 +457,7 @@
                 >
                   <span class="attestation__title">{{ a.title }}</span>
                   <span class="leg__ui leg__ui--muted">
-                    by {{ issuerShort(a) }} · {{ proofWords(a) }} · {{ attestedOn(a) }}
+                    by someone not named here · {{ proofWords(a) }} · {{ attestedOn(a) }}
                     @if (about(a); as subject) {
                       · {{ subject }}
                     }

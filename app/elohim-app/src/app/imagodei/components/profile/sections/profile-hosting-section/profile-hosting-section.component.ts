@@ -1,5 +1,6 @@
-import { CommonModule } from '@angular/common';
-import { Component, computed, input } from '@angular/core';
+import 'elohim-core/register';
+
+import { Component, computed, input, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 4.2% (2026-02-24)
 
@@ -9,45 +10,76 @@ import {
   getUsageLevel,
 } from '../../../../models/hosting-account.model';
 
-export interface AgencyStep {
+interface Use {
+  id: string;
   label: string;
-  complete: boolean;
-  active: boolean;
+  words: string;
+  percent: number;
+  level: UsageLevel;
+  /** False when the doorway set no limit, so there is no share to draw. */
+  limited: boolean;
 }
 
 @Component({
   selector: 'app-profile-hosting-section',
   standalone: true,
-  imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './profile-hosting-section.component.html',
-  styleUrls: ['./profile-hosting-section.component.css'],
+  styleUrl: '../../../identity-page.css',
+  styles: `
+    .use {
+      display: grid;
+      gap: var(--el-space-2xs);
+    }
+
+    meter {
+      inline-size: 100%;
+      block-size: 0.75rem;
+    }
+  `,
 })
 export class ProfileHostingSectionComponent {
   readonly account = input.required<HostingAccount>();
   readonly doorwayUrl = input<string | null>(null);
 
-  readonly storageLevel = computed<UsageLevel>(() => getUsageLevel(this.account().storagePercent));
-  readonly queriesLevel = computed<UsageLevel>(() => getUsageLevel(this.account().queriesPercent));
-  readonly bandwidthLevel = computed<UsageLevel>(() =>
-    getUsageLevel(this.account().bandwidthPercent)
-  );
+  readonly uses = computed<Use[]>(() => {
+    const account = this.account();
+    const bytes = (value: number): string => this.formatBytes(value);
+    const count = (value: number): string => value.toLocaleString();
+    return [
+      this.use(
+        'storage',
+        'Room for your things',
+        account.storageBytes,
+        account.storageLimit,
+        bytes
+      ),
+      this.use(
+        'reads',
+        'Things looked up today',
+        account.projectionQueries,
+        account.dailyQueryLimit,
+        count
+      ),
+      this.use(
+        'sent',
+        'Sent and received today',
+        account.bandwidthBytes,
+        account.dailyBandwidthLimit,
+        bytes
+      ),
+    ];
+  });
 
   readonly accountUrl = computed(() => {
     const url = this.doorwayUrl();
     return url ? `${url}/threshold/account` : null;
   });
 
-  readonly agencySteps = computed<AgencyStep[]>(() => {
-    const acct = this.account();
-    const isSteward = acct.isSteward;
-    const keyExported = acct.keyExported;
-
-    return [
-      { label: 'Hosted', complete: true, active: !keyExported && !isSteward },
-      { label: 'Key Export', complete: keyExported, active: keyExported && !isSteward },
-      { label: 'Install App', complete: isSteward, active: false },
-      { label: 'Steward', complete: isSteward, active: isSteward },
-    ];
+  readonly keys = computed(() => {
+    const { isSteward, keyExported } = this.account();
+    if (isSteward) return 'On your own device';
+    return keyExported ? 'At the doorway, and you have a copy' : 'At the doorway';
   });
 
   formatBytes(bytes: number): string {
@@ -58,19 +90,28 @@ export class ProfileHostingSectionComponent {
   }
 
   formatDate(iso: string | null): string {
-    if (!iso) return 'Never';
-    try {
-      return new Date(iso).toLocaleDateString(undefined, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      });
-    } catch {
-      return iso;
-    }
+    const date = new Date(iso ?? '');
+    return Number.isNaN(date.getTime())
+      ? 'Not recorded'
+      : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   }
 
-  formatNumber(n: number): string {
-    return n.toLocaleString();
+  private use(
+    id: string,
+    label: string,
+    used: number,
+    limit: number,
+    show: (value: number) => string
+  ): Use {
+    const limited = limit > 0;
+    const percent = limited ? Math.min(100, (used / limit) * 100) : 0;
+    return {
+      id,
+      label,
+      words: limited ? `${show(used)} of ${show(limit)}` : show(used),
+      percent,
+      level: getUsageLevel(percent),
+      limited,
+    };
   }
 }

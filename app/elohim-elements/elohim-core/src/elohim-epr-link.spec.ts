@@ -45,6 +45,22 @@ describe('<elohim-epr-link>', () => {
     expect(button?.textContent?.trim()).to.equal('Lamad Learning Platform');
   });
 
+  it('draws a card as a block with a title and a line, and shows where the keyboard is', async () => {
+    const el = await fixture<ElohimEprLink>(html`
+      <elohim-epr-link epr="epr:manifesto" display="card"></elohim-epr-link>
+    `);
+    el.setResolution(3, { title: 'Manifesto', description: 'Where it starts.' });
+    await el.updateComplete;
+    const button = el.shadowRoot!.querySelector('button')!;
+    const style = getComputedStyle(button);
+    expect(getComputedStyle(el).display).to.equal('block');
+    expect(style.borderTopLeftRadius).to.equal('8px');
+    expect(button.querySelector('[part="description"]')?.textContent).to.equal('Where it starts.');
+    // The browser rings a focus only when the keyboard put it there.
+    button.focus({ focusVisible: true } as FocusOptions);
+    expect(getComputedStyle(button).outlineStyle).to.equal('solid');
+  });
+
   it('renders EPR id as fallback label when no title resolved', async () => {
     const el = await fixture<ElohimEprLink>(html`
       <elohim-epr-link epr="epr:fair-exchange" display="inline"></elohim-epr-link>

@@ -15,11 +15,9 @@ import { InjectionToken } from '@angular/core';
 
 import { Observable } from 'rxjs';
 
-import type {
-  Agent,
-  AgentProgress,
-  AgentAttestation,
-} from '@elohim/service';
+import { isPersonId } from '@elohim/service/angular/services/person-id';
+
+import type { Agent, AgentProgress, AgentAttestation } from '@elohim/service';
 import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
 
 // ============================================================================
@@ -45,11 +43,7 @@ export interface ILamadAgent {
   // ---- Mastery ----
   getContentMastery(contentId: string, agentId?: string): Observable<MasteryLevel>;
   getAllContentMastery(agentId?: string): Observable<Map<string, MasteryLevel>>;
-  updateContentMastery(
-    contentId: string,
-    level: MasteryLevel,
-    agentId?: string
-  ): Observable<void>;
+  updateContentMastery(contentId: string, level: MasteryLevel, agentId?: string): Observable<void>;
 
   // ---- Content visibility ----
   markContentSeen(contentId: string): Observable<void>;
@@ -66,3 +60,13 @@ export interface ILamadAgent {
  *   { provide: LAMAD_AGENT, useValue: mockAgent }
  */
 export const LAMAD_AGENT = new InjectionToken<ILamadAgent>('LamadAgent');
+
+/**
+ * The signed-in person's id, or null for a visitor. Use this, and never
+ * `getCurrentAgentId()` alone, for anything sent to the network: a visitor's id
+ * names a browser session.
+ */
+export function signedInPersonId(agent: Pick<ILamadAgent, 'getCurrentAgentId'>): string | null {
+  const id = agent.getCurrentAgentId();
+  return isPersonId(id) ? id : null;
+}

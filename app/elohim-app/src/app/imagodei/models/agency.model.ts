@@ -172,11 +172,12 @@ export interface AgencyState {
 }
 
 // Data residency constants (used across stage definitions)
-const LABEL_LEARNING_PROGRESS = 'Learning Progress';
+const LABEL_LEARNING_PROGRESS = 'Learning progress';
 const LOC_BROWSER_STORAGE: DataLocation = 'browser-storage';
 const LOC_LABEL_BROWSER_STORAGE = 'Browser Storage';
 const CAT_CONTENT_AFFINITY: DataCategory = 'content-affinity';
-const LABEL_CONTENT_AFFINITY = 'Content Affinity';
+const LABEL_CONTENT_AFFINITY = 'What matters to you';
+const DESC_CONTENT_AFFINITY = 'What you marked as mattering to you';
 const LOC_LABEL_DHT_NETWORK = 'DHT Network';
 const LOC_LOCAL_HOLOCHAIN: DataLocation = 'local-holochain';
 
@@ -189,13 +190,13 @@ export const AGENCY_STAGES: Record<AgencyStage, AgencyStageInfo> = {
     label: 'Visitor',
     tagline: 'Exploring anonymously',
     description:
-      'Your data exists only in your browser session. No account needed, but progress is temporary.',
+      'What you do here is kept only in this browser. You need no account, and it goes when you clear the browser.',
     icon: 'explore',
-    benefits: ['No account required', 'Complete privacy', 'Explore freely'],
+    benefits: ['No account needed', 'Nothing about you is sent on', 'Look around freely'],
     limitations: [
-      'Progress lost when you leave',
-      'Cannot access gated content',
-      'Cannot participate in community',
+      'Your progress stays in this browser',
+      'Some content asks you to sign in',
+      'You cannot take part in community decisions',
     ],
     order: 1,
   },
@@ -205,18 +206,17 @@ export const AGENCY_STAGES: Record<AgencyStage, AgencyStageInfo> = {
     label: 'Hosted Visitor',
     tagline: 'A doorway holds your keys',
     description:
-      'You are visiting through a doorway that hosts your identity. Easy onboarding; the doorway is both your relying party and your identity provider until you graduate.',
+      'Your account lives at a doorway, which keeps your keys for you. You can move it onto your own device whenever you are ready.',
     icon: 'cloud',
     benefits: [
-      'Progress saved permanently',
-      'Access from any device',
-      'Full network participation',
-      'Easy setup - no app install',
+      'Your progress is saved',
+      'You can sign in from any device',
+      'You can take part in everything',
+      'There is nothing to install',
     ],
     limitations: [
-      'Keys managed by the doorway steward',
-      'Dependent on this doorway',
-      'No peer-native agency yet',
+      'The people who run the doorway hold your keys',
+      'You depend on this doorway being up',
     ],
     order: 2,
   },
@@ -226,18 +226,18 @@ export const AGENCY_STAGES: Record<AgencyStage, AgencyStageInfo> = {
     label: 'Hosted Steward',
     tagline: 'A steward in recovery — doorway temporarily hosts your conductor',
     description:
-      'Your own device is unreachable, so you have signed in through a doorway. While in this recovery mode the doorway temporarily provides DHT/conductor compute for you (the same way it does for a hosted user), letting you see your content (sharded across your resilient peer backups), register a new device, and restore reciprocal commitments. Identity authority still belongs to your peer-native portal — the doorway is a relying party here, not an identity provider. Once your portal/device comes back online you return to App Steward (or Node Steward). This is a recovery mode, not a step on the upgrade ladder.',
+      'Your own device cannot be reached, so you signed in through a doorway. It does the work your device normally does, so you can see your things and add a new device. Your identity is still yours: when your device is back, you go back to using it.',
     icon: 'cloud_done',
     benefits: [
-      'See all your content via DHT shards + resilient backups',
-      'Register a new device to restore your own native compute',
-      'Restore reciprocal commitments after device loss',
-      'Identity authority remains on your peer-native portal',
+      'You can see your content from the copies others keep for you',
+      'You can add a new device',
+      'You can pick up the promises you had made',
+      'Your identity stays yours',
     ],
     limitations: [
-      'Doorway-hosted conductor compute — not your own device',
-      'Some sensitive actions require your portal to be reachable',
-      'Recovery flow — not a long-term home',
+      'The doorway is doing the work, not your own device',
+      'Some sensitive actions wait until your device is back',
+      'This is for getting back on your feet, not for the long term',
     ],
     order: 3,
     isRecoveryMode: true,
@@ -247,15 +247,19 @@ export const AGENCY_STAGES: Record<AgencyStage, AgencyStageInfo> = {
     stage: 'app-steward',
     label: 'App Steward',
     tagline: 'Keys on your device',
-    description: 'Your identity lives on your device. You control your keys. Syncs when connected.',
+    description:
+      'Your identity and your keys live on your device. It catches up with everyone else when it is online.',
     icon: 'smartphone',
     benefits: [
-      'You control your keys',
-      'Data stored locally',
-      'Works offline',
-      'True data ownership',
+      'You hold your own keys',
+      'Your things are kept on your device',
+      'It works without the internet',
     ],
-    limitations: ['Must keep device secure', 'Syncs only when online', 'Requires app installation'],
+    limitations: [
+      'You look after the device yourself',
+      'It catches up only when online',
+      'You need to install the app',
+    ],
     order: 4,
   },
 
@@ -263,19 +267,17 @@ export const AGENCY_STAGES: Record<AgencyStage, AgencyStageInfo> = {
     stage: 'node-steward',
     label: 'Node Steward',
     tagline: 'Always-on infrastructure',
-    description:
-      'You run your own always-on Holochain node. Maximum agency and network contribution.',
+    description: 'You run a device that is always on, for yourself and for people you trust.',
     icon: 'dns',
     benefits: [
-      'Maximum agency',
-      'Always-on participation',
-      'Support the network',
-      'Host others in your trust network',
+      'You hold your own keys',
+      'Your account is always reachable',
+      'You can look after accounts for people you trust',
     ],
     limitations: [
-      'Requires technical setup',
-      'Server/hardware costs',
-      'Maintenance responsibility',
+      'It takes some setting up',
+      'You pay for the device and its power',
+      'You keep it running',
     ],
     order: 5,
   },
@@ -326,7 +328,7 @@ export function getVisitorDataResidency(): DataResidencyItem[] {
     {
       category: 'identity',
       label: 'Identity',
-      description: 'Session-only (no persistent identity)',
+      description: 'A name for this visit only',
       location: 'browser-memory',
       locationLabel: 'Browser Memory',
       icon: 'person_outline',
@@ -348,7 +350,7 @@ export function getVisitorDataResidency(): DataResidencyItem[] {
     {
       category: 'preferences',
       label: 'Preferences',
-      description: 'Display name, theme, settings',
+      description: 'Your name and settings',
       location: LOC_BROWSER_STORAGE,
       locationLabel: LOC_LABEL_BROWSER_STORAGE,
       icon: 'settings',
@@ -359,7 +361,7 @@ export function getVisitorDataResidency(): DataResidencyItem[] {
     {
       category: CAT_CONTENT_AFFINITY,
       label: LABEL_CONTENT_AFFINITY,
-      description: 'What content resonates with you',
+      description: DESC_CONTENT_AFFINITY,
       location: LOC_BROWSER_STORAGE,
       locationLabel: LOC_LABEL_BROWSER_STORAGE,
       icon: 'favorite',
@@ -377,8 +379,8 @@ export function getHostedDataResidency(): DataResidencyItem[] {
   return [
     {
       category: 'identity',
-      label: 'Identity Keys',
-      description: 'Cryptographic identity (custodial)',
+      label: 'Identity keys',
+      description: 'What proves that you are you. The doorway keeps these for you.',
       location: 'hosted-server',
       locationLabel: 'Elohim Server',
       icon: 'vpn_key',
@@ -389,7 +391,7 @@ export function getHostedDataResidency(): DataResidencyItem[] {
     {
       category: 'progress',
       label: LABEL_LEARNING_PROGRESS,
-      description: 'Paths, steps, attestations',
+      description: 'Your paths, your steps and what you have shown you know',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'school',
@@ -400,7 +402,7 @@ export function getHostedDataResidency(): DataResidencyItem[] {
     {
       category: 'preferences',
       label: 'Preferences',
-      description: 'Profile, settings',
+      description: 'Your profile and settings',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'settings',
@@ -411,7 +413,7 @@ export function getHostedDataResidency(): DataResidencyItem[] {
     {
       category: CAT_CONTENT_AFFINITY,
       label: LABEL_CONTENT_AFFINITY,
-      description: 'Engagement patterns',
+      description: DESC_CONTENT_AFFINITY,
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'favorite',
@@ -422,7 +424,7 @@ export function getHostedDataResidency(): DataResidencyItem[] {
     {
       category: 'social',
       label: 'Relationships',
-      description: 'Connections, endorsements',
+      description: 'The people you are connected to',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'people',
@@ -433,7 +435,7 @@ export function getHostedDataResidency(): DataResidencyItem[] {
     {
       category: 'credentials',
       label: 'Credentials',
-      description: 'Attestations, badges',
+      description: 'What others have vouched for about you',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'verified',
@@ -451,8 +453,8 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
   return [
     {
       category: 'identity',
-      label: 'Identity Keys',
-      description: 'Cryptographic identity (steward)',
+      label: 'Identity keys',
+      description: 'What proves that you are you. Only you hold these.',
       location: LOC_LOCAL_HOLOCHAIN,
       locationLabel: 'Your Device',
       icon: 'vpn_key',
@@ -463,7 +465,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
     {
       category: 'progress',
       label: LABEL_LEARNING_PROGRESS,
-      description: 'Paths, steps, attestations',
+      description: 'Your paths, your steps and what you have shown you know',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'school',
@@ -474,7 +476,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
     {
       category: 'preferences',
       label: 'Preferences',
-      description: 'Profile, settings',
+      description: 'Your profile and settings',
       location: LOC_LOCAL_HOLOCHAIN,
       locationLabel: 'Your Device + DHT',
       icon: 'settings',
@@ -485,7 +487,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
     {
       category: CAT_CONTENT_AFFINITY,
       label: LABEL_CONTENT_AFFINITY,
-      description: 'Engagement patterns',
+      description: DESC_CONTENT_AFFINITY,
       location: LOC_LOCAL_HOLOCHAIN,
       locationLabel: 'Your Device',
       icon: 'favorite',
@@ -496,7 +498,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
     {
       category: 'social',
       label: 'Relationships',
-      description: 'Connections, endorsements',
+      description: 'The people you are connected to',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'people',
@@ -507,7 +509,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
     {
       category: 'credentials',
       label: 'Credentials',
-      description: 'Attestations, badges',
+      description: 'What others have vouched for about you',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
       icon: 'badge',

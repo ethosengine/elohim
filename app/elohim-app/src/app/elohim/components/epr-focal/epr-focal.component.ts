@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import {
   AfterViewChecked,
+  CUSTOM_ELEMENTS_SCHEMA,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
@@ -18,6 +19,7 @@ import {
 
 import { takeUntil } from 'rxjs/operators';
 
+import 'elohim-core/register';
 import { Subject } from 'rxjs';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -29,6 +31,7 @@ import {
 import { ContentService } from '@app/lamad/services/content.service';
 
 import { ContentBackendService } from '../../services/content.service';
+import { isByteCid } from '../../utils/raw-cid-verify';
 
 /**
  * The node shape the focal slot loads and hands back. Shell consumers import
@@ -36,6 +39,17 @@ import { ContentBackendService } from '../../services/content.service';
  * only (the cross-workspace import ratchet counts specifiers per file).
  */
 export type FocalNode = ContentNode;
+
+/**
+ * The signed-in read answers a failure with a stand-in record, or with the
+ * address of the bytes it could not fetch. Neither is the content.
+ */
+function bodyArrived(node: FocalNode): boolean {
+  return (
+    (node.contentType as string) !== 'placeholder' &&
+    !(typeof node.content === 'string' && isByteCid(node.content))
+  );
+}
 
 /**
  * EprFocalComponent — the focal render slot of the EPR atom home.
@@ -50,6 +64,7 @@ export type FocalNode = ContentNode;
   selector: 'app-epr-focal',
   standalone: true,
   imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './epr-focal.component.html',
   styleUrl: './epr-focal.component.css',
@@ -57,11 +72,6 @@ export type FocalNode = ContentNode;
 export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy {
   @Input({ required: true }) slug!: string;
   @Input() anonymousPublicRead = false;
-  // Chrome opt-in: the atom home renders no title of its own, but the legacy
-  // delivery page still needs one when the format falls through to the raw
-  // fallback (no registered renderer, not plaintext/html). Default false
-  // keeps the focal slot chrome-free by design.
-  @Input() showFallbackTitle = false;
   @Output() readonly nodeLoaded = new EventEmitter<FocalNode>();
   @Output() readonly notFound = new EventEmitter<string>();
   @Output() readonly failed = new EventEmitter<string>();
@@ -120,7 +130,12 @@ export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy
       .subscribe({
         next: node => {
           this.isLoading = false;
+          if (node && !bodyArrived(node)) {
+            this.fail(slug);
+            return;
+          }
           if (!node) {
+            this.publicContent.invalidateContent(slug);
             this.notFound.emit(slug);
             this.cdr.markForCheck();
             return;
@@ -137,12 +152,16 @@ export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy
           this.nodeLoaded.emit(node);
           this.cdr.markForCheck();
         },
-        error: () => {
-          this.isLoading = false;
-          this.failed.emit(slug);
-          this.cdr.markForCheck();
-        },
+        error: () => this.fail(slug),
       });
+  }
+
+  private fail(slug: string): void {
+    this.isLoading = false;
+    // The signed-in read keeps its answer, failures included; asking again must ask.
+    this.publicContent.invalidateContent(slug);
+    this.failed.emit(slug);
+    this.cdr.markForCheck();
   }
 
   private loadRenderer(): void {
@@ -158,6 +177,10 @@ export class EprFocalComponent implements OnChanges, AfterViewChecked, OnDestroy
     this.hasRegisteredRenderer = true;
     this.rendererRef = this.rendererHost.createComponent(rendererComponent);
     this.rendererRef.setInput('node', this.node);
+    // The page around this slot shows the record's title, so the renderer must not repeat it.
+    if ('titleShown' in this.rendererRef.instance) {
+      this.rendererRef.setInput('titleShown', true);
+    }
     // Only a framed renderer offers this: keys pressed in its frame never reach the page.
     const { leaveFocus, openRecord } = this.rendererRef.instance as Partial<
       Pick<EprFocalComponent, 'leaveFocus' | 'openRecord'>

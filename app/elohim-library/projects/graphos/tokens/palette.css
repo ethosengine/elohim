@@ -137,6 +137,12 @@
   --el-space-xl: 48px;
   --el-space-2xl: 64px;
 
+  /* ── The page's own edges: how wide a page grows, and the air at its sides.
+        Used by .el-page in elements-state.css. */
+  --el-page-width: 72rem;
+  --el-page-width-reading: 52rem;
+  --el-page-gutter: clamp(16px, 2.5vw, 24px);
+
   /* ── Corners: 4 for inputs, 8 for cards, 16 for the sign-in panel, pill for chips */
   --el-radius-sm: 4px;
   --el-radius-md: 8px;

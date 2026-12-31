@@ -1,9 +1,13 @@
 import { SimpleChange } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
+import { vi } from 'vitest';
+
 import { eprToUniversalHref, parseEpr } from '@elohim/service';
 
 import { ContentNode } from '../../models/content-node.model';
+
+import { StepRecordsService } from '../../components/path-navigator/step-records.service';
 
 import { PathViewerComponent } from './path-viewer.component';
 
@@ -80,6 +84,18 @@ describe('PathViewerComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [PathViewerComponent],
+      providers: [
+        {
+          provide: StepRecordsService,
+          useValue: {
+            read: vi.fn(),
+            get: (id: string) =>
+              id === 'dust-quiz'
+                ? { standing: 'open', title: 'What the dust taught you' }
+                : undefined,
+          },
+        },
+      ],
       teardown: { destroyAfterEach: false },
     }).compileComponents();
 
@@ -167,13 +183,54 @@ describe('PathViewerComponent', () => {
     });
   });
 
+  it('links every step of a path whose units hold lessons, by a name a reader knows', () => {
+    const el = render({
+      sections: [
+        {
+          id: 'unit',
+          title: 'Territory',
+          sections: [
+            {
+              id: 'l1',
+              title: 'Start here',
+              items: [{ ref: 'quiz-manifesto', role: 'step', title: 'Quiz Manifesto' }],
+            },
+            {
+              id: 'l2',
+              title: 'Go on',
+              items: [
+                { ref: 'epr:dust', role: 'step', title: 'The Keepers of the Dust' },
+                { ref: 'dust-quiz', role: 'step', title: 'Dust Quiz' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const links = Array.from(el.querySelectorAll('a[data-epr-ref]'));
+    expect(links.map(a => a.getAttribute('href'))).toEqual([
+      '/epr/quiz-manifesto',
+      '/epr/dust',
+      '/epr/dust-quiz',
+    ]);
+    expect(links.map(a => a.textContent?.trim())).toEqual([
+      'Start here',
+      'The Keepers of the Dust',
+      'What the dust taught you',
+    ]);
+    expect(Array.from(el.querySelectorAll('h3'), h => h.textContent?.trim())).toEqual([
+      'Start here',
+      'Go on',
+    ]);
+  });
+
   describe('graceful states', () => {
     it('renders the empty note for an absent body (no throw)', () => {
       const act = () => render(undefined);
       expect(act).not.toThrow();
       const el = fixture.nativeElement as HTMLElement;
       expect(el.querySelector('[data-testid="epr-composite-empty"]')).toBeTruthy();
-      expect(el.textContent).toContain('no sections yet');
+      expect(el.textContent).toContain('no steps yet');
     });
 
     it('renders the empty note for a malformed JSON body (no throw)', () => {

@@ -10,7 +10,7 @@ import { ContentBackendService } from './content-backend.service';
 import { ELOHIM_CLIENT } from '@elohim/service';
 import { LearningPath, PathIndex, ContentNode } from '../models';
 import { AgentProgress } from '@elohim/service/angular/models/agent.model';
-import { of, throwError, BehaviorSubject } from 'rxjs';
+import { firstValueFrom, of, throwError, BehaviorSubject } from 'rxjs';
 
 import { ContentHeldError } from '../models/content-node.model';
 import { vi, Mock } from 'vitest';
@@ -146,6 +146,7 @@ describe('DataLoaderService', () => {
 
     // ContentService mock
     mockContentService = {
+      listContent: vi.fn(),
       getContent: vi.fn(),
       queryContent: vi.fn(),
       batchGetContent: vi.fn(),
@@ -202,16 +203,19 @@ describe('DataLoaderService', () => {
     expect(service).toBeTruthy();
   });
 
-  it.each([false, true])('passes the explicit WASM preference (%s) to the resolver', async preferWasm => {
-    const previous = environment.cache.preferWasm;
-    environment.cache.preferWasm = preferWasm;
-    try {
-      await (service as unknown as { initCaches(): Promise<void> }).initCaches();
-      expect(mockContentResolver.initialize).toHaveBeenCalledWith({ preferWasm });
-    } finally {
-      environment.cache.preferWasm = previous;
+  it.each([false, true])(
+    'passes the explicit WASM preference (%s) to the resolver',
+    async preferWasm => {
+      const previous = environment.cache.preferWasm;
+      environment.cache.preferWasm = preferWasm;
+      try {
+        await (service as unknown as { initCaches(): Promise<void> }).initCaches();
+        expect(mockContentResolver.initialize).toHaveBeenCalledWith({ preferWasm });
+      } finally {
+        environment.cache.preferWasm = previous;
+      }
     }
-  });
+  );
 
   describe('getPath', () => {
     it('should load path via ContentService', () =>
@@ -347,7 +351,6 @@ describe('DataLoaderService', () => {
   describe('getPathIndex', () => {
     it('should load path index from ContentService', () =>
       new Promise<void>(done => {
-        // getPathIndex now calls queryContent({ contentType: 'path' })
         const mockPathNodes = [
           {
             id: 'test-path',
@@ -379,16 +382,24 @@ describe('DataLoaderService', () => {
           },
         ];
 
-        mockContentService.queryContent.mockReturnValue(of(mockPathNodes));
+        mockContentService.listContent.mockReturnValue(of(mockPathNodes));
 
         service.getPathIndex().subscribe(index => {
           expect(index.totalCount).toBe(1);
           expect(index.paths.length).toBe(1);
           expect(index.paths[0].id).toBe('test-path');
-          expect(mockContentService.queryContent).toHaveBeenCalled();
+          expect(mockContentService.listContent).toHaveBeenCalled();
           done();
         });
       }));
+
+    it('fails when the read failed, and asks again the next time', async () => {
+      mockContentService.listContent.mockReturnValueOnce(throwError(() => new Error('offline')));
+      await expect(firstValueFrom(service.getPathIndex())).rejects.toThrow('offline');
+
+      mockContentService.listContent.mockReturnValueOnce(of([]));
+      await expect(firstValueFrom(service.getPathIndex())).resolves.toMatchObject({ paths: [] });
+    });
   });
 
   describe('getContentIndex', () => {
@@ -436,14 +447,12 @@ describe('DataLoaderService', () => {
       const progressJson = JSON.stringify(mockProgress);
       localStorageData['lamad-progress-test-agent-test-path'] = progressJson;
 
-      const { firstValueFrom } = await import('rxjs');
       const progress = await firstValueFrom(service.getAgentProgress('test-agent', 'test-path'));
       expect(progress).toEqual(mockProgress);
       expect(mockGetItem).toHaveBeenCalledWith('lamad-progress-test-agent-test-path');
     });
 
     it('should return null if progress not in localStorage', async () => {
-      const { firstValueFrom } = await import('rxjs');
       const progress = await firstValueFrom(service.getAgentProgress('test-agent', 'missing-path'));
       expect(progress).toBeNull();
     });
@@ -451,7 +460,6 @@ describe('DataLoaderService', () => {
 
   describe('saveAgentProgress', () => {
     it('should save progress to localStorage', async () => {
-      const { firstValueFrom } = await import('rxjs');
       await firstValueFrom(service.saveAgentProgress(mockProgress));
       expect(mockSetItem).toHaveBeenCalledWith(
         'lamad-progress-test-agent-test-path',
@@ -464,7 +472,6 @@ describe('DataLoaderService', () => {
         throw 'QuotaExceededError';
       });
 
-      const { firstValueFrom } = await import('rxjs');
       await firstValueFrom(service.saveAgentProgress(mockProgress));
       expect(true).toBe(true); // Should complete without error
     });

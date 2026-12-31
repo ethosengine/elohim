@@ -7,17 +7,16 @@ import type { ContentMetadata } from '@app/lamad/models/content-node.model';
 export interface BoardColumn {
   id: string;
   name: string;
-  color?: string;
-  /** Terminal columns trigger cadence reset when story moves here */
+  /** Work that arrives here is finished: moving a story in records the work. */
   isTerminal?: boolean;
 }
 
 export const DEFAULT_BOARD_COLUMNS: BoardColumn[] = [
-  { id: 'backlog', name: 'Backlog', color: '#64748b' },
-  { id: 'todo', name: 'To Do', color: '#6366f1' },
-  { id: 'in-progress', name: 'In Progress', color: '#f59e0b' },
-  { id: 'review', name: 'Review', color: '#8b5cf6' },
-  { id: 'done', name: 'Done', color: '#10b981', isTerminal: true },
+  { id: 'backlog', name: 'Backlog' },
+  { id: 'todo', name: 'To do' },
+  { id: 'in-progress', name: 'In progress' },
+  { id: 'review', name: 'In review' },
+  { id: 'done', name: 'Done', isTerminal: true },
 ];
 
 export function parseWorkProjectMeta(raw: ContentMetadata): WorkProjectMeta {

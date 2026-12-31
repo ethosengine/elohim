@@ -1,609 +1,298 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter, ActivatedRoute, Router } from '@angular/router';
-import { of, throwError, BehaviorSubject, Subject } from 'rxjs';
+import { ActivatedRoute, provideRouter } from '@angular/router';
+import { AgentProgress } from '@elohim/service/angular/models/agent.model';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
+import { vi } from 'vitest';
+import { LAMAD_AGENT } from '../../interfaces/agent.interface';
+import { LAMAD_EPR_NAV, LAMAD_EPR_RESOLVER } from '../../interfaces/cross-pillar.interface';
+import { LearningPath, parsePathView } from '../../models';
+import type { ContentNode } from '../../models/content-node.model';
+import { PathAdaptationService } from '../../quiz-engine/services/path-adaptation.service';
+import { PathService } from '../../services/path.service';
+import { SeoService } from '../../shared/services/seo.service';
+import { pathOutline } from '../path-navigator/path-outline';
 import {
   PathOverviewComponent,
-  aboutLabel,
   chapterKicker,
   lessonColumns,
   moduleHeading,
-  unitWord,
 } from './path-overview.component';
-import { PathService } from '../../services/path.service';
-import { PathAdaptationService } from '../../quiz-engine/services/path-adaptation.service';
-import { LAMAD_AGENT, type ILamadAgent } from '../../interfaces/agent.interface';
-import { LAMAD_EPR_NAV } from '../../interfaces/cross-pillar.interface';
-import { SeoService } from '../../shared/services/seo.service';
-import { ContentMasteryService } from '../../services/content-mastery.service';
-import { LearningPath, parsePathView } from '../../models';
-import type { ContentNode } from '../../models/content-node.model';
-import { AgentProgress } from '@elohim/service/angular/models/agent.model';
-import { vi, Mock } from 'vitest';
 
-describe('PathOverviewComponent', () => {
-  let component: PathOverviewComponent;
-  let fixture: ComponentFixture<PathOverviewComponent>;
-  let pathService: any;
-  let agentService: any;
-  let router: Router;
-  let paramsSubject: BehaviorSubject<any>;
-
-  const mockPath: LearningPath = {
-    id: 'test-path',
-    version: '1.0.0',
-    title: 'Test Learning Path',
-    description: 'A comprehensive learning path',
-    purpose: 'Testing',
-    createdBy: 'test-user',
-    contributors: [],
-    createdAt: '2025-01-01T00:00:00.000Z',
-    updatedAt: '2025-01-01T00:00:00.000Z',
-    difficulty: 'intermediate',
-    estimatedDuration: '2 hours',
-    tags: ['test'],
-    visibility: 'public',
-    steps: [
-      {
-        order: 0,
-        resourceId: 'node-1',
-        stepTitle: 'Step 1',
-        stepNarrative: 'First step',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-      {
-        order: 1,
-        resourceId: 'node-2',
-        stepTitle: 'Step 2',
-        stepNarrative: 'Second step',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-      {
-        order: 2,
-        resourceId: 'node-3',
-        stepTitle: 'Step 3',
-        stepNarrative: 'Third step',
-        learningObjectives: [],
-        optional: true,
-        completionCriteria: [],
-      },
-      {
-        order: 3,
-        resourceId: 'node-4',
-        stepTitle: 'Step 4',
-        stepNarrative: 'Fourth step',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-    ],
-  };
-
-  const mockProgress: AgentProgress = {
-    agentId: 'test-agent',
-    pathId: 'test-path',
-    currentStepIndex: 1,
-    completedStepIndices: [0, 1],
-    startedAt: '2025-01-01T00:00:00.000Z',
-    lastActivityAt: '2025-01-01T00:00:00.000Z',
-    stepAffinity: {},
-    stepNotes: {},
-    reflectionResponses: {},
-    attestationsEarned: [],
-  };
-
-  const mockAccessibleSteps = [0, 1, 2];
-
-  const mockCompletion = {
-    totalSteps: 4,
-    completedSteps: 2,
-    totalUniqueContent: 4,
-    completedUniqueContent: 2,
-    contentCompletionPercentage: 50,
-    stepCompletionPercentage: 50,
-    sharedContentCompleted: 0,
-  };
-
-  const mockContent: any = {
-    id: 'node-1',
-    contentType: 'concept',
-    title: 'Test Concept',
-    description: 'A test concept',
-    content: 'Test content',
+const node = (fields: Partial<ContentNode>): ContentNode =>
+  ({
+    title: '',
+    description: '',
+    contentType: 'epic',
     contentFormat: 'markdown',
+    content: '',
     tags: [],
     relatedNodeIds: [],
     metadata: {},
-  };
+    ...fields,
+  }) as ContentNode;
 
-  const mockStepsMetadata: any[] = [
-    {
-      step: mockPath.steps[0],
-      stepIndex: 0,
-      isCompleted: true,
-      completedInOtherPath: false,
-      masteryLevel: 2,
-      masteryTier: 'practiced',
+/** The seeded shape: titled lessons of steps inside movements, then a chapter that lists its own. */
+const path = parsePathView(
+  node({
+    id: 'fct',
+    title: 'Foundations',
+    description: 'A path',
+    contentType: 'path',
+    contentFormat: 'epr-composite',
+    content: {
+      sections: [
+        {
+          id: 'movement-1',
+          title: 'Movement I: Waking Up',
+          sections: [
+            {
+              id: 'fct-m01',
+              title: '1. The Church Dilemma',
+              description: 'from assuming to lament',
+              items: [
+                { ref: 'church-dilemma', role: 'step', title: 'The Church Dilemma' },
+                { ref: 'fct-course', role: 'step', title: 'Fct Course' },
+                {
+                  ref: 'church-dilemma-quiz',
+                  role: 'step',
+                  title: 'Check your understanding',
+                  completionCriteria: { type: 'score' },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          id: 'after',
+          title: 'Afterwards',
+          items: [{ ref: 'last-word', role: 'step', title: 'A last word' }],
+        },
+      ],
     },
-    {
-      step: mockPath.steps[1],
-      stepIndex: 1,
-      isCompleted: true,
-      completedInOtherPath: false,
-      masteryLevel: 2,
-      masteryTier: 'practiced',
-    },
-    {
-      step: mockPath.steps[2],
-      stepIndex: 2,
-      isCompleted: false,
-      completedInOtherPath: false,
-      masteryLevel: 0,
-      masteryTier: 'unseen',
-    },
-    {
-      step: mockPath.steps[3],
-      stepIndex: 3,
-      isCompleted: false,
-      completedInOtherPath: false,
-      masteryLevel: 0,
-      masteryTier: 'unseen',
-    },
-  ];
+  } as unknown as Partial<ContentNode>)
+);
 
-  beforeEach(async () => {
+const held = (id: string): ContentNode =>
+  node({
+    id,
+    title: `Held at private reach: ${id}`,
+    contentType: 'placeholder' as ContentNode['contentType'],
+    tags: ['held', 'placeholder'],
+  });
+
+const progressWith = (completedStepIndices: number[]): AgentProgress => ({
+  agentId: 'test-agent',
+  pathId: 'fct',
+  currentStepIndex: 0,
+  completedStepIndices,
+  startedAt: '2025-01-01T00:00:00.000Z',
+  lastActivityAt: '2025-01-01T00:00:00.000Z',
+  stepAffinity: {},
+  stepNotes: {},
+  reflectionResponses: {},
+  attestationsEarned: [],
+});
+
+describe('PathOverviewComponent', () => {
+  let fixture: ComponentFixture<PathOverviewComponent>;
+  let params: BehaviorSubject<{ pathId: string }>;
+  const paths = { getPath: vi.fn(), getContentById: vi.fn() };
+  const agent = { getProgressForPath: vi.fn(), getCurrentAgentId: () => 'test-agent' };
+  const adaptation = { getRecommendations$: vi.fn(), dismissRecommendation: vi.fn() };
+
+  const page = (): HTMLElement => fixture.nativeElement;
+  const texts = (selector: string): (string | undefined)[] =>
+    Array.from(page().querySelectorAll(selector), el => el.textContent?.trim());
+  const href = (testId: string): string | null | undefined =>
+    page().querySelector(`[data-testid="${testId}"]`)?.getAttribute('href');
+
+  beforeEach(() => {
     localStorage.clear();
+    params = new BehaviorSubject({ pathId: 'fct' });
+    paths.getPath.mockReset().mockReturnValue(of(path));
+    paths.getContentById
+      .mockReset()
+      .mockImplementation((id: string) => of(node({ id, title: `Record of ${id}` })));
+    agent.getProgressForPath.mockReset().mockReturnValue(of(null));
+    adaptation.getRecommendations$.mockReset().mockReturnValue(of([]));
+    adaptation.dismissRecommendation.mockReset();
 
-    const pathServiceSpy = {
-      getPath: vi.fn(),
-      getAccessibleSteps: vi.fn(),
-      getAccessCheckResults: vi.fn(),
-      getPathCompletionByContent: vi.fn(),
-      getChapterSummariesWithContent: vi.fn(),
-      getAllStepsMetadata: vi.fn(),
-      getConceptProgressForPath: vi.fn(),
-      getChapterFirstStep: vi.fn(),
-    };
-    const agentServiceSpy = {
-      getProgressForPath: vi.fn(),
-      getCurrentAgentId: vi.fn().mockReturnValue('test-agent'),
-    };
-    const adaptationServiceSpy = {
-      getRecommendations$: vi.fn().mockReturnValue(of([])),
-      dismissRecommendation: vi.fn(),
-    };
-    const seoServiceSpy = {
-      updateForPath: vi.fn(),
-      updateSeo: vi.fn(),
-      setTitle: vi.fn(),
-    };
-    const contentMasteryServiceSpy = {
-      getMasteryLevelSync: vi.fn(),
-    };
-    contentMasteryServiceSpy.getMasteryLevelSync.mockReturnValue('not_started');
-
-    paramsSubject = new BehaviorSubject({ pathId: 'test-path' });
-
-    await TestBed.configureTestingModule({
+    TestBed.configureTestingModule({
       imports: [PathOverviewComponent],
       providers: [
         provideRouter([]),
-        { provide: PathService, useValue: pathServiceSpy },
-        { provide: LAMAD_AGENT, useValue: agentServiceSpy },
-        { provide: PathAdaptationService, useValue: adaptationServiceSpy },
-        { provide: SeoService, useValue: seoServiceSpy },
-        { provide: ContentMasteryService, useValue: contentMasteryServiceSpy },
-        {
-          provide: ActivatedRoute,
-          useValue: { params: paramsSubject.asObservable() },
-        },
-        {
-          provide: LAMAD_EPR_NAV,
-          useValue: {
-            navigate: vi.fn(),
-            ownsPath: vi.fn(() => true),
-            recordHandoff: vi.fn(),
-          },
-        },
+        { provide: PathService, useValue: paths },
+        { provide: LAMAD_AGENT, useValue: agent },
+        { provide: PathAdaptationService, useValue: adaptation },
+        { provide: LAMAD_EPR_RESOLVER, useValue: { resolve: () => of(null) } },
+        { provide: LAMAD_EPR_NAV, useValue: { navigate: vi.fn() } },
+        { provide: SeoService, useValue: { updateForPath: vi.fn() } },
+        { provide: ActivatedRoute, useValue: { params } },
       ],
-    }).compileComponents();
-
-    pathService = TestBed.inject(PathService) as {
-      [K in keyof PathService]?: Mock;
-    };
-    agentService = TestBed.inject(LAMAD_AGENT) as {
-      [K in keyof ILamadAgent]?: Mock;
-    };
-    router = TestBed.inject(Router);
-    vi.spyOn(router, 'navigate');
-
-    pathService.getPath.mockReturnValue(of(mockPath));
-    agentService.getProgressForPath.mockReturnValue(of(mockProgress));
-    pathService.getAccessibleSteps.mockReturnValue(of(mockAccessibleSteps));
-    pathService.getAccessCheckResults.mockReturnValue(
-      of(
-        new Map<number, any>([
-          [0, { accessible: true, accessType: 'sequential' }],
-          [1, { accessible: true, accessType: 'sequential' }],
-          [2, { accessible: true, accessType: 'sequential' }],
-          [3, { accessible: false }],
-        ])
-      )
-    );
-    pathService.getPathCompletionByContent.mockReturnValue(of(mockCompletion));
-    pathService.getChapterSummariesWithContent.mockReturnValue(of([]));
-    pathService.getAllStepsMetadata.mockReturnValue(of(mockStepsMetadata));
-    pathService.getConceptProgressForPath.mockReturnValue(of([]));
-
+    });
     fixture = TestBed.createComponent(PathOverviewComponent);
-    component = fixture.componentInstance;
   });
 
   it('renders the path heading after asynchronous data in zoneless mode', async () => {
     const result = new Subject<LearningPath>();
-    pathService.getPath.mockReturnValue(result);
+    paths.getPath.mockReturnValue(result);
     fixture.autoDetectChanges();
-    expect(fixture.nativeElement.querySelector('h1.path-title')).toBeNull();
-    result.next(mockPath);
+    expect(page().querySelector('h1')).toBeNull();
+    result.next(path);
     result.complete();
     await fixture.whenStable();
-    expect(fixture.nativeElement.querySelector('h1.path-title')?.textContent).toContain(
-      mockPath.title
+    expect(page().querySelector('h1')?.textContent).toContain('Foundations');
+  });
+
+  it('opens only the chapter a person is in, and reads no record of the others', () => {
+    fixture.detectChanges();
+    const toggles = Array.from(page().querySelectorAll('.chapter-toggle'));
+    expect(toggles.map(t => t.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(paths.getContentById).not.toHaveBeenCalledWith('last-word');
+
+    (toggles[1] as HTMLElement).click();
+    fixture.detectChanges();
+    expect(page().textContent).toContain('A last word');
+  });
+
+  it("names a step from its record when the path has only the record's id", () => {
+    fixture.detectChanges();
+    expect(texts('.step-name')).toEqual([
+      'The Church Dilemma',
+      'Record of fct-course',
+      'Check your understanding',
+    ]);
+  });
+
+  it('says which steps are held, and leaves them out of what is open', () => {
+    paths.getContentById.mockImplementation((id: string) =>
+      of(id === 'church-dilemma-quiz' ? held(id) : node({ id, title: id }))
     );
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
-  it('should load path, progress, and accessible steps on init', () => {
     fixture.detectChanges();
-
-    expect(pathService.getPath).toHaveBeenCalledWith('test-path');
-    expect(agentService.getProgressForPath).toHaveBeenCalledWith('test-path');
-    expect(pathService.getAccessibleSteps).toHaveBeenCalledWith('test-path');
-    expect(component.path).toEqual(mockPath);
-    expect(component.progress).toEqual(mockProgress);
-    expect(component.accessibleSteps).toEqual(mockAccessibleSteps);
-    expect(component.isLoading).toBe(false);
+    const quiz = Array.from(page().querySelectorAll('.step-link')).find(row =>
+      row.textContent?.includes('Check your understanding')
+    );
+    expect(quiz?.textContent).toContain('Not open to you yet');
+    expect(texts('.chapter-facts')[0]).toBe('3 steps · 2 open to you');
+    expect(page().textContent).not.toContain('Held at private reach');
   });
 
-  it('should handle load error', () => {
-    pathService.getPath.mockReturnValue(throwError(() => new Error('Network error')));
-
+  it('sets a scored step beside the lesson as its practice', () => {
     fixture.detectChanges();
-
-    expect(component.isLoading).toBe(false);
-    expect(component.error).toBe('Network error');
+    expect(texts('.module-title')).toEqual(['1. The Church Dilemma']);
+    expect(texts('.column-label')).toEqual(['Learn', 'Practice']);
   });
 
-  it('should calculate current step index from progress', () => {
+  it('begins at the first step, and carries on after the furthest step read', () => {
     fixture.detectChanges();
+    expect(href('overview-begin-journey')).toBe('/path/fct/step/0');
 
-    expect(component.getCurrentStepIndex()).toBe(2); // max(0,1) + 1 = 2
-  });
-
-  it('should return 0 as current step if no progress', () => {
-    agentService.getProgressForPath.mockReturnValue(of(null as any));
+    agent.getProgressForPath.mockReturnValue(of(progressWith([0, 1])));
+    params.next({ pathId: 'fct' });
     fixture.detectChanges();
-
-    expect(component.getCurrentStepIndex()).toBe(0);
+    expect(href('overview-continue-journey')).toBe('/path/fct/step/2');
+    expect(page().textContent).toContain('You have marked 2 of 4 steps as read.');
   });
 
-  it('should not exceed total steps when calculating current step', () => {
-    const progressAllComplete: AgentProgress = {
-      agentId: 'test-agent',
-      pathId: 'test-path',
-      currentStepIndex: 3,
-      completedStepIndices: [0, 1, 2, 3],
-      startedAt: '2025-01-01T00:00:00.000Z',
-      lastActivityAt: '2025-01-01T00:00:00.000Z',
-      stepAffinity: {},
-      stepNotes: {},
-      reflectionResponses: {},
-      attestationsEarned: [],
-    };
-    agentService.getProgressForPath.mockReturnValue(of(progressAllComplete));
+  it('carries on from the step last opened, and never past the end of the path', () => {
+    agent.getProgressForPath.mockReturnValue(of(progressWith([0, 1])));
+    localStorage.setItem('lamad-resume-fct', '1');
     fixture.detectChanges();
+    expect(href('overview-continue-journey')).toBe('/path/fct/step/1');
 
-    expect(component.getCurrentStepIndex()).toBe(3); // min(4, 3) = 3
-  });
-
-  it('should check if path has been started', () => {
+    localStorage.setItem('lamad-resume-fct', '40');
+    params.next({ pathId: 'fct' });
     fixture.detectChanges();
-    expect(component.hasStarted()).toBe(true);
+    expect(href('overview-continue-journey')).toBe('/path/fct/step/3');
   });
 
-  it('should return false for hasStarted if no progress', () => {
-    component.progress = null;
-    expect(component.hasStarted()).toBe(false);
-  });
-
-  it('should return false for hasStarted if no completed steps', () => {
-    component.progress = {
-      agentId: 'test-agent',
-      pathId: 'test-path',
-      currentStepIndex: 0,
-      completedStepIndices: [],
-      startedAt: '2025-01-01T00:00:00.000Z',
-      lastActivityAt: '2025-01-01T00:00:00.000Z',
-      stepAffinity: {},
-      stepNotes: {},
-      reflectionResponses: {},
-      attestationsEarned: [],
-    };
-    expect(component.hasStarted()).toBe(false);
-  });
-
-  it('should check if path is completed (only required steps)', () => {
-    const progressAllRequired: AgentProgress = {
-      agentId: 'test-agent',
-      pathId: 'test-path',
-      currentStepIndex: 3,
-      completedStepIndices: [0, 1, 3], // Missing optional step 2
-      startedAt: '2025-01-01T00:00:00.000Z',
-      lastActivityAt: '2025-01-01T00:00:00.000Z',
-      stepAffinity: {},
-      stepNotes: {},
-      reflectionResponses: {},
-      attestationsEarned: [],
-    };
-    agentService.getProgressForPath.mockReturnValue(of(progressAllRequired));
+  it('opens the path even when what was read could not be loaded', () => {
+    agent.getProgressForPath.mockReturnValue(throwError(() => new Error('offline')));
     fixture.detectChanges();
-
-    expect(component.isCompleted()).toBe(true);
+    expect(page().querySelector('h1')?.textContent).toContain('Foundations');
+    expect(href('overview-begin-journey')).toBe('/path/fct/step/0');
   });
 
-  it('should return false for isCompleted if required steps missing', () => {
+  it('opens and closes every chapter at once', () => {
     fixture.detectChanges();
-    expect(component.isCompleted()).toBe(false); // Missing step 3 (required)
-  });
-
-  it('should calculate completion percentage from pathCompletion', () => {
+    const all = page().querySelector<HTMLElement>('.outline-header button')!;
+    const open = (): (string | null)[] =>
+      Array.from(page().querySelectorAll('.chapter-toggle'), t => t.getAttribute('aria-expanded'));
+    all.click();
     fixture.detectChanges();
-
-    expect(component.getCompletionPercentage()).toBe(50); // from mockCompletion
-  });
-
-  it('should return 0 completion if no pathCompletion', () => {
-    component.pathCompletion = null;
-    expect(component.getCompletionPercentage()).toBe(0);
-  });
-
-  it('should begin journey at step 0', () => {
+    expect(open()).toEqual(['true', 'true']);
+    all.click();
     fixture.detectChanges();
-    component.beginJourney();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path', 'step', 0]);
+    expect(open()).toEqual(['false', 'false']);
   });
 
-  it('should continue journey from current step', () => {
+  it('says a path has no steps, and offers no way to begin it', () => {
+    paths.getPath.mockReturnValue(of({ ...path, sections: [], steps: [] }));
     fixture.detectChanges();
-    component.continueJourney();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path', 'step', 2]);
+    expect(page().textContent).toContain('This path has no steps yet');
+    expect(href('overview-begin-journey')).toBeUndefined();
   });
 
-  it('should navigate to specific accessible step', () => {
+  it('offers what a quiz found worth another look, and takes it away for good when dismissed', () => {
+    adaptation.getRecommendations$.mockReturnValue(
+      of([{ contentId: 'lament', reason: 'struggled_with_concept' }])
+    );
     fixture.detectChanges();
-    component.goToStep(1);
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path', 'step', 1]);
+    expect(adaptation.getRecommendations$).toHaveBeenCalledWith('fct', 'test-agent');
+    expect(page().textContent).toContain('Review this before retrying');
+    page().querySelector<HTMLElement>('[data-testid="recommendation-dismiss-0"]')!.click();
+    expect(adaptation.dismissRecommendation).toHaveBeenCalledWith('fct', 'test-agent', 'lament');
   });
 
-  it('should not navigate to locked step', () => {
+  it('counts a path as read when every step open to the person is', () => {
+    paths.getContentById.mockImplementation((id: string) =>
+      of(id === 'church-dilemma-quiz' ? held(id) : node({ id, title: id }))
+    );
+    agent.getProgressForPath.mockReturnValue(of(progressWith([0, 1, 3])));
+    localStorage.setItem('lamad-resume-fct', '0');
     fixture.detectChanges();
-    component.goToStep(3);
-
-    expect(router.navigate).not.toHaveBeenCalled();
+    expect(page().textContent).toContain('You have read every step open to you.');
   });
 
-  it('should navigate to home', () => {
-    component.goHome();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
-  });
-
-  it('should get difficulty display', () => {
+  it('tells a held path from one that failed to load, without the reason text', () => {
+    paths.getPath.mockReturnValue(throwError(() => new Error('Path held at private reach: fct')));
     fixture.detectChanges();
+    expect(page().textContent).toContain('This path is not open to you yet');
+    expect(page().textContent).toContain('Sign in');
 
-    expect(component.getDifficultyDisplay()).toBe('Intermediate');
-  });
-
-  it('should display advanced difficulty', () => {
-    const advancedPath: LearningPath = {
-      ...mockPath,
-      difficulty: 'advanced',
-    };
-    pathService.getPath.mockReturnValue(of(advancedPath));
+    paths.getPath.mockReturnValue(throwError(() => new Error('Path load failed: fct')));
+    params.next({ pathId: 'fct' });
     fixture.detectChanges();
-
-    expect(component.getDifficultyDisplay()).toBe('Advanced');
+    expect(page().textContent).toContain("We couldn't load this path");
+    expect(page().textContent).not.toContain('load failed');
   });
 
-  it('should cleanup on destroy', () => {
+  it('loads the next path when the address changes', () => {
     fixture.detectChanges();
-
-    vi.spyOn(component['destroy$'], 'next');
-    vi.spyOn(component['destroy$'], 'complete');
-
-    component.ngOnDestroy();
-
-    expect(component['destroy$'].next).toHaveBeenCalled();
-    expect(component['destroy$'].complete).toHaveBeenCalled();
+    params.next({ pathId: 'another-path' });
+    expect(paths.getPath).toHaveBeenLastCalledWith('another-path');
   });
 
-  describe('chapters of titled lessons (movement → module → steps)', () => {
-    // The seeded shape: a chapter's modules are titled lessons of steps, and
-    // each step carries the author's own title.
-    const chapteredPath = parsePathView({
-      id: 'fct',
-      title: 'Foundations',
-      description: 'd',
-      contentType: 'path',
-      contentFormat: 'epr-composite',
-      content: {
-        sections: [
-          {
-            id: 'movement-1',
-            title: 'Movement I: Waking Up',
-            level: 'unit',
-            sections: [
-              {
-                id: 'fct-m01',
-                title: '1. The Church Dilemma',
-                description: 'from assuming → to lament',
-                level: 'lesson',
-                items: [
-                  {
-                    ref: 'fct-module-01-church-dilemma',
-                    role: 'step',
-                    title: 'The Church Dilemma',
-                  },
-                  {
-                    ref: 'fct-module-01-church-dilemma-story',
-                    role: 'step',
-                    title: 'Story: A People Inside a System',
-                  },
-                  { ref: 'fct-course', role: 'step' },
-                  {
-                    ref: 'fct-module-01-church-dilemma-quiz',
-                    role: 'step',
-                    title: 'Check your understanding',
-                    completionCriteria: { type: 'score' },
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-      tags: [],
-      relatedNodeIds: [],
-      metadata: {},
-    } as unknown as ContentNode);
-
-    beforeEach(() => {
-      pathService.getPath.mockReturnValue(of(chapteredPath));
-      pathService.getChapterSummariesWithContent.mockReturnValue(
-        of([
-          {
-            chapter: chapteredPath.chapters![0],
-            totalUniqueContent: 4,
-            completedUniqueContent: 0,
-            contentCompletionPercentage: 0,
-            sharedContentCompleted: 0,
-            completedSteps: 0,
-            totalSteps: 4,
-          },
-        ])
-      );
-    });
-
-    it('shows each module once, with its authored title numbered once', () => {
-      fixture.detectChanges();
-      const el: HTMLElement = fixture.nativeElement;
-
-      const moduleTitles = Array.from(el.querySelectorAll('.module-title')).map(h =>
-        h.textContent?.trim()
-      );
-      expect(moduleTitles).toEqual(['1. The Church Dilemma']);
-      // No inner section card repeating the module's title and narrative.
-      expect(el.querySelectorAll('.section-title').length).toBe(0);
-      expect(el.querySelectorAll('.section-description').length).toBe(0);
-    });
-
-    it('shows the authored step titles, falling back to the id only when none was authored', () => {
-      fixture.detectChanges();
-      const names = Array.from(
-        (fixture.nativeElement as HTMLElement).querySelectorAll('.concept-name')
-      ).map(n => n.textContent?.trim());
-      expect(names).toEqual([
-        'The Church Dilemma',
-        'Story: A People Inside a System',
-        'Fct Course',
-        'Check your understanding',
-      ]);
-    });
-
-    it('sets a scored step beside the lesson as its practice, under its own label', () => {
-      fixture.detectChanges();
-      const el: HTMLElement = fixture.nativeElement;
-      const labels = Array.from(el.querySelectorAll('.column-label')).map(l =>
-        l.textContent?.trim()
-      );
-      expect(labels).toEqual(['Learn', 'Practice']);
-      const practice = Array.from(el.querySelectorAll('.practice-column .concept-name')).map(n =>
-        n.textContent?.trim()
-      );
-      expect(practice).toEqual(['Check your understanding']);
-      expect(el.querySelector('.lesson-columns.two-column')).not.toBeNull();
-    });
-
-    it('does not repeat "Chapter 1" over a title that names its own movement', () => {
-      fixture.detectChanges();
-      const el: HTMLElement = fixture.nativeElement;
-      expect(el.querySelector('.chapter-number')).toBeNull();
-      expect(el.querySelector('.about-label')?.textContent?.trim()).toBeUndefined();
-      expect(
-        el.querySelector('.chapter-actions .btn')?.textContent?.replace(/\s+/g, ' ').trim()
-      ).toBe('Start Movement');
-    });
-  });
-
-  describe('chapter labels', () => {
+  describe('labels', () => {
     it('keeps "Chapter N" for an untitled division and drops it for a named unit', () => {
       expect(chapterKicker('Getting Started', 0)).toBe('Chapter 1');
       expect(chapterKicker('Movement I: Waking Up — Lament & Sight', 0)).toBe('');
       expect(chapterKicker('Unit 3: Early Agrarian Societies', 2)).toBe('');
-      expect(unitWord('Movement II: Turning')).toBe('Movement');
-      expect(unitWord('Getting Started')).toBe('Chapter');
-      expect(aboutLabel('Movement II: Turning')).toBe('About this movement');
-    });
-  });
-
-  describe('lessonColumns', () => {
-    const concept = (conceptId: string, track: 'learn' | 'practice') => ({
-      conceptId,
-      title: conceptId,
-      isCompleted: false,
-      isGlobalCompletion: false,
-      icon: '',
-      track,
     });
 
-    it('splits a lesson with practice into Learn and Practice, and leaves the rest whole', () => {
-      const mixed = [concept('a', 'learn'), concept('b', 'practice'), concept('c', 'learn')];
-      expect(
-        lessonColumns(mixed, true).map(c => [c.label, c.concepts.map(x => x.conceptId)])
-      ).toEqual([
-        ['Learn', ['a', 'c']],
-        ['Practice', ['b']],
-      ]);
-      expect(lessonColumns(mixed, false)).toEqual([{ label: '', concepts: mixed }]);
-      expect(lessonColumns([concept('a', 'learn')], true)).toEqual([
-        { label: '', concepts: [concept('a', 'learn')] },
-      ]);
-    });
-  });
-
-  describe('moduleHeading', () => {
     it('keeps an authored ordinal and numbers an unnumbered title', () => {
       expect(moduleHeading('5. Our Attention is Sacred', 0)).toBe('5. Our Attention is Sacred');
       expect(moduleHeading('Systems Thinking', 1)).toBe('2. Systems Thinking');
     });
-  });
 
-  it('should reload when route params change', () => {
-    fixture.detectChanges();
-    pathService.getPath.mockClear();
-
-    paramsSubject.next({ pathId: 'another-path' });
-
-    expect(component.pathId).toBe('another-path');
-    expect(pathService.getPath).toHaveBeenCalledWith('another-path');
+    it('splits only a titled lesson with practice', () => {
+      const [first, second] = pathOutline(path);
+      const ids = (steps: { id: string }[]): string[] => steps.map(s => s.id);
+      expect(lessonColumns(first.lessons[0]).map(c => [c.label, ids(c.steps)])).toEqual([
+        ['Learn', ['church-dilemma', 'fct-course']],
+        ['Practice', ['church-dilemma-quiz']],
+      ]);
+      expect(lessonColumns(second.lessons[0]).map(c => c.label)).toEqual(['']);
+    });
   });
 });

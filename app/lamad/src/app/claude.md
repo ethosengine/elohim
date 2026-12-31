@@ -24,9 +24,9 @@ It is a **separate Angular SPA** that lives at **`app/lamad/`**, with its code u
 ```
 
 So `import { ContentService } from '@app/lamad/...'` resolves into *this* SPA, not into
-elohim-app. The host app lazy-loads a handful of lamad components directly
-(`app.routes.ts` imports `@app/lamad/components/content-viewer/...`), and the full lamad
-route tree (`lamad.routes.ts` here) is mounted under `/lamad`.
+elohim-app. The host app's routes load no lamad page: it draws a content record on its own
+`/epr/:id` page with lamad's renderers, and the lamad route tree (`lamad.routes.ts` here) is
+served by this bundle under `/lamad`.
 
 **Why two SPAs?** Lamad is the reference learning client — it can build and run
 standalone (`cd app/lamad && pnpm start`) and is also composed into the federated
@@ -140,23 +140,23 @@ Components live under `components/<name>/`. The route-mounted set (`lamad.routes
 | `LamadHomeComponent` | `/lamad` | Path-centric landing / discovery |
 | `PathOverviewComponent` | `/lamad/path/:pathId` | Path landing page |
 | `PathNavigatorComponent` | `/lamad/path/:pathId/step/:stepIndex` | **The main learning UI** (step navigation) |
-| `ContentViewerComponent` | `/resource/:resourceId` (app-level redirect) | Direct content viewing — lamad redirects to the app-level route since `ContentNode`s are cross-pillar |
+| `LegacyResourceRedirectComponent` | `/lamad/resource/:resourceId` | Old address: hands off to the host app's `/epr/:id`, since `ContentNode`s are cross-pillar |
 | `ContentEditorPageComponent` | `/lamad/resource/:resourceId/edit` | Content editing (guarded) |
-| `LearnerDashboardComponent` | `/lamad/me` | Learner dashboard |
-| `ProfilePageComponent` | `/lamad/human` | Session-human profile management |
-| `GraphExplorerComponent` | `/lamad/explore` | Visual knowledge map (Khan Academy style) |
-| `MeaningMapComponent` | `/lamad/map` | List/card view alternative |
+| `LearnerDashboardComponent` | `/lamad/me` (`/lamad/human` leads here) | Learner dashboard |
+| `MyStreamComponent` | `/lamad/me/stream` | What the person has looked at, kept on their own node |
+| `GraphExplorerComponent` | `/lamad/explore` (`/lamad/map` leads here) | Visual knowledge map (Khan Academy style) |
 | `SearchComponent` | `/lamad/search` | Search interface |
 | `LamadNotFoundComponent` | `/lamad/**` | Pillar-scoped 404 |
 
-Supporting (non-route) components: `concept-card`, `mini-graph`, `path-navigator`,
-`related-concepts-panel`, `affinity-circle`, `attention-flow`, `focused-view-toggle`.
+Supporting (non-route) components: `lesson-view`, `exploration-sidebar`, `path-cover`,
+`concept-card`, `mini-graph`, `related-concepts-panel`, `affinity-circle`, `attention-flow`,
+`focused-view-toggle`, `sync-progress`.
 
 ## Subsystems (each has its own `claude.md` — read it before working there)
 
 | Subsystem | Path | Purpose |
 |-----------|------|---------|
-| **Renderers** | `renderers/` | Content-format → component registry (`RendererRegistryService`, `RendererInitializerService`); `markdown-renderer`, `quiz-renderer`, `gherkin-renderer`, `iframe-renderer`. A format with no registered renderer falls through to the raw-JSON fallback — see CLAUDE.md "core vs extensible formats." |
+| **Renderers** | `renderers/` | Content-format → component registry (`RendererRegistryService`, `RendererInitializerService`); `markdown-renderer`, `gherkin-renderer`, `iframe-renderer`, `path-viewer`; quizzes are drawn by the Sophia plugin in `content-io/plugins/sophia/`. A format with no registered renderer falls through to the raw-JSON fallback — see CLAUDE.md "core vs extensible formats." |
 | **Quiz engine** | `quiz-engine/` | The assessment instruments + scoring (`instruments/`, `services/`, `models/`). Wraps Sophia's Recognition callbacks; session/aggregation/interpretation live here, not in Sophia. |
 | **Content I/O** | `content-io/` | Pluggable import/export plugins (`plugins/`, `interfaces/`, `content-io.module.ts`). |
 | **Parsers** | `parsers/` | Content-body parsing (markdown, gherkin, etc.). |

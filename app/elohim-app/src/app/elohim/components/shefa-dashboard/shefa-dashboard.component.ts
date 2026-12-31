@@ -1,263 +1,247 @@
-import { CommonModule } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import {
+  ChangeDetectionStrategy,
   Component,
-  OnInit,
-  OnDestroy,
-  inject,
-  signal,
   computed,
   CUSTOM_ELEMENTS_SCHEMA,
+  inject,
+  OnDestroy,
+  OnInit,
+  signal,
+  viewChild,
 } from '@angular/core';
 
-// @coverage: 26.7% (2026-02-24)
+import 'elohim-core/register';
 
-import { CUSTODIAN_METRICS, type CustodianMetrics } from '@app/shefa';
+import { CUSTODIAN_METRICS, type CustodianAlert, type CustodianMetrics } from '@app/shefa';
+import { AmountBarComponent } from '@app/shefa/components/shared/amount-bar.component';
 import { SignalsCardComponent } from '@app/shefa/components/signals-card/signals-card.component';
-
-import { CustodianSelectionService } from '../../services/custodian-selection.service';
+import { SHEFA_PAGE_STYLES } from '@app/shefa/utils/page-styles';
+import { count, formatBytes } from '@app/shefa/utils/plain-words';
 
 import { NetworkHealthTabComponent } from './network-health-tab.component';
 
-/** Alert from the Shefa service */
-interface ShefaAlert {
-  readonly custodianId: string;
-  readonly severity: 'warning' | 'critical';
-  readonly category: string;
-  readonly message: string;
-  readonly suggestion?: string;
+type Tab = 'network-health' | 'stewards' | 'alerts';
+type SortBy = 'uptime' | 'speed' | 'reputation';
+type Loaded = 'loading' | 'could-not-load' | 'loaded';
+
+/** One thing the page can say about a steward, or about all of them. */
+interface Measure {
+  label: string;
+  /** Null when nobody measured it. That is not the same as zero. */
+  value: string | null;
 }
 
-/** Recommendation from the Shefa service */
-interface ShefaRecommendation {
-  readonly custodianId: string;
-  readonly category: string;
-  readonly opportunity: string;
-  readonly potentialRevenue?: number;
+interface StewardCard {
+  id: string;
+  answering: boolean;
+  room: { amount: string; percent: number } | null;
+  measured: Measure[];
+  /** "Not measured yet: response time, bandwidth." or empty. */
+  unmeasured: string;
+}
+
+const REFRESH_MS = 30_000;
+/** Fewer stewards than this are not worth ranking or sorting. */
+const ENOUGH_TO_RANK = 3;
+
+/** Every number these records hold starts as 0, and 0 is what an unmeasured one stays. */
+const measured = (n: number, words: (n: number) => string): string | null =>
+  n > 0 ? words(n) : null;
+
+const mean = (all: readonly number[]): number =>
+  all.length === 0 ? 0 : all.reduce((a, b) => a + b, 0) / all.length;
+
+const percent = (n: number): string => `${Math.round(n * 10) / 10}%`;
+
+function stillUnmeasured(measures: readonly Measure[]): string {
+  const names = measures.filter(m => m.value === null).map(m => m.label.toLowerCase());
+  return names.length > 0 ? `Not measured yet: ${names.join(', ')}.` : '';
 }
 
 /**
- * Shefa Dashboard Component
+ * Network health: whether the devices that keep content for each other answer,
+ * where content needs more homes, and what each steward reports about itself.
  *
- * Provides operators with visibility into:
- * - Network health overview
- * - Individual custodian metrics
- * - Alerts and recommendations
- * - Top performers by category
- *
- * Refreshes every 30 seconds for real-time visibility.
+ * Refreshes every 30 seconds.
  */
-
 @Component({
   selector: 'app-shefa-dashboard',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, NetworkHealthTabComponent, SignalsCardComponent],
+  imports: [DatePipe, AmountBarComponent, NetworkHealthTabComponent, SignalsCardComponent],
   templateUrl: './shefa-dashboard.component.html',
   styleUrl: './shefa-dashboard.component.css',
+  styles: [SHEFA_PAGE_STYLES],
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ShefaDashboardComponent implements OnInit, OnDestroy {
   private readonly shefa = inject(CUSTODIAN_METRICS);
-  private readonly selection = inject(CustodianSelectionService);
+  private readonly signalsCard = viewChild(SignalsCardComponent);
+  private readonly households = viewChild(NetworkHealthTabComponent);
 
-  // Expose Math for template use
-  readonly Math = Math;
+  protected readonly count = count;
+  protected readonly tabs: readonly { id: Tab; label: string; testid: string }[] = [
+    { id: 'network-health', label: 'Households', testid: 'tab-network-health' },
+    { id: 'stewards', label: 'Stewards', testid: 'tab-stewards' },
+    { id: 'alerts', label: 'Alerts', testid: 'tab-alerts' },
+  ];
 
-  // Data signals
   readonly allMetrics = signal<CustodianMetrics[]>([]);
-  readonly alerts = signal<ShefaAlert[]>([]);
-  readonly recommendations = signal<ShefaRecommendation[]>([]);
+  readonly metricsState = signal<Loaded>('loading');
+  readonly alerts = signal<CustodianAlert[]>([]);
+  readonly alertsState = signal<Loaded>('loading');
+  readonly updatedAt = signal<Date | null>(null);
+  readonly refreshing = signal(false);
 
-  // Tab state
-  readonly activeTab = signal<
-    'network-health' | 'overview' | 'custodians' | 'alerts' | 'performance'
-  >('network-health');
+  readonly activeTab = signal<Tab>('network-health');
+  readonly sortBy = signal<SortBy>('uptime');
 
-  // Filter state
-  readonly filterByTier = signal<1 | 2 | 3 | 4 | 'all'>('all');
-  readonly sortBy = signal<'health' | 'reputation' | 'capacity' | 'earnings'>('health');
-
-  // Computed values
-  readonly totalCustodians = computed(() => this.allMetrics().length);
-
-  readonly healthyCustodians = computed(
-    () => this.allMetrics().filter(c => c.health.uptimePercent >= 95).length
-  );
-
-  readonly networkUptime = computed(() => {
-    const metrics = this.allMetrics();
-    if (metrics.length === 0) return 0;
-    const sum = metrics.reduce((acc, c) => acc + c.health.uptimePercent, 0);
-    return sum / metrics.length;
+  /** What all the stewards report, taken together. */
+  readonly together = computed<Measure[]>(() => {
+    const all = this.allMetrics();
+    const sum = (of: (m: CustodianMetrics) => number) => all.reduce((n, m) => n + of(m), 0);
+    const times = all.map(m => m.health.responseTimeP95Ms).filter(ms => ms > 0);
+    const dependable = all.filter(m => m.health.uptimePercent >= 95).length;
+    return [
+      { label: 'Dependable stewards', value: `${dependable} of ${all.length}` },
+      {
+        label: 'Average time reachable',
+        value: measured(mean(all.map(m => m.health.uptimePercent)), percent),
+      },
+      {
+        label: 'Content kept',
+        value: measured(
+          sum(m => m.storage.usedBytes),
+          formatBytes
+        ),
+      },
+      { label: 'Slowest answers', value: measured(mean(times), n => `${Math.round(n)} ms`) },
+      {
+        label: 'Active promises',
+        value: measured(
+          sum(m => m.economic.activeCommitments),
+          String
+        ),
+      },
+      {
+        label: 'Bandwidth offered',
+        value: measured(
+          sum(m => m.bandwidth.declaredMbps),
+          n => `${Math.round(n)} Mbps`
+        ),
+      },
+    ];
   });
 
-  readonly avgResponseTime = computed(() => {
-    const metrics = this.allMetrics();
-    if (metrics.length === 0) return 0;
-    const sum = metrics.reduce((acc, c) => acc + c.health.responseTimeP95Ms, 0);
-    return Math.round(sum / metrics.length);
+  readonly togetherMeasured = computed(() => this.together().filter(m => m.value !== null));
+  readonly togetherUnmeasured = computed(() => stillUnmeasured(this.together()));
+
+  readonly canRank = computed(() => this.allMetrics().length >= ENOUGH_TO_RANK);
+
+  /** The stewards in the chosen order; those nobody measured on it come last. */
+  readonly stewards = computed<StewardCard[]>(() => {
+    const best: Record<SortBy, (m: CustodianMetrics) => number> = {
+      uptime: m => m.health.uptimePercent,
+      speed: m => (m.health.responseTimeP95Ms > 0 ? 1 / m.health.responseTimeP95Ms : 0),
+      reputation: m => m.reputation.reputationScore,
+    };
+    const score = best[this.sortBy()];
+    return [...this.allMetrics()].sort((a, b) => score(b) - score(a)).map(asCard);
   });
-
-  readonly totalCommitments = computed(() =>
-    this.allMetrics().reduce((sum, c) => sum + c.economic.activeCommitments, 0)
-  );
-
-  readonly totalStorage = computed(() => {
-    const bytes = this.allMetrics().reduce((sum, c) => sum + c.storage.usedBytes, 0);
-    return this.formatBytes(bytes);
-  });
-
-  readonly totalBandwidth = computed(() => {
-    const sum = this.allMetrics().reduce((acc, c) => acc + c.bandwidth.declaredMbps, 0);
-    return Math.round(sum);
-  });
-
-  // Filtered custodians
-  readonly filteredCustodians = computed(() => {
-    let custodians = [...this.allMetrics()];
-
-    // Filter by tier
-    if (this.filterByTier() !== 'all') {
-      custodians = custodians.filter(c => c.economic.stewardTier === this.filterByTier());
-    }
-
-    // Sort
-    switch (this.sortBy()) {
-      case 'health':
-        custodians.sort((a, b) => b.health.uptimePercent - a.health.uptimePercent);
-        break;
-      case 'reputation':
-        custodians.sort((a, b) => b.reputation.reputationScore - a.reputation.reputationScore);
-        break;
-      case 'capacity':
-        custodians.sort(
-          (a, b) =>
-            b.bandwidth.declaredMbps - a.bandwidth.declaredMbps ||
-            b.storage.totalCapacityBytes - a.storage.totalCapacityBytes
-        );
-        break;
-      case 'earnings':
-        custodians.sort((a, b) => b.economic.monthlyEarnings - a.economic.monthlyEarnings);
-        break;
-    }
-
-    return custodians.slice(0, 20); // Show top 20
-  });
-
-  // Top performers
-  readonly topByHealth = computed(() =>
-    [...this.allMetrics()]
-      .sort((a, b) => b.health.uptimePercent - a.health.uptimePercent)
-      .slice(0, 5)
-  );
-
-  readonly topBySpeed = computed(() =>
-    [...this.allMetrics()]
-      .sort((a, b) => a.health.responseTimeP95Ms - b.health.responseTimeP95Ms)
-      .slice(0, 5)
-  );
-
-  readonly topByReputation = computed(() =>
-    [...this.allMetrics()]
-      .sort((a, b) => b.reputation.reputationScore - a.reputation.reputationScore)
-      .slice(0, 5)
-  );
 
   private refreshInterval: ReturnType<typeof setInterval> | null = null;
 
   ngOnInit(): void {
     void this.loadData();
-
-    // Refresh every 30 seconds
-    this.refreshInterval = setInterval(() => void this.loadData(), 30000);
+    this.refreshInterval = setInterval(() => void this.loadData(), REFRESH_MS);
   }
 
   ngOnDestroy(): void {
-    if (this.refreshInterval) {
-      clearInterval(this.refreshInterval);
+    if (this.refreshInterval) clearInterval(this.refreshInterval);
+  }
+
+  /** Read again everything on the page. */
+  refreshData(): void {
+    void this.loadData();
+    this.signalsCard()?.load();
+    this.households()?.load();
+  }
+
+  /** Read again only what the stewards report. */
+  async loadData(): Promise<void> {
+    this.refreshing.set(true);
+    // One that fails says nothing about the other.
+    const [metrics, alerts] = await Promise.allSettled([
+      this.shefa.getAllMetrics(),
+      this.shefa.getAlerts(),
+    ]);
+    if (metrics.status === 'fulfilled') {
+      this.allMetrics.set(metrics.value);
+      this.metricsState.set('loaded');
+      this.updatedAt.set(new Date());
+    } else if (this.metricsState() !== 'loaded') {
+      this.metricsState.set('could-not-load');
     }
-  }
-
-  private async loadData(): Promise<void> {
-    try {
-      const [allMetrics, alerts, recommendations] = await Promise.all([
-        this.shefa.getAllMetrics(),
-        this.shefa.getAlerts(),
-        this.shefa.getRecommendations(),
-      ]);
-
-      this.allMetrics.set(allMetrics);
-      this.alerts.set(alerts);
-      this.recommendations.set(recommendations);
-    } catch {
-      // Metrics load failure is non-critical - dashboard will show empty state
+    if (alerts.status === 'fulfilled') {
+      this.alerts.set(alerts.value);
+      this.alertsState.set('loaded');
+    } else if (this.alertsState() !== 'loaded') {
+      this.alertsState.set('could-not-load');
     }
+    this.refreshing.set(false);
   }
 
-  // Helper methods
-  formatBytes(bytes: number): string {
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let size = bytes;
-    let unitIndex = 0;
-
-    while (size >= 1024 && unitIndex < units.length - 1) {
-      size /= 1024;
-      unitIndex++;
-    }
-
-    return `${size.toFixed(2)} ${units[unitIndex]}`;
-  }
-
-  formatPercentage(value: number, decimals = 1): string {
-    return `${value.toFixed(decimals)}%`;
-  }
-
-  getHealthClass(uptime: number): string {
-    if (uptime >= 99) return 'health-excellent';
-    if (uptime >= 95) return 'health-good';
-    if (uptime >= 90) return 'health-warning';
-    return 'health-critical';
-  }
-
-  getHealthLabel(uptime: number): string {
-    if (uptime >= 99) return 'Excellent';
-    if (uptime >= 95) return 'Good';
-    if (uptime >= 90) return 'Warning';
-    return 'Critical';
-  }
-
-  getTierLabel(tier: number): string {
-    const labels: Record<number, string> = {
-      1: 'Caretaker',
-      2: 'Curator',
-      3: 'Expert',
-      4: 'Pioneer',
-    };
-    return labels[tier] || 'Unknown';
-  }
-
-  getAlertIcon(severity: string): string {
-    return severity === 'critical' ? 'report' : 'warning';
-  }
-
-  setActiveTab(tab: 'network-health' | 'overview' | 'custodians' | 'alerts' | 'performance'): void {
+  setActiveTab(tab: Tab): void {
     this.activeTab.set(tab);
   }
 
-  onTierFilterChange(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value as '1' | '2' | '3' | '4' | 'all';
-    this.filterByTier.set(value === 'all' ? 'all' : (Number(value) as 1 | 2 | 3 | 4));
-  }
-
   onSortByChange(event: Event): void {
-    const value = (event.target as HTMLSelectElement).value as
-      | 'health'
-      | 'reputation'
-      | 'capacity'
-      | 'earnings';
-    this.sortBy.set(value);
+    this.sortBy.set((event.target as HTMLSelectElement).value as SortBy);
   }
 
-  refreshData(): void {
-    void this.loadData();
+  /** The node writes the steward's key into its message. A person reads "This steward". */
+  alertWords({ message, custodianId }: CustodianAlert): string {
+    return message.replace(`Custodian ${custodianId}`, 'This steward');
   }
+}
+
+function asCard({
+  custodianId,
+  health,
+  storage,
+  bandwidth,
+  computation,
+  reputation,
+}: CustodianMetrics): StewardCard {
+  const measures: Measure[] = [
+    { label: 'Time reachable', value: measured(health.uptimePercent, percent) },
+    {
+      label: 'Slowest answers',
+      value: measured(health.responseTimeP95Ms, n => `${Math.round(n)} ms`),
+    },
+    {
+      label: 'Bandwidth offered',
+      value: measured(bandwidth.declaredMbps, n => `${Math.round(n)} Mbps`),
+    },
+    { label: 'Processor in use', value: measured(computation.cpuUsagePercent, percent) },
+    { label: 'Memory in use', value: measured(computation.memoryUsagePercent, percent) },
+    {
+      label: 'Reputation',
+      value: measured(reputation.reputationScore, n => `${Math.round(n)} of 100`),
+    },
+  ];
+  return {
+    id: custodianId,
+    answering: health.availability,
+    room:
+      storage.totalCapacityBytes > 0
+        ? {
+            amount: `${formatBytes(storage.usedBytes)} kept, ${formatBytes(storage.freeBytes)} free`,
+            percent: storage.utilizationPercent,
+          }
+        : null,
+    measured: measures.filter(m => m.value !== null),
+    unmeasured: stillUnmeasured(measures),
+  };
 }

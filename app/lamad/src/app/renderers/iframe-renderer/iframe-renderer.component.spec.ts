@@ -67,7 +67,7 @@ describe('IframeRendererComponent', () => {
 
       // Empty URL results in error, not a safeUrl
       expect(component.safeUrl).toBeNull();
-      expect(component.errorMessage).toBe('No content URL available');
+      expect(component.errorMessage).toBe('Its record does not say where the app is.');
       expect(component.loading).toBe(false);
     });
 
@@ -81,7 +81,7 @@ describe('IframeRendererComponent', () => {
 
       // Invalid content (not Html5AppContent or URL string) results in error
       expect(component.safeUrl).toBeNull();
-      expect(component.errorMessage).toBe('No content URL available');
+      expect(component.errorMessage).toBe('Its record does not say where the app is.');
     });
   });
 
@@ -455,7 +455,7 @@ describe('IframeRendererComponent', () => {
 
       component.onIframeError();
 
-      expect(component.errorMessage).toBe('Failed to load application');
+      expect(component.errorMessage).toContain('could not reach it');
       expect(component.loading).toBe(false);
     });
 
@@ -473,6 +473,60 @@ describe('IframeRendererComponent', () => {
       });
 
       expect(component.errorMessage).toBeNull();
+    });
+  });
+
+  describe('an app that is slow or not there', () => {
+    const app = { slug: 'evolution-of-trust', entryPoint: 'index.html' };
+    const panel = (): HTMLElement | null =>
+      fixture.nativeElement.querySelector('elohim-state-panel');
+    const ways = (): string[] =>
+      [...fixture.nativeElement.querySelectorAll('elohim-state-panel [slot="action"]')].map(
+        (el: Element) => `${el.textContent?.trim()} ${el.getAttribute('href') ?? ''}`.trim()
+      );
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('offers a way out after ten seconds, and nothing of the kind before', () => {
+      vi.useFakeTimers();
+      fixture.componentRef.setInput(
+        'node',
+        createHtml5AppNode({ ...app, fallbackUrl: 'https://ncase.me/trust/' })
+      );
+      fixture.detectChanges();
+      expect(panel()?.getAttribute('state')).toBe('loading');
+      expect(ways()).toEqual([]);
+
+      vi.advanceTimersByTime(10_000);
+      fixture.detectChanges();
+      expect(panel()?.textContent).toContain('This is taking a while');
+      expect(ways()).toEqual(['Try again', 'Open it in a new tab https://ncase.me/trust/']);
+    });
+
+    it('never offers a sealed app at our own address', () => {
+      vi.useFakeTimers();
+      fixture.componentRef.setInput(
+        'node',
+        createHtml5AppNode(app, { securityPolicy: { sandbox: ['allow-scripts'] } })
+      );
+      fixture.detectChanges();
+      vi.advanceTimersByTime(10_000);
+      fixture.detectChanges();
+      expect(ways()).toEqual(['Try again']);
+    });
+
+    it('says so when the frame loaded an error page instead of the app', async () => {
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 404 }));
+      fixture.componentRef.setInput('node', createHtml5AppNode(app));
+      fixture.detectChanges();
+      component.onIframeLoad();
+      await vi.waitFor(() => expect(component.loading).toBe(false));
+      fixture.detectChanges();
+      expect(panel()?.getAttribute('state')).toBe('could-not-load');
+      expect(panel()?.textContent).toContain('does not hold its files');
     });
   });
 });

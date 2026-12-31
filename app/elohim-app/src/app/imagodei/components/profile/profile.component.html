@@ -1,332 +1,277 @@
-<div class="profile-container">
-  <div class="profile-card">
-    <!-- Header -->
-    <div class="profile-header">
-      <button type="button" class="back-button" (click)="goBack()">
-        <elohim-icon name="arrow_back"></elohim-icon>
-        Back
+<div class="page el-page el-page--reading">
+  <elohim-page-header>
+    <h1 slot="heading">Your profile</h1>
+    <p slot="purpose">Who you are here, where your account lives, and what is kept about you.</p>
+    @if (canEdit() && profile() && !isEditing()) {
+      <button type="button" slot="actions" data-primary (click)="startEditing()">
+        <elohim-icon name="edit"></elohim-icon>
+        Edit profile
       </button>
-      <h1>Your Profile</h1>
-    </div>
-
-    <!-- Loading State -->
-    @if (isLoading()) {
-      <div class="loading-state">
-        <span class="spinner"></span>
-        <span>Loading profile...</span>
-      </div>
     }
+  </elohim-page-header>
 
-    <!-- Success Message -->
-    @if (successMessage()) {
-      <output class="success-banner">
-        <span class="success-icon"><elohim-icon name="check"></elohim-icon></span>
-        <span>{{ successMessage() }}</span>
-        <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
-      </output>
+  <output class="announce">
+    @if (successMessage(); as message) {
+      <span class="notice good">{{ message }}</span>
     }
+  </output>
 
-    <!-- Error Display -->
-    @if (error()) {
-      <div class="error-banner" role="alert">
-        <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
-        <span>{{ error() }}</span>
-        <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
-      </div>
-    }
+  @if (error(); as message) {
+    <p class="notice problem" role="alert">{{ message }}</p>
+  }
 
-    <!-- Profile Content -->
-    @if (!isLoading()) {
-      <!-- View Mode -->
-      @if (!isEditing()) {
-        <!-- Profile Header (always visible) -->
-        <app-profile-header
-          [displayName]="displayName()"
-          [mode]="mode()"
-          [profile]="profile()"
-          [did]="did()"
-          [canEdit]="canEdit()"
-          (editProfile)="startEditing()"
+  @if (isEditing()) {
+    <form class="panel" (ngSubmit)="saveProfile()">
+      <div class="field">
+        <label for="displayName">Your name</label>
+        <input
+          id="displayName"
+          type="text"
+          autocomplete="name"
+          [(ngModel)]="form.displayName"
+          name="displayName"
+          required
+          maxlength="50"
+          [disabled]="isSaving()"
         />
+      </div>
 
-        <!-- Tab Navigation -->
-        <div class="tab-bar" role="tablist" aria-label="Profile sections">
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            [class.active]="activeTab() === 'identity'"
-            [attr.aria-selected]="activeTab() === 'identity'"
-            (click)="selectTab('identity')"
-          >
-            <span class="material-icons tab-icon" aria-hidden="true">person</span>
-            Identity
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            [class.active]="activeTab() === 'network'"
-            [attr.aria-selected]="activeTab() === 'network'"
-            (click)="selectTab('network')"
-          >
-            <span class="material-icons tab-icon" aria-hidden="true">lan</span>
-            Network
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="tab"
-            [class.active]="activeTab() === 'data'"
-            [attr.aria-selected]="activeTab() === 'data'"
-            (click)="selectTab('data')"
-          >
-            <span class="material-icons tab-icon" aria-hidden="true">shield</span>
-            Data & Privacy
-          </button>
-        </div>
+      <div class="field">
+        <label for="bio">About you</label>
+        <textarea
+          id="bio"
+          [(ngModel)]="form.bio"
+          name="bio"
+          rows="4"
+          maxlength="500"
+          [disabled]="isSaving()"
+        ></textarea>
+      </div>
 
-        <!-- Tab Panels -->
+      <div class="field">
+        <label for="affinities">Interests</label>
+        <input
+          id="affinities"
+          type="text"
+          [(ngModel)]="form.affinities"
+          name="affinities"
+          aria-describedby="affinities-hint"
+          [disabled]="isSaving()"
+        />
+        <span id="affinities-hint" class="quiet">Put a comma between each one.</span>
+      </div>
 
-        <!-- Identity Tab -->
-        @if (activeTab() === 'identity') {
-          <div class="tab-panel" role="tabpanel" aria-label="Identity">
-            @if (profile(); as p) {
-              <app-profile-identity-section [profile]="p" />
-            }
+      <div class="field">
+        <label for="location">Where you are</label>
+        <input
+          id="location"
+          type="text"
+          [(ngModel)]="form.location"
+          name="location"
+          maxlength="100"
+          [disabled]="isSaving()"
+        />
+      </div>
 
-            <!-- Featured Discovery Badges -->
-            @if (featuredDiscoveryResults().length > 0) {
-              <div class="featured-discoveries">
-                <span class="section-title">Discoveries</span>
-                <div class="hex-badge-strip">
-                  @for (result of featuredDiscoveryResults(); track result.id) {
+      <fieldset>
+        <legend>Who can see your profile</legend>
+        @for (option of reachOptions; track option.value) {
+          <label class="choice">
+            <input
+              type="radio"
+              [(ngModel)]="form.profileReach"
+              name="profileReach"
+              [value]="option.value"
+              [disabled]="isSaving()"
+            />
+            <span>
+              {{ option.label }}
+              <span class="quiet">– {{ option.description }}</span>
+            </span>
+          </label>
+        }
+      </fieldset>
+
+      <div class="actions">
+        <button
+          type="submit"
+          class="button primary"
+          [disabled]="isSaving() || !form.displayName.trim()"
+        >
+          {{ isSaving() ? 'Saving' : 'Save changes' }}
+        </button>
+        <button type="button" class="button" (click)="cancelEditing()" [disabled]="isSaving()">
+          Cancel
+        </button>
+      </div>
+    </form>
+  } @else if (isLoading() && !profile()) {
+    <elohim-state-panel state="loading">
+      <h2 slot="heading">Fetching your profile</h2>
+    </elohim-state-panel>
+  } @else {
+    <app-profile-header
+      [displayName]="displayName()"
+      [mode]="mode()"
+      [profile]="profile()"
+      [did]="did()"
+    />
+
+    <elohim-subnav label="Parts of your profile" tabs>
+      @for (tab of tabs; track tab.id) {
+        <button
+          type="button"
+          role="tab"
+          [id]="'profile-tab-' + tab.id"
+          aria-controls="profile-panel"
+          [attr.aria-selected]="activeTab() === tab.id"
+          (click)="selectTab(tab.id)"
+        >
+          {{ tab.label }}
+        </button>
+      }
+    </elohim-subnav>
+
+    <div
+      id="profile-panel"
+      class="parts"
+      role="tabpanel"
+      [attr.aria-labelledby]="'profile-tab-' + activeTab()"
+    >
+      @switch (activeTab()) {
+        @case ('identity') {
+          @if (profile(); as p) {
+            <app-profile-identity-section [profile]="p" />
+          } @else {
+            <elohim-state-panel state="could-not-load" (retry)="loadProfile()">
+              <h2 slot="heading">We couldn't load your profile</h2>
+              <p>Nothing you wrote has been lost. We just can't show it right now.</p>
+            </elohim-state-panel>
+          }
+
+          @if (featuredDiscoveryResults().length > 0) {
+            <section class="part" aria-labelledby="featured-heading">
+              <h2 id="featured-heading">What you chose to show</h2>
+              <ul class="plain row">
+                @for (result of featuredDiscoveryResults(); track result.id) {
+                  <li>
                     <button
                       type="button"
-                      class="hex-badge"
+                      class="button"
                       [style.--badge-color]="getBadgeColor(result)"
-                      [title]="result.displayString"
+                      [attr.aria-label]="result.displayString"
                       [disabled]="!result.contentNodeId"
                       (click)="
                         result.contentNodeId ? navigateToResource(result.contentNodeId) : null
                       "
                       data-testid="hex-badge"
                     >
-                      <span class="hex-badge__icon">
-                        <elohim-icon [attr.name]="getDiscoveryCategoryIcon(result)"></elohim-icon>
-                      </span>
-                      <span class="hex-badge__label">{{ result.shortDisplay }}</span>
+                      <elohim-icon [attr.name]="getDiscoveryCategoryIcon(result)"></elohim-icon>
+                      {{ result.shortDisplay }}
                     </button>
-                  }
-                </div>
-              </div>
-            }
+                  </li>
+                }
+              </ul>
+            </section>
+          }
 
-            <app-profile-discovery-section
-              [results]="allDiscoveryResults()"
-              (navigateToDiscovery)="navigateToDiscovery()"
-            />
+          <app-profile-discovery-section
+            [results]="allDiscoveryResults()"
+            (navigateToDiscovery)="navigateToDiscovery()"
+          />
 
-            @if (isNetworkUser()) {
-              <app-profile-attestations-section [attestations]="attestations()" />
-            } @else {
-              @if (attestations().length === 0) {
-                <div class="empty-state-card">
-                  <span class="material-icons empty-state-icon" aria-hidden="true">verified</span>
-                  <p>Join the network to earn attestations and build your reputation.</p>
-                  <a routerLink="/identity/register" class="btn btn-secondary">Join Network</a>
-                </div>
-              }
-            }
+          <app-profile-attestations-section [attestations]="attestations()" />
 
-            <!-- Contextual Links -->
-            <div class="context-links-section">
-              <span class="section-title">Manage in Context</span>
-              <div class="context-links">
-                <a routerLink="/shefa" class="context-link">
-                  <span class="context-icon material-icons" aria-hidden="true">memory</span>
-                  <div class="context-info">
-                    <strong>Compute & Nodes</strong>
-                    <span>Manage your stewarded compute resources and infrastructure tokens</span>
-                  </div>
-                  <span class="material-icons" aria-hidden="true">chevron_right</span>
-                </a>
-                <a [attr.href]="lamadProfileHref" class="context-link">
-                  <span class="context-icon material-icons" aria-hidden="true">school</span>
-                  <div class="context-info">
-                    <strong>Learning Profile</strong>
-                    <span>View your learning paths, progress, and achievements</span>
-                  </div>
-                  <span class="material-icons" aria-hidden="true">chevron_right</span>
-                </a>
-              </div>
-            </div>
-          </div>
+          <section class="part" aria-labelledby="elsewhere-heading">
+            <h2 id="elsewhere-heading">Kept in other places</h2>
+            <ul class="plain">
+              <li>
+                <a [attr.href]="lamadProfileHref">Your learning</a>
+                <p class="quiet">The paths you are on and what you have finished.</p>
+              </li>
+              <li>
+                <a routerLink="/shefa/devices">Your devices</a>
+                <p class="quiet">What your devices share with others, and what they use.</p>
+              </li>
+              <li>
+                <a routerLink="/account">Your account</a>
+                <p class="quiet">How you sign in, and what to do if you lose a device.</p>
+              </li>
+            </ul>
+          </section>
         }
 
-        <!-- Network Tab -->
-        @if (activeTab() === 'network') {
-          <div class="tab-panel" role="tabpanel" aria-label="Network">
-            <app-profile-agency-section
-              [agencyInfo]="agencyInfo()"
-              [agencyState]="agencyState()"
-              [connectionStatus]="connectionStatus()"
-              [canUpgrade]="canUpgrade()"
-              [nextStageInfo]="nextStageInfo()"
-              [nextStageLabel]="nextStageLabel()"
-              [isTauriApp]="isTauriApp()"
-              [graduationStatus]="graduationStatus()"
-              [graduationError]="graduationError()"
-              [isGraduationEligible]="isGraduationEligible()"
-              (confirmGraduation)="confirmGraduation($event)"
-            />
+        @case ('network') {
+          <app-profile-agency-section
+            [agencyInfo]="agencyInfo()"
+            [agencyState]="agencyState()"
+            [connectionStatus]="connectionStatus()"
+            [canUpgrade]="canUpgrade()"
+            [nextStageInfo]="nextStageInfo()"
+            [isTauriApp]="isTauriApp()"
+            [graduationStatus]="graduationStatus()"
+            [graduationError]="graduationError()"
+            [isGraduationEligible]="isGraduationEligible()"
+            (confirmGraduation)="confirmGraduation($event)"
+          />
 
-            @if (mode() === 'hosted' && hostingAccount(); as acct) {
+          @if (mode() === 'hosted') {
+            @if (hostingAccount(); as acct) {
               <app-profile-hosting-section
                 [account]="acct"
                 [doorwayUrl]="activeDoorway()?.url ?? null"
               />
+            } @else if (hostingFailed()) {
+              <elohim-state-panel state="could-not-load" compact (retry)="loadHostingAccount()">
+                <h2 slot="heading">We couldn't load your use of the doorway</h2>
+                <p>So we can't say how much room you have used or have left.</p>
+              </elohim-state-panel>
             }
+          }
 
-            @if (isNetworkUser()) {
-              <app-profile-doorways-section
-                [doorways]="registeredDoorways()"
-                [activeDoorwayId]="activeDoorway()?.id ?? null"
-                [identityMode]="mode()"
-                [registrationContext]="doorwayRegistrationContext()"
-                (setAsPrimary)="setDoorwayAsPrimary($event)"
-                (validateDoorway)="validateDoorway($event)"
-                (addDoorway)="addDoorway($event)"
-              />
+          @if (isNetworkUser()) {
+            <app-profile-doorways-section
+              [doorways]="registeredDoorways()"
+              [activeDoorwayId]="activeDoorway()?.id ?? null"
+              [identityMode]="mode()"
+              [registrationContext]="doorwayRegistrationContext()"
+              [check]="doorwayCheck()"
+              (setAsPrimary)="setDoorwayAsPrimary($event)"
+              (validateDoorway)="validateDoorway($event)"
+              (addDoorway)="addDoorway($event)"
+              (dismissCheck)="clearDoorwayCheck()"
+            />
+          } @else {
+            <elohim-state-panel state="empty" compact>
+              <h2 slot="heading">You are not using a doorway</h2>
+              <p>
+                With an account at a doorway, your progress is saved and you can sign in from any
+                device.
+              </p>
+              <a slot="action" routerLink="/identity/register">Create an account</a>
+            </elohim-state-panel>
+          }
 
-              <app-profile-network-section
-                [agencyState]="agencyState()"
-                [connectionStatus]="connectionStatus()"
-                [edgeNodeInfo]="edgeNodeInfo()"
-                (reconnect)="reconnect()"
-              />
-            } @else {
-              <div class="empty-state-card">
-                <span class="material-icons empty-state-icon" aria-hidden="true">cloud_off</span>
-                <p>Connect to a doorway to view your network details and manage connections.</p>
-                <a routerLink="/identity/register" class="btn btn-secondary">Join Network</a>
-              </div>
-            }
-          </div>
+          <app-profile-network-section
+            [agencyState]="agencyState()"
+            [connectionStatus]="connectionStatus()"
+            [edgeNodeInfo]="edgeNodeInfo()"
+            [mode]="mode()"
+            [notHostedHere]="notHostedHere()"
+            (reconnect)="reconnect()"
+          />
         }
 
-        <!-- Data & Privacy Tab -->
-        @if (activeTab() === 'data') {
-          <div class="tab-panel" role="tabpanel" aria-label="Data and Privacy">
-            <app-profile-data-section
-              [isAuthenticated]="isAuthenticated()"
-              [hostingCost]="identityState().hostingCost"
-              [nodeOperatorIncome]="identityState().nodeOperatorIncome"
-              [keyBackup]="identityState().keyBackup"
-              (exportData)="exportData()"
-            />
-          </div>
+        @case ('data') {
+          <app-profile-data-section
+            [isAuthenticated]="isAuthenticated()"
+            [nodeOperatorIncome]="identityState().nodeOperatorIncome"
+            [keyBackup]="identityState().keyBackup"
+            [exportState]="exportState()"
+            (exportData)="exportData()"
+          />
         }
       }
-
-      <!-- Edit Mode -->
-      @if (isEditing()) {
-        <form class="profile-edit" (ngSubmit)="saveProfile()">
-          <div class="form-group">
-            <label for="displayName">Display Name *</label>
-            <input
-              id="displayName"
-              type="text"
-              [(ngModel)]="form.displayName"
-              name="displayName"
-              required
-              maxlength="50"
-              [disabled]="isSaving()"
-            />
-          </div>
-
-          <div class="form-group">
-            <label for="bio">Bio</label>
-            <textarea
-              id="bio"
-              [(ngModel)]="form.bio"
-              name="bio"
-              rows="3"
-              maxlength="500"
-              [disabled]="isSaving()"
-            ></textarea>
-          </div>
-
-          <div class="form-group">
-            <label for="affinities">Interests</label>
-            <input
-              id="affinities"
-              type="text"
-              [(ngModel)]="form.affinities"
-              name="affinities"
-              placeholder="philosophy, technology, community..."
-              [disabled]="isSaving()"
-            />
-            <span class="hint">Comma-separated</span>
-          </div>
-
-          <div class="form-group">
-            <label for="location">Location</label>
-            <input
-              id="location"
-              type="text"
-              [(ngModel)]="form.location"
-              name="location"
-              maxlength="100"
-              [disabled]="isSaving()"
-            />
-          </div>
-
-          <div class="form-group">
-            <fieldset class="reach-options">
-              <legend class="form-label">Visibility</legend>
-              @for (option of reachOptions; track option.value) {
-                <label class="reach-option" [class.selected]="form.profileReach === option.value">
-                  <input
-                    type="radio"
-                    [(ngModel)]="form.profileReach"
-                    name="profileReach"
-                    [value]="option.value"
-                    [disabled]="isSaving()"
-                  />
-                  <div class="reach-content">
-                    <strong>{{ option.label }}</strong>
-                    <span>{{ option.description }}</span>
-                  </div>
-                </label>
-              }
-            </fieldset>
-          </div>
-
-          <div class="form-actions">
-            <button
-              type="button"
-              class="btn btn-secondary"
-              (click)="cancelEditing()"
-              [disabled]="isSaving()"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              class="btn btn-primary"
-              [disabled]="isSaving() || !form.displayName.trim()"
-            >
-              @if (isSaving()) {
-                <span class="spinner"></span>
-                Saving...
-              } @else {
-                Save Changes
-              }
-            </button>
-          </div>
-        </form>
-      }
-    }
-  </div>
+    </div>
+  }
 </div>

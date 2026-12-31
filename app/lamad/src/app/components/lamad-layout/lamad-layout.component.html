@@ -1,8 +1,12 @@
+<!-- In the document, not inside the bar: the doorway's page-info chip takes the place after it. -->
+<nav aria-label="Page shortcuts">
+  <a href="#main-content" class="skip-link" (click)="skipToMain($event)">Skip to main content</a>
+</nav>
+
 <elohim-navigator
   class="bar"
   context="lamad"
-  skip-to="main-content"
-  [showSearch]="true"
+  [showSearch]="!isSearchPage"
   [contextApps]="navigatorApps"
   [identityRoutes]="navigatorIdentityRoutes"
   [isAuthenticated]="signedIn()"

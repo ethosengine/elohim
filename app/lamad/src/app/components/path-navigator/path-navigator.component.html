@@ -1,385 +1,307 @@
 <div
-  class="path-player-container focused-view-container"
+  class="path-player-container"
   [class.sidebar-collapsed]="!sidebarOpen"
   [class.focused-view-active]="isFocusedView"
-  [class.explore-closed]="!explorationOpen"
+  [class.focused-activity]="isFocusedView && !isProse()"
   data-testid="path-navigator"
 >
-  <!-- Mobile Sidebar Backdrop - click to dismiss -->
-  @if (sidebarOpen) {
-    <div
-      class="sidebar-backdrop"
-      (click)="toggleSidebar()"
-      (keydown.escape)="toggleSidebar()"
-      tabindex="-1"
-    ></div>
-  }
-
-  <!-- PATH TOOLING: Lesson rail (sticky on desktop, off-canvas below 1024px) -->
-  <aside class="path-sidebar">
-    <div class="sidebar-header">
-      <a [routerLink]="['/path', pathId]" class="back-link" data-testid="path-nav-back-overview">
-        <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
-        Back to Overview
-      </a>
-
-      <!-- Lesson/Module Title -->
-      @if (lessonContext) {
-        @let heading = sidebarHeading();
-        <div class="lesson-title-wrapper">
-          @if (heading.kicker) {
-            <span class="lesson-context">{{ heading.kicker }}</span>
-          }
-          <h2 class="lesson-title">{{ heading.title }}</h2>
-          @if (heading.sub) {
-            <span class="lesson-section">{{ heading.sub }}</span>
-          }
-        </div>
-        <div class="lesson-progress">
-          <div class="lesson-progress-bar">
-            <div class="lesson-progress-fill" [style.width.%]="getLessonProgressPercentage()"></div>
-          </div>
-          <span class="lesson-progress-text">
-            {{ lessonContext.currentConceptIndex + 1 }} /
-            {{ lessonContext.concepts.length }}
-          </span>
-        </div>
-      } @else {
-        <div class="path-title-wrapper">
-          <h2 class="path-title">{{ path?.title }}</h2>
-          <span class="path-progress-text">{{ getProgressPercentage() }}%</span>
-        </div>
+  @if (state !== 'ready') {
+    <div class="state-column el-page">
+      @if (state !== 'loading') {
+        <h1 class="state-title">{{ path?.title ?? 'Learning path' }}</h1>
       }
-    </div>
-
-    <nav class="sidebar-nav" aria-label="Lesson navigation">
-      <!-- Lesson Concepts (focused view) -->
-      @if (lessonContext && lessonContext.concepts.length > 0) {
-        <ul class="concept-list">
-          @for (concept of lessonContext.concepts; track concept.conceptId) {
-            <li
-              class="concept-item"
-              [class.current]="concept.isCurrent"
-              [class.completed]="concept.isCompleted"
-            >
-              <button
-                type="button"
-                (click)="goToConcept(concept.index)"
-                class="concept-link"
-                [title]="concept.title"
-              >
-                <span class="status-icon">
-                  @if (concept.isCompleted) {
-                    <span class="checkmark">
-                      <elohim-icon name="check" label="Done"></elohim-icon>
-                    </span>
-                  } @else if (concept.isCurrent) {
-                    <span class="current-indicator">
-                      <elohim-icon name="chevron_right" label="You are here"></elohim-icon>
-                    </span>
-                  } @else {
-                    <span class="circle">
-                      <elohim-icon name="radio_button_unchecked"></elohim-icon>
-                    </span>
-                  }
-                </span>
-                <span class="concept-icon">
-                  <elohim-icon [attr.name]="concept.icon"></elohim-icon>
-                </span>
-                <span class="concept-label">{{ concept.title }}</span>
-              </button>
-            </li>
+      <elohim-state-panel
+        [attr.state]="state === 'no-such-step' ? 'empty' : state"
+        (retry)="tryAgain()"
+      >
+        @switch (state) {
+          @case ('loading') {
+            <h2 slot="heading">Opening this step</h2>
           }
-        </ul>
-      }
-    </nav>
-
-    <!-- Desktop collapse toggle -->
-    <button
-      type="button"
-      class="sidebar-collapse-btn"
-      (click)="toggleSidebar()"
-      aria-label="Collapse sidebar"
-      data-testid="path-nav-sidebar-collapse"
-    >
-      <span class="collapse-icon">
-        <elohim-icon name="keyboard_double_arrow_left"></elohim-icon>
-      </span>
-    </button>
-  </aside>
-
-  <!-- Desktop expand toggle (shown when collapsed) -->
-  <button
-    type="button"
-    class="sidebar-expand-btn"
-    *ngIf="!sidebarOpen"
-    (click)="toggleSidebar()"
-    aria-label="Expand sidebar"
-  >
-    <span class="expand-icon"><elohim-icon name="keyboard_double_arrow_right"></elohim-icon></span>
-  </button>
-
-  <!-- MAIN CONTENT AREA -->
-  <main class="main-content" id="main-content">
-    <!-- Loading State -->
-    @if (isLoading) {
-      <div class="loading-state">
-        <div class="loading-spinner"></div>
-        <p>Loading journey...</p>
-      </div>
-    }
-
-    <!-- Error State -->
-    @if (error) {
-      <div class="error-state">
-        <h2>Unable to load step</h2>
-        <p>{{ error }}</p>
-        <button
-          type="button"
-          class="btn btn-primary"
-          (click)="goToPathOverview()"
-          data-testid="path-nav-error-back"
-        >
-          Back to Path Overview
-        </button>
-      </div>
-    }
-
-    <!-- Content -->
-    @if (!isLoading && !error && stepView) {
-      <!-- PATH TOOLING: Breadcrumb bar (sticky). Hamburger lives here below 1024px. -->
-      <nav class="breadcrumbs main-breadcrumbs" aria-label="Breadcrumb navigation">
-        <button
-          type="button"
-          class="sidebar-toggle"
-          (click)="toggleSidebar()"
-          aria-label="Toggle Navigation"
-          [attr.aria-expanded]="sidebarOpen"
-          data-testid="path-nav-sidebar-toggle"
-        >
-          <svg
-            class="icon"
-            viewBox="0 0 20 20"
-            width="18"
-            height="18"
-            aria-hidden="true"
-            focusable="false"
-          >
-            @if (sidebarOpen) {
-              <path
-                d="M5 5l10 10M15 5L5 15"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-              />
-            } @else {
-              <path
-                d="M3 5h14M3 10h14M3 15h14"
-                stroke="currentColor"
-                stroke-width="1.8"
-                stroke-linecap="round"
-              />
-            }
-          </svg>
-        </button>
-        <div class="breadcrumb-trail">
-          <a routerLink="/" data-testid="path-nav-breadcrumb-home">Territory</a>
-          <span class="separator">/</span>
-          <a [routerLink]="['/path', pathId]" data-testid="path-nav-breadcrumb-path">
-            {{ path?.title }}
+          @case ('no-such-step') {
+            <h2 slot="heading">This path has no such step</h2>
+            <p>
+              It has {{ getTotalSteps() }} steps, and this address asks for one that is not there.
+            </p>
+          }
+          @case ('not-permitted') {
+            <h2 slot="heading">This path is not open to you yet</h2>
+            <p>
+              Its steward has kept it to a smaller circle.
+              @if (!isSignedIn) {
+                If you are part of it, sign in to open the path.
+              }
+            </p>
+          }
+          @default {
+            <h2 slot="heading">We couldn't load this path</h2>
+            <p>It may not exist here, or the connection may have failed.</p>
+          }
+        }
+        @if (state === 'not-permitted' && !isSignedIn) {
+          <a slot="action" [attr.href]="signInHref">Sign in</a>
+        }
+        @if (state === 'no-such-step') {
+          <a slot="action" [routerLink]="['/path', pathId]" data-testid="path-nav-error-back">
+            See this path's steps
           </a>
-          @for (crumb of contextCrumbs(); track $index) {
-            <span class="separator mid">/</span>
-            <span class="crumb">{{ crumb }}</span>
-          }
-          <span class="separator">/</span>
-          <span class="crumb current">{{ stepView.step.stepTitle }}</span>
-        </div>
-        <div class="breadcrumb-tools">
+        } @else if (state !== 'loading') {
+          <a slot="action" routerLink="/" data-testid="path-nav-error-back">All learning paths</a>
+        }
+      </elohim-state-panel>
+    </div>
+  } @else if (step && lesson && path) {
+    @if (sidebarOpen) {
+      <div class="sidebar-backdrop" (click)="toggleSidebar()" aria-hidden="true"></div>
+    }
+
+    <!-- The lesson's steps: a column from 1024px, a drawer below it. -->
+    <aside
+      id="lesson-steps"
+      class="path-sidebar"
+      aria-label="Lesson steps"
+      [attr.inert]="sidebarOpen && !isFocusedView ? null : ''"
+    >
+      <div class="sidebar-header">
+        <div class="sidebar-top">
+          <a
+            [routerLink]="['/path', pathId]"
+            class="back-link"
+            data-testid="path-nav-back-overview"
+          >
+            <elohim-icon name="arrow_back"></elohim-icon>
+            All steps
+          </a>
           <button
             type="button"
-            class="explore-reopen"
-            (click)="explorationOpen = true"
-            aria-label="Open the explore panel"
+            class="icon-button"
+            (click)="toggleSidebar()"
+            aria-label="Close the list of steps"
+            data-testid="path-nav-sidebar-collapse"
+          >
+            <elohim-icon name="close"></elohim-icon>
+          </button>
+        </div>
+        @if (!lesson.isChapter) {
+          <p class="lesson-chapter">{{ chapter?.title }}</p>
+        }
+        <h2 class="lesson-title">{{ lessonTitle() }}</h2>
+        @if (openInLesson() > 0) {
+          <p class="lesson-progress">{{ readInLesson() }} of {{ openInLesson() }} read</p>
+        }
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Steps in this lesson">
+        <ol class="step-list">
+          @for (item of lesson.steps; track item.index) {
+            <li>
+              <a
+                class="step-link"
+                [routerLink]="['/path', pathId, 'step', item.index]"
+                [attr.aria-current]="item === step ? 'step' : null"
+              >
+                <elohim-icon class="step-kind" [attr.name]="iconOf(item)"></elohim-icon>
+                <span class="step-words">
+                  <span>{{ nameOf(item) }}</span>
+                  @if (standingOf(item) === 'held') {
+                    <span class="step-note">Not open to you yet</span>
+                  } @else if (standingOf(item) === 'not-read') {
+                    <span class="step-note">Couldn't load</span>
+                  }
+                </span>
+                @if (isRead(item)) {
+                  <elohim-icon class="step-read" name="check" label="Read"></elohim-icon>
+                }
+              </a>
+            </li>
+          }
+        </ol>
+      </nav>
+    </aside>
+
+    <div class="player-column">
+      <div class="player-bar">
+        <button
+          type="button"
+          class="bar-button"
+          (click)="toggleSidebar()"
+          [attr.aria-expanded]="sidebarOpen"
+          aria-controls="lesson-steps"
+          data-testid="path-nav-sidebar-toggle"
+        >
+          <elohim-icon name="format_list_bulleted"></elohim-icon>
+          Steps
+        </button>
+
+        <nav class="breadcrumb-trail" aria-label="Where this step sits">
+          <a class="crumb-far" routerLink="/" data-testid="path-nav-breadcrumb-home">
+            Learning Paths
+          </a>
+          <span class="separator crumb-far" aria-hidden="true">/</span>
+          <a [routerLink]="['/path', pathId]" data-testid="path-nav-breadcrumb-path">
+            <span class="crumb-title">{{ path.title }}</span>
+            <span class="crumb-short">All steps</span>
+          </a>
+          <span class="separator crumb-far" aria-hidden="true">/</span>
+          <span class="crumb crumb-far">{{ lessonTitle() }}</span>
+        </nav>
+
+        @if (content) {
+          <button
+            type="button"
+            class="bar-button"
+            (click)="toggleExploration()"
+            [attr.aria-expanded]="explorationOpen"
+            aria-controls="exploration-panel"
             data-testid="path-nav-explore-reopen"
           >
-            <span class="icon"><elohim-icon name="link"></elohim-icon></span>
+            <elohim-icon name="graph_1"></elohim-icon>
             Explore
           </button>
           <app-focused-view-toggle
             [isActive]="isFocusedView"
             (toggled)="onFocusedViewToggle($event)"
           ></app-focused-view-toggle>
-        </div>
-      </nav>
+        }
+      </div>
 
-      <div class="content-scroll-container">
+      <div class="content-row">
         <div class="reading-column">
-          <!-- PATH TOOLING: Step context strip. The resource's own title and
-               description render once, in the lesson header below; this line
-               only says where the step sits and offers the way out to the
-               resource itself. -->
-          <header class="path-content-header">
-            <div class="path-content-header-inner">
-              <div class="content-meta">
-                <span class="step-position">
-                  Step {{ stepPositionLabel() }}
-                  @if (lessonContext) {
-                    <span class="step-lesson">· {{ getCurrentModuleTitle() }}</span>
-                  }
-                </span>
-                <a
-                  [attr.href]="eprHref(stepView.content.id)"
-                  class="view-resource-link"
-                  data-testid="path-nav-view-resource"
-                >
-                  View Resource Details
-                  <span class="icon"><elohim-icon name="open_in_new"></elohim-icon></span>
-                </a>
-              </div>
-              @if (showStepKicker()) {
-                <p class="step-kicker">{{ stepView.step.stepTitle }}</p>
-              }
-              @if (showStepNarrative()) {
-                <p class="step-narrative">{{ stepView.step.stepNarrative }}</p>
-              }
-            </div>
-          </header>
+          <div class="step-strip">
+            <p class="step-position">
+              Step {{ placeInLesson(step) }} of {{ lesson.steps.length }} in {{ lessonTitle() }}
+            </p>
+            @if (leftOffAt !== null) {
+              <button type="button" class="link-button" (click)="goToWhereILeftOff()">
+                <elohim-icon name="keep"></elohim-icon>
+                Go to where you left off
+              </button>
+            }
+            @if (content) {
+              <a
+                [attr.href]="eprHref(content.id)"
+                class="view-resource-link"
+                data-testid="path-nav-view-resource"
+              >
+                Open on its own page
+              </a>
+            }
+          </div>
 
-          <!-- CONTENT: Rendered via LessonViewComponent -->
           <article class="content">
-            <div class="content-inner">
-              @if (stepView.nestedPath) {
-                <div class="nested-path-card">
-                  <h3>Sub-Journey: {{ stepView.nestedPath.title }}</h3>
-                  <p>{{ stepView.nestedPath.description }}</p>
-                  <div class="nested-path-meta">
-                    <span class="badge">{{ stepView.nestedPath.steps.length }} Steps</span>
-                    <span class="badge">{{ stepView.nestedPath.estimatedDuration }}</span>
-                  </div>
-                  <button
-                    type="button"
-                    class="btn btn-primary"
-                    [routerLink]="['/path', stepView.nestedPath.id]"
-                  >
-                    Start Sub-Journey
-                  </button>
-                </div>
-              } @else if (stepView.content) {
-                <!-- explorationMode="standalone" = the lesson view renders no rail
-                     of its own; this navigator hosts <app-exploration-sidebar>
-                     as a page column at the viewport edge instead. -->
-                <app-lesson-view
-                  [content]="stepView.content"
-                  [pathContext]="buildPathContext()"
-                  [refreshKey]="contentRefreshKey"
-                  [tocGutter]="true"
-                  [layout]="isFocusedView ? 'fill' : 'flow'"
-                  explorationMode="standalone"
-                  (complete)="onLessonComplete($event)"
-                ></app-lesson-view>
-              }
-
-              <!-- Learning Objectives -->
-              @if (
-                stepView.step.learningObjectives && stepView.step.learningObjectives.length > 0
-              ) {
-                <div class="learning-objectives">
-                  <h3>Goals</h3>
-                  <ul>
-                    @for (objective of stepView.step.learningObjectives; track objective) {
-                      <li>{{ objective }}</li>
+            @if (content) {
+              <!-- "standalone" means the lesson brings no Explore rail of its own; this page
+                   hosts it as a column at the edge. -->
+              <app-lesson-view
+                [content]="content"
+                [pathContext]="buildPathContext()"
+                [refreshKey]="contentRefreshKey"
+                [tocGutter]="!isFocusedView"
+                [layout]="isFocusedView && !isProse() ? 'fill' : 'flow'"
+                explorationMode="standalone"
+                (complete)="onLessonComplete($event)"
+              ></app-lesson-view>
+            } @else {
+              <div class="step-closed">
+                <h1>{{ nameOf(step) }}</h1>
+                <elohim-state-panel
+                  [attr.state]="
+                    loadingStep
+                      ? 'loading'
+                      : standing === 'held'
+                        ? 'not-permitted'
+                        : 'could-not-load'
+                  "
+                  (retry)="tryAgain()"
+                >
+                  @if (loadingStep) {
+                    <h2 slot="heading">Opening this step</h2>
+                  } @else if (standing === 'held') {
+                    <h2 slot="heading">This step is not open to you yet</h2>
+                    <p>
+                      Its steward has kept it to a smaller circle.
+                      @if (!isSignedIn) {
+                        If you are part of it, sign in to open the step.
+                      }
+                      The rest of the path does not depend on it.
+                    </p>
+                    @if (!isSignedIn) {
+                      <a slot="action" [attr.href]="signInHref">Sign in</a>
                     }
-                  </ul>
-                </div>
-              }
-
-              <!-- Reflection Prompts -->
-              @if (stepView.step.reflectionPrompts && stepView.step.reflectionPrompts.length > 0) {
-                <section class="reflection-prompts">
-                  <h3>Reflection</h3>
-                  <ul>
-                    @for (prompt of stepView.step.reflectionPrompts; track prompt) {
-                      <li>{{ prompt }}</li>
-                    }
-                  </ul>
-                </section>
-              }
-            </div>
+                  } @else {
+                    <h2 slot="heading">We couldn't load this step</h2>
+                    <p>It may not have been added here yet, or the connection may have failed.</p>
+                  }
+                  @if (hasNext && !loadingStep) {
+                    <button slot="action" type="button" (click)="goToNext()">
+                      Go to the next step
+                    </button>
+                  }
+                </elohim-state-panel>
+              </div>
+            }
           </article>
 
-          <!-- PATH TOOLING: Mastery tracking and step navigation -->
-          <footer class="path-content-footer">
-            <div class="path-content-footer-inner">
-              <nav class="step-navigation" aria-label="Step navigation">
+          <nav class="step-navigation" aria-label="Previous and next step">
+            <button
+              type="button"
+              class="btn-nav btn-prev"
+              [disabled]="!hasPrevious"
+              (click)="goToPrevious()"
+              data-testid="path-nav-prev"
+            >
+              <elohim-icon name="arrow_back"></elohim-icon>
+              Previous
+            </button>
+
+            @if (content) {
+              <div class="read-control">
                 <button
                   type="button"
-                  class="btn btn-nav btn-prev"
-                  [disabled]="!stepView.hasPrevious"
-                  (click)="goToPrevious()"
-                  data-testid="path-nav-prev"
+                  class="btn-read"
+                  [disabled]="savingRead"
+                  (click)="toggleRead()"
+                  data-testid="path-nav-mark-complete"
                 >
-                  <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
-                  Previous
+                  <elohim-icon
+                    [attr.name]="isRead() ? 'check' : 'radio_button_unchecked'"
+                  ></elohim-icon>
+                  @if (isRead()) {
+                    Marked as read
+                    <span class="undo">Undo</span>
+                  } @else {
+                    Mark as read
+                  }
                 </button>
+              </div>
+            }
 
-                <div class="step-actions">
-                  <button
-                    type="button"
-                    class="btn btn-bloom"
-                    [ngClass]="'bloom-' + currentBloomLevel"
-                    (click)="markComplete()"
-                    data-testid="path-nav-mark-complete"
-                  >
-                    <span class="bloom-content">
-                      <span class="bloom-icon">
-                        @if (currentBloomLevel === 'not_started') {
-                          <elohim-icon name="radio_button_unchecked"></elohim-icon>
-                        } @else if (currentBloomLevel === 'create') {
-                          <elohim-icon name="star"></elohim-icon>
-                        } @else {
-                          <elohim-icon name="stewardship"></elohim-icon>
-                        }
-                      </span>
-                      <span class="bloom-text">
-                        @if (currentBloomLevel === 'not_started') {
-                          Mark as Started
-                        } @else {
-                          Mastery Level:
-                          <strong>{{ getBloomDisplay() }}</strong>
-                        }
-                      </span>
-                    </span>
-                    <span class="bloom-hint" *ngIf="currentBloomLevel !== 'create'">
-                      Tap to advance
-                    </span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  class="btn btn-nav btn-next"
-                  [disabled]="!stepView.hasNext"
-                  (click)="goToNext()"
-                  data-testid="path-nav-next"
-                >
-                  Next
-                  <span class="icon"><elohim-icon name="arrow_forward"></elohim-icon></span>
-                </button>
-              </nav>
-            </div>
-          </footer>
+            <button
+              type="button"
+              class="btn-nav btn-next"
+              [disabled]="!hasNext"
+              (click)="goToNext()"
+              data-testid="path-nav-next"
+            >
+              Next
+              <elohim-icon name="arrow_forward"></elohim-icon>
+            </button>
+            <p class="read-problem" role="status">
+              @if (readNotSaved) {
+                That was not saved. Try again.
+              }
+            </p>
+          </nav>
         </div>
 
-        <!-- EXPLORE RAIL: concept neighbourhood, hosted as a page column so it
-             sits at the viewport edge (sticky >= 1024px, off-canvas below). -->
-        @if (stepView.content && !stepView.nestedPath) {
+        @if (content && !isFocusedView) {
           <app-exploration-sidebar
             class="explore-rail"
-            [contentId]="stepView.content.id"
+            [contentId]="content.id"
             [collapsible]="true"
             [sticky]="true"
-            [(open)]="explorationOpen"
+            [open]="explorationOpen"
+            (openChange)="setExploration($event)"
             [compact]="true"
             [relatedLimit]="4"
             [graphDepth]="1"
@@ -389,6 +311,6 @@
           ></app-exploration-sidebar>
         }
       </div>
-    }
-  </main>
+    </div>
+  }
 </div>

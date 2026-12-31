@@ -32,23 +32,23 @@ export class BracketSynthesisService {
    * Create a ranked-choice proposal from bridging statements identified
    * through sensemaking. Each bridging statement becomes a ballot option.
    *
-   * @param entityType The governance entity type (e.g. 'content', 'policy')
    * @param entityId The governed entity ID
    * @param sensemakingResult The clustering output from Layer A
+   * @param asked Who puts the question, and the title of the thing it is about
    * @returns The created proposal, ready for ranked-choice voting
    */
   async synthesizeBracket(
-    entityType: string,
     entityId: string,
-    sensemakingResult: SensemakingResultView
+    sensemakingResult: SensemakingResultView,
+    asked: { proposerId: string; about: string }
   ): Promise<ProposalView> {
     const proposalInput: CreateProposalInputView = {
       id: crypto.randomUUID(),
       contentId: entityId,
-      proposerPresenceId: 'system-sensemaking',
+      proposerPresenceId: asked.proposerId,
       proposalType: 'ranked-choice',
-      title: `Community synthesis: What should we do about ${entityType} ${entityId}?`,
-      body: 'Ranked-choice vote on bridging statements identified through sensemaking',
+      title: `What should we do about ${asked.about}?`,
+      body: 'People who disagree about other things agree on each of them.',
       votingAnonymous: false,
       votingMechanism: 'ranked-choice',
       scoreMin: null,

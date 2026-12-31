@@ -49,6 +49,16 @@ import type { Moment, Recognition } from './sophia-moment.model';
   standalone: true,
   imports: [CommonModule],
   template: `
+    @if (!initialized) {
+      <elohim-state-panel [attr.state]="loadError ? 'could-not-load' : 'loading'" (retry)="retry()">
+        @if (loadError) {
+          <h2 slot="heading">We couldn't load this question</h2>
+          <p>The part of the app that draws questions did not arrive.</p>
+        } @else {
+          <h2 slot="heading">Loading the question</h2>
+        }
+      </elohim-state-panel>
+    }
     <div class="sophia-wrapper" #container>
       <sophia-question
         #sophiaElement
@@ -63,16 +73,33 @@ import type { Moment, Recognition } from './sophia-moment.model';
         display: block;
       }
 
-      .sophia-wrapper {
-        min-height: 100px;
-      }
-
-      .sophia-wrapper:empty::before {
-        content: 'Loading assessment...';
-        display: block;
-        padding: 2rem;
-        text-align: center;
-        color: var(--text-secondary, #666);
+      /* Sophia draws the question in its own shadow root and reads these. */
+      sophia-question {
+        font-family: inherit;
+        --sophia-container-padding: 0;
+        --sophia-bg-color: transparent;
+        --sophia-bg-secondary: var(--el-surface-2);
+        --sophia-surface-color: var(--el-surface);
+        --sophia-text-color: var(--el-text-strong);
+        --sophia-text-secondary: var(--el-text);
+        --sophia-text-tertiary: var(--el-text-muted);
+        --sophia-border-color: var(--el-border);
+        --sophia-border-focus: var(--el-focus-ring);
+        /* Sophia writes in white on this colour, so it stays deep by day and by night. */
+        --sophia-primary-color: var(--el-green-deep);
+        --sophia-primary-hover: var(--el-action-hover);
+        --sophia-primary-active: var(--el-green-deep);
+        --sophia-hover-overlay: var(--el-surface-hover);
+        --sophia-selection-bg: var(--el-action-soft);
+        --sophia-input-bg: var(--el-surface);
+        --sophia-input-border: var(--el-border-control);
+        --sophia-input-focus: var(--el-focus-ring);
+        --sophia-success: var(--el-success);
+        --sophia-success-bg: var(--el-success-soft);
+        --sophia-correct-highlight: var(--el-success-soft);
+        --sophia-error: var(--el-error);
+        --sophia-error-bg: var(--el-error-soft);
+        --sophia-incorrect-highlight: var(--el-error-soft);
       }
     `,
   ],
@@ -124,8 +151,8 @@ export class SophiaWrapperComponent implements AfterViewInit, OnDestroy, OnChang
   @ViewChild('container') private readonly container!: ElementRef<HTMLDivElement>;
 
   private sophiaElement: SophiaQuestionElement | null = null;
-  private initialized = false;
-  private loadError: string | null = null;
+  initialized = false;
+  loadError: string | null = null;
   private pendingMoment: Moment | null = null;
   private hasPendingMomentChange = false;
 
@@ -137,6 +164,13 @@ export class SophiaWrapperComponent implements AfterViewInit, OnDestroy, OnChang
     void this.initializeAsync();
   }
 
+  /** Ask again for the element that draws questions. */
+  retry(): void {
+    this.loadError = null;
+    this.cdr.markForCheck();
+    void this.initializeAsync();
+  }
+
   private async initializeAsync(): Promise<void> {
     try {
       // Lazy load React and register the custom element
@@ -145,9 +179,8 @@ export class SophiaWrapperComponent implements AfterViewInit, OnDestroy, OnChang
       // Get reference to the custom element
       this.sophiaElement = getSophiaElement(this.container.nativeElement);
 
-      if (this.sophiaElement) {
-        this.initializeElement();
-      }
+      if (!this.sophiaElement) throw new Error('No Sophia element on this page');
+      this.initializeElement();
     } catch (error) {
       this.loadError = error instanceof Error ? error.message : 'Failed to load Sophia';
       this.cdr.markForCheck();

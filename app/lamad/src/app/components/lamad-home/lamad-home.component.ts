@@ -1,4 +1,3 @@
-import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
@@ -8,7 +7,7 @@ import {
   Inject,
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
-import { Router, RouterModule } from '@angular/router';
+import { RouterModule } from '@angular/router';
 
 // @coverage: 86.3% (2026-02-24)
 
@@ -29,18 +28,10 @@ import { PathIndex, PathIndexEntry } from '../../models/learning-path.model';
 import { CurrentFocus } from '../../models/profile.model';
 import { PathFilterService } from '../../services/path-filter.service';
 import { PathService } from '../../services/path.service';
+import { PathCoverComponent } from '../path-cover/path-cover.component';
 
 /**
- * LamadHomeComponent - Dual-mode landing page.
- *
- * Supports two view modes:
- * - 'paths': Path-centric view (guided journeys)
- * - 'explore': Link to graph exploration (Khan Academy style)
- *
- * According to spec Section 1.6:
- * - For unauthenticated: Show featured paths
- * - For authenticated: Show "My Learning" + "Recommended"
- * - Explore mode available for discovery
+ * Lamad's front page: the path a person is on, or a good one to start with, and the rest.
  *
  * Route: /lamad
  */
@@ -48,14 +39,14 @@ import { PathService } from '../../services/path.service';
   selector: 'app-lamad-home',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, RouterModule],
+  imports: [RouterModule, PathCoverComponent],
   templateUrl: './lamad-home.component.html',
   styleUrls: ['./lamad-home.component.css'],
   // OnPush-unsafe: ngOnInit subscribe mutation (path index load) — see backlog-onpush-eager-debt-inventory
   changeDetection: ChangeDetectionStrategy.Eager,
 })
 export class LamadHomeComponent implements OnInit, OnDestroy {
-  /** Featured paths shown initially (limited for performance) */
+  /** The paths in the grid. The one shown above it is left out. */
   paths: PathIndexEntry[] = [];
 
   /** Full path list (loaded on demand) */
@@ -67,9 +58,6 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
   /** Number of featured paths to display initially */
   private readonly FEATURED_PATH_LIMIT = 6;
 
-  /** Base route for path navigation */
-  private readonly PATH_ROUTE = '/path';
-
   featuredPath: PathIndexEntry | null = null;
   activeFocus: CurrentFocus | null = null;
 
@@ -79,27 +67,16 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
   isLoading = true;
   error: string | null = null;
 
-  // View mode toggle
-  viewMode: 'paths' | 'explore' = 'paths';
-
   private readonly destroy$ = new Subject<void>();
 
   constructor(
     private readonly changeDetector: ChangeDetectorRef,
     private readonly pathService: PathService,
     private readonly pathFilterService: PathFilterService,
-    private readonly router: Router,
     @Inject(LAMAD_PROFILE) private readonly profileService: ILamadProfile,
     @Inject(LAMAD_AGENT) private readonly agentService: ILamadAgent,
     @Inject(LAMAD_IDENTITY) private readonly identityService: ILamadIdentity
-  ) {
-    // Load saved view mode preference
-    const savedMode =
-      typeof localStorage === 'undefined' ? null : localStorage.getItem('lamad-view-mode');
-    if (savedMode === 'explore' || savedMode === 'paths') {
-      this.viewMode = savedMode;
-    }
-  }
+  ) {}
 
   ngOnInit(): void {
     this.loadPaths();
@@ -132,12 +109,6 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
           const index = results[0] as PathIndex;
           // Store full path list for "View All" expansion
           this.allPaths = index.paths || [];
-
-          // Show only featured paths initially (performance optimization)
-          this.paths = this.pathFilterService.getFeaturedPaths(
-            this.allPaths,
-            this.FEATURED_PATH_LIMIT
-          );
 
           if (
             isAuth &&
@@ -180,6 +151,7 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
           // Feature the Elohim Protocol path
           this.featuredPath =
             this.allPaths.find(p => p.id === 'elohim-protocol') ?? this.allPaths[0] ?? null;
+          this.chooseGrid();
 
           this.isLoading = false;
           this.changeDetector.markForCheck();
@@ -192,14 +164,21 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
       });
   }
 
-  /**
-   * Toggle between featured paths and all paths
-   */
   toggleShowAllPaths(): void {
     this.showAllPaths = !this.showAllPaths;
+    this.chooseGrid();
+  }
+
+  /** Every path except the one already shown above the grid. */
+  get otherPaths(): PathIndexEntry[] {
+    const shown = this.activeFocus?.pathId ?? this.featuredPath?.id;
+    return this.allPaths.filter(p => p.id !== shown);
+  }
+
+  private chooseGrid(): void {
     this.paths = this.showAllPaths
-      ? this.allPaths
-      : this.pathFilterService.getFeaturedPaths(this.allPaths, this.FEATURED_PATH_LIMIT);
+      ? this.otherPaths
+      : this.pathFilterService.getFeaturedPaths(this.otherPaths, this.FEATURED_PATH_LIMIT);
   }
 
   /**
@@ -213,77 +192,23 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
    * Check if there are more paths to show
    */
   get hasMorePaths(): boolean {
-    return this.allPaths.length > this.FEATURED_PATH_LIMIT;
+    return this.otherPaths.length > this.FEATURED_PATH_LIMIT;
   }
 
-  /**
-   * Navigate to a path overview
-   */
-  goToPath(pathId: string): void {
-    void this.router.navigate([this.PATH_ROUTE, pathId]);
+  /** "57 steps · 8 hours · 40% read": only what the path's record says. */
+  facts(path: PathIndexEntry): string {
+    const read = this.getPathProgress(path.id);
+    return [
+      path.stepCount === 1 ? '1 step' : path.stepCount > 1 ? `${path.stepCount} steps` : '',
+      path.estimatedDuration,
+      read ? `${read}% read` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   }
 
-  /**
-   * Start the featured path directly at step 0
-   */
-  startFeaturedPath(): void {
-    if (this.featuredPath) {
-      void this.router.navigate([this.PATH_ROUTE, this.featuredPath.id, 'step', 0]);
-    }
-  }
-
-  /**
-   * Continue the active journey
-   */
-  continueActiveJourney(): void {
-    if (this.activeFocus) {
-      void this.router.navigate([
-        this.PATH_ROUTE,
-        this.activeFocus.pathId,
-        'step',
-        this.activeFocus.currentStepIndex,
-      ]);
-    }
-  }
-
-  /**
-   * Navigate to explore/map view
-   */
-  goToExplore(): void {
-    void this.router.navigate(['/explore']);
-  }
-
-  /**
-   * Navigate to search
-   */
-  goToSearch(): void {
-    void this.router.navigate(['/search']);
-  }
-
-  /**
-   * Navigate to learner dashboard
-   */
-  goToDashboard(): void {
-    void this.router.navigate(['/me']);
-  }
-
-  /**
-   * Get difficulty badge class
-   */
-  getDifficultyClass(difficulty: string): string {
-    return difficulty || 'beginner';
-  }
-
-  /**
-   * Format difficulty for display
-   */
-  formatDifficulty(difficulty: string): string {
-    const displays: Record<string, string> = {
-      beginner: 'Beginner',
-      intermediate: 'Intermediate',
-      advanced: 'Advanced',
-    };
-    return displays[difficulty] || difficulty;
+  tryAgain(): void {
+    this.loadPaths();
   }
 
   /**
@@ -291,18 +216,5 @@ export class LamadHomeComponent implements OnInit, OnDestroy {
    */
   getPathProgress(pathId: string): number | null {
     return this.pathProgressMap.has(pathId) ? this.pathProgressMap.get(pathId)! : null;
-  }
-
-  /**
-   * Set view mode and save preference
-   */
-  setViewMode(mode: 'paths' | 'explore'): void {
-    this.viewMode = mode;
-    if (typeof localStorage !== 'undefined') localStorage.setItem('lamad-view-mode', mode);
-
-    // If explore mode, navigate to graph explorer
-    if (mode === 'explore') {
-      void this.router.navigate(['/explore']);
-    }
   }
 }

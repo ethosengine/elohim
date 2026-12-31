@@ -1,218 +1,96 @@
-<div class="capabilities-dashboard">
-  <!-- Header -->
-  <header class="dashboard-header">
-    <h1>My Capabilities</h1>
-    <p class="subtitle">View your current access and restrictions</p>
+<div class="page el-page el-page--reading">
+  <elohim-page-header>
+    <a slot="back" routerLink="/identity/stewardship">Stewardship</a>
+    <h1 slot="heading">What you can do</h1>
+    <p slot="purpose">
+      Any limits set on your account, who set them, and how much time you have left.
+    </p>
+  </elohim-page-header>
 
-    <button
-      type="button"
-      class="refresh-btn"
-      (click)="refresh()"
-      [disabled]="isLoading()"
-      title="Refresh"
-    >
-      <span class="icon"><elohim-icon name="refresh"></elohim-icon></span>
-    </button>
-  </header>
-
-  <!-- Error State -->
-  @if (error()) {
-    <div class="error-banner" role="alert">
-      <span class="error-icon"><elohim-icon name="warning"></elohim-icon></span>
-      <span class="error-message">{{ error() }}</span>
-      <button type="button" class="dismiss-btn" (click)="clearError()" aria-label="Dismiss">
-        <elohim-icon name="close"></elohim-icon>
-      </button>
-    </div>
-  }
-
-  <!-- Loading State -->
-  @if (isLoading()) {
-    <div class="loading-state">
-      <div class="spinner"></div>
-      <p>Loading capabilities...</p>
-    </div>
-  }
-
-  <!-- Main Content -->
-  @if (!isLoading()) {
-    <!-- Time Status Card -->
-    @if (timeStatus()) {
-      <section class="time-status-card" [ngClass]="$safeNavigationMigration(timeStatus()?.status)">
-        <div class="status-icon">
-          @if (timeStatus()?.status === 'ok') {
-            <span class="icon-check"><elohim-icon name="check"></elohim-icon></span>
-          } @else {
-            <span class="icon-clock"><elohim-icon name="schedule"></elohim-icon></span>
-          }
-        </div>
-
-        <div class="status-content">
-          <h3>Time Status</h3>
-          <p class="status-message">{{ timeStatus()?.message }}</p>
-
-          <div class="time-remaining">
-            @if (sessionRemaining()) {
-              <div class="time-item">
-                <span class="label">Session:</span>
-                <span class="value">{{ sessionRemaining() }} left</span>
-              </div>
-            }
-            @if (dailyRemaining()) {
-              <div class="time-item">
-                <span class="label">Today:</span>
-                <span class="value">{{ dailyRemaining() }} left</span>
-              </div>
-            }
-          </div>
-        </div>
-
-        <div class="current-time">
-          {{ currentTime() | date: 'shortTime' }}
-        </div>
-      </section>
-    }
-
-    <!-- No Restrictions State -->
-    @if (!hasRestrictions()) {
-      <section class="no-restrictions">
-        <div class="icon"><elohim-icon name="verified_user"></elohim-icon></div>
-        <h3>No Active Restrictions</h3>
-        <p>You have full access to all features and content.</p>
-      </section>
-    }
-
-    <!-- Restrictions List -->
-    @if (hasRestrictions()) {
-      <section class="restrictions-section">
-        <h2>Active Restrictions</h2>
-
-        <div class="restrictions-list">
+  @if (panel(); as state) {
+    <elohim-state-panel [attr.state]="state" (retry)="refresh()">
+      @if (state === 'loading') {
+        <h2 slot="heading">Reading your limits</h2>
+      } @else {
+        <h2 slot="heading">We couldn't load your limits</h2>
+        <p>
+          So we can't say whether anything is limited on your account. If something you expect to do
+          is blocked, ask the person who looks after your account.
+        </p>
+      }
+    </elohim-state-panel>
+  } @else {
+    <section class="part" aria-labelledby="limits-heading">
+      <h2 id="limits-heading">Limits on your account</h2>
+      @if (hasRestrictions()) {
+        <ul class="plain">
           @for (restriction of restrictions(); track restriction.label) {
-            <div class="restriction-card" [attr.data-type]="restriction.type">
-              <div class="restriction-icon">
-                @switch (restriction.type) {
-                  @case ('category') {
-                    <span><elohim-icon name="block"></elohim-icon></span>
-                  }
-                  @case ('feature') {
-                    <span><elohim-icon name="private"></elohim-icon></span>
-                  }
-                  @case ('route') {
-                    <span><elohim-icon name="construction"></elohim-icon></span>
-                  }
-                  @case ('time') {
-                    <span><elohim-icon name="schedule"></elohim-icon></span>
-                  }
-                  @case ('age_rating') {
-                    <span><elohim-icon name="casino"></elohim-icon></span>
-                  }
-                  @case ('reach') {
-                    <span><elohim-icon name="language"></elohim-icon></span>
-                  }
-                  @default {
-                    <span>&#8226;</span>
-                  }
-                }
-              </div>
+            <li class="panel" [attr.data-type]="restriction.type">
+              <h3>{{ restriction.label }}</h3>
+              <p>{{ restriction.description }}</p>
+            </li>
+          }
+        </ul>
+        <p>
+          You may ask for any of these to be changed.
+          <a routerLink="/identity/stewardship/appeal">See how to appeal a limit</a>
+          .
+        </p>
+      } @else {
+        <p>No limits are set on your account.</p>
+      }
+    </section>
 
-              <div class="restriction-content">
-                <h4>{{ restriction.label }}</h4>
-                <p>{{ restriction.description }}</p>
-              </div>
-
-              @if (restriction.canAppeal) {
-                <button
-                  type="button"
-                  class="appeal-btn"
-                  (click)="fileAppeal(restriction)"
-                  title="Request change"
-                >
-                  Appeal
-                </button>
-              }
+    @if (timeStatus(); as time) {
+      <section class="part" aria-labelledby="time-heading">
+        <h2 id="time-heading">Your time</h2>
+        <p class="notice" [class.caution]="time.status === 'blocked'">{{ time.message }}</p>
+        <dl class="facts">
+          @if (sessionRemaining()) {
+            <div>
+              <dt>Left in this session</dt>
+              <dd>{{ sessionRemaining() }}</dd>
             </div>
           }
-        </div>
+          @if (dailyRemaining()) {
+            <div>
+              <dt>Left today</dt>
+              <dd>{{ dailyRemaining() }}</dd>
+            </div>
+          }
+        </dl>
       </section>
     }
+  }
 
-    <!-- Steward Contact Section -->
-    @if (primarySteward()) {
-      <section class="steward-section">
-        <h2>Your Steward</h2>
-
-        <div class="steward-card">
-          <div class="steward-avatar">
-            <span class="avatar-placeholder"><elohim-icon name="person"></elohim-icon></span>
-          </div>
-
-          <div class="steward-info">
-            <h4>{{ getStewardTierLabel(primarySteward()!.stewardId) }}</h4>
-            <p class="authority-basis">
-              {{ getAuthorityBasisLabel(primarySteward()!.authorityBasis) }}
-            </p>
-            <p class="steward-meta">
-              <span>Since {{ primarySteward()!.grantedAt | date: 'mediumDate' }}</span>
-              @if (primarySteward()!.expiresAt) {
-                <span>&bull; Expires {{ primarySteward()!.expiresAt | date: 'mediumDate' }}</span>
-              }
-            </p>
-          </div>
-
-          <div class="steward-actions">
-            <button type="button" class="contact-btn" (click)="contactSteward()">Contact</button>
-          </div>
-        </div>
-      </section>
-    }
-
-    <!-- Inalienable Rights Notice -->
-    <section class="rights-notice">
-      <h3>Your Rights</h3>
-      <p>
-        These capabilities can
-        <strong>never</strong>
-        be restricted:
-      </p>
-      <ul class="rights-list">
-        <li>
-          <span class="icon"><elohim-icon name="visibility"></elohim-icon></span>
-          View this dashboard
-        </li>
-        <li>
-          <span class="icon"><elohim-icon name="edit"></elohim-icon></span>
-          File appeals
-        </li>
-        <li>
-          <span class="icon"><elohim-icon name="conversation"></elohim-icon></span>
-          Contact your steward
-        </li>
-        <li>
-          <span class="icon"><elohim-icon name="smart_toy"></elohim-icon></span>
-          Access Elohim chat
-        </li>
-        <li>
-          <span class="icon"><elohim-icon name="call"></elohim-icon></span>
-          Emergency contacts
-        </li>
-        <li>
-          <span class="icon"><elohim-icon name="schedule"></elohim-icon></span>
-          See time remaining
-        </li>
-      </ul>
-    </section>
-
-    <!-- Quick Actions -->
-    <section class="quick-actions">
-      <a routerLink="../appeal" class="action-btn">
-        <span class="icon"><elohim-icon name="edit"></elohim-icon></span>
-        File an Appeal
-      </a>
-      <a routerLink="../settings" class="action-btn">
-        <span class="icon"><elohim-icon name="settings"></elohim-icon></span>
-        My Settings
-      </a>
+  @if (primarySteward(); as steward) {
+    <section class="part" aria-labelledby="steward-heading">
+      <h2 id="steward-heading">Who looks after your account</h2>
+      <div class="panel">
+        <p>
+          <strong>{{ getStewardTierLabel(steward.tier) }}</strong>
+          ({{ getAuthorityBasisLabel(steward.authorityBasis) }})
+        </p>
+        <p class="quiet">
+          Since {{ steward.grantedAt | date: 'mediumDate' }}
+          @if (steward.expiresAt) {
+            , until {{ steward.expiresAt | date: 'mediumDate' }}
+          }
+          . Their name has not arrived here.
+        </p>
+      </div>
     </section>
   }
+
+  <section class="part" aria-labelledby="rights-heading">
+    <h2 id="rights-heading">What no limit may take away</h2>
+    <p>The protocol's own rules keep these open to you, whatever else is limited.</p>
+    <ul>
+      <li>Seeing this page, and the time you have left</li>
+      <li>Asking for a limit to be changed</li>
+      <li>Reaching the person who looks after your account</li>
+      <li>Asking the elohim for help</li>
+      <li>Calling for help in an emergency</li>
+    </ul>
+  </section>
 </div>

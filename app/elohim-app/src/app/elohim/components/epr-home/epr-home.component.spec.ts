@@ -1,4 +1,5 @@
-import { HttpClient } from '@angular/common/http';
+import type { ElohimGateFeedbackTrigger } from 'elohim-core';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, EventEmitter, Input, Output, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, ParamMap, convertToParamMap, provideRouter } from '@angular/router';
@@ -153,10 +154,14 @@ describe('epr-home.model', () => {
     expect(unreadable).toMatchObject({ state: 'unknown', warm: false, action: '' });
     expect(heldChip(unreadable)).toBe("Couldn't read who holds this from here.");
 
-    const askedNothingFound = holdingWords({ contentId: 'x' } as ResilienceSnapshotView);
+    const counted = { contentId: 'x', distributionState: 'measured' } as ResilienceSnapshotView;
+    const askedNothingFound = holdingWords(counted);
     expect(askedNothingFound.state).toBe('known');
     expect(askedNothingFound.headline).toBe("We can't confirm this is backed up anywhere yet.");
     expect(heldChip(askedNothingFound)).toBe('Not yet held by any household');
+
+    const neverCounted = holdingWords({ ...counted, distributionState: 'unmeasured' });
+    expect(heldChip(neverCounted)).toBe('Who holds this is not confirmed yet');
   });
 
   it("opens the leg a fragment names, mapping the retired viewer's tabs", () => {
@@ -330,7 +335,6 @@ function q(fixture: ComponentFixture<EprHomeComponent>, id: string): HTMLElement
 describe('EprHomeComponent', () => {
   let fixture: ComponentFixture<EprHomeComponent>;
   let storage: {
-    getContent: ReturnType<typeof vi.fn>;
     getContentEngagement: ReturnType<typeof vi.fn>;
     getStorageBaseUrl: ReturnType<typeof vi.fn>;
     getBlobUrl: ReturnType<typeof vi.fn>;
@@ -363,6 +367,8 @@ describe('EprHomeComponent', () => {
   let distribution: { getDetails: ReturnType<typeof vi.fn> };
   let http: { get: ReturnType<typeof vi.fn> };
   let graph: Observable<unknown>;
+  /** What the doorway answers for a record, by id. */
+  let record: ReturnType<typeof vi.fn>;
   let challengeRows: Observable<unknown>;
   let discussionRows: Observable<unknown>;
   let attestationRows: Observable<unknown>;
@@ -448,7 +454,6 @@ describe('EprHomeComponent', () => {
   beforeEach(() => {
     storage = {
       getStorageBaseUrl: vi.fn().mockReturnValue('https://doorway.test'),
-      getContent: vi.fn().mockReturnValue(of(rawSimulation)),
       getContentEngagement: vi
         .fn()
         .mockReturnValue(
@@ -506,6 +511,7 @@ describe('EprHomeComponent', () => {
         },
       }),
     };
+    record = vi.fn().mockReturnValue(of(rawSimulation));
     graph = of({ related: [] });
     challengeRows = of([]);
     discussionRows = of([]);
@@ -525,7 +531,8 @@ describe('EprHomeComponent', () => {
         if (url.endsWith('/governance/discussions')) return discussionRows;
         if (url.endsWith('/attestations/unified')) return attestationRows;
         if (url.endsWith('/signals/aggregate')) return aggregate;
-        return graph;
+        const asked = /\/db\/content\/([^/?]+)$/.exec(url);
+        return asked ? record(decodeURIComponent(asked[1])) : graph;
       }),
     };
     auth = { isAuthenticated: signal(false), humanId: signal<string | null>(null) };
@@ -567,7 +574,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('shows the tags as plain words below the content, and the version in the eyebrow', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({ ...rawSimulation, tags: ['evolution-of-trust', 'html5-app', 'game-theory', 'trust'] })
     );
     await mount('evolution-of-trust');
@@ -591,13 +598,13 @@ describe('EprHomeComponent', () => {
   });
 
   it('uses the reading shape for markdown', async () => {
-    storage.getContent.mockReturnValue(of({ ...rawSimulation, contentFormat: 'markdown' }));
+    record.mockReturnValue(of({ ...rawSimulation, contentFormat: 'markdown' }));
     await mount('succession');
     expect(q(fixture, 'epr-home-focal')?.classList.contains('epr-home__focal--reading')).toBe(true);
   });
 
   it('renders the out-of-reach gate for a null atom, with no chrome', async () => {
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     await mount('concept-bidirectional-trust');
     expect(q(fixture, 'epr-home-gate')?.textContent).toContain("We can't reach this one from here");
     expect(q(fixture, 'epr-home-gate')?.textContent).toContain('concept-bidirectional-trust');
@@ -608,18 +615,112 @@ describe('EprHomeComponent', () => {
   });
 
   it('renders the error state when the load fails', async () => {
-    storage.getContent.mockReturnValue(throwError(() => new Error('boom')));
+    record.mockReturnValue(throwError(() => new Error('boom')));
     await mount('evolution-of-trust');
     expect(q(fixture, 'epr-home-error')).not.toBeNull();
+    expect(seo.setTitle).toHaveBeenCalledWith("Couldn't load this");
+
+    record.mockReturnValue(of(rawSimulation));
+    q(fixture, 'epr-home-error')!
+      .querySelector('elohim-state-panel')!
+      .dispatchEvent(new CustomEvent('retry'));
+    await settle();
+    expect(q(fixture, 'epr-home-title')?.textContent).toContain('The Evolution of Trust');
+  });
+
+  it('says a held record is not open yet, and offers signing in, never trying again', async () => {
+    record.mockReturnValue(throwError(() => new HttpErrorResponse({ status: 403 })));
+    await mount('elohim-lamad');
+    const held = q(fixture, 'epr-home-held')!;
+    expect(held.querySelector('elohim-state-panel')?.getAttribute('state')).toBe('not-permitted');
+    expect(held.textContent).toContain('This is not open to you yet');
+    expect(q(fixture, 'epr-home-held-sign-in')?.getAttribute('href')).toBe(
+      '/identity/login?returnUrl=%2Fepr%2Felohim-lamad'
+    );
+    auth.isAuthenticated.set(true);
+    await settle();
+    expect(q(fixture, 'epr-home-held-sign-in')).toBeNull();
+  });
+
+  it('says when only the content could not be loaded, and tries again', async () => {
+    await mount('evolution-of-trust');
+    fixture.debugElement
+      .query(el => el.componentInstance instanceof EprFocalStub)
+      .componentInstance.failed.emit('evolution-of-trust');
+    await settle();
+    const problem = q(fixture, 'epr-home-focal-problem')!;
+    expect(problem.getAttribute('state')).toBe('could-not-load');
+    expect(fixture.nativeElement.querySelector('.focal-stub')).toBeNull();
+    problem.dispatchEvent(new CustomEvent('retry'));
+    await settle();
+    expect(fixture.nativeElement.querySelector('.focal-stub')).not.toBeNull();
+  });
+
+  it('asks for nothing when the address names nothing', async () => {
+    await mount('');
+    expect(record).not.toHaveBeenCalled();
+    expect(q(fixture, 'epr-home-gate')?.textContent).toContain('There is no address here to open');
+  });
+
+  it('lists what a path is made of, each step a link to its record', async () => {
+    const step = (ref: string, title: string) => ({ ref, role: 'step', title });
+    record.mockReturnValue(
+      of({
+        ...rawSimulation,
+        contentType: 'path',
+        contentFormat: 'epr-composite',
+        description: 'Read [the manifesto](./manifesto.md) first.',
+        contentBody: JSON.stringify({
+          sections: [
+            {
+              title: 'The Vision',
+              sections: [
+                {
+                  title: 'Foundations',
+                  items: [step('manifesto', 'Manifesto'), step('elohim-lamad', 'Elohim Lamad')],
+                },
+                { title: 'Economics', items: [step('shefa', 'Shefa')] },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+    await mount('elohim-protocol');
+    const outline = q(fixture, 'epr-home-focal-claimed')!;
+    expect(outline.textContent).toContain('The Vision');
+    const steps = [...outline.querySelectorAll('li a')];
+    expect(steps.map(a => a.getAttribute('href'))).toEqual([
+      '/epr/manifesto',
+      '/epr/elohim-lamad',
+      '/epr/shefa',
+    ]);
+
+    record.mockImplementation((id: string) => {
+      if (id === 'manifesto') return of({ id, title: 'A Manifesto for Care' });
+      return throwError(() => new HttpErrorResponse({ status: 403 }));
+    });
+    const part = outline.querySelector('details')!;
+    part.open = true;
+    part.dispatchEvent(new Event('toggle'));
+    await settle();
+    expect([...outline.querySelectorAll('li')].map(li => li.textContent!.trim())).toEqual([
+      'A Manifesto for Care',
+      expect.stringMatching(/^Step 2\s+Not open to you yet$/),
+      expect.stringMatching(/^Economics\s+Not open to you yet$/),
+    ]);
+    expect(fixture.nativeElement.querySelector('.epr-home__lede').textContent.trim()).toBe(
+      'Read the manifesto first.'
+    );
   });
 
   it('says once that a page is not notarized, and adds a failed anchor check', async () => {
-    storage.getContent.mockReturnValue(of({ ...rawSimulation, trust: 'declared' }));
+    record.mockReturnValue(of({ ...rawSimulation, trust: 'declared' }));
     await mount('evolution-of-trust');
     expect(q(fixture, 'epr-home-chip-notarized')?.textContent?.trim()).toBe('Not yet notarized');
   });
 
-  it('folds a description two lines cannot hold above an app, and opens it in place', async () => {
+  it('folds a long description, and opens it in place', async () => {
     layOut(91, 61);
     await mount('evolution-of-trust');
     const more = q(fixture, 'epr-home-more')!;
@@ -632,18 +733,17 @@ describe('EprHomeComponent', () => {
     expect(fixture.nativeElement.querySelector('.epr-home__lede--folded')).toBeNull();
   });
 
-  it('offers More only when something is hidden, and never above a reading', async () => {
+  it('offers More only when something is hidden, above a reading too', async () => {
     layOut(61, 61);
     await mount('evolution-of-trust');
     expect(q(fixture, 'epr-home-more')).toBeNull();
     TestBed.resetTestingModule();
-    layOut(300, 200);
-    storage.getContent.mockReturnValue(
+    layOut(300, 91);
+    record.mockReturnValue(
       of({ ...rawSimulation, contentFormat: 'markdown', description: 'word '.repeat(60) })
     );
     await mount('succession');
-    expect(q(fixture, 'epr-home-more')).toBeNull();
-    expect(fixture.nativeElement.querySelector('.epr-home__lede--folded')).toBeNull();
+    expect(q(fixture, 'epr-home-more')).not.toBeNull();
   });
 
   it('carries the universal address line, and one way each to the detail and the raw node', async () => {
@@ -741,7 +841,7 @@ describe('EprHomeComponent', () => {
 
   it('shows the held-by chip from the snapshot and renders every leg', async () => {
     await mount('evolution-of-trust', {
-      snapshot: of({ contentId: 'evolution-of-trust' }),
+      snapshot: of({ contentId: 'evolution-of-trust', distributionState: 'measured' }),
     });
     expect(q(fixture, 'epr-home-chip-held')?.textContent).toContain(
       'Not yet held by any household'
@@ -775,10 +875,7 @@ describe('EprHomeComponent', () => {
   it('resets to loading between two atoms on the same component instance', async () => {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ resourceId: 'evolution-of-trust' }));
     const second$ = new Subject<unknown>();
-    storage.getContent = vi
-      .fn()
-      .mockReturnValueOnce(of(rawSimulation))
-      .mockReturnValueOnce(second$);
+    record = vi.fn().mockReturnValueOnce(of(rawSimulation)).mockReturnValueOnce(second$);
 
     await configure(paramMap$);
 
@@ -796,7 +893,7 @@ describe('EprHomeComponent', () => {
 
   it('opens one witnessed view per atom and closes the previous one on leaving it', async () => {
     const paramMap$ = new BehaviorSubject(convertToParamMap({ resourceId: 'evolution-of-trust' }));
-    storage.getContent = vi
+    record = vi
       .fn()
       .mockReturnValueOnce(of(rawSimulation))
       .mockReturnValueOnce(of({ ...rawSimulation, id: 'succession', title: 'Succession' }));
@@ -823,9 +920,9 @@ describe('EprHomeComponent', () => {
       });
       governance[type === 'challenge' ? 'fileChallenge' : 'recordSignal'].mockReturnValue(pending);
       const params = new BehaviorSubject(convertToParamMap({ resourceId: 'evolution-of-trust' }));
-      storage.getContent.mockImplementation((id: string) => of({ ...rawSimulation, id }));
+      record.mockImplementation((id: string) => of({ ...rawSimulation, id }));
       await configure(params);
-      fixture.componentInstance.onConcern({ type, text: 'Please check' });
+      void fixture.componentInstance.sendConcern(type, 'Please check');
       fixture.componentInstance.concernNote.set('Earlier note');
       fixture.componentInstance.toggleFocus();
       await settle();
@@ -927,9 +1024,9 @@ describe('EprHomeComponent', () => {
     vi.restoreAllMocks();
   });
 
-  it('puts Focus with the chips and draws no bar of its own', async () => {
+  it('puts Focus among the actions of the page header and draws no bar of its own', async () => {
     await mount('evolution-of-trust');
-    expect(q(fixture, 'epr-home-focus')!.closest('.epr-home__chips')).not.toBeNull();
+    expect(q(fixture, 'epr-home-focus')!.closest('elohim-page-header')).not.toBeNull();
     expect(q(fixture, 'epr-home-focal')!.querySelector('button')).toBeNull();
   });
 
@@ -958,6 +1055,17 @@ describe('EprHomeComponent', () => {
     expect(q(fixture, 'epr-home-arrival')).toBeNull();
   });
 
+  it('does not offer a way back to the old address that only handed over to it', async () => {
+    navStack.previous.mockReturnValue({
+      url: '/lamad/resource/evolution-of-trust',
+      cid: '',
+      label: 'Lamad: Opening a record',
+      ts: 1,
+    });
+    await mount('evolution-of-trust');
+    expect(q(fixture, 'epr-home-arrival')).toBeNull();
+  });
+
   it('coming Back to a stop drops the later ones, so the arrival link stays true', async () => {
     const stops = ['/epr/manifesto', '/epr/evolution-of-trust', '/epr/succession'].map(url => ({
       url,
@@ -977,7 +1085,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('the gate claims no arrival when Back or Forward led to it', async () => {
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     navStack.entries.mockReturnValue([{ url: '/epr/succession', cid: '', label: 'S', ts: 1 }]);
     vi.spyOn(performance, 'getEntriesByType').mockReturnValue([
       { type: 'back_forward' } as unknown as PerformanceEntry,
@@ -988,7 +1096,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('the gate always offers Home and Search, and blames nobody', async () => {
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     await mount('no-such-page');
     expect(q(fixture, 'epr-home-gate')?.textContent).toContain('It may be mistyped');
     expect(q(fixture, 'epr-home-gate-home')?.getAttribute('href')).toBe('/');
@@ -996,7 +1104,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('shows real titles for named records, and marks only the one it could not reach', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({
         ...rawSimulation,
         metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gone'] },
@@ -1018,7 +1126,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('says nothing is missing when a title lookup failed or was refused, and tries again', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({
         ...rawSimulation,
         metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gated'] },
@@ -1044,7 +1152,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('names a record by its id in words when its head carries no title', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({
         ...rawSimulation,
         metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic'] },
@@ -1060,7 +1168,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('asks no title for a name the graph shows this doorway does not hold', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({
         ...rawSimulation,
         metadata: { ...rawSimulation.metadata, relatedNodeIds: ['governance-epic', 'gone'] },
@@ -1099,7 +1207,7 @@ describe('EprHomeComponent', () => {
     // The gate never records itself (spec §12.2 — unreachable isn't a place
     // to come back to), so it reads the top of the stack directly, not
     // previous() — the entry the atom you came FROM recorded for itself.
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     navStack.entries.mockReturnValue([
       {
         url: '/epr/evolution-of-trust',
@@ -1117,7 +1225,7 @@ describe('EprHomeComponent', () => {
     // An atom viewed, recorded, then found unreachable on a later load: the
     // top of the nav stack is now the gate's own address. The gate must not
     // read that back as "what we do know" / "Back to <itself>".
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     navStack.entries.mockReturnValue([
       {
         url: '/epr/concept-bidirectional-trust',
@@ -1136,7 +1244,8 @@ describe('EprHomeComponent', () => {
     expect(q(fixture, 'epr-home-your-mark')).toBeNull();
     auth.isAuthenticated.set(true);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-your-mark')?.textContent).toContain('Practicing · 20%');
+    expect(q(fixture, 'epr-home-your-mark')?.textContent).toContain('Seen');
+    expect(q(fixture, 'epr-home-your-mark')?.textContent).not.toMatch(/Practicing|%/);
   });
 
   it('says how it landed in words and records a reaction as the signed-in human', async () => {
@@ -1163,6 +1272,15 @@ describe('EprHomeComponent', () => {
         signalValue: 'moved',
       })
     );
+
+    governance['recordSignal'].mockRejectedValue(new Error('offline'));
+    bar.dispatchEvent(
+      new CustomEvent('reaction-submit', {
+        detail: { type: 'hopeful', entityType: 'content', entityId: 'evolution-of-trust' },
+      })
+    );
+    await settle();
+    expect(landed.querySelector('[role="status"]')?.textContent).toContain('not saved');
   });
 
   it('offers no reaction bar when the session carries no human id', async () => {
@@ -1179,18 +1297,13 @@ describe('EprHomeComponent', () => {
     auth.isAuthenticated.set(true);
     auth.humanId.set('human-jessica');
     await mount('evolution-of-trust');
-    const trigger = q(fixture, 'epr-home-raise-concern')!;
+    const trigger = q(fixture, 'epr-home-raise-concern') as ElohimGateFeedbackTrigger;
     expect(trigger.tagName.toLowerCase()).toBe('elohim-gate-feedback-trigger');
     expect(challengeReads()).toEqual([
       { params: { entityType: 'content', entityId: 'evolution-of-trust' } },
     ]);
 
-    trigger.dispatchEvent(
-      new CustomEvent('feedback-submit', {
-        detail: { type: 'challenge', contentId: 'evolution-of-trust', text: 'The date is wrong' },
-        bubbles: true,
-      })
-    );
+    await trigger.onFeedbackSubmit!('challenge', 'evolution-of-trust', 'The date is wrong');
     await settle();
 
     expect(governance['fileChallenge']).toHaveBeenCalledWith({
@@ -1211,31 +1324,30 @@ describe('EprHomeComponent', () => {
     auth.isAuthenticated.set(true);
     auth.humanId.set('human-jessica');
     await mount('evolution-of-trust');
-    q(fixture, 'epr-home-raise-concern')!.dispatchEvent(
-      new CustomEvent('feedback-submit', {
-        detail: { type: 'feedback', contentId: 'evolution-of-trust', text: 'Lovely.' },
-        bubbles: true,
-      })
-    );
-    await settle();
+    const trigger = q(fixture, 'epr-home-raise-concern') as ElohimGateFeedbackTrigger;
+    await trigger.onFeedbackSubmit!('feedback', 'evolution-of-trust', 'Lovely.');
     expect(governance['recordSignal']).toHaveBeenCalledWith(
       expect.objectContaining({ signalType: 'feedback', signalValue: 'Lovely.', mechanismLevel: 0 })
     );
+
+    // The dialog keeps the words only when it hears that they did not arrive.
+    governance['recordSignal'].mockRejectedValue(new Error('offline'));
+    await expect(
+      trigger.onFeedbackSubmit!('feedback', 'evolution-of-trust', 'Lovely.')
+    ).rejects.toThrow('offline');
   });
 
-  it('offers "Edit in Lamad" only when signed in, minted, never for a generated step id', async () => {
+  it('does not offer Edit, signed in or not, while no editor can store a change', async () => {
     await mount('evolution-of-trust');
     expect(q(fixture, 'epr-home-edit')).toBeNull();
     auth.isAuthenticated.set(true);
     fixture.detectChanges();
-    expect(q(fixture, 'epr-home-edit')?.getAttribute('href')).toBe(
-      '/lamad/resource/evolution-of-trust/edit'
-    );
+    expect(q(fixture, 'epr-home-edit')).toBeNull();
   });
 
   it('never offers Edit for a generated path-step id', async () => {
     auth.isAuthenticated.set(true);
-    storage.getContent.mockReturnValue(of({ ...rawSimulation, id: 'path-foundations-step-3' }));
+    record.mockReturnValue(of({ ...rawSimulation, id: 'path-foundations-step-3' }));
     await mount('path-foundations-step-3');
     expect(q(fixture, 'epr-home-edit')).toBeNull();
   });
@@ -1366,7 +1478,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('offers "Open in Lamad" for a claimed contentType', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({ ...rawSimulation, id: 'foundations-christian-technology', contentType: 'path' })
     );
     await mount('foundations-christian-technology');
@@ -1390,7 +1502,7 @@ describe('EprHomeComponent', () => {
   });
 
   it('does not record the gate on the nav stack — an unreachable id is not a place to come back to', async () => {
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     await mount('concept-bidirectional-trust');
     expect(navStack.record).not.toHaveBeenCalled();
   });
@@ -1403,19 +1515,18 @@ describe('EprHomeComponent', () => {
   });
 
   it('sets the tab title to "Out of reach" on the gate', async () => {
-    storage.getContent.mockReturnValue(of(null));
+    record.mockReturnValue(of(null));
     await mount('concept-bidirectional-trust');
     expect(seo.setTitle).toHaveBeenCalledWith('Out of reach');
   });
 
   it('renders a claimed card instead of the focal renderer for a claimed contentType', async () => {
-    storage.getContent.mockReturnValue(
+    record.mockReturnValue(
       of({ ...rawSimulation, id: 'foundations-christian-technology', contentType: 'path' })
     );
     await mount('foundations-christian-technology');
-    expect(q(fixture, 'epr-home-focal-claimed')?.textContent).toContain(
-      'A path the Lamad app teaches'
-    );
+    expect(q(fixture, 'epr-home-focal-claimed')?.textContent).toContain('Lamad opens it');
+    expect(fixture.nativeElement.querySelectorAll('a[href^="/lamad/path/"]').length).toBe(1);
     expect(q(fixture, 'epr-home-focal-claimed')?.querySelector('.focal-stub')).toBeNull();
     expect(fixture.nativeElement.querySelector('.focal-stub')).toBeNull();
     expect(q(fixture, 'epr-home-focus')).toBeNull();

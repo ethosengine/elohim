@@ -321,10 +321,10 @@ export function getStatusDisplay(status: DoorwayStatus): {
   icon: string;
 } {
   const displays: Record<DoorwayStatus, { label: string; color: string; icon: string }> = {
-    online: { label: 'Online', color: '#22c55e', icon: 'check_circle' },
-    degraded: { label: 'Degraded', color: '#f59e0b', icon: 'warning' },
-    offline: { label: 'Offline', color: '#ef4444', icon: 'error' },
-    unknown: { label: 'Unknown', color: '#6b7280', icon: 'help' },
+    online: { label: 'Online', color: 'var(--el-success)', icon: 'check_circle' },
+    degraded: { label: 'Degraded', color: 'var(--el-caution)', icon: 'warning' },
+    offline: { label: 'Offline', color: 'var(--el-error)', icon: 'error' },
+    unknown: { label: 'Unknown', color: 'var(--el-text-muted)', icon: 'help' },
   };
   return displays[status] ?? displays['unknown'];
 }

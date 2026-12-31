@@ -27,7 +27,7 @@
               }
             ],
             "styles": [
-              "node_modules/elohim-core/icons/elohim-icons.css",
+              "elohim-core/icons.css",
               "src/styles.scss"
             ],
             "scripts": []

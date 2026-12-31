@@ -12,7 +12,8 @@
  * Philosophy: "Power scales with responsibility, not role assignment."
  */
 
-import { CommonModule } from '@angular/common';
+import 'elohim-core/register';
+
 import {
   Component,
   OnInit,
@@ -23,7 +24,7 @@ import {
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterModule, ActivatedRoute, Router } from '@angular/router';
+import { RouterModule, ActivatedRoute } from '@angular/router';
 
 // @coverage: 97.2% (2026-02-24)
 
@@ -49,20 +50,28 @@ import {
 } from '../../models/stewardship.model';
 
 /** Active tab in the policy editor */
-type PolicyTab = 'content' | 'time' | 'features' | 'monitoring';
+type PolicyTab = 'content' | 'time' | 'features';
+
+const NOT_SAVED = 'We could not save these limits, so the old ones still stand. Try again.';
 
 @Component({
   selector: 'app-policy-console',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, FormsModule, RouterModule],
+  imports: [FormsModule, RouterModule],
   templateUrl: './policy-console.component.html',
-  styleUrls: ['./policy-console.component.css'],
+  styleUrl: '../identity-page.css',
+  styles: `
+    .page-part {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--el-space-md);
+    }
+  `,
 })
 export class PolicyConsoleComponent implements OnInit {
   private readonly stewardship = inject(STEWARDSHIP_POLICY);
   private readonly route = inject(ActivatedRoute);
-  private readonly router = inject(Router);
 
   // ===========================================================================
   // Inputs
@@ -77,6 +86,7 @@ export class PolicyConsoleComponent implements OnInit {
 
   readonly isLoading = signal(true);
   readonly isSaving = signal(false);
+  readonly loadFailed = signal(false);
   readonly error = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
 
@@ -124,6 +134,40 @@ export class PolicyConsoleComponent implements OnInit {
     requireApproval: [],
   });
 
+  readonly tabs: { id: PolicyTab; label: string }[] = [
+    { id: 'content', label: 'Content' },
+    { id: 'time', label: 'Time' },
+    { id: 'features', label: 'Features' },
+  ];
+
+  /** The plain number fields on the time tab. */
+  readonly timeLimits = [
+    {
+      id: 'session-limit',
+      field: 'sessionMaxMinutes',
+      label: 'Longest time in one go',
+      min: 5,
+      max: 480,
+      set: (minutes: number | undefined): void => this.setSessionLimit(minutes),
+    },
+    {
+      id: 'daily-limit',
+      field: 'dailyMaxMinutes',
+      label: 'Most time in a day',
+      min: 5,
+      max: 1440,
+      set: (minutes: number | undefined): void => this.setDailyLimit(minutes),
+    },
+    {
+      id: 'break-length',
+      field: 'cooldownMinutes',
+      label: 'Break between sessions',
+      min: 1,
+      max: 60,
+      set: (minutes: number | undefined): void => this.setCooldown(minutes),
+    },
+  ] as const;
+
   // ===========================================================================
   // Computed State
   // ===========================================================================
@@ -146,16 +190,15 @@ export class PolicyConsoleComponent implements OnInit {
     return ['guardian', 'coordinator', 'constitutional'].includes(tier);
   });
 
-  /** Whether current user can view monitoring (guides can view) */
-  readonly canViewMonitoring = computed(() => {
-    const tier = this.myTier();
-    return ['guide', 'guardian', 'coordinator', 'constitutional'].includes(tier);
-  });
-
-  /** Whether current user can configure monitoring */
-  readonly canEditMonitoring = computed(() => {
-    const tier = this.myTier();
-    return ['guardian', 'coordinator', 'constitutional'].includes(tier);
+  /**
+   * The state to show in place of the form, or null when there is something to
+   * show. Without a grant nobody is offered a form: the page must not look as if
+   * a person could set limits for someone they do not look after.
+   */
+  readonly panel = computed(() => {
+    if (this.isLoading()) return 'loading' as const;
+    if (this.loadFailed()) return 'could-not-load' as const;
+    return this.isEditingSelf() || this.grant() ? null : ('not-permitted' as const);
   });
 
   /** Whether editing own policy */
@@ -165,10 +208,9 @@ export class PolicyConsoleComponent implements OnInit {
 
   /** Display name for subject */
   readonly subjectDisplayName = computed(() => {
-    const g = this.grant();
-    if (!g) return 'Your Settings';
-    // Feature not yet implemented - needs identity service lookup for display name
-    return `Settings for ${g.subjectId.substring(0, 8)}...`;
+    if (this.isEditingSelf()) return 'Your limits';
+    // A grant carries no name, only an id, and an id is not a name.
+    return 'Limits for someone in your care';
   });
 
   /** Available content categories for blocking */
@@ -181,7 +223,7 @@ export class PolicyConsoleComponent implements OnInit {
   readonly availableAgeRatings = AGE_RATINGS;
 
   /** Features that cannot be restricted */
-  readonly inalienableFeatures = INALIENABLE_FEATURES;
+  private readonly inalienableFeatures = INALIENABLE_FEATURES;
 
   // ===========================================================================
   // Lifecycle
@@ -203,6 +245,7 @@ export class PolicyConsoleComponent implements OnInit {
 
   async loadData(): Promise<void> {
     this.isLoading.set(true);
+    this.loadFailed.set(false);
     this.error.set(null);
 
     try {
@@ -239,7 +282,9 @@ export class PolicyConsoleComponent implements OnInit {
         this.policyChain.set(chain);
         this.myTier.set('self');
 
-        // For self, we use computed policy and allow customization
+        // The policy service answers null for any failure: unknown, not unlimited.
+        if (!myPolicy) this.loadFailed.set(true);
+
         if (myPolicy) {
           this.editingContentRules.set({
             blockedCategories: myPolicy.blockedCategories,
@@ -262,7 +307,8 @@ export class PolicyConsoleComponent implements OnInit {
       }
     } catch (error) {
       console.error('[PolicyConsole] Failed to load policy data:', error);
-      this.error.set('Failed to load policy information.');
+      this.loadFailed.set(true);
+      this.error.set("We couldn't load these limits.");
     } finally {
       this.isLoading.set(false);
     }
@@ -363,6 +409,23 @@ export class PolicyConsoleComponent implements OnInit {
     this.editingTimeRules.set({ ...rules, timeWindows: windows });
   }
 
+  /** Set one end of a window from a time field, whose value is "HH:MM". */
+  setWindowTime(index: number, end: 'start' | 'end', value: string): void {
+    const [hour, minute] = value.split(':').map(Number);
+    if (Number.isNaN(hour) || Number.isNaN(minute)) return;
+    this.updateTimeWindow(index, `${end}Hour`, hour);
+    this.updateTimeWindow(index, `${end}Minute`, minute);
+  }
+
+  toggleWindowDay(index: number, day: number): void {
+    const days = this.editingTimeRules().timeWindows[index].daysOfWeek;
+    this.updateTimeWindow(
+      index,
+      'daysOfWeek',
+      days.includes(day) ? days.filter(d => d !== day) : [...days, day].sort((a, b) => a - b)
+    );
+  }
+
   // ===========================================================================
   // Feature Rules Editing
   // ===========================================================================
@@ -413,20 +476,25 @@ export class PolicyConsoleComponent implements OnInit {
     try {
       const subjectId = this.currentSubjectId();
 
-      await this.stewardship.upsertPolicy({
+      const saved = await this.stewardship.upsertPolicy({
         subjectId: subjectId ?? undefined,
         contentRules: this.editingContentRules(),
         timeRules: this.editingTimeRules(),
         featureRules: this.editingFeatureRules(),
       });
 
-      this.successMessage.set('Policy saved successfully.');
+      // The service answers null when the server refused or could not be reached.
+      if (!saved) {
+        this.error.set(NOT_SAVED);
+        return;
+      }
 
       // Reload to get computed values
       await this.loadData();
+      this.successMessage.set('Limits saved.');
     } catch (error) {
       console.error('[PolicyConsole] Failed to save policy:', error);
-      this.error.set('Failed to save policy changes.');
+      this.error.set(NOT_SAVED);
     } finally {
       this.isSaving.set(false);
     }

@@ -59,20 +59,20 @@ describe('<elohim-epr-popover>', () => {
     expect(popover).to.exist;
   });
 
-  it('shows the content type badge', async () => {
+  it('says what kind of thing it is in words, never the stored format', async () => {
     const el = await fixture<ElohimEprPopover>(html`
       <elohim-epr-popover .head=${FIXTURE_HEAD} .visible=${true}></elohim-epr-popover>
     `);
-    const badge = el.shadowRoot?.querySelector('[data-testid="epr-popover-type"]');
-    expect(badge?.textContent?.trim()).to.contain('lesson');
-  });
-
-  it('shows the content format', async () => {
-    const el = await fixture<ElohimEprPopover>(html`
-      <elohim-epr-popover .head=${FIXTURE_HEAD} .visible=${true}></elohim-epr-popover>
-    `);
-    const format = el.shadowRoot?.querySelector('[data-testid="epr-popover-format"]');
-    expect(format?.textContent).to.contain('sophia-quiz-json');
+    const kind = (): string | undefined =>
+      el.shadowRoot?.querySelector('[data-testid="epr-popover-type"]')?.textContent?.trim();
+    expect(kind()).to.equal('Quiz');
+    expect(el.shadowRoot?.textContent).to.not.contain('sophia-quiz-json');
+    el.head = {
+      ...FIXTURE_HEAD,
+      lamad: { title: 'T', contentType: 'learning_path', contentFormat: 'some-new-format' },
+    };
+    await elementUpdated(el);
+    expect(kind()).to.equal('Learning path');
   });
 
   it('shows the title', async () => {
@@ -116,8 +116,8 @@ describe('<elohim-epr-popover>', () => {
     `);
     const qahal = el.shadowRoot?.querySelector('[data-testid="epr-popover-qahal"]');
     expect(qahal).to.exist;
-    expect(qahal?.textContent).to.contain('household');
-    expect(qahal?.textContent).to.contain('constitutional');
+    expect(qahal?.textContent).to.contain('The household can reach this');
+    expect(qahal?.textContent).to.contain('Constitutional');
   });
 
   it('hides shefa section when no stewards', async () => {
@@ -132,7 +132,7 @@ describe('<elohim-epr-popover>', () => {
     expect(shefa).to.not.exist;
   });
 
-  it('renders "Open resource" button when route is set', async () => {
+  it('renders "Open" button when route is set', async () => {
     const el = await fixture<ElohimEprPopover>(html`
       <elohim-epr-popover
         .head=${FIXTURE_HEAD}
@@ -142,10 +142,10 @@ describe('<elohim-epr-popover>', () => {
     `);
     const link = el.shadowRoot?.querySelector('[data-testid="epr-popover-link"]');
     expect(link).to.exist;
-    expect(link?.textContent).to.contain('Open resource');
+    expect(link?.textContent).to.contain('Open');
   });
 
-  it('hides "Open resource" button when route is null', async () => {
+  it('hides "Open" button when route is null', async () => {
     const el = await fixture<ElohimEprPopover>(html`
       <elohim-epr-popover .head=${FIXTURE_HEAD} .visible=${true}></elohim-epr-popover>
     `);
@@ -246,12 +246,13 @@ describe('<elohim-epr-popover>', () => {
     expect(el.hasAttribute('visible')).to.be.false;
   });
 
-  it('has role=tooltip on the popover container', async () => {
+  it('is a named group, since it holds a link and a tooltip may not', async () => {
     const el = await fixture<ElohimEprPopover>(html`
       <elohim-epr-popover .head=${FIXTURE_HEAD} .visible=${true}></elohim-epr-popover>
     `);
     const popover = el.shadowRoot?.querySelector('[data-testid="epr-popover"]');
-    expect(popover?.getAttribute('role')).to.equal('tooltip');
+    expect(popover?.getAttribute('role')).to.equal('group');
+    expect(popover?.getAttribute('aria-labelledby')).to.equal('epr-popover-title');
   });
 
   it('passes axe-core a11y scan when visible', async () => {

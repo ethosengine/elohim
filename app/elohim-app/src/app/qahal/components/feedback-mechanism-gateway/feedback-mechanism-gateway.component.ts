@@ -16,9 +16,12 @@
  * pillar-projection Manifest.
  */
 
+import 'elohim-core/register';
+
 import {
   Component,
   ElementRef,
+  computed,
   effect,
   inject,
   input,
@@ -26,7 +29,7 @@ import {
   viewChild,
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { RouterLink } from '@angular/router';
 
 import { GovernanceApiService } from '@elohim/service';
 
@@ -52,6 +55,7 @@ import type {
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
+    RouterLink,
     ContextMenuOnlyComponent,
     ReactionBarComponent,
     GraduatedFeedbackComponent,
@@ -70,6 +74,7 @@ import type {
         (close)="closeChallengeForm()"
       >
         <div class="challenge-panel">
+          <h2>File a challenge</h2>
           <button
             class="challenge-close"
             type="button"
@@ -96,15 +101,28 @@ import type {
               [entityType]="entityType()"
               [entityId]="entityId()"
               (challenge)="onChallengeAction($event)"
-              (flag)="onFlagAction($event)"
             />
           }
           @case (1) {
-            <app-reaction-bar [entityType]="entityType()" [entityId]="entityId()" />
+            <app-reaction-bar
+              [entityType]="entityType()"
+              [entityId]="entityId()"
+              [contentType]="contentType()"
+              (recorded)="onRecorded()"
+            />
           }
           @case (2) {
-            <app-graduated-feedback [entityType]="entityType()" [entityId]="entityId()" />
-            <app-reaction-bar [entityType]="entityType()" [entityId]="entityId()" />
+            <app-graduated-feedback
+              [entityType]="entityType()"
+              [entityId]="entityId()"
+              (recorded)="onRecorded()"
+            />
+            <app-reaction-bar
+              [entityType]="entityType()"
+              [entityId]="entityId()"
+              [contentType]="contentType()"
+              (recorded)="onRecorded()"
+            />
           }
         }
       }
@@ -117,161 +135,105 @@ import type {
         />
       }
 
-      <!-- Signal aggregate - shows what others thought -->
-      <app-feedback-aggregate [entityType]="entityType()" [entityId]="entityId()" />
+      <!-- What others said -->
+      <app-feedback-aggregate
+        [entityType]="entityType()"
+        [entityId]="entityId()"
+        [refresh]="responses()"
+      />
 
-      <!-- Accumulation status badges -->
       @if (accumulationStatus(); as status) {
-        @if (status.readyForSensemaking) {
-          <button
-            type="button"
-            class="accumulation-badge sensemaking sensemaking-link"
-            data-testid="sensemaking-link"
-            (click)="navigateToSensemaking()"
-          >
-            Diverse perspectives on this content — sensemaking available
-          </button>
-        }
         @if (status.controversyDetected) {
-          <div class="accumulation-badge controversy">Active discussion</div>
+          <p>People are still talking this over.</p>
         }
         @if (status.settled) {
-          <div class="accumulation-badge settled">Community consensus</div>
+          <p>People have settled this together.</p>
         }
       }
     } @else {
-      <div class="gateway-loading">Loading governance...</div>
+      <elohim-state-panel
+        compact
+        [attr.state]="failed() ? 'could-not-load' : 'loading'"
+        (retry)="reload()"
+      >
+        <h2 slot="heading">
+          {{
+            failed() ? "We couldn't load what people have said" : 'Gathering what people have said'
+          }}
+        </h2>
+      </elohim-state-panel>
     }
+
+    <!-- Challenges do not wait on the node's choice of how to respond. -->
+    <p>
+      <a routerLink="/community/governance/challenges" [queryParams]="about()">
+        Is something here wrong? See the challenges, or file one
+      </a>
+    </p>
   `,
   styles: `
     :host {
-      display: block;
-      position: relative;
+      display: grid;
+      gap: var(--el-space-sm);
     }
 
-    .gateway-loading {
+    p {
       display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 0.75rem;
-      font-size: 0.8125rem;
-      color: var(--text-secondary, #999);
+      flex-wrap: wrap;
+      gap: var(--el-space-sm);
+      margin: 0;
     }
 
     /*
      * Native <dialog> + showModal() — top-layer rendering escapes any
-     * ancestor stacking/clipping (lesson-view overflow:hidden, transformed
-     * sidebars, focused-view containers, etc.).
+     * ancestor stacking/clipping (focused-view containers, overflow:hidden, etc.).
      */
     .challenge-dialog {
-      border: none;
-      padding: 0;
+      inline-size: min(90vw, 35rem);
+      max-block-size: 90dvh;
       margin: auto;
-      background: transparent;
-      width: 90%;
-      max-width: 560px;
-      max-height: 90vh;
-      overflow: visible;
-      color: inherit;
+      padding: 0;
+      overflow-y: auto;
+      border: 1px solid var(--el-border);
+      border-radius: var(--el-radius-md);
+      background: var(--el-surface);
+      box-shadow: var(--el-shadow-medium);
+      color: var(--el-text);
     }
 
     .challenge-dialog::backdrop {
-      background: rgba(0, 0, 0, 0.5);
+      background: var(--el-scrim);
     }
 
     .challenge-panel {
       position: relative;
-      max-height: 90vh;
-      overflow-y: auto;
-      background: var(--surface, #fff);
-      border-radius: 12px;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+      padding: var(--el-space-md);
+    }
+
+    .challenge-panel h2 {
+      margin: 0;
+      padding-block-end: var(--el-space-sm);
+      padding-inline-end: var(--el-space-xl);
     }
 
     .challenge-close {
       position: absolute;
-      top: 0.5rem;
-      right: 0.5rem;
-      width: 32px;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: none;
-      border-radius: 6px;
+      inset-block-start: var(--el-space-sm);
+      inset-inline-end: var(--el-space-sm);
+      display: grid;
+      place-items: center;
+      inline-size: 2.75rem;
+      block-size: 2.75rem;
+      border: 0;
+      border-radius: var(--el-radius-sm);
       background: transparent;
+      color: var(--el-text);
       font-size: 1.25rem;
-      color: var(--text-secondary, #666);
       cursor: pointer;
-      z-index: 1;
     }
 
     .challenge-close:hover {
-      background: var(--surface-elevated, #f5f5f5);
-      color: var(--text-primary, #333);
-    }
-
-    .accumulation-badge {
-      display: inline-block;
-      margin-top: 0.5rem;
-      padding: 0.25rem 0.625rem;
-      font-size: 0.75rem;
-      font-weight: 500;
-      border-radius: 999px;
-      line-height: 1.4;
-    }
-
-    .accumulation-badge.sensemaking {
-      background: var(--sensemaking-bg, #e8f0fe);
-      color: var(--sensemaking-fg, #1a56db);
-    }
-
-    .sensemaking-link {
-      cursor: pointer;
-      border: none;
-      font-family: inherit;
-      transition: opacity 0.15s ease;
-    }
-
-    .sensemaking-link:hover {
-      opacity: 0.85;
-      text-decoration: underline;
-    }
-
-    .accumulation-badge.controversy {
-      background: var(--controversy-bg, #fef3c7);
-      color: var(--controversy-fg, #92400e);
-    }
-
-    .accumulation-badge.settled {
-      background: var(--settled-bg, #d1fae5);
-      color: var(--settled-fg, #065f46);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .challenge-panel {
-        background: var(--surface, #1a1a1a);
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-      }
-
-      .challenge-close:hover {
-        background: var(--surface-elevated, #2a2a2a);
-      }
-
-      .accumulation-badge.sensemaking {
-        background: var(--sensemaking-bg, #1e3a5f);
-        color: var(--sensemaking-fg, #93bbfc);
-      }
-
-      .accumulation-badge.controversy {
-        background: var(--controversy-bg, #4a3520);
-        color: var(--controversy-fg, #fbbf24);
-      }
-
-      .accumulation-badge.settled {
-        background: var(--settled-bg, #14432a);
-        color: var(--settled-fg, #6ee7b7);
-      }
+      background: var(--el-surface-hover);
     }
   `,
 })
@@ -285,7 +247,6 @@ export class FeedbackMechanismGatewayComponent {
   /** Optional content type hint for mechanism selection (e.g. 'discussion', 'reflection'). */
   contentType = input<string>('learning-content');
 
-  private readonly router = inject(Router);
   private readonly governanceApi = inject(GovernanceApiService);
 
   /** Reference to the native <dialog> element when the challenge form is open. */
@@ -311,8 +272,14 @@ export class FeedbackMechanismGatewayComponent {
   /** Accumulation status from server-side projection (M-POLICY-1). */
   readonly accumulationStatus = signal<AccumulationStatusView | null>(null);
 
-  /** Whether governance data has been loaded (distinguishes null-state from not-yet-loaded). */
-  private readonly loaded = signal(false);
+  /** The node did not say how people can respond here. */
+  readonly failed = signal(false);
+
+  /** How many responses the node has kept since this opened. */
+  readonly responses = signal(0);
+
+  /** This thing, as the governance pages name it in their address. */
+  readonly about = computed(() => ({ entityType: this.entityType(), entityId: this.entityId() }));
 
   constructor() {
     // React to input changes and reload governance data
@@ -361,63 +328,47 @@ export class FeedbackMechanismGatewayComponent {
     this.showChallengeForm.set(true);
   }
 
-  /**
-   * Handle "Flag" action from ContextMenuOnly.
-   * Navigates to the community governance area (placeholder for future flag handling).
-   */
-  onFlagAction(_event: ContextMenuAction): void {
-    // Flag handling will be wired in a future sprint
-  }
-
   /** Close the inline challenge form. */
   closeChallengeForm(): void {
     this.showChallengeForm.set(false);
   }
 
-  /** Navigate to the sensemaking page with entity context as query params. */
-  navigateToSensemaking(): void {
-    void this.router.navigate(['/community/governance/sensemaking'], {
-      queryParams: {
-        entityType: this.entityType(),
-        entityId: this.entityId(),
-      },
-    });
+  /** A response was kept: read again what everyone has said. */
+  onRecorded(): void {
+    this.responses.update(count => count + 1);
+  }
+
+  reload(): void {
+    void this.loadGovernanceData(this.entityType(), this.entityId());
   }
 
   /** Handle successful challenge filing — close form and reload governance state. */
   onChallengeFiled(_challenge: ChallengeView): void {
     this.showChallengeForm.set(false);
-    void this.loadGovernanceData(this.entityType(), this.entityId());
+    this.reload();
   }
 
-  /**
-   * Handle ballot submission from PsephosBallotWrapper (Task 6).
-   * Will be wired when PsephosBallotWrapper is created.
-   */
+  /** A ballot was counted. */
   onBallotSubmitted(_event: unknown): void {
-    // Reload governance data after a ballot is submitted
-    void this.loadGovernanceData(this.entityType(), this.entityId());
+    this.reload();
   }
 
   private async loadGovernanceData(entityType: string, entityId: string): Promise<void> {
-    this.loaded.set(false);
+    this.failed.set(false);
+    this.selection.set(null);
 
-    // M-POLICY-2: getMechanismSelection() replaces the three-argument
-    // selectMechanism(governanceState, contentType, activeProposal) call.
-    // The substrate joins GovernanceState × Content.contentType × Proposal? ×
-    // pillar-projection Manifest to produce the level + flags. We still fetch
-    // the active proposals list so the psephos ballot wrapper has the full
-    // ProposalView for its template binding (MechanismSelectionView carries
-    // activeProposalId as a string only).
-    const [mechanismView, proposals, accumulation] = await Promise.all([
+    // M-POLICY-2: the node chooses the way to respond. The proposals are read as well
+    // because a ballot needs the whole proposal and the choice carries only its id.
+    const [mechanism, proposals, accumulation] = await Promise.allSettled([
       this.governanceApi.getMechanismSelection(entityType, entityId),
       this.governanceApi.queryProposals(entityId, 'active'),
       this.governanceApi.getAccumulationStatus(entityType, entityId),
     ]);
+    if (this.entityId() !== entityId) return;
 
-    this.selection.set(mechanismView);
-    this.activeProposal.set(proposals.length > 0 ? proposals[0] : undefined);
-    this.accumulationStatus.set(accumulation);
-    this.loaded.set(true);
+    this.activeProposal.set(proposals.status === 'fulfilled' ? proposals.value[0] : undefined);
+    this.accumulationStatus.set(accumulation.status === 'fulfilled' ? accumulation.value : null);
+    this.failed.set(mechanism.status === 'rejected');
+    this.selection.set(mechanism.status === 'fulfilled' ? mechanism.value : null);
   }
 }

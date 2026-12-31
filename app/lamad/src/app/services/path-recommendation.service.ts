@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 
-import { map } from 'rxjs/operators';
+import { catchError, map } from 'rxjs/operators';
 
 import { Observable, of } from 'rxjs';
 
@@ -77,7 +77,9 @@ export class PathRecommendationService {
           .map(entry => this.scorePath(entry, completedCategories, affinityTags))
           .filter(rec => rec.relevanceScore > 0)
           .sort((a, b) => b.relevanceScore - a.relevanceScore);
-      })
+      }),
+      // A suggestion is an extra: without the paths there is none to make.
+      catchError(() => of([]))
     );
   }
 

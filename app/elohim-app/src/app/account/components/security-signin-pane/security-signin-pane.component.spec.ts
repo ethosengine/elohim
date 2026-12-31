@@ -62,6 +62,7 @@ describe('SecuritySigninPaneComponent', () => {
     account: typeof accountSignal;
     loading: ReturnType<typeof signal<boolean>>;
     error: ReturnType<typeof signal<string | null>>;
+    status: ReturnType<typeof signal<string>>;
     refresh: () => Promise<void>;
   };
   let mintResult: string | null;
@@ -76,6 +77,7 @@ describe('SecuritySigninPaneComponent', () => {
       account: accountSignal,
       loading: signal(false),
       error: signal<string | null>(null),
+      status: signal('ready'),
       refresh: async () => {},
     };
     // Mint seam: the redirect must carry a single-use code minted via
@@ -138,6 +140,7 @@ describe('SecuritySigninPaneComponent', () => {
   });
 
   it('should render all 4 section cards with data-testid', () => {
+    accountSignal.set(makeAccount());
     const fixture = TestBed.createComponent(SecuritySigninPaneComponent);
     fixture.detectChanges();
     const el = fixture.nativeElement as HTMLElement;
@@ -145,6 +148,27 @@ describe('SecuritySigninPaneComponent', () => {
     expect(el.querySelector('[data-testid="self-revoke-section"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="vote-as-ec-section"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="lost-key-section"]')).toBeTruthy();
+  });
+
+  it('shows a failed read as a failure, and never as an account with no keys', () => {
+    mockAccountService.status.set('could-not-load');
+    mockAccountService.error.set('We could not reach the server.');
+    const fixture = TestBed.createComponent(SecuritySigninPaneComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(el.querySelector('elohim-state-panel')?.getAttribute('state')).toBe('could-not-load');
+    expect(el.textContent).toContain('We could not reach the server.');
+    expect(el.querySelector('[data-testid="my-keys-section"]')).toBeNull();
+  });
+
+  it('offers a signed-out person the way back in, and back here afterwards', () => {
+    mockAccountService.status.set('signed-out');
+    const fixture = TestBed.createComponent(SecuritySigninPaneComponent);
+    fixture.detectChanges();
+    const link = (fixture.nativeElement as HTMLElement).querySelector('a[slot="action"]');
+
+    expect(link?.getAttribute('href')).toBe('/identity/login?returnUrl=%2Faccount%2Fsecurity');
   });
 
   // ─────────────────────────────────────────────────────────────────────────

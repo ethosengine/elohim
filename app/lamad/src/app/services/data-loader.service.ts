@@ -327,7 +327,9 @@ export class DataLoaderService {
       map(node => {
         if (!node || node.contentType === 'placeholder') {
           if (node?.tags?.includes('held')) {
-            throw new Error(`Path held at ${String(node.metadata?.['requiredReach'])} reach: ${pathId}`);
+            throw new Error(
+              `Path held at ${String(node.metadata?.['requiredReach'])} reach: ${pathId}`
+            );
           }
           // Distinguish true 404 from network-error placeholders:
           // Placeholders from network errors contain the original error in description
@@ -762,22 +764,21 @@ export class DataLoaderService {
    * Load the path index for discovery.
    * Queries content by type 'path', parses each into PathView, builds PathIndex.
    * Cached with shareReplay(1) to prevent redundant calls.
+   *
+   * Fails when the read fails: an empty index means there are no paths. The next
+   * call after a failure asks again.
    */
   getPathIndex(): Observable<PathIndex> {
-    this.pathIndexCache$ ??= this.contentService.queryContent({ contentType: 'path' }).pipe(
+    this.pathIndexCache$ ??= this.contentService.listContent({ contentType: 'path' }).pipe(
       map(nodes => this.transformContentNodesToPathIndex(nodes)),
       shareReplay(1),
-      catchError(err => {
+      catchError((err: unknown) => {
         this.logger.error('Failed to load path index', err);
-        // Clear cache on error so next call retries
         this.pathIndexCache$ = null;
-        return of({ paths: [], totalCount: 0, lastUpdated: new Date().toISOString() });
+        return throwError(() => err);
       })
     );
-    return (
-      this.pathIndexCache$ ??
-      of({ paths: [], totalCount: 0, lastUpdated: new Date().toISOString() })
-    );
+    return this.pathIndexCache$;
   }
 
   /**
@@ -1103,7 +1104,10 @@ export class DataLoaderService {
   private adaptUnifiedAttestation(view: AttestationView): ContentAttestation | null {
     const evidence = this.parseEvidenceJson(view.evidenceJson);
     const dimension = evidence['quality_dimension'];
-    if (typeof dimension !== 'string' || !DataLoaderService.CONTENT_QUALITY_DIMENSIONS.has(dimension)) {
+    if (
+      typeof dimension !== 'string' ||
+      !DataLoaderService.CONTENT_QUALITY_DIMENSIONS.has(dimension)
+    ) {
       return null;
     }
     const attestationType = dimension as ContentAttestation['attestationType'];
@@ -1641,10 +1645,7 @@ export class DataLoaderService {
    * @param depth - Resolver traversal depth (default 2)
    * @returns Observable of ContentRelationship[] (explicit both-direction + computed outgoing)
    */
-  getResolvedRelationshipsForNode(
-    contentId: string,
-    depth = 2
-  ): Observable<ContentRelationship[]> {
+  getResolvedRelationshipsForNode(contentId: string, depth = 2): Observable<ContentRelationship[]> {
     const cacheKey = `${contentId}:${depth}`;
 
     if (!this.resolvedRelationshipByNodeCache.has(cacheKey)) {
@@ -1660,7 +1661,7 @@ export class DataLoaderService {
           this.resolvedRelationshipByNodeCache.delete(cacheKey);
           return of([]);
         }),
-        shareReplay(1),
+        shareReplay(1)
       );
 
       this.resolvedRelationshipByNodeCache.set(cacheKey, request);
@@ -1821,7 +1822,9 @@ export class DataLoaderService {
   /**
    * Build ContentGraph from content service.
    */
-  private buildGraphFromHolochain(rootId: string = this.DEFAULT_GRAPH_ROOT): Observable<ContentGraph> {
+  private buildGraphFromHolochain(
+    rootId: string = this.DEFAULT_GRAPH_ROOT
+  ): Observable<ContentGraph> {
     // Get content graph starting from the requested root (default: manifesto).
     return this.contentService.getContentGraph(rootId).pipe(
       map(graph => {

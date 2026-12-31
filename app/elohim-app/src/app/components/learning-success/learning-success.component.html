@@ -5,7 +5,7 @@
       Learning here is an invitation, not a threat — you're as welcome to read one page as to
       steward a node. The patterns underneath aren't utopian dreams but proven ones: Scandinavian
       transparency, indigenous restorative justice that heals rather than punishes, and
-      intergenerational thinking that weighs the generations to come — encoded into the substrate
+      intergenerational thinking that weighs the generations to come — built into the foundation
       rather than left to good intentions.
     </p>
 
@@ -19,7 +19,7 @@
     </div>
 
     <h3>Or find your own door</h3>
-    <div class="card-grid">
+    <elohim-card-grid>
       @for (way of otherWays; track way.rel.target) {
         <div class="way-in">
           <p class="way-in__hint">{{ way.hint }}</p>
@@ -29,16 +29,13 @@
           ></app-epr-relationship-card>
         </div>
       }
-    </div>
+    </elohim-card-grid>
 
+    <!-- prettier-ignore -->
     <p>
       Rather wander?
-      <a [href]="libraryHref" data-testid="landing-wayin-browse">
-        Browse everything in the library
-      </a>
-      , or
-      <a [href]="exploreHref">explore the map</a>
-      .
+      <a [href]="libraryHref" data-testid="landing-wayin-browse">Browse everything in the library</a>,
+      or <a [href]="exploreHref">explore the map of ideas</a>.
     </p>
   </div>
 </section>

@@ -47,7 +47,7 @@ function untitledWords(state: EprHeadResolution['state']): string {
     case 'missing':
       return 'Not here yet';
     default:
-      return 'Could not load this one';
+      return "We couldn't load this one";
   }
 }
 
@@ -117,22 +117,24 @@ function resilienceTitle(resilience: ResilienceView): string {
       .epr-rel-card {
         display: block;
         text-decoration: none;
-        color: inherit;
-        border: 1px solid var(--epr-card-border, var(--lamad-border, #dde1e7));
-        border-radius: 8px;
-        padding: 10px 12px;
+        color: var(--el-text);
+        border: 1px solid var(--el-border);
+        border-radius: var(--el-radius-md);
+        padding: 0.75rem 1rem;
         transition: box-shadow 0.15s ease;
-        background: var(--epr-card-bg, var(--lamad-bg-secondary, #fff));
+        background: var(--el-surface);
+        font-family: var(--el-font-ui);
       }
       .epr-rel-card:hover {
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+        box-shadow: var(--el-shadow-soft);
+      }
+      .epr-rel-card:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
       .epr-rel-card__type {
-        font-size: 0.7rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        color: var(--epr-card-type-color, var(--lamad-text-tertiary, #6b7280));
+        font-size: 0.8125rem;
+        color: var(--el-text-muted);
         margin-bottom: 2px;
       }
       /* Said to a screen reader in place of the title; the skeleton says it to the eye. */
@@ -145,9 +147,10 @@ function resilienceTitle(resilience: ResilienceView): string {
         white-space: nowrap;
       }
       .epr-rel-card__title {
-        font-size: 0.92rem;
+        font-size: 1rem;
         font-weight: 600;
-        color: var(--epr-card-title-color, var(--lamad-text-primary, #1a202c));
+        line-height: 1.4;
+        color: var(--el-text-strong);
         margin-bottom: 2px;
         overflow: hidden;
         display: -webkit-box;
@@ -155,8 +158,9 @@ function resilienceTitle(resilience: ResilienceView): string {
         -webkit-box-orient: vertical;
       }
       .epr-rel-card__desc {
-        font-size: 0.8rem;
-        color: var(--epr-card-desc-color, var(--lamad-text-tertiary, #6b7280));
+        font-size: 0.875rem;
+        line-height: 1.5;
+        color: var(--el-text);
         overflow: hidden;
         display: -webkit-box;
         -webkit-line-clamp: 2;
@@ -170,30 +174,18 @@ function resilienceTitle(resilience: ResilienceView): string {
         margin-top: 4px;
       }
       .epr-rel-card__badge {
-        font-size: 0.78rem;
+        font-size: 0.8125rem;
         cursor: default;
+        color: var(--el-text-muted);
       }
       .epr-rel-card__badge--resilience-green {
-        color: var(
-          --epr-resilience-green,
-          #16a34a
-        ); /* a11y-color-ok: semantic resilience-status palette (non-text indicator) */
+        color: var(--el-success);
       }
       .epr-rel-card__badge--resilience-yellow {
-        color: var(
-          --epr-resilience-yellow,
-          #ca8a04
-        ); /* a11y-color-ok: semantic resilience-status palette (non-text indicator) */
+        color: var(--el-caution);
       }
       .epr-rel-card__badge--resilience-none {
-        color: var(
-          --epr-resilience-none,
-          #9ca3af
-        ); /* a11y-color-ok: semantic resilience-status palette (non-text indicator) */
-      }
-      .epr-rel-card__badge--peers {
-        font-size: 0.72rem;
-        color: var(--epr-card-desc-color, var(--lamad-text-tertiary, #6b7280));
+        color: var(--el-text-muted);
       }
     `,
   ],

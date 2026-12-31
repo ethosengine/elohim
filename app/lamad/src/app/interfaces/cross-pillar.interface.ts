@@ -425,7 +425,11 @@ export interface ILamadGovernanceSignal {
   recordLearningSignal(signal: LamadLearningSignalInput): Observable<boolean>;
   getContentSignals(contentId: string): Observable<LamadAggregatedSignals>;
   recordInteractiveCompletion(input: LamadInteractiveCompletionInput): Observable<boolean>;
-  checkAttestationTrigger(contentId: string, score?: number, attempts?: number): Observable<boolean>;
+  checkAttestationTrigger(
+    contentId: string,
+    score?: number,
+    attempts?: number
+  ): Observable<boolean>;
 }
 
 export const LAMAD_GOVERNANCE_SIGNAL = new InjectionToken<ILamadGovernanceSignal>(
@@ -463,14 +467,8 @@ export const LAMAD_HUMAN_CONSENT = new InjectionToken<ILamadHumanConsent>('Lamad
 // ============================================================================
 
 export interface ILamadGovernance {
-  getGovernanceState(
-    entityType: string,
-    entityId: string
-  ): Observable<LamadGovernanceState | null>;
-  getChallengesForEntity(
-    entityType: string,
-    entityId: string
-  ): Observable<LamadChallengeRecord[]>;
+  getGovernanceState(entityType: string, entityId: string): Observable<LamadGovernanceState | null>;
+  getChallengesForEntity(entityType: string, entityId: string): Observable<LamadChallengeRecord[]>;
   getDiscussionsForEntity(
     entityType: string,
     entityId: string
@@ -527,7 +525,10 @@ export type LamadIdentityMode = 'anonymous' | 'session' | 'hosted' | 'steward' |
 export interface ILamadIdentity {
   mode: import('@angular/core').Signal<LamadIdentityMode>;
   displayName: import('@angular/core').Signal<string>;
+  /** True for a visitor's browsing session too, so it does not say that somebody is signed in. */
   isAuthenticated(): boolean;
+  /** Sign the person out of every bundle that shares this session. */
+  logout?(): Promise<void>;
 }
 
 export const LAMAD_IDENTITY = new InjectionToken<ILamadIdentity>('LamadIdentity');

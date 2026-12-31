@@ -25,6 +25,7 @@ import {
   SimpleChanges,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
+  ElementRef,
   inject,
   CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
@@ -37,7 +38,8 @@ import { Subject } from 'rxjs';
 import { isAssessmentNode } from '../../../generated/content-node-types';
 import { ContentNode } from '../../../models/content-node.model';
 import { AssessmentCompletionSummaryComponent } from '../../../quiz-engine/components/assessment-completion-summary/assessment-completion-summary.component';
-import { MasteryStatsService } from '../../../services/mastery-stats.service';
+// Importing the instruments registers them; without them no answer has a meaning.
+import '../../../quiz-engine/instruments';
 import {
   ContentRenderer,
   InteractiveRenderer,
@@ -51,9 +53,8 @@ import {
   type ReflectionRecognition,
   type UserInputMap,
 } from './sophia-element-loader';
+import { contributionsOf, type Moment, type Recognition } from './sophia-moment.model';
 import { SophiaWrapperComponent } from './sophia-wrapper.component';
-
-import type { Moment, Recognition } from './sophia-moment.model';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mode Configuration
@@ -116,17 +117,22 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
           [passed]="assessmentMode === 'mastery' ? masteryPassed : null"
           [correctCount]="assessmentMode === 'mastery' ? demonstratedCount : null"
           [totalCount]="totalMoments"
+          [canContinue]="nextStepButton() !== null"
           (continue)="completeAndContinue()"
-          (viewProfile)="(null)"
           data-testid="sophia-completion-summary"
         />
+      } @else if (node && totalMoments === 0) {
+        <elohim-state-panel state="could-not-load" no-retry data-testid="sophia-no-questions">
+          <h2 slot="heading">This quiz has no questions to show</h2>
+          <p>Its record arrived, but no question in it could be read.</p>
+        </elohim-state-panel>
       } @else {
         <!-- Header (hidden during results) -->
-        <header class="quiz-header" *ngIf="showHeader">
-          <h3 class="quiz-title">{{ title }}</h3>
+        <header class="quiz-header" *ngIf="showHeader && (!titleShown || totalMoments > 1)">
+          <h3 class="quiz-title" *ngIf="!titleShown">{{ title }}</h3>
           <div class="quiz-progress" *ngIf="totalMoments > 1">
             <span class="progress-text">{{ currentMomentIndex + 1 }} of {{ totalMoments }}</span>
-            <div class="progress-bar">
+            <div class="progress-bar" aria-hidden="true">
               <div class="progress-fill" [style.width.%]="progressPercentage"></div>
             </div>
           </div>
@@ -153,12 +159,13 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         >
           <div
             class="feedback"
+            role="status"
             [class.correct]="lastRecognition?.mastery?.demonstrated"
             [class.incorrect]="lastRecognition && !lastRecognition.mastery?.demonstrated"
           >
             <span class="feedback-icon">
               <elohim-icon
-                [attr.name]="lastRecognition?.mastery?.demonstrated ? 'check' : 'close'"
+                [attr.name]="lastRecognition?.mastery?.demonstrated ? 'check' : 'refresh'"
               ></elohim-icon>
             </span>
             <span class="feedback-text">
@@ -171,39 +178,51 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         </div>
 
         <!-- Controls -->
-        <footer class="quiz-controls" *ngIf="!reviewMode">
+        <div class="quiz-controls" *ngIf="!reviewMode">
           <!-- Mastery mode: Check Answer button with feedback -->
           <ng-container *ngIf="modeConfig.showFeedback">
             <button
+              type="button"
               class="btn btn-primary"
-              [disabled]="!hasAnswer || isSubmitting"
+              [disabled]="!hasAnswer || isSubmitting || showFeedback"
               (click)="submitAnswer()"
             >
               {{ submitButtonText }}
             </button>
-            <button class="btn btn-secondary" *ngIf="showNextButton" (click)="nextMoment()">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              *ngIf="showNextButton"
+              (click)="nextMoment()"
+            >
               {{ isLastMoment ? 'See Results' : 'Next Question' }}
             </button>
           </ng-container>
 
-          <!-- Discovery/Reflection mode: single-click flow with Back link -->
+          <!-- Discovery/Reflection mode: single-click flow with Back -->
           <ng-container *ngIf="!modeConfig.showFeedback">
-            <!-- Back link - subtle styling, shows when not on first question -->
-            <a class="nav-link back-link" *ngIf="currentMomentIndex > 0" (click)="previousMoment()">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              *ngIf="currentMomentIndex > 0"
+              (click)="previousMoment()"
+            >
               <elohim-icon name="arrow_back"></elohim-icon>
               Back
-            </a>
+            </button>
 
             <!-- Continue button - submits and auto-advances -->
             <button
+              type="button"
               class="btn btn-primary"
               [disabled]="!hasAnswer || isSubmitting"
               (click)="submitAnswer()"
+              data-testid="sophia-continue"
             >
               {{ isLastMoment ? 'Finish' : 'Continue' }}
             </button>
           </ng-container>
-        </footer>
+        </div>
       }
     </div>
   `,
@@ -267,7 +286,7 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         align-items: center;
         gap: 0.5rem;
         padding: 0.75rem 1rem;
-        border-radius: 8px;
+        border-radius: var(--el-radius-md);
         font-size: 0.9375rem;
       }
 
@@ -289,34 +308,43 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
       .feedback-message {
         margin-left: auto;
         font-size: 0.875rem;
-        opacity: 0.8;
       }
 
       .quiz-controls {
         display: flex;
+        flex-wrap: wrap;
         gap: 0.75rem;
         padding-top: 1rem;
         border-top: 1px solid var(--el-border);
       }
 
       .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-block-size: 44px;
         padding: 0.625rem 1.25rem;
-        border: none;
-        border-radius: 6px;
-        font-size: 0.9375rem;
+        border: 1px solid transparent;
+        border-radius: var(--el-radius-md);
+        font: inherit;
+        font-size: 1rem;
         font-weight: 500;
         cursor: pointer;
-        transition:
-          background-color 0.2s,
-          opacity 0.2s;
+        transition: background-color 0.2s;
+      }
+
+      .btn:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
       }
 
       .btn:disabled {
-        opacity: 0.5;
+        background: var(--el-surface-3);
+        color: var(--el-text-muted);
         cursor: not-allowed;
       }
 
-      .btn-primary {
+      .btn-primary:not(:disabled) {
         background: var(--el-action);
         color: var(--el-on-action);
       }
@@ -327,176 +355,12 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
 
       .btn-secondary {
         background: var(--el-surface-2);
+        border-color: var(--el-border-control);
         color: var(--el-text-strong);
       }
 
       .btn-secondary:hover:not(:disabled) {
         background: var(--el-surface-3);
-      }
-
-      .nav-link.back-link {
-        color: var(--el-text);
-        cursor: pointer;
-        font-size: 0.9375rem;
-        text-decoration: none;
-        padding: 0.625rem 0;
-        margin-right: 0.5rem;
-        display: inline-flex;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      .nav-link.back-link:hover {
-        color: var(--el-text-strong);
-        text-decoration: underline;
-      }
-
-      /* Results Section - Theme-aware colors */
-      .results-section {
-        padding: 1.5rem;
-        text-align: center;
-      }
-
-      .result-card {
-        background: var(--el-surface);
-        border-radius: 12px;
-        padding: 2rem;
-        margin-bottom: 1.5rem;
-        box-shadow: var(--el-shadow-soft);
-        color: var(--el-text-strong);
-      }
-
-      .result-icon {
-        font-size: 3rem;
-        margin-bottom: 1rem;
-      }
-
-      .result-title {
-        font-size: 1.5rem;
-        font-weight: 600;
-        margin: 0 0 0.5rem;
-        color: var(--el-text-strong);
-      }
-
-      .result-description {
-        font-size: 0.9375rem;
-        color: var(--el-text);
-        margin: 0;
-      }
-
-      .imagodei-preview {
-        background: var(--el-surface-2);
-        border-radius: 8px;
-        padding: 1rem 1.25rem;
-        margin-bottom: 1.5rem;
-        text-align: left;
-        color: var(--el-text-strong);
-      }
-
-      .preview-text {
-        margin: 0 0 0.5rem;
-        font-size: 0.875rem;
-        color: var(--el-text);
-        line-height: 1.5;
-      }
-
-      .profile-link {
-        color: var(--el-action);
-        font-size: 0.875rem;
-        font-weight: 500;
-        text-decoration: none;
-      }
-
-      .profile-link:hover {
-        text-decoration: underline;
-      }
-
-      .results-actions {
-        padding-top: 1rem;
-      }
-
-      /* Mastery Results */
-      .result-card.passed {
-        border: 2px solid var(--el-success);
-      }
-
-      .result-card.failed {
-        border: 2px solid var(--el-caution);
-      }
-
-      .score-display {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        margin-top: 1rem;
-        padding-top: 1rem;
-        border-top: 1px solid var(--el-border);
-      }
-
-      .score-value {
-        font-size: 2.5rem;
-        font-weight: 700;
-        color: var(--el-action);
-        line-height: 1;
-      }
-
-      .score-label {
-        font-size: 0.875rem;
-        color: var(--el-text);
-        margin-top: 0.25rem;
-      }
-
-      .mastery-preview {
-        background: var(--el-surface-2);
-        border-radius: 8px;
-        padding: 1rem;
-        margin-bottom: 1.5rem;
-        color: var(--el-text-strong);
-      }
-
-      .preview-item {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        padding: 0.5rem 0;
-      }
-
-      .preview-item:not(:last-child) {
-        border-bottom: 1px solid var(--el-border);
-      }
-
-      .preview-icon {
-        font-size: 1.25rem;
-      }
-
-      .preview-content {
-        display: flex;
-        flex-direction: column;
-        gap: 0.125rem;
-      }
-
-      .preview-content strong {
-        font-size: 0.875rem;
-        color: var(--el-text-strong);
-      }
-
-      .coming-soon {
-        font-size: 0.75rem;
-        color: var(--el-text);
-        font-style: italic;
-      }
-
-      .preview-detail {
-        font-size: 0.75rem;
-        color: var(--el-text);
-      }
-
-      .streak-fire {
-        color: var(--el-text-muted);
-      }
-
-      .streak-fire.streak-active {
-        color: var(--el-caution);
       }
     `,
   ],
@@ -506,7 +370,7 @@ export class SophiaRendererComponent
   implements ContentRenderer, InteractiveRenderer, OnInit, OnChanges, OnDestroy
 {
   private readonly cdr = inject(ChangeDetectorRef);
-  private readonly masteryStats = inject(MasteryStatsService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroy$ = new Subject<void>();
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -526,6 +390,8 @@ export class SophiaRendererComponent
   // ─────────────────────────────────────────────────────────────────────────
 
   @Input() showHeader = true;
+  /** The page around this one already shows the record's title as its h1. */
+  @Input() titleShown = false;
   @Input() reviewMode = false;
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -545,14 +411,12 @@ export class SophiaRendererComponent
   showFeedback = false;
   showNextButton = false;
   showResults = false;
+  private completionEmitted = false;
   lastRecognition: Recognition | null = null;
 
   // Scoring
   recognitions: Recognition[] = [];
   demonstratedCount = 0;
-
-  // Gamified profile snapshot (for results view)
-  readonly learnerProfile$ = this.masteryStats.learnerProfile$;
 
   // Assessment mode
   assessmentMode: AssessmentMode = 'mastery';
@@ -561,8 +425,9 @@ export class SophiaRendererComponent
   // Psyche API for discovery/reflection aggregation (loaded lazily)
   private psycheAPI: PsycheAPI | null = null;
 
-  // Reflection recognitions for psyche-core aggregation
-  private readonly reflectionRecognitions: ReflectionRecognition[] = [];
+  // Reflection recognitions for psyche-core aggregation, one per moment: an answer
+  // changed after going back replaces the earlier one.
+  private readonly reflectionRecognitions = new Map<string, ReflectionRecognition>();
 
   // Answer persistence for navigation (momentId → userInput)
   private readonly answersMap = new Map<string, UserInputMap>();
@@ -635,7 +500,7 @@ export class SophiaRendererComponent
 
     try {
       const interp = this.psycheAPI.interpretReflection(instId, this.aggregatedReflection);
-      if (interp?.primaryType) {
+      if (interp?.primaryType && this.leadsAlone(interp.primaryType.typeId)) {
         return {
           typeId: interp.primaryType.typeId,
           name: interp.primaryType.typeName,
@@ -646,6 +511,14 @@ export class SophiaRendererComponent
       // Interpretation failed — return null for generic summary
     }
     return null;
+  }
+
+  /** A tie, or no answer that counted, is not a result. */
+  private leadsAlone(typeId: string): boolean {
+    const scores = this.aggregatedReflection?.subscaleTotals ?? {};
+    if (!(typeId in scores)) return true;
+    const others = Object.entries(scores).filter(([id]) => id !== typeId);
+    return scores[typeId] > 0 && others.every(([, score]) => score < scores[typeId]);
   }
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -725,6 +598,7 @@ export class SophiaRendererComponent
 
     // Update or append recognition (for cases where user changes answer on previous question)
     this.updateRecognitionsList(recognition);
+    this.demonstratedCount = this.recognitions.filter(r => r.mastery?.demonstrated).length;
 
     const isDiscoveryOrReflection =
       this.assessmentMode === 'discovery' || this.assessmentMode === 'reflection';
@@ -732,7 +606,7 @@ export class SophiaRendererComponent
     if (isDiscoveryOrReflection) {
       this.handleDiscoverySubmission(recognition);
     } else {
-      this.handleMasterySubmission(recognition);
+      this.handleMasterySubmission();
     }
   }
 
@@ -761,11 +635,7 @@ export class SophiaRendererComponent
     this.cdr.markForCheck();
   }
 
-  private handleMasterySubmission(recognition: Recognition): void {
-    // Track mastery
-    if (recognition.mastery?.demonstrated) {
-      this.demonstratedCount++;
-    }
+  private handleMasterySubmission(): void {
     this.showFeedback = true;
     this.showNextButton = true;
   }
@@ -883,9 +753,10 @@ export class SophiaRendererComponent
   private toMoment(item: object): Moment {
     const obj = item as Record<string, unknown>;
 
-    // Already a Moment format
+    // Already a Moment format. Answers are kept per id, so each moment needs one.
     if (obj['purpose'] && obj['content']) {
-      return item as Moment;
+      const moment = item as Moment;
+      return moment.id ? moment : { ...moment, id: this.generateMomentId() };
     }
 
     // Perseus item format (has 'question' property)
@@ -942,65 +813,26 @@ export class SophiaRendererComponent
       purpose: 'reflection',
       userInput: recognition.userInput,
       reflection: recognition.reflection ?? {
-        subscaleContributions: recognition.resonance?.subscaleContributions ?? {},
+        subscaleContributions:
+          recognition.resonance?.subscaleContributions ??
+          contributionsOf(
+            this.moments.find(moment => moment.id === recognition.momentId),
+            recognition.userInput
+          ),
       },
       timestamp: recognition.timestamp ?? Date.now(),
     };
 
-    this.reflectionRecognitions.push(reflectionRecognition);
+    this.reflectionRecognitions.set(recognition.momentId, reflectionRecognition);
+    const current = [...this.reflectionRecognitions.values()];
 
     // Ensure Psyche API is available
     this.psycheAPI ??= getPsycheAPI();
 
     // Use Psyche API for aggregation if available
-    if (this.psycheAPI && this.reflectionRecognitions.length > 0) {
-      this.aggregatedReflection = this.psycheAPI.aggregateReflections(this.reflectionRecognitions, {
-        normalization: 'sum',
-      });
-    } else {
-      // Fallback: create minimal aggregation manually
-      this.aggregateFallback(recognition);
-    }
-  }
-
-  /**
-   * Fallback aggregation when Psyche API is not available.
-   * Used only as a safety net - the Psyche API should always be available
-   * after sophia-plugin is loaded.
-   */
-  private aggregateFallback(recognition: Recognition): void {
-    const contributions =
-      recognition.reflection?.subscaleContributions ?? recognition.resonance?.subscaleContributions;
-
-    if (!contributions) return;
-
-    // Initialize aggregated data if needed
-    this.aggregatedReflection ??= {
-      subscaleTotals: {},
-      subscaleCounts: {},
-      normalizedScores: {},
-      momentCount: 0,
-      momentIds: [],
-      aggregatedAt: 0,
-    };
-
-    for (const [subscale, value] of Object.entries(contributions)) {
-      this.aggregatedReflection.subscaleTotals[subscale] =
-        (this.aggregatedReflection.subscaleTotals[subscale] ?? 0) + value;
-      this.aggregatedReflection.subscaleCounts[subscale] =
-        (this.aggregatedReflection.subscaleCounts[subscale] ?? 0) + 1;
-    }
-
-    this.aggregatedReflection.momentIds.push(recognition.momentId);
-    this.aggregatedReflection.momentCount++;
-
-    // Normalize scores
-    const total =
-      Object.values(this.aggregatedReflection.subscaleTotals).reduce((sum, v) => sum + v, 0) ?? 1;
-
-    for (const [subscale, value] of Object.entries(this.aggregatedReflection.subscaleTotals)) {
-      this.aggregatedReflection.normalizedScores[subscale] = value / total;
-    }
+    this.aggregatedReflection = this.psycheAPI
+      ? this.psycheAPI.aggregateReflections(current, { normalization: 'sum' })
+      : aggregateWithoutPsyche(current);
   }
 
   private resetMomentState(): void {
@@ -1013,14 +845,31 @@ export class SophiaRendererComponent
   private finishAssessment(): void {
     // Show results view for all assessment modes
     this.showResults = true;
+    // The assessment is complete here, whether or not the learner goes on to a next step.
+    this.emitCompletion();
     this.cdr.markForCheck();
   }
 
-  /**
-   * Called when user clicks "Continue" on results view.
-   * Emits completion event and triggers navigation to next step.
-   */
+  /** Called when the learner chooses "Continue" on the results view. */
   completeAndContinue(): void {
+    this.emitCompletion();
+    // Let the path take in the completion before it moves on.
+    setTimeout(() => this.nextStepButton()?.click(), 100);
+  }
+
+  /**
+   * The step player's own "Next" button, or null when this assessment is not in
+   * a path or is its last step. There is then nowhere to continue to.
+   */
+  nextStepButton(): HTMLButtonElement | null {
+    const player = this.host.nativeElement.closest('app-path-navigator');
+    return player?.querySelector('[data-testid="path-nav-next"]:not([disabled])') ?? null;
+  }
+
+  private emitCompletion(): void {
+    if (this.completionEmitted) return;
+    this.completionEmitted = true;
+
     const isDiscoveryOrReflection =
       this.assessmentMode === 'discovery' || this.assessmentMode === 'reflection';
     if (isDiscoveryOrReflection) {
@@ -1028,15 +877,6 @@ export class SophiaRendererComponent
     } else {
       this.emitMasteryCompletion();
     }
-
-    // Trigger navigation to next step after completion event is processed
-    // Find and click the path-navigator's "Next" button
-    setTimeout(() => {
-      const nextButton = document.querySelector('.btn-next:not([disabled])') as HTMLButtonElement;
-      if (nextButton) {
-        nextButton.click();
-      }
-    }, 100);
   }
 
   private emitMasteryCompletion(): void {
@@ -1114,4 +954,33 @@ export class SophiaRendererComponent
 
     this.complete.emit(event);
   }
+}
+
+/**
+ * Sums each subscale over the current answers. Used only when the Psyche API has
+ * not loaded.
+ */
+function aggregateWithoutPsyche(answers: ReflectionRecognition[]): AggregatedReflection {
+  const subscaleTotals: Record<string, number> = {};
+  const subscaleCounts: Record<string, number> = {};
+  for (const answer of answers) {
+    for (const [subscale, value] of Object.entries(
+      answer.reflection?.subscaleContributions ?? {}
+    )) {
+      subscaleTotals[subscale] = (subscaleTotals[subscale] ?? 0) + value;
+      subscaleCounts[subscale] = (subscaleCounts[subscale] ?? 0) + 1;
+    }
+  }
+
+  const total = Object.values(subscaleTotals).reduce((sum, value) => sum + value, 0) || 1;
+  return {
+    subscaleTotals,
+    subscaleCounts,
+    normalizedScores: Object.fromEntries(
+      Object.entries(subscaleTotals).map(([subscale, value]) => [subscale, value / total])
+    ),
+    momentCount: answers.length,
+    momentIds: answers.map(answer => answer.momentId),
+    aggregatedAt: Date.now(),
+  };
 }

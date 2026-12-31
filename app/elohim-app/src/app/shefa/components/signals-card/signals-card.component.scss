@@ -1,74 +1,43 @@
-/* Signals Card — follows shefa-dashboard.component.css palette */
-
 .signals-card {
-  background: var(--el-surface);
-  border-radius: 12px;
-  box-shadow: var(--el-shadow-soft);
-  padding: 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-
-  header {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-
-    h3 {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--el-text-strong);
-    }
-
-    .subline {
-      font-size: 13px;
-      color: var(--el-text);
-    }
-  }
-
-  .empty {
-    font-size: 14px;
-    color: var(--el-text);
-    padding: 8px 0;
-  }
+  display: block;
 }
 
-/* Individual signal rows */
+.settled {
+  margin: 0;
+  color: var(--el-text);
+}
+
+.signals {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  list-style: none;
+}
+
 .signal {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: var(--el-text-strong);
+  display: grid;
+  grid-template-columns: 4.5ch 1fr;
+  gap: var(--el-space-sm);
+  align-items: baseline;
+  padding: var(--el-space-sm) var(--el-space-md);
+  color: var(--el-text);
+
+  & + & {
+    border-block-start: 1px solid var(--el-border);
+  }
 
   strong {
-    font-size: 18px;
-    font-weight: 700;
-    display: inline;
-    margin-right: 4px;
+    color: var(--el-text-strong);
+    font-size: 1.25rem;
+    font-variant-numeric: tabular-nums;
+    text-align: end;
   }
 
   small {
-    font-size: 12px;
-    color: var(--el-text);
-    margin-top: 2px;
+    display: block;
+    color: var(--el-text-muted);
+    font-size: 0.875rem;
   }
-}
-
-.signal-peers-unavailable {
-  background: var(--el-caution-soft);
-  border-left: 4px solid var(--el-caution);
-}
-
-.signal-contracts-short {
-  background: var(--el-error-soft);
-  border-left: 4px solid var(--el-error);
-}
-
-.signal-under-committed {
-  background: var(--el-info-soft);
-  border-left: 4px solid var(--el-info);
 }

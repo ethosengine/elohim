@@ -57,20 +57,20 @@ export class ElohimQahalPowerUserExpandable extends CapabilityAwareElement(LitEl
       font-size: 0.875rem;
       text-align: start;
       border-radius: 0.375rem;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     button:hover {
-      background: var(--elohim-color-surface-2, #ebebe8);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
     }
 
     button[aria-current='page'] {
-      background: var(--elohim-color-surface-2, #ebebe8);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
       font-weight: 600;
     }
 
     button:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, Highlight);
       outline-offset: 2px;
     }
   `;

@@ -270,6 +270,9 @@ describe('SearchService', () => {
           // the matched section is where the match landed, named by the peer
           expect(results.results[0].matchedFields[0].field).toBe('title');
           expect(results.results[1].matchedFields[0].field).toBe('tags');
+          // a prose passage describes the card; a list of tags does not
+          expect(results.results[0].description).toBe('governance modules, step by step');
+          expect(results.results[1].description).toBe('');
           expect(results.results[2].matchedFields).toEqual([]);
           // trust is the peer's label, read into the client's ladder
           expect(results.results[0].trustLevel).toBe('verified');

@@ -4,12 +4,15 @@
  * Routes:
  * - /identity/login - Hosted human login
  * - /identity/register - New user registration
+ * - /identity/recover - What to do when you cannot get into your account
  * - /identity/profile - View/edit user profile (requires auth)
  * - /identity/presences - Contributor presence list (requires auth)
  * - /identity/presences/create - Create new contributor presence (requires auth)
  * - /identity/stewardship - Stewardship dashboard (requires auth)
  * - /identity/stewardship/capabilities - My capabilities view (requires auth)
+ * - /identity/stewardship/policy - Goes to capabilities: a person's own limits are there
  * - /identity/stewardship/policy/:subjectId - Policy console for subject (requires auth)
+ * - /identity/stewardship/appeal - What an appeal is, and what you can do today (requires auth)
  * - /identity/stewardship/appeal/:grantId - Appeal a stewardship grant (requires auth)
  * - /identity/stewardship/intervention - Community intervention (requires auth)
  * - /identity/stewardship/intervention/initiate/:subjectId - Initiate intervention (requires auth)
@@ -35,6 +38,13 @@ export const IMAGODEI_ROUTES: Routes = [
       import('./components/register/register.component').then(m => m.RegisterComponent),
     ...pageTitle('Create an account'),
   },
+  // Before the frame: its empty path also matches /identity, and would show with nothing in it.
+  {
+    path: '',
+    pathMatch: 'full',
+    canActivate: [identityDefaultRedirectGuard],
+    children: [],
+  },
   // Everything past sign-in sits in the shared frame, like every other place.
   {
     path: '',
@@ -44,6 +54,15 @@ export const IMAGODEI_ROUTES: Routes = [
       ),
     data: { place: 'you' },
     children: [
+      {
+        path: 'recover',
+        loadComponent: async () =>
+          import('./components/recovery-request/recovery-request.component').then(
+            m => m.RecoveryRequestComponent
+          ),
+        ...pageTitle("Can't get into your account?"),
+      },
+      { path: 'recovery', redirectTo: 'recover', pathMatch: 'full' },
       {
         path: 'profile',
         canActivate: [identityGuard],
@@ -89,6 +108,8 @@ export const IMAGODEI_ROUTES: Routes = [
               ),
             ...pageTitle('Stewardship: What you can do'),
           },
+          // A person's own limits are on the page that says what they can do.
+          { path: 'policy', redirectTo: 'capabilities', pathMatch: 'full' },
           {
             path: 'policy/:subjectId',
             loadComponent: async () =>
@@ -98,12 +119,20 @@ export const IMAGODEI_ROUTES: Routes = [
             ...pageTitle('Stewardship: Limits for a person'),
           },
           {
-            path: 'appeal/:grantId',
+            path: 'appeal',
             loadComponent: async () =>
               import('./components/appeal-wizard/appeal-wizard.component').then(
                 m => m.AppealWizardComponent
               ),
             ...pageTitle('Stewardship: Appeal'),
+          },
+          {
+            path: 'appeal/:grantId',
+            loadComponent: async () =>
+              import('./components/appeal-wizard/appeal-wizard.component').then(
+                m => m.AppealWizardComponent
+              ),
+            ...pageTitle('Stewardship: Appeal a limit'),
           },
           {
             path: 'intervention',
@@ -132,11 +161,5 @@ export const IMAGODEI_ROUTES: Routes = [
         ],
       },
     ],
-  },
-  {
-    path: '',
-    pathMatch: 'full',
-    canActivate: [identityDefaultRedirectGuard],
-    children: [],
   },
 ];

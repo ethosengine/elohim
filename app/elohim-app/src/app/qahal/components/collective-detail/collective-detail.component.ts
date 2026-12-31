@@ -1,409 +1,411 @@
-import { CommonModule } from '@angular/common';
-import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import 'elohim-core/register';
 
-import { forkJoin } from 'rxjs';
+import { DatePipe } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+
+import { map } from 'rxjs/operators';
+
+import { Subscription, forkJoin } from 'rxjs';
+
+import { failureKind, readList, type FailureKind } from '@app/elohim/utils';
 
 import { GovernanceApiService } from '@elohim/service';
 
+import {
+  currentMembers,
+  isHousehold,
+  type CollectiveEntry,
+  type HumanEntry,
+  type ParticipantEntry,
+} from '../../services/community-records.service';
+import { nameTab } from '../../utils/name-tab';
+import {
+  layerLabel,
+  proposalKindLabel,
+  proposalStateLabel,
+  reachLabel,
+  shownDescription,
+} from '../../utils/plain-words';
+import { UNNAMED_MEMBER, UNNAMED_PERSON, namedFirst, shownName } from '../../utils/shown-name';
 import { FaceCardComponent } from '../face-card/face-card.component';
 import { FeedbackMechanismGatewayComponent } from '../feedback-mechanism-gateway/feedback-mechanism-gateway.component';
 
-import type {
-  CollectiveView,
-  CollectiveParticipationView,
-  HumanView,
-  ProposalView,
-  DiscussionView,
-} from '@elohim/storage-client/generated';
-
-interface ListResponse<T> {
-  items: T[];
-  count: number;
-}
+import type { DiscussionView, ProposalView } from '@elohim/storage-client/generated';
 
 export type DetailTab = 'members' | 'proposals' | 'discussions';
 
-/**
- * CollectiveDetailComponent - View a single collective with members, proposals, and discussions.
- *
- * Fetches collective metadata, participants (resolved to humans), proposals, and discussions.
- * Renders in a tabbed layout with FaceCards for members.
- */
+const COULD_NOT_LOAD = 'could-not-load';
+
+/** A list that is on its way (null), has arrived, or did not arrive. */
+type Arriving<T> = T[] | typeof COULD_NOT_LOAD | null;
+
+interface Member {
+  humanId: string;
+  human: HumanEntry | undefined;
+  role: string | null;
+}
+
+const EXCERPT_LENGTH = 80;
+
+/** One household or group: who is in it, and what it is deciding and talking about. */
 @Component({
   selector: 'app-collective-detail',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, FaceCardComponent, FeedbackMechanismGatewayComponent],
+  imports: [DatePipe, RouterLink, FaceCardComponent, FeedbackMechanismGatewayComponent],
   template: `
-    <div class="detail">
-      <div class="header">
-        <button
-          class="back-btn"
-          type="button"
-          data-testid="back-to-directory"
-          aria-label="Back to directory"
-          (click)="navigateBack()"
-        >
-          <elohim-icon name="arrow_back"></elohim-icon>
-          Directory
-        </button>
+    <elohim-page-header>
+      <a
+        slot="back"
+        routerLink="/community/directory"
+        [queryParams]="{ view: isHousehold() ? 'households' : 'groups' }"
+        data-testid="back-to-directory"
+      >
+        Directory
+      </a>
+      <h1 slot="heading">{{ collective()?.name ?? 'Household or group' }}</h1>
+      <p slot="purpose">
         @if (collective()) {
-          <h1>{{ collective()!.name }}</h1>
-          @if (collective()!.description) {
-            <p class="description">{{ collective()!.description }}</p>
-          }
-          <div class="meta">
-            <span class="badge">{{ collective()!.governanceLayer }}</span>
-            <span class="badge">{{ collective()!.reach }}</span>
-          </div>
+          {{ purpose() }}
+        } @else {
+          The people in it, and what they are deciding together.
         }
-      </div>
+      </p>
+      @if (collective(); as group) {
+        <a
+          slot="actions"
+          routerLink="/community/governance/sensemaking"
+          [queryParams]="{ entityType: 'collective', entityId: group.id }"
+          data-testid="sensemaking-link"
+        >
+          Where people agree
+        </a>
+      }
+    </elohim-page-header>
 
-      <div class="tabs" role="tablist">
+    @if (!collective()) {
+      <elohim-state-panel [attr.state]="pageState()" (retry)="load()">
+        @switch (failure()) {
+          @case ('not-found') {
+            <h2 slot="heading">We couldn't find this group</h2>
+            <p>It may have closed, or the link may be wrong.</p>
+            <a slot="action" routerLink="/community/directory">See everyone in the directory</a>
+          }
+          @case ('not-permitted') {
+            <h2 slot="heading">This group is not shared with you</h2>
+            <p>Someone who belongs to it can invite you.</p>
+          }
+          @case ('could-not-load') {
+            <h2 slot="heading">We couldn't load this group</h2>
+          }
+          @default {
+            <h2 slot="heading">Finding this group</h2>
+          }
+        }
+      </elohim-state-panel>
+    } @else {
+      <elohim-subnav label="Show" tabs>
         @for (tab of tabOptions; track tab.value) {
           <button
-            role="tab"
             type="button"
-            class="tab"
-            [class.active]="activeTab() === tab.value"
+            role="tab"
+            [id]="'collective-tab-' + tab.value"
+            aria-controls="collective-panel"
             [attr.aria-selected]="activeTab() === tab.value"
-            (click)="setTab(tab.value)"
             [attr.data-testid]="'tab-' + tab.value"
+            (click)="setTab(tab.value)"
           >
             {{ tab.label }}
           </button>
         }
+      </elohim-subnav>
+
+      <div
+        id="collective-panel"
+        class="panel"
+        role="tabpanel"
+        [attr.aria-labelledby]="'collective-tab-' + activeTab()"
+      >
+        <div [attr.data-testid]="activeTab() + '-view'">
+          @if (tabState(); as state) {
+            <elohim-state-panel [attr.state]="state" (retry)="load()">
+              @if (state === 'empty') {
+                <h2 slot="heading">{{ emptyWords() }}</h2>
+              }
+            </elohim-state-panel>
+          } @else {
+            @switch (activeTab()) {
+              @case ('members') {
+                <elohim-card-grid surface>
+                  @for (member of memberList(); track member.humanId) {
+                    <app-face-card
+                      [humanId]="member.humanId"
+                      [displayName]="member.human?.displayName ?? null"
+                      [profilePhotoUrl]="member.human?.profilePhotoUrl ?? null"
+                      [bio]="member.human?.bio ?? null"
+                      [roleTag]="member.role"
+                      [unnamed]="unnamedMember"
+                    />
+                  }
+                </elohim-card-grid>
+              }
+              @case ('proposals') {
+                <elohim-card-grid surface>
+                  @for (proposal of proposalList(); track proposal.id) {
+                    <article>
+                      <h2>{{ proposal.title }}</h2>
+                      <p>{{ proposalStateLabel(proposal.status) }}</p>
+                      <p class="quiet">
+                        {{ proposalKindLabel(proposal.proposalType) }}.
+                        {{ proposal.createdAt | date: 'mediumDate' }}
+                      </p>
+                    </article>
+                  }
+                </elohim-card-grid>
+              }
+              @case ('discussions') {
+                <elohim-card-grid surface>
+                  @for (discussion of discussionList(); track discussion.id) {
+                    <article>
+                      <h2>{{ discussion.title || excerpt(discussion.body) }}</h2>
+                      <p class="quiet">
+                        {{ authorOf(discussion) }}, {{ discussion.createdAt | date: 'mediumDate' }}
+                      </p>
+                    </article>
+                  }
+                </elohim-card-grid>
+              }
+            }
+          }
+        </div>
       </div>
 
-      @if (loading()) {
-        <div class="loading">Loading...</div>
-      } @else {
-        @if (activeTab() === 'members') {
-          <div class="card-grid" data-testid="members-view">
-            @for (member of members(); track member.id) {
-              <app-face-card
-                [humanId]="member.id"
-                [displayName]="member.displayName"
-                [profilePhotoUrl]="member.profilePhotoUrl"
-                [roleTag]="memberRoles().get(member.id) ?? null"
-              />
-            } @empty {
-              <p class="empty">No members found.</p>
-            }
-          </div>
-        }
-
-        @if (activeTab() === 'proposals') {
-          <div class="list" data-testid="proposals-view">
-            @for (proposal of proposals(); track proposal.id) {
-              <div class="list-item">
-                <div class="list-item-header">
-                  <span class="list-item-title">{{ proposal.title }}</span>
-                  <span class="badge" [class.voting]="proposal.status === 'voting'">
-                    {{ proposal.status }}
-                  </span>
-                </div>
-                <span class="list-item-meta">
-                  {{ proposal.proposalType }} &middot; {{ proposal.createdAt | date: 'mediumDate' }}
-                </span>
-              </div>
-            } @empty {
-              <p class="empty">No proposals yet.</p>
-            }
-          </div>
-        }
-
-        @if (activeTab() === 'discussions') {
-          <div class="list" data-testid="discussions-view">
-            @for (discussion of discussions(); track discussion.id) {
-              <div class="list-item">
-                <div class="list-item-header">
-                  <span class="list-item-title">
-                    {{
-                      discussion.body.length > 80
-                        ? discussion.body.slice(0, 80) + '...'
-                        : discussion.body
-                    }}
-                  </span>
-                </div>
-                <span class="list-item-meta">
-                  {{ discussion.authorPresenceId }} &middot;
-                  {{ discussion.createdAt | date: 'mediumDate' }}
-                </span>
-              </div>
-            } @empty {
-              <p class="empty">No discussions yet.</p>
-            }
-          </div>
-        }
-      }
-
-      <!-- Feedback Mechanism Gateway (governance at the collective level) -->
-      @if (collective()) {
-        <app-feedback-mechanism-gateway [entityType]="'collective'" [entityId]="collective()!.id" />
-      }
-    </div>
+      <app-feedback-mechanism-gateway [entityType]="'collective'" [entityId]="collective()!.id" />
+    }
   `,
-  styles: [
-    `
-      .detail {
-        max-width: 960px;
-        margin: 0 auto;
-        padding: 1.5rem;
-      }
+  styles: `
+    .panel {
+      padding-block: var(--el-space-md) var(--el-space-xl);
+    }
 
-      .header {
-        margin-bottom: 1.5rem;
-      }
+    article {
+      display: grid;
+      align-content: start;
+      gap: var(--el-space-2xs);
+      overflow-wrap: anywhere;
+    }
 
-      .back-btn {
-        background: none;
-        border: none;
-        cursor: pointer;
-        font-size: 0.875rem;
-        color: var(--primary, #6366f1);
-        padding: 0;
-        margin-bottom: 0.75rem;
-        font-family: inherit;
-      }
+    h2,
+    p {
+      margin: 0;
+    }
 
-      .back-btn:hover {
-        text-decoration: underline;
-      }
+    article h2 {
+      font-size: 1.125rem;
+    }
 
-      h1 {
-        font-size: 1.75rem;
-        margin: 0 0 0.5rem 0;
-        color: var(--text-primary, #1a1a1a);
-      }
-
-      .description {
-        font-size: 0.875rem;
-        color: var(--text-secondary, #666);
-        margin: 0 0 0.75rem 0;
-        line-height: 1.5;
-      }
-
-      .meta {
-        display: flex;
-        gap: 0.5rem;
-      }
-
-      .badge {
-        font-size: 0.6875rem;
-        padding: 0.125rem 0.5rem;
-        border-radius: 9999px;
-        background: var(--surface-elevated, #f5f5f5);
-        color: var(--text-secondary, #666);
-        text-transform: capitalize;
-      }
-
-      .badge.voting {
-        background: var(--primary, #6366f1);
-        color: var(--el-on-action);
-      }
-
-      .tabs {
-        display: flex;
-        gap: 0.25rem;
-        margin-bottom: 1.5rem;
-        border-bottom: 2px solid var(--border, #e5e5e5);
-      }
-
-      .tab {
-        padding: 0.625rem 1.25rem;
-        border: none;
-        background: none;
-        cursor: pointer;
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--text-secondary, #666);
-        border-bottom: 2px solid transparent;
-        margin-bottom: -2px;
-        transition:
-          color 0.15s,
-          border-color 0.15s;
-        font-family: inherit;
-      }
-
-      .tab:hover {
-        color: var(--text-primary, #1a1a1a);
-      }
-
-      .tab.active {
-        color: var(--primary, #6366f1);
-        border-bottom-color: var(--primary, #6366f1);
-      }
-
-      .card-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
-        gap: 0.75rem;
-      }
-
-      .list {
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-      }
-
-      .list-item {
-        padding: 0.75rem 1rem;
-        border: 1px solid var(--border, #e5e5e5);
-        border-radius: 8px;
-        background: var(--surface, #fff);
-      }
-
-      .list-item-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 0.5rem;
-      }
-
-      .list-item-title {
-        font-size: 0.875rem;
-        font-weight: 500;
-        color: var(--text-primary, #1a1a1a);
-      }
-
-      .list-item-meta {
-        font-size: 0.75rem;
-        color: var(--text-secondary, #666);
-        margin-top: 0.25rem;
-        display: block;
-      }
-
-      .loading {
-        text-align: center;
-        padding: 3rem;
-        color: var(--text-secondary, #666);
-      }
-
-      .empty {
-        text-align: center;
-        color: var(--text-secondary, #666);
-        grid-column: 1 / -1;
-        padding: 2rem;
-      }
-
-      @media (prefers-color-scheme: dark) {
-        h1 {
-          color: var(--text-primary, #f5f5f5);
-        }
-
-        .list-item {
-          background: var(--surface, #1a1a1a);
-          border-color: var(--border, #333);
-        }
-
-        .list-item-title {
-          color: var(--text-primary, #f5f5f5);
-        }
-
-        .tab:hover {
-          color: var(--text-primary, #f5f5f5);
-        }
-      }
-    `,
-  ],
+    .quiet {
+      color: var(--el-text-muted);
+      font-size: 0.875rem;
+    }
+  `,
 })
-export class CollectiveDetailComponent implements OnInit {
+export class CollectiveDetailComponent {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private readonly governanceApi = inject(GovernanceApiService);
 
-  readonly tabOptions: { label: string; value: DetailTab }[] = [
+  private readonly params = toSignal(this.route.paramMap);
+  private readonly query = toSignal(this.route.queryParamMap);
+  private readonly id = computed(() => this.params()?.get('id') ?? '');
+
+  readonly tabOptions: readonly { label: string; value: DetailTab }[] = [
     { label: 'Members', value: 'members' },
     { label: 'Proposals', value: 'proposals' },
     { label: 'Discussions', value: 'discussions' },
   ];
 
-  readonly collective = signal<CollectiveView | null>(null);
-  readonly members = signal<HumanView[]>([]);
-  readonly memberRoles = signal<Map<string, string>>(new Map());
-  readonly proposals = signal<ProposalView[]>([]);
-  readonly discussions = signal<DiscussionView[]>([]);
-  readonly activeTab = signal<DetailTab>('members');
-  readonly loading = signal(true);
+  readonly unnamedMember = UNNAMED_MEMBER;
+  readonly proposalStateLabel = proposalStateLabel;
+  readonly proposalKindLabel = proposalKindLabel;
 
-  ngOnInit(): void {
-    this.route.paramMap.subscribe(params => {
-      const id = params.get('id');
-      if (id) {
-        this.loadCollective(id);
-      }
+  readonly collective = signal<CollectiveEntry | null>(null);
+  readonly failure = signal<FailureKind | null>(null);
+  readonly members = signal<Arriving<Member>>(null);
+  readonly proposals = signal<Arriving<ProposalView>>(null);
+  readonly discussions = signal<Arriving<DiscussionView>>(null);
+  private readonly humans = signal<HumanEntry[]>([]);
+  private requests = new Subscription();
+
+  readonly activeTab = computed<DetailTab>(() => {
+    const asked = this.query()?.get('view');
+    return this.tabOptions.find(tab => tab.value === asked)?.value ?? 'members';
+  });
+
+  readonly isHousehold = computed(() => {
+    const collective = this.collective();
+    return !!collective && isHousehold(collective);
+  });
+
+  readonly pageState = computed(() => {
+    const failure = this.failure();
+    return failure === 'not-found' ? 'empty' : (failure ?? 'loading');
+  });
+
+  /** What it is, who can see it, and what it says about itself. */
+  readonly purpose = computed(() => {
+    const collective = this.collective();
+    if (!collective) return '';
+    const about = shownDescription(collective.description);
+    const facts = [layerLabel(collective.governanceLayer)];
+    if (collective.reach) facts.push(reachLabel(collective.reach));
+    return [about, facts.join('. ')]
+      .filter(words => !!words)
+      .map(words => `${words?.replace(/\.$/, '')}.`)
+      .join(' ');
+  });
+
+  readonly memberList = computed(() => arrived(this.members()));
+  readonly proposalList = computed(() => arrived(this.proposals()));
+  readonly discussionList = computed(() => arrived(this.discussions()));
+
+  readonly tabState = computed<'loading' | 'could-not-load' | 'empty' | null>(() => {
+    const list = this[this.activeTab()]();
+    if (list === null) return 'loading';
+    if (list === COULD_NOT_LOAD) return list;
+    return list.length === 0 ? 'empty' : null;
+  });
+
+  readonly emptyWords = computed(
+    () =>
+      ({
+        members: 'No members are listed yet',
+        proposals: 'Nothing is being proposed yet',
+        discussions: 'Nobody has started a discussion yet',
+      })[this.activeTab()]
+  );
+
+  constructor() {
+    nameTab(() => this.collective()?.name);
+    effect(onCleanup => {
+      if (!this.id()) return;
+      untracked(() => this.load());
+      onCleanup(() => this.requests.unsubscribe());
     });
   }
 
   setTab(tab: DetailTab): void {
-    this.activeTab.set(tab);
-  }
-
-  navigateBack(): void {
-    void this.router.navigate(['/community', 'directory']);
-  }
-
-  private loadCollective(id: string): void {
-    this.loading.set(true);
-
-    // Fetch collective details and participants in parallel
-    forkJoin({
-      collective: this.http.get<CollectiveView>(`/api/v1/collectives/${encodeURIComponent(id)}`),
-      participants: this.http.get<ListResponse<CollectiveParticipationView>>(
-        `/api/v1/collectives/${encodeURIComponent(id)}/participants`
-      ),
-    }).subscribe({
-      next: ({ collective, participants }) => {
-        this.collective.set(collective);
-
-        // Build role map from participations
-        const roles = new Map<string, string>();
-        for (const p of participants.items) {
-          if (p.roleContext) {
-            roles.set(p.humanId, p.roleContext);
-          }
-        }
-        this.memberRoles.set(roles);
-
-        // Resolve human IDs to full human records
-        const humanIds = participants.items.map(p => p.humanId);
-        if (humanIds.length > 0) {
-          this.http.get<ListResponse<HumanView>>('/db/humans').subscribe({
-            next: response => {
-              const humanSet = new Set(humanIds);
-              this.members.set(response.items.filter(h => humanSet.has(h.id)));
-              this.loading.set(false);
-            },
-            error: () => {
-              this.loading.set(false);
-            },
-          });
-        } else {
-          this.loading.set(false);
-        }
-
-        // Load proposals and discussions for this collective's content
-        this.loadGovernanceData(id);
-      },
-      error: () => {
-        this.loading.set(false);
-      },
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { view: tab === 'members' ? null : tab },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
     });
   }
 
-  private loadGovernanceData(collectiveId: string): void {
-    this.governanceApi.queryProposals(collectiveId).then(
-      proposals => this.proposals.set(proposals),
-      () => this.proposals.set([])
-    );
+  excerpt(body: string): string {
+    return body.length > EXCERPT_LENGTH ? `${body.slice(0, EXCERPT_LENGTH)}…` : body;
+  }
 
-    this.governanceApi.queryDiscussions(collectiveId).then(
-      discussions => this.discussions.set(discussions),
-      () => this.discussions.set([])
+  authorOf(discussion: DiscussionView): string {
+    const author = this.humans().find(human => human.id === discussion.authorPresenceId);
+    return shownName(author?.displayName, author?.id) ?? UNNAMED_PERSON;
+  }
+
+  load(): void {
+    const id = this.id();
+    // The last group's words never stand under another group's address.
+    this.collective.set(null);
+    this.failure.set(null);
+    this.members.set(null);
+    this.proposals.set(null);
+    this.discussions.set(null);
+
+    const address = `/api/v1/collectives/${encodeURIComponent(id)}`;
+    this.requests.unsubscribe();
+    this.requests = new Subscription();
+    this.requests.add(
+      this.http.get<CollectiveEntry>(address).subscribe({
+        next: collective => {
+          this.collective.set(collective);
+          this.requests.add(this.loadMembers(address, collective));
+          void this.loadGovernance(id);
+        },
+        error: (error: unknown) => {
+          const kind = failureKind(error);
+          this.failure.set(kind === 'not-signed-in' ? 'not-permitted' : kind);
+        },
+      })
     );
   }
+
+  private loadMembers(address: string, collective: CollectiveEntry): Subscription {
+    return forkJoin({
+      participants: this.http.get(`${address}/participants`),
+      humans: this.http.get('/db/humans'),
+    })
+      .pipe(
+        map(answer => {
+          const humans = readList<HumanEntry>(answer.humans);
+          const participants = currentMembers(readList<ParticipantEntry>(answer.participants));
+          return { humans, members: membersOf(collective, participants, humans) };
+        })
+      )
+      .subscribe({
+        next: ({ humans, members }) => {
+          this.humans.set(humans);
+          this.members.set(members);
+        },
+        error: () => this.members.set(COULD_NOT_LOAD),
+      });
+  }
+
+  private async loadGovernance(id: string): Promise<void> {
+    const [proposals, discussions] = await Promise.allSettled([
+      this.governanceApi.queryProposals(id),
+      this.governanceApi.queryDiscussions(id),
+    ]);
+    if (this.id() !== id) return;
+    this.proposals.set(proposals.status === 'fulfilled' ? proposals.value : COULD_NOT_LOAD);
+    this.discussions.set(discussions.status === 'fulfilled' ? discussions.value : COULD_NOT_LOAD);
+  }
+}
+
+function arrived<T>(list: Arriving<T>): T[] {
+  return Array.isArray(list) ? list : [];
+}
+
+/** Everyone it lists, and everyone who names it as their home, each of them once. */
+function membersOf(
+  collective: CollectiveEntry,
+  participants: ParticipantEntry[],
+  humans: HumanEntry[]
+): Member[] {
+  const byId = new Map(humans.map(human => [human.id, human]));
+  const members = new Map<string, Member>(
+    participants.map(({ humanId, roleContext }) => [
+      humanId,
+      { humanId, human: byId.get(humanId), role: roleContext ?? null },
+    ])
+  );
+  for (const human of humans) {
+    const livesHere =
+      !!human.householdId && [collective.id, collective.collectiveCid].includes(human.householdId);
+    if (livesHere && !members.has(human.id)) {
+      members.set(human.id, { humanId: human.id, human, role: null });
+    }
+  }
+  return namedFirst([...members.values()], ({ human }) => shownName(human?.displayName, human?.id));
 }

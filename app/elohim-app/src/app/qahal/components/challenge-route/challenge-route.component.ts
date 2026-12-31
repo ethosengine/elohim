@@ -1,86 +1,85 @@
-/**
- * ChallengeRouteComponent - Route wrapper for FileChallengeComponent
- *
- * Reads entityType and entityId from query params and passes them to
- * the FileChallengeComponent. Used for standalone route access at
- * /community/governance/challenges/new?entityType=content&entityId=abc
- *
- * On successful filing, navigates to the challenge detail page.
- */
+import 'elohim-core/register';
 
-import { Component, computed, inject } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, computed, effect, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
+import { GovernedItemService, type GovernedItem } from '../../services/governed-item.service';
+import { kindWords } from '../../utils/plain-words';
 import { FileChallengeComponent } from '../file-challenge/file-challenge.component';
 
 import type { ChallengeView } from '@elohim/storage-client/generated';
 
+/**
+ * The page for filing a challenge, about the thing its address names:
+ * /community/governance/challenges/new?entityType=content&entityId=abc
+ */
 @Component({
   selector: 'app-challenge-route',
   standalone: true,
-  imports: [FileChallengeComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [RouterLink, FileChallengeComponent],
   template: `
+    <elohim-page-header>
+      @if (item()?.link; as link) {
+        <a slot="back" [routerLink]="link">{{ item()?.title ?? 'Back to it' }}</a>
+      }
+      <h1 slot="heading">File a challenge</h1>
+      <p slot="purpose">
+        @if (item(); as item) {
+          Say what is wrong with
+          {{ item.title ? '“' + item.title + '”' : kindWords(entityType()) }}, and why.
+        } @else {
+          Question something here that is wrong or unfair, and ask for an answer.
+        }
+      </p>
+    </elohim-page-header>
+
     @if (entityType() && entityId()) {
-      <div class="challenge-route-container">
-        <app-file-challenge
-          [entityType]="entityType()!"
-          [entityId]="entityId()!"
-          (challengeFiled)="onChallengeFiled($event)"
-        />
-      </div>
+      <app-file-challenge
+        [entityType]="entityType()"
+        [entityId]="entityId()"
+        (challengeFiled)="onChallengeFiled($event)"
+      />
     } @else {
-      <div class="challenge-route-error">
-        <h3>Missing Parameters</h3>
-        <p>
-          A challenge requires an entity to challenge. Please use the context menu on content to
-          file a challenge.
-        </p>
-      </div>
+      <elohim-state-panel state="empty">
+        <h2 slot="heading">Start from the thing you want to question</h2>
+        <p>A challenge is always about one thing. Open a household or group to question it.</p>
+        <a slot="action" routerLink="/community/directory" [queryParams]="{ view: 'groups' }">
+          Choose a group
+        </a>
+      </elohim-state-panel>
     }
   `,
   styles: `
-    .challenge-route-container {
-      max-width: 640px;
-      margin: 2rem auto;
-      background: var(--surface, #fff);
-      border-radius: 12px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    }
-
-    .challenge-route-error {
-      max-width: 640px;
-      margin: 2rem auto;
-      padding: 2rem;
-      text-align: center;
-      color: var(--text-secondary, #666);
-    }
-
-    .challenge-route-error h3 {
-      margin: 0 0 0.5rem;
-      color: var(--text-primary, #333);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .challenge-route-container {
-        background: var(--surface, #1a1a1a);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-      }
+    app-file-challenge {
+      max-inline-size: 40rem;
     }
   `,
 })
 export class ChallengeRouteComponent {
-  private readonly route = inject(ActivatedRoute);
+  private readonly items = inject(GovernedItemService);
   private readonly router = inject(Router);
+  private readonly queryParams = toSignal(inject(ActivatedRoute).queryParamMap);
 
-  private readonly queryParams = toSignal(this.route.queryParamMap);
+  readonly kindWords = kindWords;
 
   readonly entityType = computed(() => this.queryParams()?.get('entityType') ?? '');
   readonly entityId = computed(() => this.queryParams()?.get('entityId') ?? '');
+  readonly item = signal<GovernedItem | null>(null);
+
+  constructor() {
+    effect(() => {
+      const [type, id] = [this.entityType(), this.entityId()];
+      this.item.set(null);
+      if (!type || !id) return;
+      void this.items.describe(type, id).then(item => {
+        if (id === this.entityId()) this.item.set(item);
+      });
+    });
+  }
 
   onChallengeFiled(challenge: ChallengeView): void {
-    void this.router.navigate(['..', challenge.id], {
-      relativeTo: this.route,
-    });
+    void this.router.navigate(['/community', 'governance', 'challenges', challenge.id]);
   }
 }

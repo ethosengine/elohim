@@ -1,5 +1,7 @@
 import { Injectable, InjectionToken, inject, signal } from '@angular/core';
 
+import { failureKind, RequestFailure, type FailureKind } from '@app/elohim/utils/request-failure';
+
 import { OfflineViewRepository, decodeObject, verifyBundle } from './offline-view.repository';
 import { presentation, type Reading } from './view-reading';
 
@@ -42,9 +44,10 @@ export class HttpProjectionFeed implements ProjectionFeed {
     });
     if (!response.ok) {
       const diagnostic = (await response.json().catch(() => ({}))) as { error?: string };
-      throw new Error(
+      throw new RequestFailure(
         diagnostic.error?.slice(0, 1024) ??
-          `Local reader unavailable (${response.status}). Reopen the private launcher link if your session expired.`
+          `Local reader unavailable (${response.status}). Reopen the private launcher link if your session expired.`,
+        response.status
       );
     }
     return response.json() as Promise<T>;
@@ -65,6 +68,8 @@ export class DeclaredViewService {
   readonly retained = signal(false);
   readonly retainedSequence = signal(0);
   readonly error = signal('');
+  /** Why the last reading did not come, or null when it did. */
+  readonly failure = signal<FailureKind | null>(null);
   private bundles: Record<string, SnapshotBundle> = {};
   private viewId = '';
   private opened = false;
@@ -96,10 +101,12 @@ export class DeclaredViewService {
     try {
       if (opening) await this.feed.open();
       let captureError = '';
+      let captureFailure: FailureKind | null = null;
       try {
         await this.feed.capture(this.viewId);
       } catch (error) {
         captureError = String(error);
+        captureFailure = failureKind(error);
       }
       const observations = await this.feed.history(this.viewId);
       const bundles = { ...this.bundles };
@@ -108,8 +115,10 @@ export class DeclaredViewService {
       await this.install(observations, bundles);
       this.offline.set(Boolean(captureError));
       this.error.set(captureError);
+      this.failure.set(captureFailure);
     } catch (error) {
       this.error.set(String(error));
+      this.failure.set(failureKind(error));
       this.offline.set(true);
     } finally {
       this.busy.set(false);

@@ -135,13 +135,19 @@ export function placesFrom(
 export const ELOHIM_IDENTITY_ROUTES = {
   profile: '/identity/profile',
   account: '/account',
-  learning: '/lamad/human',
+  learning: '/lamad/me',
   login: '/identity/login',
   register: '/identity/register',
 } as const satisfies ElohimIdentityRoutes;
 
+/** Where any page sends a person who wants to look for something. Lamad answers it. */
+export const ELOHIM_SEARCH_ROUTE = '/lamad/search';
+
 /** Stand-ins the identity layer uses before it knows someone. Never a person's name. */
 const PLACEHOLDER_NAMES = new Set(['', 'traveler', 'user', 'anonymous', 'unknown']);
+
+/** A record's own id. An id never holds a space, so "Human-scale Studio" is still a name. */
+const INTERNAL_ID = /^(?:(?:session-|uhC|did:|agent:|human[-:])\S*|[0-9a-f]{8}-\S*)$/i;
 
 /**
  * The name to call a signed-in person: their display name, else the readable
@@ -150,10 +156,10 @@ const PLACEHOLDER_NAMES = new Set(['', 'traveler', 'user', 'anonymous', 'unknown
  */
 export function personName(displayName?: string | null, identifier?: string | null): string {
   const name = displayName?.trim() ?? '';
-  const isId = /^(session-|uhC|did:|[0-9a-f]{8}-)/i.test(name);
-  if (!isId && !name.includes('@') && !PLACEHOLDER_NAMES.has(name.toLowerCase())) return name;
+  if (!INTERNAL_ID.test(name) && !name.includes('@') && !PLACEHOLDER_NAMES.has(name.toLowerCase()))
+    return name;
   const signsInWith = [identifier ?? '', name].find(text => text.includes('@')) ?? identifier ?? '';
   const handle = signsInWith.split('@')[0]?.trim() ?? '';
-  if (!handle || /^(session-|uhC|did:)/i.test(handle)) return '';
+  if (!handle || INTERNAL_ID.test(handle)) return '';
   return handle.charAt(0).toUpperCase() + handle.slice(1);
 }

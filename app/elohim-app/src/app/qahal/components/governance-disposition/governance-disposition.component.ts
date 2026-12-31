@@ -1,454 +1,343 @@
-/**
- * GovernanceDispositionComponent — Displays and edits the governance profile.
- *
- * Shows three disposition axes (risk tolerance, change openness, consensus
- * preference), priority values, participation stats, and voting pattern
- * summary. Toggle into edit mode to manually adjust the sliders, or
- * recompute the profile from voting history.
- */
+import 'elohim-core/register';
 
-import { Component, inject, input, OnInit, signal, computed } from '@angular/core';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from '@angular/core';
+import { RouterLink } from '@angular/router';
 
-import { IdentityService } from '@app/imagodei/services/identity.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
 import { GovernanceApiService } from '@elohim/service';
 
-import type {
-  GovernanceDispositionView,
-  UpdateDispositionInputView,
-  JsonValue,
-} from '@elohim/storage-client/generated';
+import { plainWords, proposalKindLabel } from '../../utils/plain-words';
+import { SignInStepComponent } from '../sign-in-step/sign-in-step.component';
 
+import type { GovernanceDispositionView, JsonValue } from '@elohim/storage-client/generated';
+
+type Leaning = 'riskTolerance' | 'changeOpenness' | 'consensusPreference';
+
+/** The three things the profile measures, each between two ends. */
+const LEANINGS: readonly {
+  key: Leaning;
+  label: string;
+  low: string;
+  high: string;
+  testid: string;
+}[] = [
+  {
+    key: 'riskTolerance',
+    label: 'When the outcome is uncertain',
+    low: 'Be careful',
+    high: 'Try it',
+    testid: 'risk-tolerance-slider',
+  },
+  {
+    key: 'changeOpenness',
+    label: 'When someone suggests a change',
+    low: 'Keep what works',
+    high: 'Welcome it',
+    testid: 'change-openness-slider',
+  },
+  {
+    key: 'consensusPreference',
+    label: 'When people disagree',
+    low: 'Decide and move on',
+    high: 'Wait until all agree',
+    testid: 'consensus-preference-slider',
+  },
+];
+
+/**
+ * How you tend to decide: a profile the node forms from your votes and challenges, which
+ * you can correct.
+ *
+ * It belongs to a signed-in person. A visitor's session is not one, so a visitor is asked
+ * to sign in and nothing is requested. The node answers "not found" both when it has no
+ * profile and when it does not serve profiles at all, so the page claims neither.
+ */
 @Component({
   selector: 'app-governance-disposition',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [RouterLink, SignInStepComponent],
   template: `
-    @if (disposition()) {
-      <div class="disposition-card">
-        <h2>Your Governance Profile</h2>
+    <elohim-page-header>
+      <h1 slot="heading">Your governance profile</h1>
+      <p slot="purpose">
+        How you tend to decide, formed from your votes and challenges, and yours to correct.
+      </p>
+    </elohim-page-header>
 
-        <!-- Risk Tolerance -->
-        <div class="axis">
-          <label id="risk-tolerance-label">Risk Tolerance</label>
-          <div class="range-row">
-            <span class="range-label-left">Conservative</span>
+    @if (!targetHumanId()) {
+      <app-sign-in-step
+        heading="Sign in to see your profile"
+        reason="It is about you, so we need to know who you are."
+      />
+    } @else if (disposition(); as disposition) {
+      <div class="profile">
+        @for (leaning of leanings; track leaning.key) {
+          <div>
+            <label [attr.for]="leaning.testid">{{ leaning.label }}</label>
             <input
               type="range"
               min="0"
               max="1"
               step="0.01"
-              aria-labelledby="risk-tolerance-label"
-              data-testid="risk-tolerance-slider"
-              [value]="editRiskTolerance()"
+              [id]="leaning.testid"
+              [attr.data-testid]="leaning.testid"
+              [attr.aria-describedby]="leaning.testid + '-ends'"
+              [value]="edited()[leaning.key]"
               [disabled]="!editing()"
-              (input)="onRiskToleranceChange($event)"
+              (input)="onLeaningChange(leaning.key, $event)"
             />
-            <span class="range-label-right">Progressive</span>
+            <p class="ends" [id]="leaning.testid + '-ends'">
+              <span>{{ leaning.low }}</span>
+              <span>{{ leaning.high }}</span>
+            </p>
           </div>
-          <span class="range-value">{{ (editRiskTolerance() * 100).toFixed(0) }}%</span>
-        </div>
+        }
 
-        <!-- Change Openness -->
-        <div class="axis">
-          <label id="change-openness-label">Change Openness</label>
-          <div class="range-row">
-            <span class="range-label-left">Cautious</span>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              aria-labelledby="change-openness-label"
-              data-testid="change-openness-slider"
-              [value]="editChangeOpenness()"
-              [disabled]="!editing()"
-              (input)="onChangeOpennessChange($event)"
-            />
-            <span class="range-label-right">Embrace change</span>
-          </div>
-          <span class="range-value">{{ (editChangeOpenness() * 100).toFixed(0) }}%</span>
-        </div>
-
-        <!-- Consensus Preference -->
-        <div class="axis">
-          <label id="consensus-preference-label">Consensus Preference</label>
-          <div class="range-row">
-            <span class="range-label-left">Independent</span>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              aria-labelledby="consensus-preference-label"
-              data-testid="consensus-preference-slider"
-              [value]="editConsensusPreference()"
-              [disabled]="!editing()"
-              (input)="onConsensusPreferenceChange($event)"
-            />
-            <span class="range-label-right">Consensus-seeking</span>
-          </div>
-          <span class="range-value">{{ (editConsensusPreference() * 100).toFixed(0) }}%</span>
-        </div>
-
-        <!-- Priority Values -->
-        @if (priorityValueTags().length > 0) {
-          <div class="priority-values">
-            <label>Priority Values</label>
-            <div class="tags">
-              @for (tag of priorityValueTags(); track tag) {
-                <span class="tag">{{ tag }}</span>
+        @if (priorities().length > 0) {
+          <section>
+            <h2>What matters most to you</h2>
+            <ul>
+              @for (priority of priorities(); track priority) {
+                <li>{{ priority }}</li>
               }
-            </div>
-          </div>
+            </ul>
+          </section>
         }
 
-        <!-- Stats -->
-        <div class="stats">
-          {{ disposition()!.totalVotesCast }} votes cast &middot;
-          {{ disposition()!.totalChallengesFiled }} challenges filed &middot;
-          {{ disposition()!.totalSignalsRecorded }} signals recorded
-        </div>
+        <section>
+          <h2>What it is formed from</h2>
+          <p>
+            {{ counted(disposition.totalVotesCast, 'vote') }},
+            {{ counted(disposition.totalChallengesFiled, 'challenge') }} and
+            {{ counted(disposition.totalSignalsRecorded, 'other response') }}.
+          </p>
+          @if (votingPattern().length > 0) {
+            <ul>
+              @for (way of votingPattern(); track way) {
+                <li>{{ way }}</li>
+              }
+            </ul>
+          }
+        </section>
 
-        <!-- Voting Pattern -->
-        @if (votingPatternText()) {
-          <div class="voting-pattern">
-            <label>Voting Pattern</label>
-            <p>{{ votingPatternText() }}</p>
-          </div>
-        }
-
-        <!-- Actions -->
         <div class="actions">
-          @if (!editing()) {
-            <button
-              class="btn btn-secondary"
-              data-testid="adjust-manually-btn"
-              (click)="startEditing()"
-            >
-              Adjust manually
-            </button>
-            <button
-              class="btn btn-secondary"
-              data-testid="recompute-btn"
-              (click)="recompute()"
-              [disabled]="recomputing()"
-            >
-              {{ recomputing() ? 'Recomputing...' : 'Recompute from history' }}
-            </button>
-          } @else {
-            <button
-              class="btn btn-primary"
+          @if (editing()) {
+            <elohim-button
+              variant="primary"
               data-testid="save-disposition-btn"
+              [attr.disabled]="saving() ? '' : null"
               (click)="save()"
-              [disabled]="saving()"
             >
-              {{ saving() ? 'Saving...' : 'Save' }}
-            </button>
-            <button
-              class="btn btn-secondary"
+              {{ saving() ? 'Saving' : 'Save' }}
+            </elohim-button>
+            <elohim-button
+              variant="secondary"
               data-testid="cancel-edit-btn"
-              (click)="cancelEditing()"
+              (click)="stopEditing()"
             >
               Cancel
-            </button>
+            </elohim-button>
+          } @else {
+            <elohim-button
+              variant="secondary"
+              data-testid="adjust-manually-btn"
+              (click)="editing.set(true)"
+            >
+              Correct it
+            </elohim-button>
+            <elohim-button
+              variant="secondary"
+              data-testid="recompute-btn"
+              [attr.disabled]="recomputing() ? '' : null"
+              (click)="recompute()"
+            >
+              {{ recomputing() ? 'Forming it again' : 'Form it again from what I have done' }}
+            </elohim-button>
           }
         </div>
+        @if (problem()) {
+          <p class="problem" role="alert">{{ problem() }}</p>
+        }
       </div>
-    } @else if (loading()) {
-      <div class="loading">Loading governance profile...</div>
     } @else {
-      <div class="empty">No governance profile found.</div>
+      <elohim-state-panel [attr.state]="state()" (retry)="load()">
+        @switch (state()) {
+          @case ('loading') {
+            <h2 slot="heading">Looking for your profile</h2>
+          }
+          @case ('not-built') {
+            <h2 slot="heading">We cannot show you a profile yet</h2>
+            <p>
+              Profiles are not built here yet, so we cannot tell you whether you have one. Once they
+              are, yours forms from your votes and challenges.
+            </p>
+            <a slot="action" routerLink="/community">Go to Community</a>
+          }
+          @default {
+            <h2 slot="heading">We couldn't load your profile</h2>
+          }
+        }
+      </elohim-state-panel>
     }
   `,
   styles: `
-    .disposition-card {
-      max-width: 600px;
-      margin: 0 auto;
-      padding: 1.5rem;
+    .profile {
+      display: grid;
+      gap: var(--el-space-md);
+      max-inline-size: 40rem;
     }
 
-    h2 {
-      margin: 0 0 1.5rem;
-      font-size: 1.375rem;
+    label {
+      color: var(--el-text-strong);
       font-weight: 600;
     }
 
-    .axis {
-      margin-bottom: 1.25rem;
-    }
-
-    .axis > label {
-      display: block;
-      margin-bottom: 0.25rem;
-      font-size: 0.875rem;
-      font-weight: 600;
-    }
-
-    .range-row {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-
-    .range-label-left,
-    .range-label-right {
-      font-size: 0.75rem;
-      color: var(--text-secondary, #666);
-      white-space: nowrap;
-      min-width: 6rem;
-    }
-
-    .range-label-left {
-      text-align: right;
-    }
-
-    .range-label-right {
-      text-align: left;
-    }
-
-    input[type='range'] {
-      flex: 1;
-      height: 0.375rem;
-      appearance: none;
-      background: var(--surface-variant, #e0e0e0);
-      border-radius: 0.1875rem;
-      outline: none;
-    }
-
-    input[type='range']::-webkit-slider-thumb {
-      appearance: none;
-      width: 1rem;
-      height: 1rem;
-      border-radius: 50%;
-      background: var(--primary-color, #2196f3);
-      cursor: pointer;
-    }
-
-    input[type='range']:disabled::-webkit-slider-thumb {
-      background: var(--text-secondary, #999);
-      cursor: default;
-    }
-
-    .range-value {
-      display: block;
-      text-align: center;
-      font-size: 0.75rem;
-      color: var(--text-secondary, #666);
-      margin-top: 0.125rem;
-    }
-
-    .priority-values {
-      margin-bottom: 1rem;
-    }
-
-    .priority-values > label {
-      display: block;
-      margin-bottom: 0.375rem;
-      font-size: 0.875rem;
-      font-weight: 600;
-    }
-
-    .tags {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.375rem;
-    }
-
-    .tag {
-      display: inline-block;
-      padding: 0.125rem 0.625rem;
-      font-size: 0.75rem;
-      border-radius: 999px;
-      background: var(--surface-variant, #e8e8e8);
-      color: var(--text-primary, #333);
-    }
-
-    .stats {
-      margin-bottom: 0.75rem;
-      font-size: 0.8125rem;
-      color: var(--text-secondary, #666);
-    }
-
-    .voting-pattern {
-      margin-bottom: 1rem;
-    }
-
-    .voting-pattern > label {
-      display: block;
-      margin-bottom: 0.25rem;
-      font-size: 0.875rem;
-      font-weight: 600;
-    }
-
-    .voting-pattern p {
+    input {
+      inline-size: 100%;
+      min-block-size: 1.5rem;
       margin: 0;
-      font-size: 0.8125rem;
-      color: var(--text-secondary, #666);
+      accent-color: var(--el-action);
+    }
+
+    .ends {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--el-space-sm);
+      color: var(--el-text-muted);
+      font-size: 0.875rem;
+    }
+
+    h2,
+    p,
+    ul {
+      margin: 0;
+    }
+
+    .profile h2 {
+      font-size: 1.125rem;
+    }
+
+    ul {
+      padding-inline-start: var(--el-space-md);
     }
 
     .actions {
       display: flex;
-      gap: 0.5rem;
-      margin-top: 1rem;
+      flex-wrap: wrap;
+      gap: var(--el-space-xs);
     }
 
-    .btn {
-      padding: 0.5rem 1rem;
-      border: none;
-      border-radius: 0.375rem;
-      font-size: 0.8125rem;
-      font-weight: 500;
-      cursor: pointer;
-      transition: opacity 0.15s ease;
-    }
-
-    .btn:hover:not(:disabled) {
-      opacity: 0.9;
-    }
-
-    .btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .btn-primary {
-      background: var(--primary-color, #2196f3);
-      color: var(--el-on-action);
-    }
-
-    .btn-secondary {
-      background: var(--surface-variant, #e0e0e0);
-      color: var(--text-primary, #333);
-    }
-
-    .loading,
-    .empty {
-      text-align: center;
-      padding: 3rem 1rem;
-      color: var(--text-secondary, #666);
-      font-size: 0.875rem;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      .tag {
-        background: var(--surface-variant, #333);
-        color: var(--text-primary, #e0e0e0);
-      }
-
-      .btn-secondary {
-        background: var(--surface-variant, #333);
-        color: var(--text-primary, #e0e0e0);
-      }
+    .problem {
+      color: var(--el-error);
     }
   `,
 })
-export class GovernanceDispositionComponent implements OnInit {
-  /**
-   * Optional host override. The route (community.routes.ts) does not bind it and
-   * provideRouter has no withComponentInputBinding, so this MUST NOT be
-   * `input.required` — reading an unbound required input throws NG0950 before
-   * any fallback can run, which is the defect this component shipped with.
-   */
+export class GovernanceDispositionComponent {
+  /** Whose profile, when a host says so. The route binds nothing, so it stays optional. */
   readonly humanId = input<string | undefined>(undefined);
 
   private readonly governanceApi = inject(GovernanceApiService);
-  private readonly identity = inject(IdentityService);
+  private readonly me = inject(SignedInPersonService);
 
-  /** Whose profile this is: the bound input when a host supplies one, else the signed-in human. */
-  private readonly targetHumanId = computed<string | null>(
-    () => this.humanId() ?? this.identity.humanId()
-  );
+  protected readonly targetHumanId = computed(() => this.humanId() ?? this.me.humanId());
 
-  /** The loaded disposition. */
+  readonly leanings = LEANINGS;
   readonly disposition = signal<GovernanceDispositionView | null>(null);
-  readonly loading = signal(true);
+  readonly state = signal<'loading' | 'not-built' | 'could-not-load'>('loading');
+  readonly loading = computed(() => this.state() === 'loading' && !!this.targetHumanId());
   readonly editing = signal(false);
   readonly saving = signal(false);
   readonly recomputing = signal(false);
+  readonly problem = signal('');
 
-  /** Edit-mode slider values (separate from disposition to allow cancel). */
-  readonly editRiskTolerance = signal(0);
-  readonly editChangeOpenness = signal(0);
-  readonly editConsensusPreference = signal(0);
-
-  /** Parsed priority values as string tags. */
-  readonly priorityValueTags = computed<string[]>(() => {
-    const d = this.disposition();
-    if (!d) return [];
-    return parsePriorityValues(d.priorityValues);
+  /** What the sliders show. Separate from the kept profile, so cancelling loses only the edits. */
+  readonly edited = signal<Record<Leaning, number>>({
+    riskTolerance: 0,
+    changeOpenness: 0,
+    consensusPreference: 0,
   });
 
-  /** Human-readable voting pattern summary. */
-  readonly votingPatternText = computed<string>(() => {
-    const d = this.disposition();
-    if (!d) return '';
-    return parseVotingPattern(d.votingPatternSummary);
+  readonly priorities = computed(() => {
+    const values = this.disposition()?.priorityValues;
+    return Array.isArray(values)
+      ? values.filter((value): value is string => typeof value === 'string').map(plainWords)
+      : [];
   });
 
-  ngOnInit(): void {
-    // Angular never awaits ngOnInit, so returning a promise from it silently
-    // discards the result. Delegate and mark the hand-off explicitly.
-    void this.initialize();
+  /** The ways this person has voted, most used first. */
+  readonly votingPattern = computed(() => {
+    const summary = this.disposition()?.votingPatternSummary;
+    if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return [];
+    return Object.entries(summary as Record<string, JsonValue>)
+      .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0)
+      .sort(([, a], [, b]) => b - a)
+      .map(([way, percent]) => `${proposalKindLabel(way)}: ${percent}% of your votes`);
+  });
+
+  constructor() {
+    effect(() => {
+      if (this.targetHumanId()) void this.load();
+    });
   }
 
-  private async initialize(): Promise<void> {
-    this.loading.set(true);
+  counted(count: number, what: string): string {
+    return count === 1 ? `1 ${what}` : `${count} ${what}s`;
+  }
+
+  async load(): Promise<void> {
     const humanId = this.targetHumanId();
-    if (!humanId) {
-      // No bound input and nobody signed in — the empty-state branch is the answer.
-      this.loading.set(false);
-      return;
-    }
+    if (!humanId) return;
 
-    try {
-      const result = await this.governanceApi.getDisposition(humanId);
-      this.disposition.set(result);
-      if (result) {
-        this.syncEditValues(result);
-      }
-    } catch {
-      // The template's @else branch is the answer for "no disposition". Without
-      // this the rejection escaped ngOnInit entirely, because Angular never
-      // awaits it.
-      this.disposition.set(null);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  startEditing(): void {
-    const d = this.disposition();
-    if (d) {
-      this.syncEditValues(d);
-    }
-    this.editing.set(true);
-  }
-
-  cancelEditing(): void {
-    const d = this.disposition();
-    if (d) {
-      this.syncEditValues(d);
-    }
+    this.keep(null);
     this.editing.set(false);
+    this.problem.set('');
+    this.state.set('loading');
+    try {
+      const disposition = await this.governanceApi.getDisposition(humanId);
+      if (this.targetHumanId() !== humanId) return;
+      this.keep(disposition);
+      this.state.set('not-built');
+    } catch {
+      if (this.targetHumanId() === humanId) this.state.set('could-not-load');
+    }
+  }
+
+  stopEditing(): void {
+    this.keep(this.disposition());
+    this.editing.set(false);
+  }
+
+  onLeaningChange(leaning: Leaning, event: Event): void {
+    const value = Number((event.target as HTMLInputElement).value);
+    this.edited.update(edited => ({ ...edited, [leaning]: value }));
   }
 
   async save(): Promise<void> {
     const humanId = this.targetHumanId();
-    if (!humanId) return;
+    if (!humanId || this.saving()) return;
 
     this.saving.set(true);
+    this.problem.set('');
     try {
-      const overrides: UpdateDispositionInputView = {
-        riskTolerance: this.editRiskTolerance(),
-        changeOpenness: this.editChangeOpenness(),
-        consensusPreference: this.editConsensusPreference(),
-        priorityValues: null,
-      };
-      const updated = await this.governanceApi.updateDisposition(humanId, overrides);
-      this.disposition.set(updated);
+      this.keep(
+        await this.governanceApi.updateDisposition(humanId, {
+          ...this.edited(),
+          priorityValues: null,
+        })
+      );
       this.editing.set(false);
     } catch {
-      // Stay in edit mode so the human keeps their unsaved adjustments
+      this.problem.set('Your changes were not saved. They are still here, so you can try again.');
     } finally {
       this.saving.set(false);
     }
@@ -456,60 +345,23 @@ export class GovernanceDispositionComponent implements OnInit {
 
   async recompute(): Promise<void> {
     const humanId = this.targetHumanId();
-    if (!humanId) return;
+    if (!humanId || this.recomputing()) return;
 
     this.recomputing.set(true);
+    this.problem.set('');
     try {
-      const result = await this.governanceApi.computeDisposition(humanId);
-      this.disposition.set(result);
-      this.syncEditValues(result);
+      this.keep(await this.governanceApi.computeDisposition(humanId));
     } catch {
-      // The previously loaded profile stays on screen
+      this.problem.set('Your profile could not be formed again. This is the one from before.');
     } finally {
       this.recomputing.set(false);
     }
   }
 
-  onRiskToleranceChange(event: Event): void {
-    this.editRiskTolerance.set(Number((event.target as HTMLInputElement).value));
+  private keep(disposition: GovernanceDispositionView | null): void {
+    this.disposition.set(disposition);
+    if (!disposition) return;
+    const { riskTolerance, changeOpenness, consensusPreference } = disposition;
+    this.edited.set({ riskTolerance, changeOpenness, consensusPreference });
   }
-
-  onChangeOpennessChange(event: Event): void {
-    this.editChangeOpenness.set(Number((event.target as HTMLInputElement).value));
-  }
-
-  onConsensusPreferenceChange(event: Event): void {
-    this.editConsensusPreference.set(Number((event.target as HTMLInputElement).value));
-  }
-
-  private syncEditValues(d: GovernanceDispositionView): void {
-    this.editRiskTolerance.set(d.riskTolerance);
-    this.editChangeOpenness.set(d.changeOpenness);
-    this.editConsensusPreference.set(d.consensusPreference);
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/** Extract string tags from the priorityValues JSON field. */
-function parsePriorityValues(values: JsonValue): string[] {
-  if (Array.isArray(values)) {
-    return values.filter((v): v is string => typeof v === 'string');
-  }
-  return [];
-}
-
-/**
- * Parse the votingPatternSummary JSON into a readable string.
- * Expected shape: { "consent": 60, "ranked-choice": 25, "approval": 15 }
- */
-function parseVotingPattern(summary: JsonValue): string {
-  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return '';
-  const entries = Object.entries(summary as Record<string, JsonValue>)
-    .filter(([, v]) => typeof v === 'number' && v > 0)
-    .sort(([, a], [, b]) => (b as number) - (a as number));
-  if (entries.length === 0) return '';
-  return 'Mostly ' + entries.map(([mechanism, pct]) => `${mechanism} (${pct}%)`).join(', ');
 }

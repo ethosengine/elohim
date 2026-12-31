@@ -1,242 +1,149 @@
-<div class="presence-list-container">
-  <div class="presence-list-card">
-    <!-- Header -->
-    <div class="list-header">
-      <div class="header-title">
-        <h1>Contributor Presences</h1>
-        <p class="subtitle">
-          Honor absent contributors by establishing their presence in the network
-        </p>
-      </div>
-      @if (isAuthenticated()) {
-        <button type="button" class="btn btn-primary" (click)="openCreateForm()">
-          + Create Presence
-        </button>
+<div class="page el-page">
+  <elohim-page-header>
+    <h1 slot="heading">Contributor presences</h1>
+    <p slot="purpose">
+      People and groups whose work is used here, so they are credited even before they join.
+    </p>
+    <a slot="actions" data-primary routerLink="/identity/presences/create">Add someone</a>
+  </elohim-page-header>
+
+  @if (added) {
+    <p class="notice good" role="status">{{ added }}</p>
+  }
+
+  @if (myStewardedPresences().length > 0) {
+    <section class="part" aria-labelledby="mine-heading">
+      <h2 id="mine-heading">You look after</h2>
+      <ul class="plain">
+        @for (presence of myStewardedPresences(); track presence.id) {
+          <li>
+            <strong>{{ presence.displayName }}</strong>
+            @if (formatDate(presence.stewardshipStartedAt); as since) {
+              <span class="quiet">since {{ since }}</span>
+            }
+          </li>
+        }
+      </ul>
+    </section>
+  } @else if (mineFailed() && !panel()) {
+    <p class="notice" role="status">We couldn't load which of these you look after.</p>
+  }
+
+  @if (panel(); as state) {
+    <elohim-state-panel [attr.state]="state" (retry)="load()">
+      @switch (state) {
+        @case ('loading') {
+          <h2 slot="heading">Loading the list</h2>
+        }
+        @case ('empty') {
+          <h2 slot="heading">Nobody has been added yet</h2>
+          <p>When you use someone's work, add them here so that they are credited for it.</p>
+          <a slot="action" routerLink="/identity/presences/create">Add the first person</a>
+        }
+        @default {
+          <h2 slot="heading">We couldn't load the list</h2>
+          <p>Nothing was lost. Try again in a moment.</p>
+        }
       }
+    </elohim-state-panel>
+  } @else {
+    <div class="finder">
+      <div class="field">
+        <label for="presence-search">Find by name</label>
+        <input
+          #searchBox
+          id="presence-search"
+          type="search"
+          autocomplete="off"
+          [value]="search()"
+          (input)="setSearch(searchBox.value)"
+        />
+      </div>
+      <div class="field">
+        <label for="presence-state">Show</label>
+        <select id="presence-state" [ngModel]="filter()" (ngModelChange)="setFilter($event)">
+          @for (option of filterOptions; track option.value) {
+            <option [value]="option.value">
+              {{ option.label }} ({{ stateCounts()[option.value] }})
+            </option>
+          }
+        </select>
+      </div>
     </div>
 
-    <!-- Success Message -->
-    @if (successMessage()) {
-      <output class="success-banner">
-        <span class="success-icon"><elohim-icon name="check"></elohim-icon></span>
-        <span>{{ successMessage() }}</span>
-        <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
-      </output>
-    }
+    <p class="quiet" role="status">
+      {{ filteredPresences().length }}
+      {{ filteredPresences().length === 1 ? 'record' : 'records' }}{{ search() ? ' found' : '' }}.
+      @if (isCutShort()) {
+        This page reads the first {{ pageLimit }} records, so there may be more people than you see
+        here.
+      }
+    </p>
 
-    <!-- Error Display -->
-    @if (error()) {
-      <div class="error-banner" role="alert">
-        <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
-        <span>{{ error() }}</span>
-        <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
-      </div>
-    }
-
-    <!-- Create Form Modal -->
-    @if (showCreateForm()) {
-      <dialog class="modal-overlay" open>
-        <div class="modal-content" aria-labelledby="modal-title">
-          <button
-            type="button"
-            class="modal-close"
-            (click)="closeCreateForm()"
-            aria-label="Close dialog"
-          >
-            <elohim-icon name="close"></elohim-icon>
+    @if (filteredPresences().length > 0) {
+      <elohim-card-grid surface style="--elohim-card-grid-min: 18rem">
+        @for (presence of shownPresences(); track presence.id) {
+          <article class="part">
+            <h2>{{ presence.displayName }}</h2>
+            <span class="tag" [class.good]="presence.presenceState === 'claimed'">
+              {{
+                isMyStewarded(presence)
+                  ? 'You look after this'
+                  : getStateLabel(presence.presenceState)
+              }}
+            </span>
+            @if (presence.note) {
+              <p class="note">{{ presence.note }}</p>
+            }
+            @if (presence.recognitionScore > 0 || (presence.citationCount ?? 0) > 0) {
+              <dl class="facts">
+                <div>
+                  <dt>Recognition</dt>
+                  <dd>{{ presence.recognitionScore | number: '1.0-0' }}</dd>
+                </div>
+                <div>
+                  <dt>Times cited</dt>
+                  <dd>{{ presence.citationCount ?? 0 }}</dd>
+                </div>
+              </dl>
+            }
+            @if (isSignedIn() && presence.presenceState === 'unclaimed') {
+              <div class="actions">
+                <button
+                  type="button"
+                  class="button"
+                  [attr.aria-label]="'Look after ' + presence.displayName"
+                  [attr.aria-disabled]="actionInProgress() !== null"
+                  (click)="beginStewardship(presence)"
+                >
+                  {{ actionInProgress() === presence.id ? 'Recording this' : 'Look after this' }}
+                </button>
+              </div>
+            }
+            @if (outcome(); as said) {
+              @if (said.presenceId === presence.id) {
+                <p
+                  class="notice"
+                  tabindex="-1"
+                  data-outcome
+                  [class.good]="said.worked"
+                  [class.problem]="!said.worked"
+                  [attr.role]="said.worked ? 'status' : 'alert'"
+                >
+                  {{ said.words }}
+                </p>
+              }
+            }
+          </article>
+        }
+      </elohim-card-grid>
+      @if (shownPresences().length < filteredPresences().length) {
+        <div class="actions">
+          <button type="button" class="button" (click)="showMore()">
+            Show more ({{ filteredPresences().length - shownPresences().length }} left)
           </button>
-          <h2 id="modal-title">Create Contributor Presence</h2>
-          <p class="modal-subtitle">
-            Create a presence for a contributor who isn't yet in the network. Recognition will
-            accumulate until they claim their presence.
-          </p>
-
-          <form class="create-form" (ngSubmit)="createPresence()">
-            <div class="form-group">
-              <label for="presenceDisplayName">Contributor Name *</label>
-              <input
-                id="presenceDisplayName"
-                type="text"
-                [(ngModel)]="createForm.displayName"
-                name="displayName"
-                placeholder="e.g., Alan Turing"
-                required
-                maxlength="100"
-                [disabled]="isCreating()"
-              />
-            </div>
-
-            <div class="form-group">
-              <label for="presenceNote">Note</label>
-              <textarea
-                id="presenceNote"
-                [(ngModel)]="createForm.note"
-                name="note"
-                placeholder="Why are you creating this presence? What content establishes them?"
-                rows="3"
-                maxlength="500"
-                [disabled]="isCreating()"
-              ></textarea>
-            </div>
-
-            <div class="modal-actions">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                (click)="closeCreateForm()"
-                [disabled]="isCreating()"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                class="btn btn-primary"
-                [disabled]="isCreating() || !createForm.displayName.trim()"
-              >
-                @if (isCreating()) {
-                  <span class="spinner"></span>
-                  Creating...
-                } @else {
-                  Create Presence
-                }
-              </button>
-            </div>
-          </form>
-        </div>
-      </dialog>
-    }
-
-    <!-- Filters -->
-    <div class="filters">
-      @for (option of filterOptions; track option.value) {
-        <button
-          type="button"
-          class="filter-btn"
-          [class.active]="filter() === option.value"
-          (click)="setFilter(option.value)"
-        >
-          {{ option.label }}
-          <span class="filter-count">{{ stateCounts()[option.value] }}</span>
-        </button>
-      }
-    </div>
-
-    <!-- My Stewarded Section -->
-    @if (myStewardedPresences().length > 0) {
-      <div class="stewarded-section">
-        <h2 class="section-title">Presences You're Stewarding</h2>
-        <div class="presence-grid">
-          @for (presence of myStewardedPresences(); track presence.id) {
-            <div class="presence-card stewarded-card">
-              <div class="presence-header">
-                <span class="presence-name">{{ presence.displayName }}</span>
-                <span [class]="getStateBadgeClass(presence.presenceState)">
-                  {{ getStateLabel(presence.presenceState) }}
-                </span>
-              </div>
-              <div class="presence-stats">
-                <div class="stat">
-                  <span class="stat-value">{{ presence.recognitionScore | number: '1.0-0' }}</span>
-                  <span class="stat-label">Recognition</span>
-                </div>
-                <div class="stat">
-                  <span class="stat-value">{{ presence.uniqueEngagers || 0 }}</span>
-                  <span class="stat-label">Engagers</span>
-                </div>
-              </div>
-              @if (presence.stewardshipStartedAt) {
-                <div class="presence-meta">
-                  Stewarding since {{ formatDate(presence.stewardshipStartedAt) }}
-                </div>
-              }
-            </div>
-          }
-        </div>
-      </div>
-    }
-
-    <!-- Loading State -->
-    @if (isLoading()) {
-      <div class="loading-state">
-        <span class="spinner"></span>
-        <span>Loading presences...</span>
-      </div>
-    }
-
-    <!-- Presence List -->
-    @if (!isLoading()) {
-      @if (filteredPresences().length === 0) {
-        <div class="empty-state">
-          <div class="empty-icon"><elohim-icon name="person"></elohim-icon></div>
-          <p>No presences found</p>
-          @if (filter() !== 'all') {
-            <button type="button" class="btn btn-secondary" (click)="setFilter('all')">
-              View All
-            </button>
-          }
-        </div>
-      } @else {
-        <div class="presence-grid">
-          @for (presence of filteredPresences(); track presence.id) {
-            <div class="presence-card" [class.is-mine]="isMyStewarded(presence)">
-              <div class="presence-header">
-                <span class="presence-name">{{ presence.displayName }}</span>
-                <span [class]="getStateBadgeClass(presence.presenceState)">
-                  {{ getStateLabel(presence.presenceState) }}
-                </span>
-              </div>
-
-              @if (presence.note) {
-                <p class="presence-note">{{ presence.note }}</p>
-              }
-
-              <div class="presence-stats">
-                <div class="stat">
-                  <span class="stat-value">{{ presence.recognitionScore | number: '1.0-0' }}</span>
-                  <span class="stat-label">Recognition</span>
-                </div>
-                <div class="stat">
-                  <span class="stat-value">{{ presence.affinityTotal | number: '1.0-0' }}</span>
-                  <span class="stat-label">Affinity</span>
-                </div>
-                <div class="stat">
-                  <span class="stat-value">{{ presence.citationCount || 0 }}</span>
-                  <span class="stat-label">Citations</span>
-                </div>
-              </div>
-
-              <div class="presence-meta">
-                @if (presence.presenceState === 'stewarded' && presence.stewardId) {
-                  @if (isMyStewarded(presence)) {
-                    <span class="steward-badge mine">You are stewarding</span>
-                  } @else {
-                    <span class="steward-badge">Has steward</span>
-                  }
-                }
-                <span class="date">Est. {{ formatDate(presence.establishedAt) }}</span>
-              </div>
-
-              <!-- Actions -->
-              @if (isAuthenticated() && presence.presenceState === 'unclaimed') {
-                <div class="presence-actions">
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    [disabled]="actionInProgress() === presence.id"
-                    (click)="beginStewardship(presence)"
-                  >
-                    @if (actionInProgress() === presence.id) {
-                      <span class="spinner"></span>
-                    } @else {
-                      Become Steward
-                    }
-                  </button>
-                </div>
-              }
-            </div>
-          }
         </div>
       }
     }
-  </div>
+  }
 </div>

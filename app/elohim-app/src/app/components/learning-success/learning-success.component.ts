@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
+
+import 'elohim-core/register';
 
 import { EprRelationshipCardComponent } from '@app/elohim/components/epr-relationship-card/epr-relationship-card.component';
 
@@ -15,6 +17,7 @@ interface WayIn {
 @Component({
   selector: 'app-learning-success',
   imports: [EprRelationshipCardComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './learning-success.component.html',
   styleUrl: './learning-success.component.css',
 })
@@ -34,7 +37,7 @@ export class LearningSuccessComponent {
       testid: 'landing-wayin-quiz',
     },
     {
-      hint: 'Try the ideas — an explorable game about trust.',
+      hint: 'Try the ideas: a game about trust.',
       rel: { type: 'PLAY', target: 'evolution-of-trust' },
       testid: 'landing-wayin-trust',
     },

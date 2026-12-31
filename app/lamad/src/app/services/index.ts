@@ -52,8 +52,7 @@ export { LearnerContextService } from './learner-context.service';
 export { PathRecommendationService } from './path-recommendation.service';
 
 // Mastery service (elohim-storage backend)
-export { MasteryService, MasteryLevels, MASTERY_LEVEL_ORDER } from './mastery.service';
-export type { MasteryLevelType } from './mastery.service';
+export { MasteryService } from './mastery.service';
 
 // Content relationships (elohim-storage backend)
 export { RelationshipService } from './relationship.service';

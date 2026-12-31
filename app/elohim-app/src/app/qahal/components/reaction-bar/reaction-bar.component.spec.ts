@@ -1,513 +1,192 @@
-import { ComponentFixture, TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 
-import { of, Subject } from 'rxjs';
-
-import {
-  GovernanceSignalService,
-  ReactionCounts,
-} from '@app/elohim/services/governance-signal.service';
+import { GovernanceSignalService } from '@app/elohim/services/governance-signal.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 import { GovernanceApiService } from '@elohim/service';
-import {
-  EmotionalReactionType,
-  EmotionalReactionConstraints,
-  MediatedReaction,
-  DEFAULT_REACTION_CONSTRAINTS,
-  EMOTIONAL_REACTION_DESCRIPTIONS,
-} from '@app/lamad/models/feedback-profile.model';
-
-import { iconGlyph } from 'elohim-core/icons';
-
-import { ReactionBarComponent } from './reaction-bar.component';
 import { vi } from 'vitest';
 
-describe('ReactionBarComponent', () => {
-  let component: ReactionBarComponent;
-  let fixture: ComponentFixture<ReactionBarComponent>;
-  let mockSignalService: any;
-  let mockGovernanceApi: any;
-  let signalChanges$: Subject<any>;
+import { ReactionBarComponent } from './reaction-bar.component';
 
-  const mockReactionCounts: ReactionCounts = {
-    total: 15,
-    byType: {
-      moved: 5,
-      grateful: 4,
-      inspired: 3,
-      hopeful: 2,
-      grieving: 1,
-      challenged: 0,
-      concerned: 0,
-      uncomfortable: 0,
-    },
-    byCategory: { supportive: 14, critical: 1 },
-  };
+/** One reaction as the node holds it. */
+const kept = (humanId: string, signalValue: string) => ({
+  humanId,
+  signalValue,
+  signalType: 'reaction',
+});
+
+describe('ReactionBarComponent', () => {
+  let fixture: ComponentFixture<ReactionBarComponent>;
+  let governanceApi: Record<string, ReturnType<typeof vi.fn>>;
+  let mediationNoted: ReturnType<typeof vi.spyOn>;
+  const humanId = signal<string | null>(null);
+
+  async function settle(): Promise<void> {
+    for (let turn = 0; turn < 3; turn++) {
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await fixture.nativeElement.querySelector('elohim-reaction-bar')?.updateComplete;
+    }
+  }
+
+  const words = (): string => fixture.nativeElement.textContent.replace(/\s+/g, ' ');
+  const reaction = (type: string): HTMLButtonElement =>
+    fixture.nativeElement
+      .querySelector('elohim-reaction-bar')
+      .shadowRoot.querySelector(`[data-testid="reaction-${type}"]`);
+
+  const inDialog = (id: string): HTMLButtonElement =>
+    fixture.nativeElement
+      .querySelector('elohim-reaction-bar')
+      .shadowRoot.querySelector(`[data-testid="mediation-${id}"]`);
+
+  async function mount(contentType = 'learning-content'): Promise<void> {
+    fixture = TestBed.createComponent(ReactionBarComponent);
+    fixture.componentRef.setInput('contentType', contentType);
+    fixture.componentRef.setInput('entityType', 'collective');
+    fixture.componentRef.setInput('entityId', 'garden-club');
+    await settle();
+  }
 
   beforeEach(async () => {
-    signalChanges$ = new Subject();
-    mockSignalService = {
-      recordReaction: vi.fn(),
-      getReactionCounts: vi.fn(),
-      recordMediationProceed: vi.fn(),
-      signalChanges$: signalChanges$.asObservable(),
-    };
-    mockSignalService.getReactionCounts.mockReturnValue(of(mockReactionCounts));
-    mockSignalService.recordReaction.mockReturnValue(of(true));
-    mockSignalService.recordMediationProceed.mockReturnValue(of(true));
-
-    mockGovernanceApi = {
-      recordSignal: vi.fn().mockResolvedValue(undefined),
+    localStorage.clear();
+    humanId.set('human-adam');
+    governanceApi = {
       getSignals: vi.fn().mockResolvedValue([]),
+      recordSignal: vi.fn().mockResolvedValue(undefined),
       postParticipation: vi.fn().mockResolvedValue(undefined),
     };
-
     await TestBed.configureTestingModule({
       imports: [ReactionBarComponent],
       providers: [
-        { provide: GovernanceSignalService, useValue: mockSignalService },
-        { provide: GovernanceApiService, useValue: mockGovernanceApi },
+        provideRouter([]),
+        { provide: GovernanceApiService, useValue: governanceApi },
+        {
+          provide: SignedInPersonService,
+          useValue: { humanId, isSignedIn: () => humanId() !== null },
+        },
       ],
     }).compileComponents();
-
-    fixture = TestBed.createComponent(ReactionBarComponent);
-    component = fixture.componentInstance;
-    fixture.componentRef.setInput('contentId', 'content-1');
+    mediationNoted = vi.spyOn(TestBed.inject(GovernanceSignalService), 'recordMediationProceed');
   });
 
-  afterEach(() => {
-    fixture.destroy();
+  it('keeps a reaction under the signed-in person, about the thing on the page', async () => {
+    await mount();
+    governanceApi['getSignals'].mockResolvedValue([kept('human-adam', 'moved')]);
+    reaction('moved').click();
+    await settle();
+
+    expect(governanceApi['recordSignal']).toHaveBeenCalledWith(
+      expect.objectContaining({
+        humanId: 'human-adam',
+        entityType: 'collective',
+        entityId: 'garden-club',
+        signalValue: 'moved',
+      })
+    );
+    expect(reaction('moved').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('does not show a reaction as yours when the node did not keep it', async () => {
+    governanceApi['recordSignal'].mockRejectedValue(new Error('refused'));
+    await mount();
+    reaction('moved').click();
+    await settle();
+
+    expect(reaction('moved').getAttribute('aria-pressed')).toBe('false');
+    expect(words()).toContain('That was not saved');
+    expect(governanceApi['postParticipation']).not.toHaveBeenCalled();
   });
 
-  describe('initialization', () => {
-    it('should have default values', () => {
-      expect(component.showCounts()).toBe(true);
-      expect(component.compact()).toBe(false);
-      expect(component.contentType()).toBe('learning-content');
-    });
+  it('offers a signed-out person a way to sign in, and no reactions', async () => {
+    humanId.set(null);
+    await mount();
 
-    it('should build available reactions on init', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      expect(component.availableReactions.length).toBeGreaterThan(0);
-    }));
-
-    it('should load reaction counts on init', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      expect(mockSignalService.getReactionCounts).toHaveBeenCalledWith('content-1');
-      expect(component.reactionCounts).toEqual(mockReactionCounts);
-    }));
-
-    it('should have no user reaction initially', () => {
-      expect(component.userReaction).toBeNull();
-    });
+    expect(fixture.nativeElement.querySelector('elohim-reaction-bar')).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="sign-in-step"]')).not.toBeNull();
   });
 
-  describe('reaction types', () => {
-    it('should have 8 reaction types defined', () => {
-      const reactionTypes: EmotionalReactionType[] = [
-        'moved',
-        'grateful',
-        'inspired',
-        'hopeful',
-        'grieving',
-        'challenged',
-        'concerned',
-        'uncomfortable',
-      ];
-      reactionTypes.forEach(type => {
-        expect((component as any).reactionIcons[type]).toBeDefined();
-      });
-    });
+  it('counts people, not presses', async () => {
+    governanceApi['getSignals'].mockResolvedValue([
+      kept('human-eve', 'hopeful'),
+      kept('human-eve', 'hopeful'),
+      kept('human-adam', 'hopeful'),
+    ]);
+    await mount();
 
-    it('draws a different icon for each reaction', () => {
-      const drawings = Object.values((component as any).reactionIcons).map(name =>
-        iconGlyph(name as string)
-      );
-      expect(drawings).not.toContain(undefined);
-      expect(new Set(drawings).size).toBe(8);
-    });
+    expect(reaction('hopeful').querySelector('[part="count"]')?.textContent).toContain('2');
+    expect(reaction('hopeful').getAttribute('aria-pressed')).toBe('true');
   });
 
-  describe('buildAvailableReactions()', () => {
-    it('should use allowedReactions when provided', fakeAsync(() => {
-      fixture.componentRef.setInput('allowedReactions', ['moved', 'grateful']);
-      fixture.detectChanges();
-      tick();
+  it('says a reaction cannot be taken back yet, and sends nothing', async () => {
+    governanceApi['getSignals'].mockResolvedValue([kept('human-adam', 'moved')]);
+    await mount();
+    reaction('moved').click();
+    await settle();
 
-      const types = component.availableReactions.map(r => r.type);
-      expect(types).toContain('moved');
-      expect(types).toContain('grateful');
-    }));
+    expect(words()).toContain('cannot be taken back yet');
+    expect(governanceApi['recordSignal']).not.toHaveBeenCalled();
+  });
 
-    it('should use constraints when provided', fakeAsync(() => {
-      fixture.componentRef.setInput('constraints', {
-        permittedTypes: ['inspired', 'hopeful'],
-        mediatedTypes: [],
-        requireAttribution: false,
-        authorCanHide: false,
-        criticalRequiresReasoning: false,
-      });
-      fixture.detectChanges();
-      tick();
+  describe('when a reaction can hurt', () => {
+    const dialog = HTMLDialogElement.prototype;
+    const { showModal, close } = dialog;
 
-      const types = component.availableReactions.map(r => r.type);
-      expect(types).toContain('inspired');
-      expect(types).toContain('hopeful');
-    }));
-
-    it('should include mediated types', fakeAsync(() => {
-      const mediatedReaction: MediatedReaction = {
-        type: 'concerned',
-        constitutionalReasoning: 'This reaction may impact learning',
-        mediationPrompt: 'Are you sure?',
-        proceedBehavior: {
-          visibleToOthers: false,
-          visibleToAuthor: true,
-          loggedForMonitoring: false,
-          affectsTrustScore: false,
-          consequenceExplanation: 'Your reaction will be logged.',
-        },
+    // jsdom draws a dialog and has no way to open one.
+    beforeEach(() => {
+      dialog.showModal = function () {
+        this.open = true;
       };
-      fixture.componentRef.setInput('constraints', {
-        permittedTypes: ['moved'],
-        mediatedTypes: [mediatedReaction],
-        requireAttribution: false,
-        authorCanHide: false,
-        criticalRequiresReasoning: false,
-      });
-      fixture.detectChanges();
-      tick();
-
-      const concernedReaction = component.availableReactions.find(r => r.type === 'concerned');
-      expect(concernedReaction).toBeDefined();
-      expect(concernedReaction?.mediated).toBe(true);
-    }));
-
-    it('should set correct labels for reactions', fakeAsync(() => {
-      fixture.componentRef.setInput('allowedReactions', ['moved']);
-      fixture.detectChanges();
-      tick();
-
-      const movedReaction = component.availableReactions.find(r => r.type === 'moved');
-      expect(movedReaction?.label).toBe('Moved');
-    }));
-
-    it('should include descriptions from model', fakeAsync(() => {
-      fixture.componentRef.setInput('allowedReactions', ['moved']);
-      fixture.detectChanges();
-      tick();
-
-      const movedReaction = component.availableReactions.find(r => r.type === 'moved');
-      expect(movedReaction?.description).toBe(EMOTIONAL_REACTION_DESCRIPTIONS['moved']);
-    }));
-  });
-
-  describe('onReactionClick()', () => {
-    beforeEach(fakeAsync(() => {
-      fixture.componentRef.setInput('allowedReactions', ['moved', 'grateful']);
-      fixture.detectChanges();
-      tick();
-    }));
-
-    it('should submit reaction directly for non-mediated reactions', fakeAsync(() => {
-      const movedReaction = component.availableReactions.find(r => r.type === 'moved')!;
-      component.onReactionClick(movedReaction);
-      tick();
-
-      expect(mockSignalService.recordReaction).toHaveBeenCalledWith(
-        'content-1',
-        expect.objectContaining({ type: 'moved' })
-      );
-    }));
-
-    it('should show mediation dialog for mediated reactions', fakeAsync(() => {
-      const mediatedReaction: MediatedReaction = {
-        type: 'concerned',
-        constitutionalReasoning: 'Test reasoning',
-        mediationPrompt: 'Are you sure?',
-        proceedBehavior: {
-          visibleToOthers: false,
-          visibleToAuthor: true,
-          loggedForMonitoring: false,
-          affectsTrustScore: false,
-          consequenceExplanation: 'Your reaction will be logged.',
-        },
+      dialog.close = function () {
+        this.open = false;
       };
-      fixture.componentRef.setInput('constraints', {
-        permittedTypes: ['concerned'],
-        mediatedTypes: [mediatedReaction],
-        requireAttribution: false,
-        authorCanHide: false,
-        criticalRequiresReasoning: false,
-      });
-      (component as any).buildAvailableReactions();
-      tick();
+    });
 
-      const concernedReaction = component.availableReactions.find(r => r.type === 'concerned')!;
-      component.onReactionClick(concernedReaction);
+    afterEach(() => Object.assign(dialog, { showModal, close }));
 
-      expect(component.showMediationDialog).toBe(true);
-      expect(component.mediationContext?.reaction.type).toBe('concerned');
-    }));
+    it('asks a person to think again before a hurtful reaction, and sends nothing yet', async () => {
+      await mount('personal-testimony');
+      reaction('uncomfortable').click();
+      await settle();
 
-    it('should set user reaction on successful submission', fakeAsync(() => {
-      const movedReaction = component.availableReactions.find(r => r.type === 'moved')!;
-      component.onReactionClick(movedReaction);
-      tick();
+      expect(inDialog('dialog').textContent).toContain('A moment of reflection');
+      expect(governanceApi['recordSignal']).not.toHaveBeenCalled();
+    });
 
-      expect(component.userReaction).toBe('moved');
-    }));
+    it('keeps a hurtful reaction on this device when the person goes ahead, and says so', async () => {
+      await mount('personal-testimony');
+      reaction('uncomfortable').click();
+      await settle();
+      inDialog('proceed-btn').click();
+      await settle();
 
-    it('should refresh counts after reaction', fakeAsync(() => {
-      mockSignalService.getReactionCounts.mockClear();
-      const movedReaction = component.availableReactions.find(r => r.type === 'moved')!;
-      component.onReactionClick(movedReaction);
-      tick();
-
-      expect(mockSignalService.getReactionCounts).toHaveBeenCalled();
-    }));
-  });
-
-  describe('mediation dialog', () => {
-    let mediatedReaction: any;
-
-    beforeEach(fakeAsync(() => {
-      const mediationConfig: MediatedReaction = {
-        type: 'concerned',
-        constitutionalReasoning: 'Test reasoning',
-        mediationPrompt: 'Are you sure?',
-        suggestedAlternatives: ['challenged'],
-        proceedBehavior: {
-          visibleToOthers: true,
-          visibleToAuthor: true,
-          loggedForMonitoring: false,
-          affectsTrustScore: false,
-          consequenceExplanation: 'Your reaction will be visible.',
-        },
-      };
-      fixture.componentRef.setInput('constraints', {
-        permittedTypes: ['concerned'],
-        mediatedTypes: [mediationConfig],
-        requireAttribution: false,
-        authorCanHide: false,
-        criticalRequiresReasoning: false,
-      });
-      fixture.detectChanges();
-      tick();
-      mediatedReaction = component.availableReactions.find(r => r.type === 'concerned')!;
-    }));
-
-    it('should log mediation proceed when user proceeds', fakeAsync(() => {
-      component.onReactionClick(mediatedReaction);
-      component.onMediationResponse(true);
-      tick();
-
-      expect(mockSignalService.recordMediationProceed).toHaveBeenCalledWith(
+      expect(governanceApi['recordSignal']).not.toHaveBeenCalled();
+      expect(words()).toContain('Nobody else sees it');
+      expect(mediationNoted).toHaveBeenCalledWith(
         expect.objectContaining({
-          contentId: 'content-1',
-          reactionType: 'concerned',
+          userId: 'human-adam',
+          contentId: 'garden-club',
+          reactionType: 'uncomfortable',
           proceededAnyway: true,
         })
       );
-    }));
+    });
 
-    it('should submit reaction when user proceeds with visible behavior', fakeAsync(() => {
-      component.onReactionClick(mediatedReaction);
-      component.onMediationResponse(true);
-      tick();
+    it('sends the kinder reaction when the person chooses it instead', async () => {
+      await mount('personal-testimony');
+      reaction('challenged').click();
+      await settle();
+      inDialog('alt-moved').click();
+      await settle();
 
-      expect(mockSignalService.recordReaction).toHaveBeenCalledWith(
-        'content-1',
-        expect.objectContaining({ type: 'concerned' })
+      expect(governanceApi['recordSignal']).toHaveBeenCalledTimes(1);
+      expect(governanceApi['recordSignal']).toHaveBeenCalledWith(
+        expect.objectContaining({ signalValue: 'moved' })
       );
-    }));
-
-    it('should not submit but set userReaction when proceed is not visible', fakeAsync(() => {
-      const invisibleMediationConfig: MediatedReaction = {
-        type: 'uncomfortable',
-        constitutionalReasoning: 'Test',
-        mediationPrompt: 'Are you sure?',
-        proceedBehavior: {
-          visibleToOthers: false,
-          visibleToAuthor: true,
-          loggedForMonitoring: false,
-          affectsTrustScore: false,
-          consequenceExplanation: 'Your reaction will not be visible.',
-        },
-      };
-      fixture.componentRef.setInput('constraints', {
-        permittedTypes: ['uncomfortable'],
-        mediatedTypes: [invisibleMediationConfig],
-        requireAttribution: false,
-        authorCanHide: false,
-        criticalRequiresReasoning: false,
-      });
-      (component as any).buildAvailableReactions();
-      tick();
-
-      const invisibleReaction = component.availableReactions.find(r => r.type === 'uncomfortable')!;
-      component.onReactionClick(invisibleReaction);
-      component.onMediationResponse(true);
-      tick();
-
-      expect(component.userReaction).toBe('uncomfortable');
-    }));
-
-    it('should log and submit alternative when user chooses alternative', fakeAsync(() => {
-      component.onReactionClick(mediatedReaction);
-      component.onMediationResponse(false, 'challenged');
-      tick();
-
-      expect(mockSignalService.recordMediationProceed).toHaveBeenCalledWith(
-        expect.objectContaining({
-          proceededAnyway: false,
-          alternativeChosen: 'challenged',
-        })
+      expect(mediationNoted).toHaveBeenCalledWith(
+        expect.objectContaining({ proceededAnyway: false, alternativeChosen: 'moved' })
       );
-      expect(mockSignalService.recordReaction).toHaveBeenCalledWith(
-        'content-1',
-        expect.objectContaining({ type: 'challenged' })
-      );
-    }));
-
-    it('should close dialog on any response', fakeAsync(() => {
-      component.onReactionClick(mediatedReaction);
-      expect(component.showMediationDialog).toBe(true);
-
-      component.onMediationResponse(true);
-      tick();
-
-      expect(component.showMediationDialog).toBe(false);
-      expect(component.mediationContext).toBeNull();
-    }));
-
-    it('should handle response without mediation context', () => {
-      component.mediationContext = null;
-      expect(() => component.onMediationResponse(true)).not.toThrow();
     });
-  });
-
-  describe('closeMediationDialog()', () => {
-    it('should close dialog and clear context', () => {
-      component.showMediationDialog = true;
-      component.mediationContext = { reaction: {} as any, mediationConfig: {} as any };
-
-      component.closeMediationDialog();
-
-      expect(component.showMediationDialog).toBe(false);
-      expect(component.mediationContext).toBeNull();
-    });
-  });
-
-  describe('getReactionDisplay()', () => {
-    beforeEach(fakeAsync(() => {
-      fixture.componentRef.setInput('allowedReactions', ['moved', 'grateful']);
-      fixture.detectChanges();
-      tick();
-    }));
-
-    it('should return display for valid type', () => {
-      const display = component.getReactionDisplay('moved');
-      expect(display).toBeDefined();
-      expect(display?.label).toBe('Moved');
-    });
-
-    it('should return undefined for invalid type', () => {
-      const display = component.getReactionDisplay('invalid' as EmotionalReactionType);
-      expect(display).toBeUndefined();
-    });
-  });
-
-  describe('getReactionCount()', () => {
-    beforeEach(fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-    }));
-
-    it('should return count for reaction type', () => {
-      expect(component.getReactionCount('moved')).toBe(5);
-      expect(component.getReactionCount('grateful')).toBe(4);
-    });
-
-    it('should return 0 for types with no counts', () => {
-      expect(component.getReactionCount('concerned')).toBe(0);
-    });
-
-    it('should return 0 when no reaction counts loaded', () => {
-      component.reactionCounts = null;
-      expect(component.getReactionCount('moved')).toBe(0);
-    });
-  });
-
-  describe('isUserReaction()', () => {
-    it('should return true when matches user reaction', () => {
-      component.userReaction = 'moved';
-      component.userSubmittedReactions.add('moved');
-      expect(component.isUserReaction('moved')).toBe(true);
-    });
-
-    it('should return false when does not match', () => {
-      component.userReaction = 'grateful';
-      component.userSubmittedReactions.add('grateful');
-      expect(component.isUserReaction('moved')).toBe(false);
-    });
-
-    it('should return false when no user reaction', () => {
-      component.userReaction = null;
-      expect(component.isUserReaction('moved')).toBe(false);
-    });
-  });
-
-  describe('signal changes subscription', () => {
-    it('should refresh counts when relevant signal change occurs', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      mockSignalService.getReactionCounts.mockClear();
-
-      signalChanges$.next({
-        type: 'reaction',
-        contentId: 'content-1',
-      });
-      tick();
-
-      expect(mockSignalService.getReactionCounts).toHaveBeenCalled();
-    }));
-
-    it('should not refresh for different content', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      mockSignalService.getReactionCounts.mockClear();
-
-      signalChanges$.next({
-        type: 'reaction',
-        contentId: 'different-content',
-      });
-      tick();
-
-      expect(mockSignalService.getReactionCounts).not.toHaveBeenCalled();
-    }));
-
-    it('should not refresh for different signal type', fakeAsync(() => {
-      fixture.detectChanges();
-      tick();
-
-      mockSignalService.getReactionCounts.mockClear();
-
-      signalChanges$.next({
-        type: 'graduated-feedback',
-        contentId: 'content-1',
-      });
-      tick();
-
-      expect(mockSignalService.getReactionCounts).not.toHaveBeenCalled();
-    }));
   });
 });

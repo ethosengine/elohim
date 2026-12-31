@@ -59,7 +59,7 @@ export class ElohimQahalMemberRingPanel extends CapabilityAwareElement(LitElemen
 
     .reach-label {
       font-size: 0.8rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       text-transform: uppercase;
       letter-spacing: 0.04em;
       display: block;
@@ -69,7 +69,7 @@ export class ElohimQahalMemberRingPanel extends CapabilityAwareElement(LitElemen
       font-size: 2rem;
       font-weight: 700;
       line-height: 1.1;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .tier-section {
@@ -86,17 +86,17 @@ export class ElohimQahalMemberRingPanel extends CapabilityAwareElement(LitElemen
     .tier-label {
       font-size: 0.875rem;
       font-weight: 600;
-      color: var(--elohim-color-fg-1, #222);
+      color: var(--elohim-color-fg-1, CanvasText);
     }
 
     .tier-count {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
     }
 
     .tier-note {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
       font-style: italic;
       margin-block: 0.25rem 0.5rem;
       margin-inline: 0;
@@ -111,7 +111,7 @@ export class ElohimQahalMemberRingPanel extends CapabilityAwareElement(LitElemen
 
     .tier-overflow {
       font-size: 0.75rem;
-      color: var(--elohim-color-fg-2, #666);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
     }
   `;
 

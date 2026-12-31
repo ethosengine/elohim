@@ -8,7 +8,6 @@
   },
   "files": ["src/main.ts", "src/main.server.ts"],
   "include": ["src/**/*.d.ts"],
-  "exclude": ["src/**/plugins/perseus/perseus-element.tsx"],
   "angularCompilerOptions": {
     "extendedDiagnostics": {
       "checks": {

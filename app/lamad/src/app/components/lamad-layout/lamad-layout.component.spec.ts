@@ -148,6 +148,18 @@ describe('LamadLayoutComponent', () => {
   // The shared bar, driven by this host
   // =========================================================================
 
+  it.each([
+    ['/path/elohim-protocol/step/1', 1],
+    ['/', 1],
+    ['/resource/manifesto/edit', 0], // the editor brings its own
+  ])('gives %s its main region, where the skip link leads', (address, regions) => {
+    vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue(address);
+    fixture.detectChanges();
+    const main = (fixture.nativeElement as HTMLElement).querySelectorAll('main, [role="main"]');
+    expect(main).toHaveLength(regions);
+    if (regions) expect(main[0].id).toBe('main-content');
+  });
+
   describe('shared bar', () => {
     /** Render, let the element draw, and hand back its shadow tree. */
     async function bar(): Promise<ShadowRoot> {

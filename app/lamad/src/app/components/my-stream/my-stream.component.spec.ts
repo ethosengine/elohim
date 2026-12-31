@@ -115,8 +115,9 @@ describe('MyStreamComponent', () => {
     expect(entries[0].textContent).toContain('The Governance Epic');
     expect(entries[0].textContent).toContain('1 min 5 s');
     expect(entries[0].textContent).toContain('80%');
-    // An untitled subject prints its CID rather than nothing.
-    expect(entries[1].textContent).toContain('bafk-untitled');
+    // An untitled subject says so in words; its address stays in the link.
+    expect(entries[1].textContent).not.toContain('bafk-untitled');
+    expect(entries[1].querySelector('a')?.getAttribute('href')).toBe('/epr/bafk-untitled');
     expect(entries[1].textContent).toContain('3.4 s');
     expect(entries[1].textContent).toContain('100%');
     // observedAt is printed as a <time> with a machine-readable instant.
@@ -131,7 +132,7 @@ describe('MyStreamComponent', () => {
     expect(all('stream-entry')).toHaveLength(0);
     const empty = one('stream-empty');
     expect(empty).not.toBeNull();
-    expect(empty!.textContent).toContain('7d');
+    expect(empty!.textContent).toContain('7 days');
     expect(one('stream-provenance')!.textContent).toContain(RECIPE_CID);
   });
 

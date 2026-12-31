@@ -1,4 +1,4 @@
-import { CommonModule } from '@angular/common';
+import { JsonPipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 
@@ -32,13 +32,13 @@ interface StabilityBlocks {
   conductor: BlockState<StabilityStatusView['conductor']>;
 }
 
-const NA_NODE = 'doorway-role — not applicable on this single node';
-const PENDING = 'pending wire-up (sibling follow-on)';
+const NA_NODE = 'Only a doorway has this; this is a single node.';
+const PENDING = 'The node does not report this yet.';
 
 @Component({
   selector: 'app-stability-lens',
   standalone: true,
-  imports: [CommonModule],
+  imports: [JsonPipe],
   templateUrl: './stability-lens.component.html',
   styleUrl: './stability-lens.component.scss',
 })
@@ -47,12 +47,21 @@ export class StabilityLensComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly ctx = inject(DebugContextService);
 
+  /** What each state is called on the page. */
+  readonly stateNames: Record<BlockState<unknown>['state'], string> = {
+    loading: 'Loading',
+    real: 'Reported',
+    pending: 'Not reported',
+    na: 'Does not apply',
+    error: 'No answer',
+  };
+
   readonly error = signal<string | null>(null);
   readonly blocks = signal<StabilityBlocks>(this.loadingBlocks());
   readonly contextNote = computed(() =>
     this.ctx.mode() === 'doorway'
-      ? 'Composed by the doorway edge (full self-healing view).'
-      : 'Composed on-device from storage status endpoints (node-local).'
+      ? 'Reported by the doorway that answered.'
+      : 'Read from storage on this device.'
   );
 
   /**
@@ -61,14 +70,14 @@ export class StabilityLensComponent implements OnInit {
    * (an inline `*ngFor` array would widen the key to `string` → AOT error).
    */
   readonly rows: { key: keyof StabilityBlocks; label: string }[] = [
-    { key: 'projector', label: 'Projector (lag / caught-up / divergent-anchor)' },
-    { key: 'peers', label: 'Peers (signal-peer health)' },
-    { key: 'render', label: 'Render (SSR trace)' },
-    { key: 'warmup', label: 'Warmup (projection warm-stream)' },
-    { key: 'conductor', label: 'Conductor (worker pool)' },
-    { key: 'admission', label: 'Admission (inbound semaphore)' },
-    { key: 'upstreams', label: 'Upstreams (circuit breakers)' },
-    { key: 'autoPreset', label: 'Auto preset (resource policy)' },
+    { key: 'projector', label: 'Projector: how far behind the notary the pages are' },
+    { key: 'peers', label: 'Peers: who this node can reach' },
+    { key: 'render', label: 'Render: pages drawn by the server' },
+    { key: 'warmup', label: 'Warm-up: filling the pages after a restart' },
+    { key: 'conductor', label: 'Conductor: connected workers' },
+    { key: 'admission', label: 'Admission: requests let in at once' },
+    { key: 'upstreams', label: 'Upstreams: services it stopped calling' },
+    { key: 'autoPreset', label: 'Auto preset: how it shares out resources' },
   ];
 
   ngOnInit(): void {
@@ -135,9 +144,9 @@ export class StabilityLensComponent implements OnInit {
 
   private describe(e: unknown): string {
     if (e instanceof HttpErrorResponse) {
-      if (e.status === 503) return 'Node catching up (503) — retry shortly.';
-      if (e.status === 404) return 'Endpoint not present in this context (404).';
-      return `Request failed (${e.status}).`;
+      if (e.status === 503) return 'The node is catching up (503). Try again shortly.';
+      if (e.status === 404) return 'This node does not offer this report (404).';
+      return e.status ? `The request failed (${e.status}).` : 'The node did not answer.';
     }
     return String(e);
   }

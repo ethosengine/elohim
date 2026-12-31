@@ -1,225 +1,157 @@
-import { CommonModule } from '@angular/common';
-import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
-import { RouterModule } from '@angular/router';
+import 'elohim-core/register';
+
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  computed,
+  effect,
+  inject,
+  untracked,
+} from '@angular/core';
+import { RouterLink } from '@angular/router';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+
+import { CommunityRecordsService } from '../../services/community-records.service';
+import { CollectiveCardComponent } from '../collective-card/collective-card.component';
 
 /**
- * CommunityHomeComponent - Community context app landing page
- *
- * The community layer of the Elohim Protocol.
- *
- * Future features:
- * - Human-to-human relationship management (graduated intimacy)
- * - Consent-based connections
- * - Governance deliberation (Loomio-style proposals)
- * - Place-based community coordination
- * - Affinity circles and community visualization
+ * Community's front page: your own groups when you are signed in, then the places
+ * to go. A card stands here only for a page that works.
  */
 @Component({
   selector: 'app-community-home',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule, RouterModule],
+  imports: [RouterLink, CollectiveCardComponent],
+  providers: [CommunityRecordsService],
   template: `
-    <div class="community-home">
-      <div class="hero">
-        <div class="icon"><elohim-icon name="community"></elohim-icon></div>
-        <h1>Community</h1>
-        <p class="subtitle">Community & Governance</p>
-      </div>
+    <elohim-page-header>
+      <h1 slot="heading">Community</h1>
+      <p slot="purpose">
+        The people, households and groups around you, and how you decide things together.
+      </p>
+    </elohim-page-header>
 
-      <div class="directory-link-section">
-        <a routerLink="directory" class="nav-link directory-link" data-testid="directory-link">
-          Community Directory
+    @if (me.isSignedIn()) {
+      <section>
+        <elohim-page-header variant="section">
+          <h2 slot="heading">Where you belong</h2>
+        </elohim-page-header>
+        @if (myGroups().length > 0) {
+          <elohim-card-grid surface>
+            @for (group of myGroups(); track group.id) {
+              <app-collective-card [collective]="group" />
+            }
+          </elohim-card-grid>
+        } @else {
+          <elohim-state-panel compact [attr.state]="myGroupsState()" (retry)="load()">
+            @switch (myGroupsState()) {
+              @case ('loading') {
+                <h3 slot="heading">Looking for your groups</h3>
+              }
+              @case ('empty') {
+                <h3 slot="heading">You are not listed in a household or group yet</h3>
+                <p>When one adds you, it shows here.</p>
+              }
+              @default {
+                <h3 slot="heading">We couldn't load your groups</h3>
+              }
+            }
+          </elohim-state-panel>
+        }
+      </section>
+    }
+
+    <section>
+      <elohim-page-header variant="section">
+        <h2 slot="heading">Look around</h2>
+      </elohim-page-header>
+      <elohim-card-grid surface>
+        <a routerLink="/community/directory" data-testid="directory-link">
+          <elohim-icon name="person"></elohim-icon>
+          <strong>People</strong>
+          <span>{{ counted(records.humans().length, 'person', 'people') }}</span>
         </a>
-        <p>Browse community members, households, and groups.</p>
-      </div>
-
-      <div class="features">
-        <div class="feature-card">
-          <div class="feature-icon"><elohim-icon name="care"></elohim-icon></div>
-          <h3>Graduated Intimacy</h3>
-          <p>Consent-based relationships from recognition to intimate trust</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon"><elohim-icon name="governance"></elohim-icon></div>
-          <h3>Governance</h3>
-          <p>Loomio-style deliberation with Polis-inspired sensemaking</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon"><elohim-icon name="place"></elohim-icon></div>
-          <h3>Place-Based Community</h3>
-          <p>Bioregional coordination with constitutional ecological limits</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon"><elohim-icon name="hub"></elohim-icon></div>
-          <h3>Affinity Circles</h3>
-          <p>Visual representation of your community connections</p>
-        </div>
-      </div>
-
-      <div class="navigation">
-        <a [attr.href]="lamadHref" class="nav-link">
-          <elohim-icon name="learning"></elohim-icon>
-          Explore Lamad (Content)
+        <a routerLink="/community/directory" [queryParams]="{ view: 'households' }">
+          <elohim-icon name="household"></elohim-icon>
+          <strong>Households</strong>
+          <span>{{ counted(records.households().length, 'household', 'households') }}</span>
         </a>
-        <a routerLink="/shefa" class="nav-link secondary">
-          <elohim-icon name="provision"></elohim-icon>
-          View Shefa (Economy)
+        <a routerLink="/community/directory" [queryParams]="{ view: 'groups' }">
+          <elohim-icon name="community"></elohim-icon>
+          <strong>Groups</strong>
+          <span>{{ counted(records.groups().length, 'group', 'groups') }}</span>
         </a>
-      </div>
-    </div>
+        <a routerLink="/community/governance/challenges">
+          <elohim-icon name="governance"></elohim-icon>
+          <strong>Challenges</strong>
+          <span>What to do when you think something here is wrong</span>
+        </a>
+      </elohim-card-grid>
+    </section>
   `,
-  styles: [
-    `
-      .community-home {
-        max-width: 800px;
-        margin: 0 auto;
-        padding: 2rem;
-        text-align: center;
-      }
+  styles: `
+    :host {
+      display: grid;
+      gap: var(--el-space-lg);
+    }
 
-      .hero {
-        margin-bottom: 3rem;
-      }
+    section {
+      min-inline-size: 0;
+    }
 
-      .icon {
-        font-size: 4rem;
-        margin-bottom: 1rem;
-      }
+    elohim-card-grid a {
+      display: grid;
+      align-content: start;
+      justify-items: start;
+      gap: var(--el-space-2xs);
+    }
 
-      h1 {
-        font-size: 3rem;
-        margin: 0;
-        color: var(--text-primary, #1a1a1a);
-      }
+    elohim-card-grid elohim-icon {
+      color: var(--el-accent);
+      font-size: 2rem;
+    }
 
-      .subtitle {
-        font-size: 1.25rem;
-        color: var(--text-secondary, #666);
-        margin-top: 0.5rem;
-      }
-
-      .directory-link-section {
-        background: var(--surface-elevated, #f5f5f5);
-        border-radius: 12px;
-        padding: 2rem;
-        margin-bottom: 3rem;
-      }
-
-      .directory-link-section p {
-        color: var(--text-secondary, #666);
-        max-width: 500px;
-        margin: 0.75rem auto 0;
-        line-height: 1.6;
-      }
-
-      .directory-link {
-        font-size: 1.125rem;
-      }
-
-      .features {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 1.5rem;
-        margin-bottom: 3rem;
-      }
-
-      .feature-card {
-        background: var(--surface, #fff);
-        border: 1px solid var(--border, #e5e5e5);
-        border-radius: 12px;
-        padding: 1.5rem;
-        transition:
-          transform 0.2s,
-          box-shadow 0.2s;
-      }
-
-      .feature-card:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-      }
-
-      .feature-icon {
-        font-size: 2rem;
-        margin-bottom: 0.75rem;
-      }
-
-      .feature-card h3 {
-        font-size: 1rem;
-        margin: 0 0 0.5rem 0;
-        color: var(--text-primary, #1a1a1a);
-      }
-
-      .feature-card p {
-        font-size: 0.875rem;
-        color: var(--text-secondary, #666);
-        margin: 0;
-        line-height: 1.5;
-      }
-
-      .navigation {
-        margin-top: 2rem;
-        display: flex;
-        gap: 1rem;
-        justify-content: center;
-        flex-wrap: wrap;
-      }
-
-      .nav-link {
-        display: inline-block;
-        padding: 0.75rem 1.5rem;
-        background: var(--primary, #6366f1);
-        color: var(--el-on-action);
-        text-decoration: none;
-        border-radius: 8px;
-        font-weight: 500;
-        transition: background 0.2s;
-      }
-
-      .nav-link:hover {
-        background: var(--primary-dark, #4f46e5);
-      }
-
-      .nav-link.secondary {
-        background: var(--surface-elevated, #f5f5f5);
-        color: var(--text-primary, #1a1a1a);
-        border: 1px solid var(--border, #e5e5e5);
-      }
-
-      .nav-link.secondary:hover {
-        background: var(--surface, #e5e5e5);
-      }
-
-      @media (prefers-color-scheme: dark) {
-        h1 {
-          color: var(--text-primary, #f5f5f5);
-        }
-
-        .directory-link-section {
-          background: var(--surface-elevated, #2a2a2a);
-        }
-
-        .feature-card {
-          background: var(--surface, #1a1a1a);
-          border-color: var(--border, #333);
-        }
-
-        .feature-card h3 {
-          color: var(--text-primary, #f5f5f5);
-        }
-
-        .nav-link.secondary {
-          background: var(--surface-elevated, #2a2a2a);
-          color: var(--text-primary, #f5f5f5);
-          border-color: var(--border, #444);
-        }
-      }
-    `,
-  ],
+    strong {
+      color: var(--el-text-strong);
+      font-size: 1.125rem;
+    }
+  `,
 })
 export class CommunityHomeComponent {
-  readonly lamadHref = '/lamad'; // route-literal-ok: sanctioned cross-bundle mount link (elohim-app gospel), not a minted content link
+  protected readonly me = inject(SignedInPersonService);
+  protected readonly records = inject(CommunityRecordsService);
+
+  readonly myGroups = computed(() => {
+    const humanId = this.me.humanId();
+    return humanId ? this.records.groupsOf(humanId) : [];
+  });
+
+  readonly myGroupsState = computed(() => {
+    if (this.records.failure()) return 'could-not-load';
+    if (this.records.loading() || this.records.participantsLoading()) return 'loading';
+    // One list that did not arrive could be the one that names them.
+    const heardFromAll =
+      this.records.participantsByCollective().size === this.records.collectives().length;
+    return heardFromAll ? 'empty' : 'could-not-load';
+  });
+
+  constructor() {
+    effect(() => {
+      this.me.isSignedIn();
+      untracked(() => this.load());
+    });
+  }
+
+  load(): void {
+    this.records.load({ memberships: this.me.isSignedIn() });
+  }
+
+  /** A count, once the node has given one. Until then, and when it could not, no number. */
+  counted(count: number, one: string, many: string): string {
+    if (this.records.loading() || this.records.failure()) return `See the ${many} here`;
+    if (count === 0) return `No ${many} listed yet`;
+    return count === 1 ? `1 ${one} listed` : `${count} ${many} listed`;
+  }
 }

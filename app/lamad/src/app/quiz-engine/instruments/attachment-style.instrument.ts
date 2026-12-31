@@ -44,7 +44,7 @@ export const ATTACHMENT_STYLE_SUBSCALES: SubscaleDefinition[] = [
     name: 'Anxiety',
     description: 'Worry about abandonment and need for reassurance in relationships',
     dimension: ATTACHMENT_DIMENSION,
-    color: '#EF4444',
+    color: 'var(--el-caution)',
     icon: 'psychology_alt',
   },
   {
@@ -52,7 +52,7 @@ export const ATTACHMENT_STYLE_SUBSCALES: SubscaleDefinition[] = [
     name: 'Avoidance',
     description: 'Discomfort with closeness and reluctance to depend on others',
     dimension: ATTACHMENT_DIMENSION,
-    color: '#6366F1',
+    color: 'var(--el-info)',
     icon: 'shield',
   },
 ];

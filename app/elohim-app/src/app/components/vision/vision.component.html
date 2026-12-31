@@ -2,55 +2,86 @@
   <div class="section-content">
     <h2>What's already here</h2>
     <p>
-      This isn't a promise deck. The protocol is a working monorepo — Rust, Angular, Holochain — and
-      its vocabulary names the human practices it serves, not the engineering it requires. Seven
-      pillars, each a lived concern:
+      This isn't a promise deck. The code is written, open and running, and its vocabulary names the
+      human practices it serves, not the engineering it requires. Seven pillars, each a lived
+      concern:
     </p>
 
-    <div class="vision-grid" data-testid="landing-pillars">
-      <div class="vision-item">
-        <strong>imagodei</strong>
-        — Latin, "image of God." Identity, presence, and the stewardship of self; recovery through
-        the people who actually know you.
+    <dl class="terms" data-testid="landing-pillars">
+      <div>
+        <dt>
+          imagodei
+          <small>Latin, “image of God”</small>
+        </dt>
+        <dd>
+          Identity, presence, and the stewardship of self; recovery through the people who actually
+          know you.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>lamad</strong>
-        — Hebrew, "to learn." Knowledge as territory, journeys, and travelers; learning offered as
-        an invitation, never a certification.
+      <div>
+        <dt>
+          lamad
+          <small>Hebrew, “to learn”</small>
+        </dt>
+        <dd>
+          Knowledge as territory, journeys, and travelers; learning offered as an invitation, never
+          a certification.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>avodah</strong>
-        — Hebrew, "work as service." Work items are EPRs; collaboration gated by demonstrated
-        mastery, not by credentials.
+      <div>
+        <dt>
+          avodah
+          <small>Hebrew, “work as service”</small>
+        </dt>
+        <dd>
+          Work shared by what people have shown they can do, not by the credentials they hold.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>qahal</strong>
-        — Hebrew, "assembly." Community, consent, and decisions made at the lowest competent level.
+      <div>
+        <dt>
+          qahal
+          <small>Hebrew, “assembly”</small>
+        </dt>
+        <dd>Community, consent, and decisions made at the lowest competent level.</dd>
       </div>
-      <div class="vision-item">
-        <strong>shefa</strong>
-        — Hebrew, "abundance." Mutual credit and value flows; wealth as circulation rather than
-        accumulation.
+      <div>
+        <dt>
+          shefa
+          <small>Hebrew, “abundance”</small>
+        </dt>
+        <dd>
+          Neighbors giving each other credit, and value that keeps moving; wealth as circulation
+          rather than accumulation.
+        </dd>
       </div>
-      <div class="vision-item">
-        <strong>mishpat</strong>
-        — Hebrew, "justice." Bounded commitments and restored capability — never punishment.
+      <div>
+        <dt>
+          mishpat
+          <small>Hebrew, “justice”</small>
+        </dt>
+        <dd>Bounded commitments and restored capability — never punishment.</dd>
       </div>
-      <div class="vision-item">
-        <strong>doorway</strong>
-        — the web2 on-ramp. A graduation ramp onto the peer-to-peer mesh, owned by no one.
+      <div>
+        <dt>
+          doorway
+          <small>the way in from the web</small>
+        </dt>
+        <dd>
+          A place to arrive with nothing but a browser, and to grow out of when you are ready. Owned
+          by no one.
+        </dd>
       </div>
-    </div>
+    </dl>
 
     <h3>Explore by story</h3>
     <p>Six epics carry the vision as lived narrative. Follow whichever thread is yours:</p>
-    <div class="card-grid" data-testid="landing-epic-cards">
+    <elohim-card-grid data-testid="landing-epic-cards">
       @for (epic of epics; track epic.target) {
         <app-epr-relationship-card
           data-testid="landing-epic-card"
           [relationship]="epic"
         ></app-epr-relationship-card>
       }
-    </div>
+    </elohim-card-grid>
   </div>
 </section>

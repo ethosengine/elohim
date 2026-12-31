@@ -1,550 +1,233 @@
-<div class="doorway-dashboard">
-  <!-- Header -->
-  <header class="dashboard-header">
-    <div class="header-content">
-      <h1>Doorway Operator Dashboard</h1>
-      <p class="subtitle">Compute Resources & Network Health</p>
-    </div>
-    <div class="header-actions">
-      <span [class]="'connection-status ' + connectionState()">
-        <span class="status-dot"></span>
-        {{ connectionState() | titlecase }}
-      </span>
-      <button type="button" class="refresh-btn" (click)="refresh()" [disabled]="loading()">
-        <span class="icon"><elohim-icon name="refresh"></elohim-icon></span>
-        Refresh
-      </button>
-    </div>
-  </header>
+<div class="page el-page">
+  <elohim-page-header>
+    <h1 slot="heading">This doorway</h1>
+    <p slot="purpose">How the doorway is doing, for the people who run it.</p>
+    <button type="button" slot="actions" [disabled]="loading()" (click)="refresh()">
+      <elohim-icon name="refresh"></elohim-icon>
+      {{ loading() ? 'Refreshing' : 'Refresh' }}
+    </button>
+  </elohim-page-header>
 
-  <!-- Loading State -->
-  @if (loading() && !cluster()) {
-    <div class="loading-state">
-      <div class="spinner"></div>
-      <p>Loading dashboard...</p>
-    </div>
-  }
+  @if (cluster(); as c) {
+    @if (error(); as message) {
+      <p class="notice caution" role="status">{{ message }}</p>
+    } @else if (readAt(); as time) {
+      <p class="quiet">Updated at {{ time | date: 'shortTime' }}. It refreshes every 30 seconds.</p>
+    }
 
-  <!-- Error State -->
-  @if (error()) {
-    <div class="error-state">
-      <p>{{ error() }}</p>
-      <button type="button" (click)="refresh()">Retry</button>
-    </div>
-  }
+    <elohim-card-grid surface style="--elohim-card-grid-min: 18rem">
+      <section class="stack" aria-labelledby="devices-heading">
+        <h2 id="devices-heading">Devices up</h2>
+        <p class="figure">{{ c.onlineNodes }} of {{ c.totalNodes }}</p>
+      </section>
 
-  <!-- Main Content -->
-  @if (cluster()) {
-    <!-- Quick Stats -->
-    <section class="quick-stats">
-      <div class="stat-card">
-        <div class="stat-value">{{ cluster()?.onlineNodes }}/{{ cluster()?.totalNodes }}</div>
-        <div class="stat-label">Nodes Online</div>
-        <div class="stat-bar">
-          <div
-            class="stat-bar-fill health"
-            [style.width.%]="(cluster()?.healthRatio ?? 0) * 100"
-          ></div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-value">{{ formatPercent(cluster()?.avgTrustScore ?? null) }}</div>
-        <div class="stat-label">Avg Trust Score</div>
-        <div class="stat-bar">
-          <div
-            class="stat-bar-fill trust"
-            [style.width.%]="(cluster()?.avgTrustScore ?? 0) * 100"
-          ></div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-value">{{ formatPercent(cluster()?.avgImpactScore ?? null) }}</div>
-        <div class="stat-label">Avg Impact Score</div>
-        <div class="stat-bar">
-          <div
-            class="stat-bar-fill impact"
-            [style.width.%]="(cluster()?.avgImpactScore ?? 0) * 100"
-          ></div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-value">
-          {{ formatPercent(cluster()?.clusterDeliverySuccessRate ?? null) }}
-        </div>
-        <div class="stat-label">Delivery Success</div>
-        <div class="stat-bar">
-          <div
-            class="stat-bar-fill success"
-            [style.width.%]="(cluster()?.clusterDeliverySuccessRate ?? 0) * 100"
-          ></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Tabs -->
-    <nav class="tabs">
-      <button
-        type="button"
-        class="tab"
-        [class.active]="activeTab() === 'overview'"
-        (click)="setTab('overview')"
-      >
-        Overview
-      </button>
-      <button
-        type="button"
-        class="tab"
-        [class.active]="activeTab() === 'nodes'"
-        (click)="setTab('nodes')"
-      >
-        Nodes ({{ nodes().length }})
-      </button>
-      <button
-        type="button"
-        class="tab"
-        [class.active]="activeTab() === 'resources'"
-        (click)="setTab('resources')"
-      >
-        Resources
-      </button>
-    </nav>
-
-    <!-- Tab Content -->
-    <div class="tab-content">
-      <!-- Overview Tab -->
-      @if (activeTab() === 'overview') {
-        <div class="overview-grid">
-          <!-- Capacity Card -->
-          <div class="card">
-            <h3>Cluster Capacity</h3>
-            @if (totalCapacity()) {
-              <div class="capacity-grid">
-                <div class="capacity-item">
-                  <span class="capacity-value">{{ totalCapacity()?.cpu }}</span>
-                  <span class="capacity-label">CPU Cores</span>
-                </div>
-                <div class="capacity-item">
-                  <span class="capacity-value">{{ totalCapacity()?.memory }} GB</span>
-                  <span class="capacity-label">Memory</span>
-                </div>
-                <div class="capacity-item">
-                  <span class="capacity-value">
-                    {{ $safeNavigationMigration(totalCapacity()?.storage) | number: '1.1-1' }} TB
-                  </span>
-                  <span class="capacity-label">Storage</span>
-                </div>
-                <div class="capacity-item">
-                  <span class="capacity-value">
-                    {{ $safeNavigationMigration(totalCapacity()?.bandwidth) | number }} Mbps
-                  </span>
-                  <span class="capacity-label">Bandwidth</span>
-                </div>
-              </div>
-            }
-          </div>
-
-          <!-- Steward Distribution Card -->
-          <div class="card">
-            <h3>Steward Distribution</h3>
-            <div class="steward-distribution">
-              @for (tier of stewardDistribution(); track tier.tier) {
-                <div class="tier-row">
-                  <span class="tier-name">{{ tier.tier }}</span>
-                  <div class="tier-bar">
-                    <div
-                      [class]="'tier-bar-fill ' + tier.tier.toLowerCase()"
-                      [style.width.%]="tier.pct * 100"
-                    ></div>
-                  </div>
-                  <span class="tier-count">{{ tier.count }}</span>
-                </div>
-              }
-            </div>
-          </div>
-
-          <!-- Reach Coverage Card -->
-          <div class="card">
-            <h3>Reach Coverage</h3>
-            @if (cluster()?.reachCoverage) {
-              <div class="reach-grid">
-                @for (level of [0, 1, 2, 3, 4, 5, 6, 7]; track level) {
-                  <div class="reach-item" [class.active]="getReachCount(level) > 0">
-                    <span class="reach-count">{{ getReachCount(level) }}</span>
-                    <span class="reach-name">{{ reachLevelName(level) }}</span>
-                  </div>
-                }
-              </div>
-            }
-          </div>
-
-          <!-- Cache Performance Card -->
-          <div class="card">
-            <h3>Cache Performance</h3>
-            @if (resources()?.cache) {
-              <div class="cache-stats">
-                <div class="cache-stat">
-                  <span class="cache-value">
-                    {{ $safeNavigationMigration(resources()?.cache?.entries) | number }}
-                  </span>
-                  <span class="cache-label">Entries</span>
-                </div>
-                <div class="cache-stat">
-                  <span class="cache-value">
-                    {{ formatPercent(resources()?.cache?.hitRate ?? null) }}
-                  </span>
-                  <span class="cache-label">Hit Rate</span>
-                </div>
-                <div class="cache-stat">
-                  <span class="cache-value">
-                    {{ $safeNavigationMigration(resources()?.cache?.hits) | number }}
-                  </span>
-                  <span class="cache-label">Hits</span>
-                </div>
-                <div class="cache-stat">
-                  <span class="cache-value">
-                    {{ $safeNavigationMigration(resources()?.cache?.misses) | number }}
-                  </span>
-                  <span class="cache-label">Misses</span>
-                </div>
-              </div>
-            }
-          </div>
-
-          <!-- Custodian Network Card -->
-          @if (custodians()) {
-            <div class="card">
-              <h3>Custodian Network</h3>
-              <div class="custodian-stats">
-                <div class="custodian-stat">
-                  <span class="value">{{ custodians()?.registeredCustodians }}</span>
-                  <span class="label">Registered</span>
-                </div>
-                <div class="custodian-stat">
-                  <span class="value">{{ custodians()?.healthyCustodians }}</span>
-                  <span class="label">Healthy</span>
-                </div>
-                <div class="custodian-stat">
-                  <span class="value">
-                    {{ $safeNavigationMigration(custodians()?.trackedBlobs) | number }}
-                  </span>
-                  <span class="label">Blobs Tracked</span>
-                </div>
-                <div class="custodian-stat">
-                  <span class="value">
-                    {{ formatPercent(custodians()?.probeSuccessRate ?? null) }}
-                  </span>
-                  <span class="label">Probe Success</span>
-                </div>
-              </div>
+      <section class="stack" aria-labelledby="capacity-heading">
+        <h2 id="capacity-heading">What they have</h2>
+        <dl class="facts">
+          @for (fact of capacity(); track fact.label) {
+            <div>
+              <dt>{{ fact.label }}</dt>
+              <dd>{{ fact.value }}</dd>
             </div>
           }
+        </dl>
+      </section>
 
-          <!-- Human Scale Card -->
-          <div class="card human-scale">
-            <h3>Human Scale Metrics</h3>
-            <div class="human-stats">
-              <div class="human-stat">
-                <span class="value">
-                  {{ $safeNavigationMigration(cluster()?.totalHumansServed) | number }}
-                </span>
-                <span class="label">Humans Served</span>
-              </div>
-              <div class="human-stat">
-                <span class="value">
-                  {{ $safeNavigationMigration(cluster()?.totalContentCustodied) | number }}
-                </span>
-                <span class="label">Content Pieces</span>
-              </div>
+      <section class="stack" aria-labelledby="cache-heading">
+        <h2 id="cache-heading">Ready answers</h2>
+        @if (resources()?.cache; as cache) {
+          <p>Content kept close, so it need not be fetched again.</p>
+          <dl class="facts">
+            <div>
+              <dt>Kept now</dt>
+              <dd>{{ formatNumber(cache.entries) }}</dd>
             </div>
-          </div>
-        </div>
+            <div>
+              <dt>Answered from here</dt>
+              <dd data-testid="cache-hit-rate">{{ formatShare(cache.hits, cache.misses) }}</dd>
+            </div>
+            <div>
+              <dt>Requests counted</dt>
+              <dd>{{ formatNumber(cache.hits + cache.misses) }}</dd>
+            </div>
+          </dl>
+        } @else {
+          <p class="quiet">We couldn't load this one.</p>
+        }
+      </section>
+
+      <section class="stack" aria-labelledby="custodians-heading">
+        <h2 id="custodians-heading">Who keeps copies</h2>
+        @if (custodians(); as keepers) {
+          @if (keepers.registeredCustodians === 0) {
+            <p>
+              No one keeps copies for this doorway yet. If its device is lost, what only it holds is
+              lost too.
+            </p>
+          } @else {
+            <dl class="facts">
+              <div>
+                <dt>Keeping copies</dt>
+                <dd>{{ formatNumber(keepers.registeredCustodians) }}</dd>
+              </div>
+              <div>
+                <dt>In good health</dt>
+                <dd>{{ formatNumber(keepers.healthyCustodians) }}</dd>
+              </div>
+              <div>
+                <dt>Items followed</dt>
+                <dd>{{ formatNumber(keepers.trackedBlobs) }}</dd>
+              </div>
+              <div>
+                <dt>Checks that found the copy</dt>
+                <dd>
+                  {{
+                    formatShare(
+                      keepers.successfulProbes,
+                      keepers.totalProbes - keepers.successfulProbes
+                    )
+                  }}
+                </dd>
+              </div>
+            </dl>
+          }
+        } @else {
+          <p class="quiet">We couldn't load this one.</p>
+        }
+      </section>
+
+      @if (stewardDistribution().length > 0) {
+        <section class="stack" aria-labelledby="stewards-heading">
+          <h2 id="stewards-heading">Who looks after the devices</h2>
+          <dl class="facts">
+            @for (tier of stewardDistribution(); track tier.tier) {
+              <div>
+                <dt>{{ tier.tier }}</dt>
+                <dd>{{ tier.count }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
       }
 
-      <!-- Nodes Tab -->
-      @if (activeTab() === 'nodes') {
-        <div class="nodes-panel">
-          <!-- Filters -->
-          <div class="filters">
-            <select [value]="statusFilter()" (change)="onStatusFilterChange($event)">
-              <option value="all">All Status</option>
-              <option value="online">Online</option>
-              <option value="degraded">Degraded</option>
-              <option value="offline">Offline</option>
-              <option value="failed">Failed</option>
+      @if (reached().length > 0) {
+        <section class="stack" aria-labelledby="reach-heading">
+          <h2 id="reach-heading">How far its content goes</h2>
+          <dl class="facts">
+            @for (level of reached(); track level.name) {
+              <div>
+                <dt>{{ level.name }}</dt>
+                <dd>{{ formatNumber(level.count) }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
+      }
+
+      @if (measured().length > 0) {
+        <section class="stack" aria-labelledby="care-heading">
+          <h2 id="care-heading">How well it serves</h2>
+          <dl class="facts">
+            @for (fact of measured(); track fact.label) {
+              <div>
+                <dt>{{ fact.label }}</dt>
+                <dd>{{ fact.value }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
+      }
+    </elohim-card-grid>
+
+    @if (unmeasured().length > 0) {
+      <p class="quiet" data-testid="doorway-unmeasured">
+        Not measured on this doorway yet: {{ unmeasured().join(', ') }}.
+      </p>
+    }
+
+    <section class="part" aria-labelledby="nodes-heading">
+      <div class="row spread">
+        <h2 id="nodes-heading">Each device</h2>
+        @if (nodes().length > 1) {
+          <div class="field">
+            <label for="node-state">Show</label>
+            <select
+              id="node-state"
+              [value]="statusFilter()"
+              (change)="onStatusFilterChange($event)"
+            >
+              <option value="all">All of them</option>
+              @for (state of filterStates; track state) {
+                <option [value]="state">{{ statusLabel(state) }}</option>
+              }
             </select>
           </div>
-
-          <!-- Nodes Table -->
-          <table class="nodes-table">
+        }
+      </div>
+      @if (nodesUnread()) {
+        <p class="notice caution">We couldn't load the list of devices.</p>
+      } @else if (sortedNodes().length === 0) {
+        <p>
+          {{
+            nodes().length === 0 ? 'No device has reported in yet.' : 'No device is in that state.'
+          }}
+        </p>
+      } @else {
+        <div class="scroll" role="region" aria-label="Table of devices" tabindex="0">
+          <table>
             <thead>
               <tr>
-                <th class="sortable">
-                  <button type="button" (click)="setSort('nodeId')" class="sort-button">
-                    Node ID
-                    @if (sortField() === 'nodeId') {
-                      <span class="sort-icon">
+                @for (column of columns; track column.field) {
+                  <th scope="col" [attr.aria-sort]="ariaSort(column.field)">
+                    <button type="button" (click)="setSort(column.field)">
+                      {{ column.label }}
+                      @if (sortField() === column.field) {
                         <elohim-icon
                           [attr.name]="
                             sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
                           "
                         ></elohim-icon>
-                      </span>
-                    }
-                  </button>
-                </th>
-                <th class="sortable">
-                  <button type="button" (click)="setSort('status')" class="sort-button">
-                    Status
-                    @if (sortField() === 'status') {
-                      <span class="sort-icon">
-                        <elohim-icon
-                          [attr.name]="
-                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
-                          "
-                        ></elohim-icon>
-                      </span>
-                    }
-                  </button>
-                </th>
-                <th class="sortable">
-                  <button type="button" (click)="setSort('stewardTier')" class="sort-button">
-                    Tier
-                    @if (sortField() === 'stewardTier') {
-                      <span class="sort-icon">
-                        <elohim-icon
-                          [attr.name]="
-                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
-                          "
-                        ></elohim-icon>
-                      </span>
-                    }
-                  </button>
-                </th>
-                <th class="sortable">
-                  <button type="button" (click)="setSort('trustScore')" class="sort-button">
-                    Trust
-                    @if (sortField() === 'trustScore') {
-                      <span class="sort-icon">
-                        <elohim-icon
-                          [attr.name]="
-                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
-                          "
-                        ></elohim-icon>
-                      </span>
-                    }
-                  </button>
-                </th>
-                <th class="sortable">
-                  <button type="button" (click)="setSort('combinedScore')" class="sort-button">
-                    Score
-                    @if (sortField() === 'combinedScore') {
-                      <span class="sort-icon">
-                        <elohim-icon
-                          [attr.name]="
-                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
-                          "
-                        ></elohim-icon>
-                      </span>
-                    }
-                  </button>
-                </th>
-                <th>Last Heartbeat</th>
-                <th>Region</th>
+                      }
+                    </button>
+                  </th>
+                }
+                <th scope="col">Last heard from</th>
+                <th scope="col">Region</th>
               </tr>
             </thead>
             <tbody>
               @for (node of sortedNodes(); track node.nodeId) {
-                <tr [class]="node.status">
-                  <td class="node-id">{{ node.nodeId | slice: 0 : 12 }}...</td>
-                  <td>
-                    <span [class]="'status-badge ' + node.status">
-                      {{ node.status | titlecase }}
-                    </span>
-                  </td>
-                  <td>
-                    <span [class]="'tier-badge ' + (node.stewardTier ?? 'unknown')">
-                      {{ node.stewardTier ?? '-' | titlecase }}
-                    </span>
-                  </td>
-                  <td>{{ formatPercent(node.trustScore) }}</td>
-                  <td>
-                    <div class="score-bar">
-                      <div class="score-fill" [style.width.%]="node.combinedScore * 100"></div>
-                      <span class="score-text">
-                        {{ node.combinedScore * 100 | number: '1.0-0' }}%
-                      </span>
-                    </div>
-                  </td>
-                  <td>{{ formatTime(node.lastHeartbeatSecsAgo) }}</td>
-                  <td>{{ node.region ?? '-' }}</td>
-                </tr>
-              } @empty {
                 <tr>
-                  <td colspan="7" class="empty-state">No nodes found</td>
+                  <th scope="row">{{ node.nodeId }}</th>
+                  <td>
+                    <span
+                      class="tag"
+                      [class.good]="node.status === 'online'"
+                      [class.caution]="node.status === 'degraded' || node.status === 'failed'"
+                    >
+                      {{ statusLabel(node.status) }}
+                    </span>
+                  </td>
+                  <td>{{ tierLabel(node.stewardTier) }}</td>
+                  <td>{{ formatPercent(node.trustScore) }}</td>
+                  <td>{{ formatPercent(overall(node)) }}</td>
+                  <td>{{ formatTime(node.lastHeartbeatSecsAgo) }}</td>
+                  <td>{{ node.region && node.region !== 'default' ? node.region : 'Not set' }}</td>
                 </tr>
               }
             </tbody>
           </table>
         </div>
       }
-
-      <!-- Resources Tab -->
-      @if (activeTab() === 'resources') {
-        <div class="resources-panel">
-          @if (resources()) {
-            <div class="resource-grid">
-              <!-- CPU -->
-              <div class="resource-card">
-                <h4>CPU</h4>
-                <div class="resource-gauge">
-                  <div
-                    class="gauge-fill"
-                    [style.width.%]="resources()?.cpu?.utilizationPercent ?? 0"
-                  ></div>
-                </div>
-                <div class="resource-details">
-                  <div class="detail">
-                    <span class="label">Total</span>
-                    <span class="value">
-                      {{ $safeNavigationMigration(resources()?.cpu?.total) | number }} cores
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Available</span>
-                    <span class="value">
-                      {{ $safeNavigationMigration(resources()?.cpu?.available) | number }} cores
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Utilization</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.cpu?.utilizationPercent)
-                          | number: '1.1-1'
-                      }}%
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Memory -->
-              <div class="resource-card">
-                <h4>Memory</h4>
-                <div class="resource-gauge">
-                  <div
-                    class="gauge-fill"
-                    [style.width.%]="resources()?.memory?.utilizationPercent ?? 0"
-                  ></div>
-                </div>
-                <div class="resource-details">
-                  <div class="detail">
-                    <span class="label">Total</span>
-                    <span class="value">
-                      {{ $safeNavigationMigration(resources()?.memory?.total) | number }} GB
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Available</span>
-                    <span class="value">
-                      {{ $safeNavigationMigration(resources()?.memory?.available) | number }} GB
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Utilization</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.memory?.utilizationPercent)
-                          | number: '1.1-1'
-                      }}%
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Storage -->
-              <div class="resource-card">
-                <h4>Storage</h4>
-                <div class="resource-gauge">
-                  <div
-                    class="gauge-fill"
-                    [style.width.%]="resources()?.storage?.utilizationPercent ?? 0"
-                  ></div>
-                </div>
-                <div class="resource-details">
-                  <div class="detail">
-                    <span class="label">Total</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.storage?.totalTb) | number: '1.1-1'
-                      }}
-                      TB
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Available</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.storage?.availableTb)
-                          | number: '1.1-1'
-                      }}
-                      TB
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Custodied Content</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.storage?.custodiedContentGb) | number
-                      }}
-                      GB
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Bandwidth -->
-              <div class="resource-card">
-                <h4>Bandwidth</h4>
-                <div class="resource-details">
-                  <div class="detail">
-                    <span class="label">Total Capacity</span>
-                    <span class="value">
-                      {{ $safeNavigationMigration(resources()?.bandwidth?.totalMbps) | number }}
-                      Mbps
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Active Connections</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(resources()?.bandwidth?.activeConnections) | number
-                      }}
-                    </span>
-                  </div>
-                  <div class="detail">
-                    <span class="label">Avg per Connection</span>
-                    <span class="value">
-                      {{
-                        $safeNavigationMigration(
-                          resources()?.bandwidth?.avgBandwidthPerConnectionMbps
-                        ) | number: '1.1-1'
-                      }}
-                      Mbps
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          } @else {
-            <div class="empty-state">
-              <p>Resource data unavailable</p>
-            </div>
-          }
-        </div>
-      }
-    </div>
+    </section>
+  } @else if (loading()) {
+    <elohim-state-panel state="loading">
+      <h2 slot="heading">Loading how the doorway is doing</h2>
+    </elohim-state-panel>
+  } @else {
+    <elohim-state-panel state="could-not-load" (retry)="refresh()">
+      <h2 slot="heading">We couldn't load how the doorway is doing</h2>
+      <p>This says nothing about whether it is up. Only its figures did not arrive.</p>
+    </elohim-state-panel>
   }
 </div>

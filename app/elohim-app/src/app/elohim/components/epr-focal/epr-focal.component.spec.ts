@@ -54,7 +54,10 @@ describe('EprFocalComponent', () => {
         { provide: ContentService, useValue: contentServiceSpy },
         {
           provide: ContentBackendService,
-          useValue: { getContent: vi.fn().mockReturnValue(of(mockNode)) },
+          useValue: {
+            getContent: vi.fn().mockReturnValue(of(mockNode)),
+            invalidateContent: vi.fn(),
+          },
         },
         { provide: RendererRegistryService, useValue: registrySpy },
       ],
@@ -109,29 +112,30 @@ describe('EprFocalComponent', () => {
     expect(failed).toHaveBeenCalledWith('manifesto');
   });
 
+  it.each([
+    ['a stand-in record', { contentType: 'placeholder' }],
+    [
+      'the address of bytes it could not fetch',
+      { content: 'bafkr4ig4ucntsmree5mo6gimag3ukr746uwxbys6mnjdfbvulatsmzlcfq' },
+    ],
+  ])('says the load failed when the answer is %s, and forgets it', (_what, answer) => {
+    contentServiceSpy.getContentBySlug.mockReturnValue(of({ ...mockNode, ...answer }));
+    const failed = vi.fn();
+    fixture.componentInstance.failed.subscribe(failed);
+    setSlug('manifesto');
+    expect(failed).toHaveBeenCalledWith('manifesto');
+    expect(fixture.componentInstance.node).toBeNull();
+    expect(TestBed.inject(ContentBackendService).invalidateContent).toHaveBeenCalledWith(
+      'manifesto'
+    );
+  });
+
   it('reloads when the slug input changes', () => {
     setSlug('manifesto');
     setSlug('succession');
     expect(contentServiceSpy.getContentBySlug).toHaveBeenNthCalledWith(2, 'succession');
   });
 
-  it('renders the fallback title when showFallbackTitle is set and no renderer is registered', () => {
-    contentServiceSpy.getContentBySlug.mockReturnValue(
-      of({ ...mockNode, contentFormat: 'gherkin' })
-    );
-    fixture.componentRef.setInput('showFallbackTitle', true);
-    setSlug('manifesto');
-    const h1 = fixture.nativeElement.querySelector('.fallback-content h1');
-    expect(h1?.textContent).toContain('The Elohim Protocol Manifesto');
-  });
-
-  it('renders no fallback title by default', () => {
-    contentServiceSpy.getContentBySlug.mockReturnValue(
-      of({ ...mockNode, contentFormat: 'gherkin' })
-    );
-    setSlug('manifesto');
-    expect(fixture.nativeElement.querySelector('.fallback-content h1')).toBeNull();
-  });
   it('creates a registered renderer as the node arrives and never shows the raw fallback', () => {
     // An /epr/<id> markdown page showed its raw text when the node arrived after the view was
     // initialized: the renderer was created only in a later ngAfterViewChecked, and until then

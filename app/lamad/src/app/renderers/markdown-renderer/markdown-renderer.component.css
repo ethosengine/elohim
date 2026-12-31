@@ -1,100 +1,101 @@
-/* =============================================================================
-   Markdown Renderer Styles - GitHub-like Typography
-   ============================================================================= */
+/* The article, its Contents, and the two buttons that float over a long read. */
 
-.markdown-wrapper {
-  position: relative;
-  display: flex;
-  gap: 2rem;
-  width: 100%; /* Ensure wrapper doesn't overflow */
+:host {
+  display: block;
+  min-width: 0;
 }
 
 /* =============================================================================
-   Table of Contents
+   Contents
+   Three shapes of one <nav>: a drawer (the default), a column beside the text
+   where the renderer itself is wide enough (.toc-beside, measured), and a
+   column in the gutter a lesson keeps free on very wide screens (.toc-gutter).
    ============================================================================= */
-
-.toc-toggle {
-  position: fixed;
-  bottom: 5rem;
-  right: 1.5rem;
-  z-index: 1000;
-  width: 3rem;
-  height: 3rem;
-  border-radius: 50%;
-  background: var(--el-action);
-  color: var(--el-on-action);
-  border: none;
-  cursor: pointer;
-  box-shadow: var(--el-shadow-soft);
-  transition: all 0.2s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.toc-toggle:hover {
-  transform: scale(1.1);
-  background: var(--el-action-hover);
-}
-
-.toc-toggle.toc-open {
-  background: var(--el-action-hover);
-}
-
-.toc-icon {
-  font-size: 1.25rem;
-}
 
 .toc-backdrop {
   position: fixed;
   inset: 0;
-  background: var(--el-scrim);
   z-index: 1000;
+  background: var(--el-scrim);
   cursor: pointer;
 }
 
+/* Closed, the drawer is hidden and not only moved: nothing in it takes the keyboard. */
 .toc-sidebar {
   position: fixed;
   top: 0;
-  right: -320px;
-  width: 300px;
-  height: 100vh;
+  right: 0;
+  z-index: 1001;
+  box-sizing: border-box;
+  width: min(320px, 88vw);
+  height: 100dvh;
+  padding: 1rem;
+  overflow-y: auto;
+  visibility: hidden;
   background: var(--el-ground);
   border-left: 1px solid var(--el-border);
-  padding: 1.5rem;
-  overflow-y: auto;
-  transition: right 0.3s ease;
-  z-index: 1001;
-  box-shadow: var(--el-shadow-medium);
+  font-family: var(--el-font-ui);
+  transform: translateX(100%);
+  transition:
+    transform 0.2s ease,
+    visibility 0.2s;
 }
 
+/* Opening, it is there at once and only slides: a hidden thing cannot take the keyboard. */
 .toc-sidebar.toc-visible {
-  right: 0;
+  visibility: visible;
+  box-shadow: var(--el-shadow-medium);
+  transform: none;
+  transition: transform 0.2s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toc-sidebar,
+  .toc-sidebar.toc-visible {
+    transition: none;
+  }
 }
 
 .toc-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding-bottom: 0.75rem;
-  margin-bottom: 0.75rem;
+  min-height: 44px;
+  margin-bottom: 0.5rem;
   border-bottom: 1px solid var(--el-border);
   font-weight: 600;
   color: var(--el-text-strong);
 }
 
 .toc-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
   background: none;
   border: none;
-  font-size: 1.5rem;
-  cursor: pointer;
+  font-size: 1.25rem;
   color: var(--el-text);
-  padding: 0;
-  line-height: 1;
+  cursor: pointer;
 }
 
-.toc-close:hover {
+.toc-close:hover,
+.toc-top:hover {
   color: var(--el-text-strong);
+}
+
+.toc-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  background: none;
+  border: none;
+  color: var(--el-text);
+  font: 500 0.875rem / 1.4 var(--el-font-ui);
+  cursor: pointer;
 }
 
 .toc-list {
@@ -103,154 +104,180 @@
   margin: 0;
 }
 
-.toc-list li {
-  margin: 0.25rem 0;
-}
-
 .toc-list a {
-  display: block;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 32px;
   padding: 0.375rem 0.5rem;
   color: var(--el-text);
   text-decoration: none;
   font-size: 0.875rem;
-  border-radius: 0.25rem;
-  transition: all 0.15s ease;
   line-height: 1.4;
+  border-radius: var(--el-radius-sm);
 }
 
 .toc-list a:hover {
-  color: var(--el-action);
+  color: var(--el-text-strong);
   background: var(--el-surface-hover);
 }
 
 .toc-active a {
-  color: var(--el-action);
+  color: var(--el-text-strong);
   background: var(--el-action-soft);
   font-weight: 500;
 }
 
-/* TOC indentation by heading level */
-.toc-level-1 {
-  padding-left: 0;
-}
-
-.toc-level-2 {
-  padding-left: 0.75rem;
+.toc-list a:focus-visible,
+.toc-close:focus-visible,
+.toc-top:focus-visible,
+.reading-tool:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: -2px;
 }
 
 .toc-level-3 {
-  padding-left: 1.5rem;
+  padding-left: 0.75rem;
 }
 
 .toc-level-4 {
+  padding-left: 1.5rem;
+}
+
+.toc-level-5,
+.toc-level-6 {
   padding-left: 2.25rem;
 }
 
-.toc-level-5 {
-  padding-left: 3rem;
+@media (pointer: coarse) {
+  .toc-list a {
+    min-height: 44px;
+  }
 }
 
-.toc-level-6 {
-  padding-left: 3.75rem;
+/* Beside the text. No z-index: a dialog or the page's own bar covers it. */
+.toc-beside {
+  display: flex;
+  align-items: flex-start;
+  gap: 2rem;
 }
 
-/* Desktop: show TOC as sidebar (Standard Mode Only) */
-@media (width >= 1280px) {
-  .markdown-wrapper:not(.embedded) .toc-toggle {
-    display: none;
-  }
+.toc-beside .toc-sidebar {
+  position: sticky;
+  top: calc(var(--elohim-nav-block-size) + 1rem);
+  right: auto;
+  z-index: auto;
+  flex: 0 0 200px;
+  width: 200px;
+  height: auto;
+  max-height: calc(100dvh - var(--elohim-nav-block-size) - 2rem);
+  padding: 0;
+  visibility: visible;
+  background: transparent;
+  border: 0;
+  transform: none;
+  transition: none;
+}
 
-  .markdown-wrapper:not(.embedded) .toc-sidebar {
-    position: sticky;
-    top: calc(var(--elohim-nav-block-size) + 1rem);
-    right: auto;
-    height: calc(100dvh - var(--elohim-nav-block-size) - 2rem);
-    flex-shrink: 0;
-    box-shadow: none;
-    border-left: none;
-    border-right: 1px solid var(--el-border);
-    order: -1;
-  }
-
-  .markdown-wrapper:not(.embedded) .toc-close {
-    display: none;
-  }
-
-  .markdown-wrapper:not(.embedded) .markdown-content.has-toc {
-    max-width: calc(100% - 320px);
-  }
+.toc-beside .toc-close,
+.toc-beside .toc-toggle,
+.toc-beside .toc-backdrop {
+  display: none;
 }
 
 /* =============================================================================
-   Main Content Area
+   Buttons over a long read
    ============================================================================= */
 
+/* They stay with the text they belong to, so they never cover a panel beside it. */
+.reading-tools {
+  position: sticky;
+  bottom: 1rem;
+  z-index: 90;
+  display: flex;
+  gap: 0.5rem;
+  width: max-content;
+  margin-inline-start: auto;
+}
+
+/* In a lesson they stand on a strip across the foot of the text, not on its words. */
+.embedded .reading-tools {
+  bottom: 0;
+  justify-content: flex-end;
+  width: 100%;
+  padding-block: 0.5rem;
+  background: var(--el-ground);
+  border-top: 1px solid var(--el-border);
+}
+
+.embedded .reading-tool {
+  box-shadow: none;
+}
+
+/* In the row with the text they take no room of their own. */
+.toc-beside .reading-tools {
+  flex: none;
+  align-self: flex-end;
+  justify-content: flex-end;
+  width: 0;
+  margin-inline-start: -2rem;
+}
+
+.reading-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--el-border-strong);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  box-shadow: var(--el-shadow-soft);
+  font-family: var(--el-font-ui);
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.reading-tool:hover {
+  background: var(--el-surface-hover);
+}
+
+/* =============================================================================
+   Article
+   ============================================================================= */
+
+/* The measure belongs to the words, so tables and Contents never widen it. */
 .markdown-content {
-  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  padding: 1rem;
-  max-width: 75ch;
-  margin: 0 auto;
+  max-width: 72ch;
+
+  /* @cssprop --markdown-article-margin - Where the article sits in a wider page (default: at the start) */
+  margin: var(--markdown-article-margin, 0);
   font-family: var(--el-font-body);
-  font-size: 1.0625rem;
+
+  /* @cssprop --markdown-font-size - The size of the text, for a page that grows with a wide screen */
+  font-size: var(--markdown-font-size, clamp(1rem, 0.95rem + 0.2vw, 1.0625rem));
   line-height: 1.7;
   color: var(--el-text-strong);
-
-  /* Text Wrapping */
   overflow-wrap: break-word;
 }
 
-/* =============================================================================
-   Embedded Mode
-   ============================================================================= */
-
-.markdown-wrapper.embedded {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 100%;
-}
-
+/* In a lesson the page around the text already sets the measure. */
 .markdown-wrapper.embedded .markdown-content {
-  flex: 1;
-  width: 100%;
   max-width: 100%;
-  padding: 0;
   margin: 0;
-
-  /* Ensure text color is explicitly set for embedded mode */
-  color: var(--el-text-strong);
-}
-
-/* Explicitly force TOC toggle and sidebar as overlay in embedded mode */
-.markdown-wrapper.embedded .toc-toggle {
-  display: flex !important;
-}
-
-.markdown-wrapper.embedded .toc-sidebar {
-  position: fixed !important;
-  top: 0;
-  right: -320px;
-  height: 100vh;
-  width: 300px;
-  box-shadow: var(--el-shadow-medium);
-  border-left: 1px solid var(--el-border);
-  border-right: none;
-  order: unset;
-  z-index: 1100;
-  transition: right 0.3s ease;
-}
-
-.markdown-wrapper.embedded .toc-sidebar.toc-visible {
-  right: 0;
-}
-
-.markdown-wrapper.embedded .toc-close {
-  display: block !important;
+  font-size: clamp(1rem, 0.94rem + 0.2vw, 1.1rem);
+  line-height: 1.65;
 }
 
 /* =============================================================================
-   Typography - GitHub Style (::ng-deep for innerHTML content)
+   Typography (::ng-deep for innerHTML content)
    ============================================================================= */
 
 :host ::ng-deep .markdown-content h1,
@@ -261,22 +288,20 @@
 :host ::ng-deep .markdown-content h6 {
   margin-top: 1.5em; /* 24px */
   margin-bottom: 16px;
+  font-family: var(--el-font-display);
   font-weight: 600;
   line-height: 1.25;
   color: var(--el-text-strong);
+  text-wrap: balance;
 }
 
 :host ::ng-deep .markdown-content h1 {
-  font-size: 2em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--el-border);
-  margin-top: 0; /* No top margin for first header */
+  font-size: 1.75em;
+  margin-top: 0;
 }
 
 :host ::ng-deep .markdown-content h2 {
   font-size: 1.5em;
-  padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--el-border);
 }
 
 :host ::ng-deep .markdown-content h3 {
@@ -284,16 +309,16 @@
 }
 
 :host ::ng-deep .markdown-content h4 {
+  font-size: 1.1em;
+}
+
+:host ::ng-deep .markdown-content h5,
+:host ::ng-deep .markdown-content h6 {
   font-size: 1em;
 }
 
-:host ::ng-deep .markdown-content h5 {
-  font-size: 0.875em;
-}
-
-:host ::ng-deep .markdown-content h6 {
-  font-size: 0.85em;
-  color: var(--el-text);
+:host ::ng-deep .markdown-content > div > :first-child {
+  margin-top: 0;
 }
 
 :host ::ng-deep .markdown-content p {
@@ -302,27 +327,31 @@
   color: var(--el-text-strong);
 }
 
+/* Links sit inside sentences, so they are underlined and not only coloured. */
 :host ::ng-deep .markdown-content a {
-  color: var(--el-action);
-  text-decoration: none;
-  background-color: transparent;
+  color: var(--el-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 :host ::ng-deep .markdown-content a:hover {
-  text-decoration: underline;
+  color: var(--el-link-hover);
 }
 
-/* EPR protocol links — visually distinct from regular links */
+/* A link to another record is dotted: resting on it shows what it names. */
 :host ::ng-deep .markdown-content a.epr-link-inline {
-  color: var(--el-accent-text);
-  border-bottom: 1px dashed var(--el-accent-text);
-  text-decoration: none;
-  cursor: pointer;
+  text-decoration-style: dotted;
 }
 
 :host ::ng-deep .markdown-content a.epr-link-inline:hover {
-  border-bottom-style: solid;
-  text-decoration: none;
+  text-decoration-style: solid;
+}
+
+:host ::ng-deep .markdown-content a:focus-visible,
+:host ::ng-deep .markdown-content pre:focus-visible,
+:host ::ng-deep .markdown-content .table-wrapper:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
 }
 
 /* =============================================================================
@@ -330,30 +359,39 @@
    ============================================================================= */
 
 :host ::ng-deep .markdown-content .heading-anchor {
-  position: relative;
-  scroll-margin-top: 2rem;
-  color: var(--el-text-strong);
+  scroll-margin-top: 1rem;
+}
+
+/* A lesson has a bar of its own (3.5rem) under the page's. */
+:host ::ng-deep .embedded .markdown-content .heading-anchor {
+  scroll-margin-top: 4rem;
 }
 
 :host ::ng-deep .markdown-content .heading-anchor .anchor-link {
-  position: absolute;
-  left: -1.25em;
+  display: inline-block;
+  min-width: 24px;
+  margin-inline-start: 0.25em;
   opacity: 0%;
   color: var(--el-text-muted);
   font-weight: 400;
+  text-align: center;
   text-decoration: none;
-  border: none;
-  padding-right: 4px;
-  transition: opacity 0.15s ease;
 }
 
-:host ::ng-deep .markdown-content .heading-anchor:hover .anchor-link {
+:host ::ng-deep .markdown-content .heading-anchor:hover .anchor-link,
+:host ::ng-deep .markdown-content .heading-anchor .anchor-link:focus-visible {
   opacity: 100%;
 }
 
 :host ::ng-deep .markdown-content .heading-anchor .anchor-link:hover {
-  color: var(--el-action);
-  text-decoration: none;
+  color: var(--el-link-hover);
+}
+
+/* With no pointer to rest on a heading there is nothing to reveal the mark. */
+@media (hover: none) {
+  :host ::ng-deep .markdown-content .heading-anchor .anchor-link {
+    display: none;
+  }
 }
 
 /* =============================================================================
@@ -364,7 +402,7 @@
 :host ::ng-deep .markdown-content ol {
   margin-top: 0;
   margin-bottom: 16px;
-  padding-left: 2em;
+  padding-left: 1.5em;
   color: var(--el-text-strong);
 }
 
@@ -425,7 +463,7 @@
   font-size: 85%;
   white-space: break-spaces;
   background-color: var(--el-surface-3);
-  border-radius: 6px;
+  border-radius: var(--el-radius-sm);
   color: var(--el-text-strong);
 }
 
@@ -435,15 +473,15 @@
   overflow: auto;
   font-size: 85%;
   line-height: 1.45;
-  background-color: var(--el-surface); /* Dark slate for contrast */
-  border-radius: 6px;
+  background-color: var(--el-surface-2);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
   margin-top: 0;
   margin-bottom: 16px;
 }
 
 :host ::ng-deep .markdown-content pre code {
   display: inline;
-  max-width: auto;
   padding: 0;
   margin: 0;
   overflow: visible;
@@ -457,44 +495,35 @@
 }
 
 /* =============================================================================
-   Tables - with responsive scroll wrapper
+   Tables keep their width and scroll inside .table-wrapper
    ============================================================================= */
 
-/* Table scroll wrapper for responsive handling */
 :host ::ng-deep .markdown-content .table-wrapper {
-  display: block;
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   margin-bottom: 16px;
-}
-
-:host ::ng-deep .markdown-content .table-wrapper table {
-  margin-bottom: 0;
+  overflow-x: auto;
 }
 
 :host ::ng-deep .markdown-content table {
+  width: 100%;
   border-spacing: 0;
   border-collapse: collapse;
-  margin-top: 0;
-  margin-bottom: 16px;
-  width: 100%;
-  overflow: auto;
-
-  /* Ensure tables don't break layout on mobile */
-  display: block;
-  max-width: 100%;
+  font-size: 0.9375em;
+  line-height: 1.5;
 }
 
 :host ::ng-deep .markdown-content th,
 :host ::ng-deep .markdown-content td {
-  padding: 6px 13px;
+  min-width: 8rem;
+  padding: 8px 12px;
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: normal;
   border: 1px solid var(--el-border);
 }
 
 :host ::ng-deep .markdown-content th {
   font-weight: 600;
-  background-color: var(--el-surface);
+  background-color: var(--el-surface-2);
 }
 
 :host ::ng-deep .markdown-content tr {
@@ -511,7 +540,7 @@
    ============================================================================= */
 
 :host ::ng-deep .markdown-content hr {
-  height: 0.25em;
+  height: 1px;
   padding: 0;
   margin: 24px 0;
   background-color: var(--el-border);
@@ -524,180 +553,7 @@
 
 :host ::ng-deep .markdown-content img {
   max-width: 100%;
-  box-sizing: content-box;
-  background-color: var(--el-ground);
-}
-
-/* =============================================================================
-   Back to Top Button
-   ============================================================================= */
-
-.back-to-top {
-  position: fixed;
-  bottom: 1.5rem;
-  right: 1.5rem;
-  z-index: 100;
-  width: 3rem;
-  height: 3rem;
-  border-radius: 50%;
-  background: var(--el-surface);
-  color: var(--el-text-strong);
-  border: 1px solid var(--el-border);
-  cursor: pointer;
-  box-shadow: var(--el-shadow-soft);
-  transition: all 0.2s ease;
-  font-size: 1.25rem;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.back-to-top:hover {
-  transform: translateY(-2px);
-  box-shadow: var(--el-shadow-soft);
-  background: var(--el-surface-hover);
-}
-
-/* =============================================================================
-   Dark Mode Support
-
-   NOTE: Avoid hard-coding colors in prefers-color-scheme media queries.
-   Let CSS variables handle theming so manual theme toggle works correctly.
-   Only use media queries for non-variable properties like border-color.
-   See claude.md "Lessons Learned" for details.
-   ============================================================================= */
-
-/* =============================================================================
-   Responsive Breakpoints
-   =============================================================================
-   Using standardized breakpoints:
-   - 480px (--bp-sm): Small mobile
-   - 768px (--bp-md): Tablet / Large mobile
-   - 1024px (--bp-lg): Desktop
-   ============================================================================= */
-
-/* Tablet (768px - 1024px) */
-@media (width <= 1024px) {
-  .markdown-content {
-    padding: 0.75rem;
-  }
-
-  .toc-toggle {
-    /* Ensure touch-friendly size */
-    min-width: 48px;
-    min-height: 48px;
-  }
-
-  .back-to-top {
-    min-width: 48px;
-    min-height: 48px;
-  }
-
-  .toc-list a {
-    /* Touch-friendly tap target */
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-  }
-}
-
-/* Mobile (max-width: 768px) */
-@media (width <= 768px) {
-  .markdown-wrapper {
-    flex-direction: column;
-  }
-
-  .markdown-content {
-    padding: 0.5rem;
-    font-size: 15px;
-  }
-
-  .toc-sidebar {
-    width: 85vw;
-    max-width: 300px;
-  }
-
-  .toc-toggle {
-    bottom: 4rem;
-    right: 1rem;
-  }
-
-  .back-to-top {
-    bottom: 1rem;
-    right: 1rem;
-  }
-
-  /* Ensure code blocks scroll horizontally */
-  :host ::ng-deep .markdown-content pre {
-    padding: 12px;
-    font-size: 80%;
-  }
-
-  /* Adjust heading sizes for mobile */
-  :host ::ng-deep .markdown-content h1 {
-    font-size: 1.75em;
-  }
-
-  :host ::ng-deep .markdown-content h2 {
-    font-size: 1.375em;
-  }
-
-  :host ::ng-deep .markdown-content h3 {
-    font-size: 1.125em;
-  }
-
-  /* Hide anchor links on touch (tap to reveal is confusing) */
-  :host ::ng-deep .markdown-content .heading-anchor .anchor-link {
-    display: none;
-  }
-}
-
-/* Small mobile (max-width: 480px) */
-@media (width <= 480px) {
-  .markdown-content {
-    padding: 0.25rem;
-    font-size: 14px;
-  }
-
-  .toc-sidebar {
-    width: 100vw;
-    max-width: 100vw;
-    right: -100vw;
-  }
-
-  .toc-sidebar.toc-visible {
-    right: 0;
-  }
-
-  :host ::ng-deep .markdown-content h1 {
-    font-size: 1.5em;
-  }
-
-  :host ::ng-deep .markdown-content h2 {
-    font-size: 1.25em;
-  }
-
-  /* Tighter list padding on small screens */
-  :host ::ng-deep .markdown-content ul,
-  :host ::ng-deep .markdown-content ol {
-    padding-left: 1.5em;
-  }
-
-  /* Smaller table padding on mobile */
-  :host ::ng-deep .markdown-content th,
-  :host ::ng-deep .markdown-content td {
-    padding: 4px 8px;
-    font-size: 0.875rem;
-  }
-}
-
-/* =============================================================================
-   Embedded reading size — fluid between phone and wide desktop
-   ============================================================================= */
-
-.markdown-wrapper.embedded .markdown-content {
-  font-size: clamp(1rem, 0.94rem + 0.2vw, 1.1rem);
-  line-height: 1.65;
+  height: auto;
 }
 
 /* =============================================================================
@@ -709,22 +565,34 @@
 
 @media (width >= 1800px) {
   .markdown-wrapper.embedded.toc-gutter {
-    flex-direction: row;
+    display: flex;
     align-items: flex-start;
-    gap: 0;
   }
 
   .markdown-wrapper.embedded.toc-gutter .toc-toggle,
   .markdown-wrapper.embedded.toc-gutter .toc-close,
   .markdown-wrapper.embedded.toc-gutter .toc-backdrop {
-    display: none !important;
+    display: none;
+  }
+
+  /* Beside the text, in the margin its row leaves free. */
+  .markdown-wrapper.embedded.toc-gutter .reading-tools {
+    bottom: 1rem;
+    align-self: flex-end;
+    justify-content: flex-start;
+    width: 0;
+    padding: 0;
+    margin-inline-start: 0.5rem;
+    margin-inline-end: -0.5rem;
+    background: none;
+    border: 0;
   }
 
   .markdown-wrapper.embedded.toc-gutter .toc-sidebar {
-    position: sticky !important;
+    position: sticky;
     top: calc(var(--elohim-nav-block-size) + 4rem);
     right: auto;
-    order: -1;
+    z-index: auto;
     flex: 0 0 calc(var(--markdown-toc-gutter, 14rem) - 1.5rem);
     width: calc(var(--markdown-toc-gutter, 14rem) - 1.5rem);
     margin-left: calc(-1 * var(--markdown-toc-gutter, 14rem));
@@ -732,15 +600,15 @@
     height: auto;
     max-height: calc(100dvh - var(--elohim-nav-block-size) - 5rem);
     padding: 0;
+    visibility: visible;
     background: transparent;
-    box-shadow: none;
     border: none;
-    z-index: auto;
+    transform: none;
     transition: none;
   }
 
   .markdown-wrapper.embedded.toc-gutter .toc-header {
-    font-size: 0.6875rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--el-text-muted);
   }

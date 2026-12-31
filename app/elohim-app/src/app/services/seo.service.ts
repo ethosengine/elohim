@@ -448,7 +448,7 @@ export class SeoService {
     bio?: string;
     avatarUrl?: string;
   }): void {
-    const canonicalUrl = `${DEFAULTS.siteUrl}/lamad/human`;
+    const canonicalUrl = `${DEFAULTS.siteUrl}/lamad/me`;
     const title = profile.displayName ?? profile.username;
     const description = profile.bio ?? `${title}'s profile on ${DEFAULTS.siteName}`;
 

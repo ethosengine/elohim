@@ -29,7 +29,8 @@ const meta: Meta = {
 Renders a scale of positions appropriate to the context (accuracy, usefulness, proposal, clarity, relevance).
 Selecting a position shows an intensity slider (1–10) and optional reasoning field.
 Negative positions (index ≤ 0.25) require reasoning before submission.
-Emits \`feedback-submit\` on submission.
+Emits \`feedback-submit\` on submission. A host that has to save the answer first calls
+\`preventDefault()\` on it, then \`settle(true)\` or \`settle(false)\`.
 
 **Override surface:** \`--elohim-feedback-*\`.
 **Parts:** \`container\`, \`label\`, \`scale\`, \`position-btn\`, \`intensity\`, \`reasoning\`, \`submit-btn\`, \`distribution\`.

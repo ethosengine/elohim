@@ -1,14 +1,26 @@
-import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, OnInit } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  CUSTOM_ELEMENTS_SCHEMA,
+  inject,
+  OnInit,
+  signal,
+} from '@angular/core';
+
+import 'elohim-core/register';
 
 import { ResilienceService } from '@elohim/service/public-api';
 
 import type { PlacementGapView } from '@app/generated/placement-gap-view';
 
+type GapKind = PlacementGapView['gapKind'];
+
+/** Where content has fewer homes than it asked for, and what would help. */
 @Component({
   selector: 'app-signals-card',
   standalone: true,
-  imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './signals-card.component.html',
   styleUrls: ['./signals-card.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -16,28 +28,29 @@ import type { PlacementGapView } from '@app/generated/placement-gap-view';
 export class SignalsCardComponent implements OnInit {
   private readonly resilience = inject(ResilienceService);
 
-  gaps: PlacementGapView[] = [];
-  loading = true;
-  error?: string;
+  readonly gaps = signal<PlacementGapView[]>([]);
+  readonly state = signal<'loading' | 'could-not-load' | 'loaded'>('loading');
+  readonly totalGaps = computed(() => this.gaps().length);
 
   ngOnInit(): void {
+    this.load();
+  }
+
+  load(): void {
+    if (this.state() !== 'loaded') this.state.set('loading');
     this.resilience.listPlacementGaps().subscribe({
       next: ({ items }) => {
-        this.gaps = items;
-        this.loading = false;
+        this.gaps.set(items);
+        this.state.set('loaded');
       },
-      error: (e: unknown) => {
-        this.error = String((e as { message?: string })?.message ?? e);
-        this.loading = false;
+      error: () => {
+        // What was read before is still the newest answer there is.
+        if (this.state() !== 'loaded') this.state.set('could-not-load');
       },
     });
   }
 
-  byKind(kind: string): PlacementGapView[] {
-    return this.gaps.filter(g => g.gapKind === kind);
-  }
-
-  get totalGaps(): number {
-    return this.gaps.length;
+  byKind(kind: GapKind): PlacementGapView[] {
+    return this.gaps().filter(g => g.gapKind === kind);
   }
 }

@@ -1,312 +1,113 @@
-/* Network Health Tab — styles follow the shefa-dashboard.component.css palette */
-
-.network-health-tab {
-  padding: 0; /* Tab content provides its own spacing via .tab-content */
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--el-space-2xs);
 }
 
-/* Loading state */
-.posture-loading {
-  padding: 32px;
-  text-align: center;
-}
-
-.loading-indicator {
+.stat-label,
+.room p,
+.rest,
+.household {
   color: var(--el-text);
-  font-size: 14px;
 }
 
-/* Unavailable state */
-.posture-unavailable {
-  padding: 40px 32px;
-  text-align: center;
-  background: var(--el-surface);
-  border-radius: 12px;
-  box-shadow: var(--el-shadow-soft);
-}
-
-.unavailable-icon {
-  font-size: 40px;
-  margin-bottom: 12px;
-}
-
-.unavailable-message {
-  font-size: 16px;
+.stat-value {
   color: var(--el-text-strong);
-  margin: 0 0 8px;
-  font-weight: 500;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.2;
 }
 
-.unavailable-hint {
-  font-size: 13px;
-  color: var(--el-text);
-  margin: 0;
+.stat-note,
+.as-of {
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
+}
 
-  code {
-    background: var(--el-surface-3);
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 12px;
+.room {
+  max-inline-size: 60ch;
+  margin-block-start: var(--el-space-md);
+}
+
+.room p,
+.as-of,
+.rest,
+.household h3,
+.household p {
+  margin: 0;
+}
+
+.as-of {
+  margin-block-start: var(--el-space-xs);
+}
+
+.households {
+  margin-block-start: var(--el-space-lg);
+}
+
+.rest {
+  margin-block-start: var(--el-space-md);
+}
+
+.household {
+  h3 {
+    display: flex;
+    gap: var(--el-space-xs);
+    align-items: flex-start;
+    margin-block-end: var(--el-space-sm);
+    font-size: 1.125rem;
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--el-space-2xs) var(--el-space-sm);
+    justify-content: space-between;
+    padding-block: var(--el-space-xs);
+    border-block-start: 1px solid var(--el-border);
   }
 }
 
-/* Posture grid — three equal cards + footer */
-.posture-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 16px;
+details {
+  flex-basis: 100%;
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
 }
 
-.posture-footer {
-  grid-column: 1 / -1; /* span full width */
-  display: flex;
-  justify-content: flex-end;
+summary {
+  display: inline-block;
+  min-block-size: 24px;
+  color: var(--el-link);
+  text-decoration: underline;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid var(--el-focus-ring);
+    outline-offset: 2px;
+  }
 }
 
-.posture-timestamp {
-  font-size: 12px;
-  color: var(--el-text);
+.hostname {
+  font-family: var(--el-font-mono);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
-/* Individual posture card — extends .card from parent stylesheet */
-.posture-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
+.dot {
+  display: inline-block;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 2px solid var(--el-border-control);
+  border-radius: 50%;
 
-.posture-card-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--el-text-strong);
-}
-
-/* Metric row */
-.posture-metric {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.posture-metric--stacked {
-  margin-top: 4px;
-}
-
-.posture-metric-label {
-  font-size: 13px;
-  color: var(--el-text);
-  font-weight: 500;
-}
-
-.posture-metric-value {
-  font-size: 20px;
-  font-weight: bold;
-  color: var(--el-text-strong);
-}
-
-.posture-metric-value--muted {
-  font-size: 16px;
-  color: var(--el-text);
-}
-
-/* Compute available coloring */
-.posture-value--yes {
-  color: var(--el-success);
-}
-
-.posture-value--no {
-  color: var(--el-error);
-}
-
-/* Peer activity bar — reuses .metric-bar / .metric-fill from parent */
-.metric-bar {
-  height: 6px;
-  background: var(--el-surface-3);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.metric-fill {
-  height: 100%;
-  background: var(--el-action);
-  transition: width 0.3s;
-}
-
-/* Storage pressure gauge */
-.pressure-bar-track {
-  height: 8px;
-  background: var(--el-surface-3);
-  border-radius: 4px;
-  overflow: hidden;
-}
-
-.pressure-bar-fill {
-  height: 100%;
-  border-radius: 4px;
-  transition: width 0.3s;
-
-  &.pressure-ok {
+  &.seen {
+    border-color: var(--el-success);
     background: var(--el-success);
   }
-
-  &.pressure-warning {
-    background: var(--el-caution);
-  }
-
-  &.pressure-critical {
-    background: var(--el-error);
-  }
-}
-
-/* Responsive */
-@media (width <= 768px) {
-  .posture-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Household-grouped peer breakdown */
-.household-breakdown {
-  margin-top: 28px;
-}
-
-.breakdown-header {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  margin-bottom: 12px;
-}
-
-.breakdown-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--el-text-strong);
-}
-
-.breakdown-subline {
-  font-size: 12px;
-  color: var(--el-text);
-}
-
-.groups-loading,
-.groups-empty {
-  padding: 16px;
-  color: var(--el-text);
-  font-size: 13px;
-
-  p {
-    margin: 0;
-  }
-}
-
-/* Household list */
-.households {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.household-row {
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: 8px;
-  padding: 14px 16px;
-}
-
-.household-header {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.household-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--el-text-strong);
-  flex: 1;
-}
-
-.peer-count {
-  font-size: 12px;
-  color: var(--el-action);
-  font-weight: 500;
-}
-
-.commitment-count {
-  font-size: 12px;
-  color: var(--el-success);
-  font-weight: 500;
-}
-
-/* Peer sub-list */
-.household-peers {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.peer-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  background: var(--el-surface-2);
-  border-radius: 4px;
-  font-size: 12px;
-}
-
-.peer-id {
-  font-family: var(--el-font-mono);
-  color: var(--el-text);
-  flex: 1;
-}
-
-.peer-archetype {
-  color: var(--el-text);
-  font-size: 11px;
-  background: var(--el-surface-3);
-  padding: 2px 6px;
-  border-radius: 3px;
-}
-
-.peer-lifecycle {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 2px 6px;
-  border-radius: 3px;
-
-  &.lifecycle-online {
-    background: var(--el-success-soft);
-    color: var(--el-success);
-  }
-
-  &.lifecycle-degraded {
-    background: var(--el-caution-soft);
-    color: var(--el-caution);
-  }
-
-  &.lifecycle-leaving {
-    background: var(--el-info-soft);
-    color: var(--el-info);
-  }
-
-  &.lifecycle-offline {
-    background: var(--el-error-soft);
-    color: var(--el-error);
-  }
-}
-
-.household-no-peers {
-  font-size: 12px;
-  color: var(--el-text);
-  margin: 0;
-  font-style: italic;
 }

@@ -1,45 +1,33 @@
-<div class="not-found-container">
-  <div class="not-found-content">
-    <!-- Visual Element -->
-    <div class="error-visual">
-      <span class="error-code">404</span>
-      <div class="orbit">
-        <div class="planet"></div>
-      </div>
-    </div>
+<div class="page el-page">
+  <elohim-page-header>
+    <h1 slot="heading">Page not found</h1>
+    <p slot="purpose">
+      There is nothing at this address. It may have moved, or it may be mistyped.
+    </p>
+    <a slot="actions" data-primary routerLink="/" data-testid="not-found-go-home">
+      <elohim-icon name="home"></elohim-icon>
+      Home
+    </a>
+    <a slot="actions" [href]="lamadLinks.home" data-testid="not-found-go-lamad">
+      <elohim-icon name="learning"></elohim-icon>
+      Learn in Lamad
+    </a>
+    <a slot="actions" [href]="lamadLinks.search" data-testid="not-found-search">
+      <elohim-icon name="search"></elohim-icon>
+      Search
+    </a>
+    @if (cameFromHere) {
+      <button type="button" slot="actions" data-testid="not-found-go-back" (click)="goBack()">
+        <elohim-icon name="arrow_back"></elohim-icon>
+        Go back
+      </button>
+    }
+  </elohim-page-header>
 
-    <!-- Message -->
-    <h1>Page Not Found</h1>
-    <p class="message">The page you're looking for seems to have drifted into uncharted space.</p>
-    <p class="attempted-url" *ngIf="attemptedUrl">
+  @if (attemptedUrl) {
+    <p class="attempted-url">
+      You asked for
       <code>{{ attemptedUrl }}</code>
     </p>
-
-    <!-- Navigation Options -->
-    <div class="actions">
-      <elohim-button variant="primary" data-testid="not-found-go-home" (click)="goHome()">
-        <elohim-icon name="home"></elohim-icon>
-        Go Home
-      </elohim-button>
-      <elohim-button variant="secondary" data-testid="not-found-go-lamad" (click)="goToLamad()">
-        <elohim-icon name="learning"></elohim-icon>
-        Explore Lamad
-      </elohim-button>
-      <elohim-button variant="ghost" data-testid="not-found-go-back" (click)="goBack()">
-        <elohim-icon name="arrow_back"></elohim-icon>
-        Go Back
-      </elohim-button>
-    </div>
-
-    <!-- Helpful Links -->
-    <div class="helpful-links">
-      <p>You might be looking for:</p>
-      <ul>
-        <li><a routerLink="/">Home - Learn about Elohim Protocol</a></li>
-        <li><a [attr.href]="lamadLinks.home">Lamad - Learning Platform</a></li>
-        <li><a [attr.href]="lamadLinks.explore">Knowledge Explorer</a></li>
-        <li><a [attr.href]="lamadLinks.search">Search</a></li>
-      </ul>
-    </div>
-  </div>
+  }
 </div>

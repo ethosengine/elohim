@@ -38,14 +38,7 @@ describe('AccountShellComponent', () => {
     fixture.detectChanges();
     const nav = (fixture.nativeElement as HTMLElement).querySelector('elohim-subnav')!;
     const names = Array.from(nav.children, el => el.getAttribute('data-testid') ?? el.textContent);
-    expect(names).toEqual([
-      'nav-security',
-      'Not built yet',
-      'nav-personal-info',
-      'nav-data-privacy',
-      'nav-people-sharing',
-      'nav-third-party-apps',
-    ]);
+    expect(names).toEqual(['nav-security', 'Not built yet', 'nav-personal-info']);
   });
 
   it('should render a router-outlet', () => {

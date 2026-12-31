@@ -23,10 +23,9 @@ import { Injectable, inject, signal, computed } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { ContentMasteryService } from '@app/lamad/services/content-mastery.service';
-
 import { HolochainClientService } from '../../elohim/services/holochain-client.service';
 import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
+import { VISITOR_MASTERY } from '../interfaces/visitor-mastery.interface';
 import {
   type MigrationState,
   type MigrationResult,
@@ -48,7 +47,7 @@ export class SessionMigrationService {
   private readonly sessionHumanService = inject(SessionHumanService);
   private readonly identityService = inject(IdentityService);
   private readonly signedIn = inject(SignedInPersonService);
-  private readonly contentMasteryService = inject(ContentMasteryService);
+  private readonly visitorMastery = inject(VISITOR_MASTERY);
 
   // ==========================================================================
   // State
@@ -157,7 +156,7 @@ export class SessionMigrationService {
 
       let masteryCount = 0;
       if (firstToSignIn) {
-        const masteryResult = await this.contentMasteryService.migrateToBackend();
+        const masteryResult = await this.visitorMastery.migrateToBackend();
         if (masteryResult.success) {
           masteryCount = masteryResult.migrated;
         }

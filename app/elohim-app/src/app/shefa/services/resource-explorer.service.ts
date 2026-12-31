@@ -1,20 +1,25 @@
 /**
- * ResourceExplorerService - Shefa's native resource exploration service.
+ * ResourceExplorerService - Shefa's "Folders" lens: everything in the commons,
+ * sorted by kind.
  *
- * Provides the "Folders" lens (default) that organizes resources by category
- * and content type. Also manages explorer state and coordinates with the
- * LensRegistry for cross-pillar lens switching.
- *
- * Phase 1: Only the "content" resource category is populated.
- * Future categories (compute, storage, property, etc.) show placeholders.
+ * Learning content is the only resource with a data source today, so the first
+ * level is its kinds. The other categories are named in
+ * RESOURCE_CATEGORIES_NOT_HERE_YET and hold no folders, because an empty folder
+ * would say "you have none" about something nobody has counted.
  */
 
+import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 
-import { Observable, of, map, shareReplay } from 'rxjs';
+import { catchError, map, shareReplay, switchMap } from 'rxjs/operators';
+
+import { forkJoin, Observable, of, throwError } from 'rxjs';
 
 import { LensRegistryService } from '@app/elohim/services/lens-registry.service';
-import { ContentService } from '@app/lamad/services/content.service';
+import { StorageApiService } from '@app/elohim/services/storage-api.service';
+import { readList } from '@app/elohim/utils/list-answer';
+
+import { HouseholdDevicesService } from './household-devices.service';
 
 import type {
   ExplorerBreadcrumb,
@@ -22,205 +27,263 @@ import type {
   LensProvider,
   ResourceCategory,
 } from '../models/resource-explorer.model';
-import type { ContentType } from '@app/lamad/models/content-node.model';
+import type { StewardshipAllocationView } from '@elohim/storage-client/generated';
 
-/** Helper: convert folder title to a URL-safe key */
-function folderKey(title: string): string {
-  return title.toLowerCase().replace(/\s+/g, '-');
+/** The part of a content record the explorer shows. */
+interface Entry {
+  id: string;
+  title: string;
+  description?: string | null;
+  contentType: string;
 }
 
-/**
- * Content type groupings for the folders lens.
- * Maps a display folder to the content types it contains.
- */
-export const CONTENT_TYPE_FOLDERS: { title: string; icon: string; types: ContentType[] }[] = [
+/** What a household has agreed to look after. */
+export interface HouseholdCare {
+  householdId: string;
+  items: {
+    contentId: string;
+    /** Null when the item is not among those this person can read. */
+    title: string | null;
+    /** The household's part of the stewardship, from 0 to 1. */
+    share: number;
+  }[];
+}
+
+interface KindFolder {
+  key: string;
+  title: string;
+  /** Material Symbols or concept name for <elohim-icon>. */
+  icon: string;
+  /** What is inside, in one plain line. */
+  about: string;
+  types: string[];
+}
+
+const KIND_FOLDERS: KindFolder[] = [
   {
+    key: 'articles',
     title: 'Articles',
     icon: 'article',
-    types: ['concept', 'epic', 'article', 'reference', 'example'],
+    about: 'Things to read: articles, concepts, references and longer stories.',
+    types: ['concept', 'epic', 'article', 'reference', 'example', 'feature'],
   },
-  { title: 'Assessments', icon: 'quiz', types: ['assessment'] },
-  { title: 'Collectives', icon: 'community', types: ['collective'] },
-  { title: 'Scenarios', icon: 'checklist', types: ['scenario'] },
-  { title: 'People', icon: 'people', types: ['human', 'role'] },
   {
-    title: 'Activities',
-    icon: 'directions_run',
-    types: ['exercise', 'reflection', 'discussion'],
+    key: 'media',
+    title: 'Books, films and audio',
+    icon: 'movie',
+    about: 'Longer things to read, watch or listen to.',
+    types: ['book', 'book-chapter', 'video', 'audio', 'documentary', 'podcast'],
   },
-  { title: 'Courses', icon: 'school', types: ['lesson', 'path'] },
+  {
+    key: 'courses',
+    title: 'Courses',
+    icon: 'learning',
+    about: 'Lessons and learning paths to follow step by step.',
+    types: ['lesson', 'path'],
+  },
+  {
+    key: 'assessments',
+    title: 'Assessments',
+    icon: 'quiz',
+    about: 'Questions to check what you know, or to learn about yourself.',
+    types: ['assessment', 'quiz', 'discovery-assessment'],
+  },
+  {
+    key: 'activities',
+    title: 'Activities',
+    icon: 'exercise',
+    about: 'Exercises, reflections and discussions to do.',
+    types: ['exercise', 'reflection', 'discussion', 'activity', 'practice', 'simulation'],
+  },
+  {
+    key: 'scenarios',
+    title: 'Scenarios',
+    icon: 'checklist',
+    about: 'Worked examples of how something should go.',
+    types: ['scenario'],
+  },
+  {
+    key: 'people',
+    title: 'People',
+    icon: 'person',
+    about: 'People, and the roles they take on.',
+    types: ['human', 'role', 'contributor'],
+  },
+  {
+    key: 'collectives',
+    title: 'Collectives',
+    icon: 'community',
+    about: 'Households, neighborhoods and organizations.',
+    types: ['collective', 'community'],
+  },
+  {
+    key: 'apps',
+    title: 'Apps',
+    icon: 'desktop_windows',
+    about: 'Programs you can open here.',
+    types: ['application'],
+  },
 ];
 
-/**
- * Resource category folders for the top level.
- * Phase 1: only "Content" is populated.
- */
-const RESOURCE_CATEGORY_FOLDERS: {
-  category: ResourceCategory;
-  title: string;
-  icon: string;
-}[] = [
-  { category: 'content', title: 'Content', icon: 'library_books' },
-  { category: 'compute', title: 'Compute', icon: 'memory' },
-  { category: 'storage', title: 'Storage', icon: 'cloud' },
-  { category: 'property', title: 'Property', icon: 'real_estate_agent' },
-  { category: 'energy', title: 'Energy', icon: 'bolt' },
-  { category: 'knowledge', title: 'Knowledge', icon: 'school' },
-  { category: 'financial', title: 'Financial', icon: 'account_balance' },
+/** Holds every kind no folder above names, so nothing in the commons is out of reach. */
+const OTHER_FOLDER: KindFolder = {
+  key: 'other',
+  title: 'Everything else',
+  icon: 'folder_open',
+  about: 'Kinds of content that have no folder of their own.',
+  types: [],
+};
+
+/** Categories the explorer cannot hold yet, by the name a person would use. */
+export const RESOURCE_CATEGORIES_NOT_HERE_YET: { category: ResourceCategory; title: string }[] = [
+  { category: 'compute', title: 'Computing power' },
+  { category: 'storage', title: 'Storage' },
+  { category: 'property', title: 'Property' },
+  { category: 'energy', title: 'Energy' },
+  { category: 'knowledge', title: 'Knowledge' },
+  { category: 'financial', title: 'Money' },
 ];
+
+const ROOT: ExplorerBreadcrumb = { id: null, title: 'Resources' };
+const KIND_PREFIX = 'type:';
+const CONTENT_FOLDER = 'category:content';
+
+/** How long one reading of the commons serves the moves from folder to folder. */
+const FRESH_MS = 5 * 60_000;
+
+function folderFor(contentType: string): KindFolder {
+  return KIND_FOLDERS.find(f => f.types.includes(contentType)) ?? OTHER_FOLDER;
+}
+
+function folderAt(folderId: string): KindFolder | undefined {
+  if (!folderId.startsWith(KIND_PREFIX)) return undefined;
+  const key = folderId.slice(KIND_PREFIX.length);
+  return [...KIND_FOLDERS, OTHER_FOLDER].find(f => f.key === key);
+}
 
 @Injectable({ providedIn: 'root' })
 export class ResourceExplorerService implements LensProvider {
   private readonly lensRegistry = inject(LensRegistryService);
-  private readonly contentService = inject(ContentService);
+  private readonly storageApi = inject(StorageApiService);
+  private readonly http = inject(HttpClient);
+  private readonly households = inject(HouseholdDevicesService);
 
   readonly type = 'folders';
-  readonly label = 'Folders';
+  readonly label = 'By kind';
   readonly icon = 'folder';
-  readonly description = 'Browse resources by category and content type';
-  readonly appliesTo: ResourceCategory[] = [
-    'content',
-    'compute',
-    'storage',
-    'property',
-    'energy',
-    'knowledge',
-    'financial',
-  ];
+  readonly description = 'Browse the commons by kind of content';
+  readonly appliesTo: ResourceCategory[] = ['content'];
 
-  private treeCache$: Observable<ExplorerNode[]> | null = null;
+  private reading: { at: number; entries$: Observable<Entry[]> } | null = null;
 
   constructor() {
     // Self-register with the lens registry
     this.lensRegistry.register(this);
   }
 
+  /** The kinds that hold something, each with how many. Fails when the commons cannot be read. */
   getTree(): Observable<ExplorerNode[]> {
-    this.treeCache$ ??= this.buildRootTree().pipe(shareReplay(1));
-    return this.treeCache$;
-  }
-
-  getChildren(folderId: string): Observable<ExplorerNode[]> {
-    // Root category folder -> content type sub-folders
-    if (folderId.startsWith('category:')) {
-      const category = folderId.replace('category:', '') as ResourceCategory;
-      if (category === 'content') {
-        return this.buildContentTypeFolders();
-      }
-      // Future categories return empty
-      return of([]);
-    }
-
-    // Content type folder -> individual content nodes
-    if (folderId.startsWith('type:')) {
-      const typeKey = folderId.replace('type:', '');
-      const folder = CONTENT_TYPE_FOLDERS.find(f => folderKey(f.title) === typeKey);
-      if (folder) {
-        return this.buildContentFilesForTypes(folderId, folder.types);
-      }
-      return of([]);
-    }
-
-    return of([]);
-  }
-
-  getBreadcrumbs(nodeId: string): Observable<ExplorerBreadcrumb[]> {
-    const crumbs: ExplorerBreadcrumb[] = [{ id: null, title: 'My Resources' }];
-
-    if (nodeId.startsWith('category:')) {
-      const category = nodeId.replace('category:', '');
-      const catFolder = RESOURCE_CATEGORY_FOLDERS.find(f => f.category === category);
-      crumbs.push({ id: nodeId, title: catFolder?.title ?? category });
-      return of(crumbs);
-    }
-
-    if (nodeId.startsWith('type:')) {
-      crumbs.push({ id: 'category:content', title: 'Content' });
-      const typeKey = nodeId.replace('type:', '');
-      const typeFolder = CONTENT_TYPE_FOLDERS.find(f => folderKey(f.title) === typeKey);
-      crumbs.push({ id: nodeId, title: typeFolder?.title ?? typeKey });
-      return of(crumbs);
-    }
-
-    return of(crumbs);
-  }
-
-  /** Invalidate cached tree (call when content changes) */
-  invalidateCache(): void {
-    this.treeCache$ = null;
-  }
-
-  private buildRootTree(): Observable<ExplorerNode[]> {
-    return this.contentService.getAllContentTypes().pipe(
-      map(raw => {
-        const availableTypes = Array.isArray(raw) ? raw : [];
-        return RESOURCE_CATEGORY_FOLDERS.map((cat, index) => {
-          const hasContent = cat.category === 'content' && availableTypes.length > 0;
-          return {
-            id: `category:${cat.category}`,
-            title: cat.title,
+    return this.entries().pipe(
+      map(entries => {
+        const counts = new Map<string, number>();
+        for (const entry of entries) {
+          const { key } = folderFor(entry.contentType);
+          counts.set(key, (counts.get(key) ?? 0) + 1);
+        }
+        return [...KIND_FOLDERS, OTHER_FOLDER]
+          .filter(folder => counts.has(folder.key))
+          .map((folder, order) => ({
+            id: `${KIND_PREFIX}${folder.key}`,
+            title: folder.title,
+            description: folder.about,
             nodeType: 'folder' as const,
-            folderLevel: 'category' as const,
-            resourceCategory: cat.category,
+            folderLevel: 'type' as const,
+            resourceCategory: 'content' as const,
             parentId: null,
-            childIds: hasContent ? CONTENT_TYPE_FOLDERS.map(f => `type:${folderKey(f.title)}`) : [],
-            itemCount: hasContent ? availableTypes.length : 0,
-            icon: cat.icon,
-            order: index,
-          };
-        });
+            childIds: [],
+            itemCount: counts.get(folder.key) ?? 0,
+            icon: folder.icon,
+            order,
+          }));
       })
     );
   }
 
-  private buildContentTypeFolders(): Observable<ExplorerNode[]> {
-    return this.contentService.getAllContentTypes().pipe(
-      map(availableTypes => {
-        const safe = Array.isArray(availableTypes) ? availableTypes : [];
-        const typeSet = new Set(safe);
-        return CONTENT_TYPE_FOLDERS.filter(folder => folder.types.some(t => typeSet.has(t))).map(
-          (folder, index) => ({
-            id: `type:${folderKey(folder.title)}`,
-            title: folder.title,
-            nodeType: 'folder' as const,
-            folderLevel: 'type' as const,
+  /** What a folder holds. Empty for a folder this lens does not have. */
+  getChildren(folderId: string): Observable<ExplorerNode[]> {
+    // Earlier addresses named content as a folder of its own. It is the first level now.
+    if (folderId === CONTENT_FOLDER) return this.getTree();
+
+    const folder = folderAt(folderId);
+    if (!folder) return of([]);
+    return this.entries().pipe(
+      map(entries =>
+        entries
+          .filter(entry => folderFor(entry.contentType) === folder)
+          .map((entry, order) => ({
+            id: `file:${entry.id}`,
+            title: entry.title || 'Untitled',
+            description: entry.description ?? '',
+            nodeType: 'file' as const,
             resourceCategory: 'content' as const,
-            parentId: 'category:content',
+            resourceId: entry.id,
+            contentType: entry.contentType,
+            parentId: folderId,
             childIds: [],
             itemCount: 0,
             icon: folder.icon,
-            order: index,
+            order,
+          }))
+      )
+    );
+  }
+
+  /** The way back from a folder. Only the root for a folder this lens does not have. */
+  getBreadcrumbs(nodeId: string): Observable<ExplorerBreadcrumb[]> {
+    const folder = folderAt(nodeId);
+    return of(folder ? [ROOT, { id: nodeId, title: folder.title }] : [ROOT]);
+  }
+
+  /** What this person's household looks after, or null when they are in no household. */
+  getHouseholdCare(humanId: string): Observable<HouseholdCare | null> {
+    return this.households.resolveHouseholdId(humanId).pipe(
+      switchMap(householdId => {
+        if (!householdId) return of(null);
+        const held = `/api/v1/households/${encodeURIComponent(householdId)}/stewardship-allocations`;
+        return forkJoin([this.http.get<unknown>(held), this.entries()]).pipe(
+          map(([answer, entries]) => {
+            const titles = new Map(entries.map(entry => [entry.id, entry.title]));
+            return {
+              householdId,
+              items: readList<StewardshipAllocationView>(answer).map(allocation => ({
+                contentId: allocation.contentId,
+                title: titles.get(allocation.contentId) ?? null,
+                share: allocation.allocationRatio,
+              })),
+            };
           })
         );
       })
     );
   }
 
-  private buildContentFilesForTypes(
-    parentId: string,
-    types: ContentType[]
-  ): Observable<ExplorerNode[]> {
-    return this.contentService.searchContent('').pipe(
-      map(entries => {
-        const safe = Array.isArray(entries) ? entries : [];
-        const typeSet = new Set<string>(types);
-        return safe
-          .filter(entry => typeSet.has(entry.contentType))
-          .map((entry, index) => ({
-            id: `file:${entry.id}`,
-            title: entry.title || entry.id,
-            description: String(entry.description ?? ''),
-            nodeType: 'file' as const,
-            resourceCategory: 'content' as const,
-            resourceId: entry.id,
-            contentType: entry.contentType,
-            parentId,
-            childIds: [],
-            itemCount: 0,
-            icon: entry.contentType === 'collective' ? 'community' : 'description',
-            order: index,
-          }));
-      })
-    );
+  /** Read the commons again on the next request (call when content changes). */
+  invalidateCache(): void {
+    this.reading = null;
+  }
+
+  private entries(): Observable<Entry[]> {
+    if (!this.reading || Date.now() - this.reading.at > FRESH_MS) {
+      const entries$ = this.storageApi.getContents().pipe(
+        catchError((error: unknown) => {
+          // A failed read is never kept: the next request asks again.
+          this.reading = null;
+          return throwError(() => error);
+        }),
+        shareReplay(1)
+      );
+      this.reading = { at: Date.now(), entries$ };
+    }
+    return this.reading.entries$;
   }
 }

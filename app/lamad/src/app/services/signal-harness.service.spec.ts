@@ -70,6 +70,15 @@ describe('SignalHarnessService — EPR write-through path (Task C.3)', () => {
     expect(economicEvents.createEconomicEvent).toHaveBeenCalledTimes(1);
   });
 
+  it('sends nothing for a visitor, whose id names a browser session', async () => {
+    agentService.getCurrentAgentId.mockReturnValue('session-mj0abc-x1y2z3');
+
+    await harness.onRendererComplete(node, event);
+
+    expect(signalEmit.tryEmit).not.toHaveBeenCalled();
+    expect(economicEvents.createEconomicEvent).not.toHaveBeenCalled();
+  });
+
   it('throws on non-503 errors from signal-emit', async () => {
     const err: SignalEmitResult = {
       status: 'error',

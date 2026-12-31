@@ -1,371 +1,179 @@
-<!-- Shefa Dashboard - Custodian Metrics & Health -->
-<div class="shefa-dashboard">
-  <!-- Header -->
-  <div class="dashboard-header">
-    <div class="header-left">
-      <h1>
-        <elohim-icon name="amounts"></elohim-icon>
-        Shefa Dashboard
-      </h1>
-      <p>Network Health & Custodian Metrics</p>
-    </div>
-    <div class="header-right">
-      <button type="button" class="btn-refresh" (click)="refreshData()" title="Refresh data">
-        <elohim-icon name="refresh"></elohim-icon>
-        Refresh
-      </button>
-    </div>
-  </div>
+<elohim-page-header>
+  <h1 slot="heading">Network health</h1>
+  <p slot="purpose">How the households that keep content for each other are doing.</p>
+  <button slot="actions" type="button" [disabled]="refreshing()" (click)="refreshData()">
+    <elohim-icon name="refresh"></elohim-icon>
+    {{ refreshing() ? 'Refreshing' : 'Refresh' }}
+  </button>
+</elohim-page-header>
 
-  <!-- Network Overview Cards -->
-  <div class="overview-cards">
-    <div class="card metric-card">
-      <div class="metric-label">Healthy Custodians</div>
-      <div class="metric-value">{{ healthyCustodians() }} / {{ totalCustodians() }}</div>
-      <div class="metric-bar">
-        <div
-          class="metric-fill"
-          [style.width.%]="(healthyCustodians() / totalCustodians()) * 100"
-        ></div>
+@if (metricsState() !== 'loaded') {
+  <elohim-state-panel [attr.state]="metricsState()" (retry)="loadData()">
+    <h2 slot="heading">
+      {{
+        metricsState() === 'loading'
+          ? 'Asking the stewards how they are'
+          : "We couldn't load what the stewards report"
+      }}
+    </h2>
+    @if (metricsState() === 'could-not-load') {
+      <p>This says nothing about how they are doing: the node did not answer.</p>
+    }
+  </elohim-state-panel>
+} @else if (allMetrics().length === 0) {
+  <elohim-state-panel state="empty">
+    <h2 slot="heading">No steward has reported yet</h2>
+    <p>A steward is a device that keeps content for others and says how it is doing.</p>
+  </elohim-state-panel>
+} @else {
+  <elohim-card-grid surface role="list" style="--elohim-card-grid-min: 13rem">
+    @for (measure of togetherMeasured(); track measure.label) {
+      <div role="listitem" class="stat">
+        <span class="stat-label">{{ measure.label }}</span>
+        <span class="stat-value">{{ measure.value }}</span>
       </div>
-    </div>
+    }
+  </elohim-card-grid>
+  <p class="note">
+    {{ togetherUnmeasured() }}
+    A dependable steward was reachable at least 95% of the time.
+    @if (updatedAt(); as at) {
+      <span role="status">Updated at {{ at | date: 'shortTime' }}.</span>
+    }
+  </p>
+}
 
-    <div class="card metric-card">
-      <div class="metric-label">Network Uptime</div>
-      <div class="metric-value">{{ networkUptime() | number: '1.1-1' }}%</div>
-      <div class="metric-status" [ngClass]="getHealthClass(networkUptime())">
-        {{ getHealthLabel(networkUptime()) }}
-      </div>
-    </div>
+<app-signals-card class="part"></app-signals-card>
 
-    <div class="card metric-card">
-      <div class="metric-label">Avg Response Time</div>
-      <div class="metric-value">{{ avgResponseTime() }}ms</div>
-      <div class="metric-description">p95 latency</div>
-    </div>
-
-    <div class="card metric-card">
-      <div class="metric-label">Active Commitments</div>
-      <div class="metric-value">{{ totalCommitments() }}</div>
-      <div class="metric-description">replications running</div>
-    </div>
-
-    <div class="card metric-card">
-      <div class="metric-label">Total Storage</div>
-      <div class="metric-value">{{ totalStorage() }}</div>
-      <div class="metric-description">in use</div>
-    </div>
-
-    <div class="card metric-card">
-      <div class="metric-label">Total Bandwidth</div>
-      <div class="metric-value">{{ totalBandwidth() }}Mbps</div>
-      <div class="metric-description">declared capacity</div>
-    </div>
-  </div>
-
-  <!-- Signals Card: placement-gap-based economic signals -->
-  <app-signals-card></app-signals-card>
-
-  <!-- Tabs Navigation -->
-  <div class="tabs-navigation">
+<elohim-subnav label="Show" tabs class="part">
+  @for (tab of tabs; track tab.id) {
     <button
       type="button"
-      [class.active]="activeTab() === 'network-health'"
-      (click)="setActiveTab('network-health')"
-      class="tab-button"
-      data-testid="tab-network-health"
+      role="tab"
+      [id]="'tab-' + tab.id"
+      [attr.data-testid]="tab.testid"
+      [attr.aria-selected]="activeTab() === tab.id"
+      [attr.aria-controls]="activeTab() === tab.id ? 'network-panel' : null"
+      (click)="setActiveTab(tab.id)"
     >
-      <elohim-icon name="monitor_heart"></elohim-icon>
-      Network Health
+      {{ tab.label }}
+      @if (tab.id === 'alerts' && alerts().length > 0) {
+        ({{ alerts().length }})
+      }
     </button>
-    <button
-      type="button"
-      [class.active]="activeTab() === 'overview'"
-      (click)="setActiveTab('overview')"
-      class="tab-button"
-    >
-      <elohim-icon name="show_chart"></elohim-icon>
-      Overview
-    </button>
-    <button
-      type="button"
-      [class.active]="activeTab() === 'custodians'"
-      (click)="setActiveTab('custodians')"
-      class="tab-button"
-    >
-      <elohim-icon name="link"></elohim-icon>
-      Custodians ({{ totalCustodians() }})
-    </button>
-    <button
-      type="button"
-      [class.active]="activeTab() === 'alerts'"
-      (click)="setActiveTab('alerts')"
-      class="tab-button"
-    >
-      <elohim-icon name="warning"></elohim-icon>
-      Alerts ({{ alerts().length }})
-    </button>
-    <button
-      type="button"
-      [class.active]="activeTab() === 'performance'"
-      (click)="setActiveTab('performance')"
-      class="tab-button"
-    >
-      <elohim-icon name="amounts"></elohim-icon>
-      Performance
-    </button>
-  </div>
+  }
+</elohim-subnav>
 
-  <!-- Network Health Tab -->
-  <div *ngIf="activeTab() === 'network-health'" class="tab-content">
-    <app-network-health-tab></app-network-health-tab>
-  </div>
+<div
+  class="panel"
+  id="network-panel"
+  role="tabpanel"
+  tabindex="0"
+  [attr.aria-labelledby]="'tab-' + activeTab()"
+>
+  @switch (activeTab()) {
+    @case ('network-health') {
+      <app-network-health-tab></app-network-health-tab>
+    }
 
-  <!-- Overview Tab -->
-  <div *ngIf="activeTab() === 'overview'" class="tab-content">
-    <!-- Top Performers Sections -->
-    <div class="performers-grid">
-      <!-- Top by Health -->
-      <div class="card performers-card">
-        <h3>
-          <elohim-icon name="recognition"></elohim-icon>
-          Most Reliable
-        </h3>
-        <div class="performers-list">
-          <div *ngFor="let c of topByHealth()" class="performer-item">
-            <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
-            <div class="performer-metric">
-              <span class="metric-label">Uptime:</span>
-              <span class="metric-value" [ngClass]="getHealthClass(c.health.uptimePercent)">
-                {{ c.health.uptimePercent | number: '1.1-1' }}%
-              </span>
+    @case ('stewards') {
+      @if (metricsState() !== 'loaded') {
+        <elohim-state-panel [attr.state]="metricsState()" (retry)="loadData()"></elohim-state-panel>
+      } @else if (stewards().length === 0) {
+        <elohim-state-panel state="empty">
+          <h2 slot="heading">No steward has reported yet</h2>
+        </elohim-state-panel>
+      } @else {
+        @if (canRank()) {
+          <label class="sort">
+            First
+            <select (change)="onSortByChange($event)">
+              <option value="uptime">Reachable the most</option>
+              <option value="speed">Quickest to answer</option>
+              <option value="reputation">Best reputation</option>
+            </select>
+          </label>
+        }
+        <elohim-card-grid surface role="list" style="--elohim-card-grid-min: 18rem">
+          @for (steward of stewards(); track steward.id) {
+            <div role="listitem" class="steward" data-testid="steward-card">
+              <h2>
+                <elohim-icon name="stewardship"></elohim-icon>
+                An unnamed steward
+              </h2>
+              <p>{{ steward.answering ? 'Answering' : 'Not answering' }}</p>
+              @if (steward.room; as room) {
+                <app-amount-bar
+                  label="Room"
+                  [amount]="room.amount"
+                  [percent]="room.percent"
+                  [tone]="room.percent > 90 ? 'caution' : 'plain'"
+                ></app-amount-bar>
+              }
+              <dl>
+                @for (measure of steward.measured; track measure.label) {
+                  <dt>{{ measure.label }}</dt>
+                  <dd>{{ measure.value }}</dd>
+                }
+              </dl>
+              @if (steward.unmeasured) {
+                <p class="muted">{{ steward.unmeasured }}</p>
+              }
+              <details>
+                <summary>Details</summary>
+                <p class="muted">Its key on the network</p>
+                <p class="key">{{ steward.id }}</p>
+              </details>
             </div>
-          </div>
-        </div>
-      </div>
+          }
+        </elohim-card-grid>
+      }
+    }
 
-      <!-- Top by Speed -->
-      <div class="card performers-card">
-        <h3>
-          <elohim-icon name="bolt"></elohim-icon>
-          Fastest
-        </h3>
-        <div class="performers-list">
-          <div *ngFor="let c of topBySpeed()" class="performer-item">
-            <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
-            <div class="performer-metric">
-              <span class="metric-label">p95:</span>
-              <span class="metric-value">{{ c.health.responseTimeP95Ms }}ms</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Top by Reputation -->
-      <div class="card performers-card">
-        <h3>
-          <elohim-icon name="star"></elohim-icon>
-          Best Reputation
-        </h3>
-        <div class="performers-list">
-          <div *ngFor="let c of topByReputation()" class="performer-item">
-            <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
-            <div class="performer-metric">
-              <span class="metric-label">Score:</span>
-              <span class="metric-value">
-                {{ c.reputation.reputationScore | number: '1.0-0' }}/100
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Recommendations -->
-    <div class="card recommendations-card" *ngIf="recommendations().length > 0">
-      <h3>
-        <elohim-icon name="insight"></elohim-icon>
-        Recommendations
-      </h3>
-      <div class="recommendations-list">
-        <div *ngFor="let rec of recommendations().slice(0, 5)" class="recommendation-item">
-          <div class="rec-category">{{ rec.category }}</div>
-          <div class="rec-opportunity">{{ rec.opportunity }}</div>
-          <div *ngIf="rec.potentialRevenue" class="rec-revenue">
-            <elohim-icon name="toll"></elohim-icon>
-            Potential: ${{ rec.potentialRevenue | number: '1.0-0' }}/month
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Custodians Tab -->
-  <div *ngIf="activeTab() === 'custodians'" class="tab-content">
-    <!-- Filters and Sort -->
-    <div class="filters-bar">
-      <div class="filter-group">
-        <label for="tier-filter">Filter by Tier:</label>
-        <select id="tier-filter" (change)="onTierFilterChange($event)" class="filter-select">
-          <option value="all">All Tiers</option>
-          <option value="1">Caretaker</option>
-          <option value="2">Curator</option>
-          <option value="3">Expert</option>
-          <option value="4">Pioneer</option>
-        </select>
-      </div>
-
-      <div class="filter-group">
-        <label for="sort-filter">Sort by:</label>
-        <select id="sort-filter" (change)="onSortByChange($event)" class="filter-select">
-          <option value="health">Health</option>
-          <option value="reputation">Reputation</option>
-          <option value="capacity">Capacity</option>
-          <option value="earnings">Earnings</option>
-        </select>
-      </div>
-    </div>
-
-    <!-- Custodians Table -->
-    <div class="card">
-      <table class="custodians-table">
-        <thead>
-          <tr>
-            <th>Custodian ID</th>
-            <th>Tier</th>
-            <th>Uptime</th>
-            <th>Response Time</th>
-            <th>Storage</th>
-            <th>Bandwidth</th>
-            <th>Reputation</th>
-            <th>Earnings</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr *ngFor="let c of filteredCustodians()" class="custodian-row">
-            <td class="custodian-id">{{ c.custodianId.slice(0, 16) }}...</td>
-            <td class="tier-badge" [attr.data-tier]="c.economic.stewardTier">
-              {{ getTierLabel(c.economic.stewardTier) }}
-            </td>
-            <td [class]="getHealthClass(c.health.uptimePercent)">
-              {{ c.health.uptimePercent | number: '1.1-1' }}%
-            </td>
-            <td>{{ c.health.responseTimeP95Ms }}ms</td>
-            <td>
-              {{ c.storage.usedBytes / 1024 / 1024 / 1024 | number: '1.0-0' }}GB /
-              {{ c.storage.totalCapacityBytes / 1024 / 1024 / 1024 | number: '1.0-0' }}GB
-            </td>
-            <td>
-              {{ c.bandwidth.currentUsageMbps | number: '1.0-0' }}/
-              {{ c.bandwidth.declaredMbps | number: '1.0-0' }} Mbps
-            </td>
-            <td class="reputation-score">
-              {{ c.reputation.reputationScore | number: '1.0-0' }}/100
-            </td>
-            <td class="earnings">${{ c.economic.monthlyEarnings | number: '1.0-2' }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <!-- Alerts Tab -->
-  <div *ngIf="activeTab() === 'alerts'" class="tab-content">
-    <div *ngIf="alerts().length === 0" class="no-alerts">
-      <p>
-        <elohim-icon name="check_circle"></elohim-icon>
-        No alerts - network is healthy!
-      </p>
-    </div>
-
-    <div *ngIf="alerts().length > 0" class="alerts-list">
-      <div
-        *ngFor="let alert of alerts()"
-        class="card alert-card"
-        [attr.data-severity]="alert.severity"
-      >
-        <div class="alert-header">
-          <span class="alert-icon">
-            <elohim-icon [attr.name]="getAlertIcon(alert.severity)"></elohim-icon>
-          </span>
-          <span class="alert-severity" [attr.data-severity]="alert.severity">
-            {{ alert.severity | uppercase }}
-          </span>
-          <span class="alert-category">[{{ alert.category | uppercase }}]</span>
-        </div>
-        <div class="alert-body">
-          <div class="alert-custodian">{{ alert.custodianId.slice(0, 16) }}...</div>
-          <div class="alert-message">{{ alert.message }}</div>
-          <div *ngIf="alert.suggestion" class="alert-suggestion">
-            <elohim-icon name="insight"></elohim-icon>
-            {{ alert.suggestion }}
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Performance Tab -->
-  <div *ngIf="activeTab() === 'performance'" class="tab-content">
-    <div class="performance-grid">
-      <!-- CPU Usage Distribution -->
-      <div class="card performance-card">
-        <h3>CPU Usage Distribution</h3>
-        <div class="usage-chart">
-          <div *ngFor="let c of filteredCustodians().slice(0, 10)" class="usage-bar">
-            <div class="usage-label">{{ c.custodianId.slice(0, 8) }}</div>
-            <div class="usage-bar-container">
-              <div class="usage-bar-fill" [style.width.%]="c.computation.cpuUsagePercent"></div>
-            </div>
-            <div class="usage-value">{{ c.computation.cpuUsagePercent | number: '1.0-0' }}%</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Memory Usage Distribution -->
-      <div class="card performance-card">
-        <h3>Memory Usage Distribution</h3>
-        <div class="usage-chart">
-          <div *ngFor="let c of filteredCustodians().slice(0, 10)" class="usage-bar">
-            <div class="usage-label">{{ c.custodianId.slice(0, 8) }}</div>
-            <div class="usage-bar-container">
-              <div class="usage-bar-fill" [style.width.%]="c.computation.memoryUsagePercent"></div>
-            </div>
-            <div class="usage-value">{{ c.computation.memoryUsagePercent | number: '1.0-0' }}%</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Response Time Comparison -->
-      <div class="card performance-card">
-        <h3>Response Time (p95)</h3>
-        <div class="latency-chart">
-          <div *ngFor="let c of filteredCustodians().slice(0, 10)" class="latency-bar">
-            <div class="latency-label">{{ c.custodianId.slice(0, 8) }}</div>
-            <div class="latency-bar-container">
-              <div
-                class="latency-bar-fill"
-                [style.width.%]="Math.min(100, (c.health.responseTimeP95Ms / 1000) * 100)"
-              ></div>
-            </div>
-            <div class="latency-value">{{ c.health.responseTimeP95Ms }}ms</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Storage Usage Comparison -->
-      <div class="card performance-card">
-        <h3>Storage Utilization</h3>
-        <div class="storage-chart">
-          <div *ngFor="let c of filteredCustodians().slice(0, 10)" class="storage-bar">
-            <div class="storage-label">{{ c.custodianId.slice(0, 8) }}</div>
-            <div class="storage-bar-container">
-              <div class="storage-bar-fill" [style.width.%]="c.storage.utilizationPercent"></div>
-            </div>
-            <div class="storage-value">{{ c.storage.utilizationPercent | number: '1.0-0' }}%</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
+    @case ('alerts') {
+      @if (alertsState() !== 'loaded') {
+        <elohim-state-panel [attr.state]="alertsState()" (retry)="loadData()">
+          <h2 slot="heading">
+            {{ alertsState() === 'loading' ? 'Loading alerts' : "We couldn't load the alerts" }}
+          </h2>
+        </elohim-state-panel>
+      } @else if (alerts().length === 0) {
+        <elohim-state-panel state="empty">
+          <h2 slot="heading">No alerts</h2>
+          <p>
+            @if (metricsState() === 'loaded' && allMetrics().length > 0) {
+              Nothing that {{ count(allMetrics().length, 'steward') }} reported needs attention.
+            } @else {
+              Alerts come from what stewards report, and we have no report to go on.
+            }
+          </p>
+        </elohim-state-panel>
+      } @else {
+        <ul class="alerts">
+          @for (alert of alerts(); track $index) {
+            <li [attr.data-severity]="alert.severity">
+              <elohim-icon
+                [attr.name]="alert.severity === 'critical' ? 'report' : 'warning'"
+              ></elohim-icon>
+              <div>
+                <p class="alert-words">
+                  <strong>
+                    {{ alert.severity === 'critical' ? 'Urgent' : 'Look into this' }}:
+                  </strong>
+                  {{ alertWords(alert) }}
+                </p>
+                @if (alert.suggestion) {
+                  <p>{{ alert.suggestion }}</p>
+                }
+                <details>
+                  <summary>Which steward</summary>
+                  <p class="key">{{ alert.custodianId }}</p>
+                </details>
+              </div>
+            </li>
+          }
+        </ul>
+      }
+    }
+  }
 </div>

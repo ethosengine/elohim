@@ -155,8 +155,8 @@ export class ElohimFeedbackMechanismGateway extends CapabilityAwareElement(LitEl
     }
   `;
 
-  @property() entityType = '';
-  @property() entityId = '';
+  @property({ attribute: 'entity-type' }) entityType = '';
+  @property({ attribute: 'entity-id' }) entityId = '';
   @property({ attribute: false }) selection: MechanismSelection | null = null;
   @property({ attribute: false }) accumulationStatus: AccumulationStatus | null = null;
   @property({ type: Boolean }) loading = false;

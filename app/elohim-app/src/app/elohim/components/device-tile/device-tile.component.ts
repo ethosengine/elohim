@@ -1,5 +1,15 @@
-import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  CUSTOM_ELEMENTS_SCHEMA,
+  Input,
+  signal,
+} from '@angular/core';
+
+import 'elohim-core/register';
+
+import { AmountBarComponent } from '@app/shefa/components/shared/amount-bar.component';
+import { ago, count, formatBytes } from '@app/shefa/utils/plain-words';
 
 import type { MyClusterView } from '@app/generated/my-cluster-view';
 
@@ -14,100 +24,119 @@ import type { MyClusterView } from '@app/generated/my-cluster-view';
 export type DeviceSummary = MyClusterView['devices'][number];
 export type DeviceArchetype = MyClusterView['devices'][number]['archetype'];
 
-const ARCHETYPE_LABEL: Record<DeviceArchetype, string> = {
-  node: 'Home server',
-  desktop: 'Laptop',
-  mobile: 'Phone',
-  steward: 'Steward process',
+const KIND: Partial<Record<DeviceArchetype, { label: string; icon: string }>> = {
+  node: { label: 'Home server', icon: 'dns' },
+  desktop: { label: 'Laptop', icon: 'devices' },
+  mobile: { label: 'Phone', icon: 'smartphone' },
+  steward: { label: 'Shared steward device', icon: 'stewardship' },
 };
 
+/** A newer node may name a kind this page does not know. The device is still there. */
+const ANOTHER_KIND = { label: 'Device', icon: 'devices' };
+
+let made = 0;
+
+/** One device: what it is, whether it is on, and how its room is used. */
 @Component({
   selector: 'app-device-tile',
   standalone: true,
-  imports: [CommonModule],
+  imports: [AmountBarComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
-    <div
+    <article
       class="tile"
       [class.online]="device.online"
       [class.offline]="!device.online"
-      [class.expanded]="expanded()"
       data-testid="device-tile"
-      role="button"
-      tabindex="0"
-      [attr.aria-expanded]="expanded()"
-      [attr.aria-label]="
-        archetypeLabel(device.archetype) +
-        (device.displayName ? ' (' + device.displayName + ')' : '') +
-        '. Activate to ' +
-        (expanded() ? 'collapse' : 'expand') +
-        ' device details.'
-      "
-      (click)="toggle()"
-      (keydown.enter)="toggle()"
-      (keydown.space)="toggle(); $event.preventDefault()"
     >
-      <span class="dot" data-testid="device-tile-dot"></span>
-      <span class="label" data-testid="device-tile-archetype-label">
-        {{ archetypeLabel(device.archetype)
-        }}{{ device.displayName ? ' (' + device.displayName + ')' : '' }}
-      </span>
-      @if (device.hostingCount != null) {
-        <span class="hosting" data-testid="device-tile-hosting">
-          {{ device.hostingCount }} files
+      <h3>
+        <elohim-icon [attr.name]="kind(device.archetype).icon"></elohim-icon>
+        <span data-testid="device-tile-archetype-label">
+          {{ kind(device.archetype).label }}
+          @if (device.displayName) {
+            <span class="called">{{ device.displayName }}</span>
+          }
         </span>
+      </h3>
+
+      <p class="status" data-testid="device-tile-status">
+        <span class="dot" data-testid="device-tile-dot" aria-hidden="true"></span>
+        {{ status() }}
+      </p>
+
+      @if (device.hostingCount != null) {
+        <p data-testid="device-tile-hosting">
+          Keeps {{ count(device.hostingCount, 'piece') }} of content
+        </p>
       }
-      <span class="status" data-testid="device-tile-status">
-        @if (device.online) {
-          online
-        } @else {
-          asleep · {{ staleAgo(device.freshness.staleSinceMs) }}
-        }
-      </span>
-      @if (device.compute) {
-        <section class="compute-triptych" aria-label="Compute breakdown">
-          <h4 class="compute-triptych__title">Compute</h4>
-          <dl class="compute-triptych__values">
-            <div class="compute-triptych__cell">
+
+      @if (device.storageTotalBytes) {
+        <app-amount-bar
+          label="Room"
+          [amount]="
+            formatBytes(device.storageUsedBytes) +
+            ' of ' +
+            formatBytes(device.storageTotalBytes) +
+            ' used'
+          "
+          [percent]="((device.storageUsedBytes ?? 0) / device.storageTotalBytes) * 100"
+        ></app-amount-bar>
+      }
+
+      @if (device.compute; as room) {
+        <section class="compute-triptych" aria-label="How its room is used">
+          <dl>
+            <div>
               <dt>Free</dt>
-              <dd data-testid="compute-free-bytes">{{ formatBytes(device.compute.free) }}</dd>
+              <dd data-testid="compute-free-bytes">{{ cell(room.free) }}</dd>
             </div>
-            <div class="compute-triptych__cell">
+            <div>
               <dt>Used</dt>
-              <dd data-testid="compute-used-bytes">{{ formatBytes(device.compute.used) }}</dd>
+              <dd data-testid="compute-used-bytes">{{ cell(room.used) }}</dd>
             </div>
-            <div class="compute-triptych__cell">
-              <dt>Stewarded</dt>
-              <dd data-testid="compute-stewarded-bytes">
-                {{ formatBytes(device.compute.stewarded) }}
-              </dd>
+            <div>
+              <dt>Promised to others</dt>
+              <dd data-testid="compute-stewarded-bytes">{{ cell(room.stewarded) }}</dd>
             </div>
           </dl>
+          @if (room.free === null || room.used === null || room.stewarded === null) {
+            <p class="unmeasured">A dash means it has not been measured yet.</p>
+          }
         </section>
       }
-    </div>
-    @if (expanded()) {
-      <dl class="device-detail" data-testid="device-tile-detail-panel">
-        <dt>Freshness</dt>
-        <dd data-testid="device-tile-detail-freshness">
-          {{ device.freshness.state
-          }}{{
-            device.freshness.staleSinceMs != null
-              ? ' · ' + staleAgo(device.freshness.staleSinceMs)
-              : ''
-          }}
-        </dd>
-        @if (device.hostingCount != null) {
-          <dt>Hosting</dt>
-          <dd data-testid="device-tile-detail-hosting">{{ device.hostingCount }} files</dd>
-        }
-        @if (device.projectingCount != null) {
-          <dt>Projecting</dt>
-          <dd data-testid="device-tile-detail-projecting">{{ device.projectingCount }} files</dd>
-        }
-        <dt>Peer ID</dt>
-        <dd class="peer-id" data-testid="device-tile-detail-peer-id">{{ device.peerId }}</dd>
-      </dl>
-    }
+
+      <button
+        type="button"
+        class="more"
+        data-testid="device-tile-details-toggle"
+        [attr.aria-expanded]="expanded()"
+        [attr.aria-controls]="expanded() ? detailsId : null"
+        (click)="toggle()"
+      >
+        {{ expanded() ? 'Hide details' : 'Details' }}
+      </button>
+
+      @if (expanded()) {
+        <dl class="details" data-testid="device-tile-detail-panel" [id]="detailsId">
+          <dt>Last answer</dt>
+          <dd data-testid="device-tile-detail-freshness">{{ lastAnswer() }}</dd>
+          @if (device.hostingCount != null) {
+            <dt>Keeps</dt>
+            <dd data-testid="device-tile-detail-hosting">
+              {{ count(device.hostingCount, 'piece') }}
+            </dd>
+          }
+          @if (device.projectingCount != null) {
+            <dt>Shows to visitors</dt>
+            <dd data-testid="device-tile-detail-projecting">
+              {{ count(device.projectingCount, 'piece') }}
+            </dd>
+          }
+          <dt>Address on the network</dt>
+          <dd class="address" data-testid="device-tile-detail-peer-id">{{ device.peerId }}</dd>
+        </dl>
+      }
+    </article>
   `,
   styleUrls: ['./device-tile.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -115,32 +144,37 @@ const ARCHETYPE_LABEL: Record<DeviceArchetype, string> = {
 export class DeviceTileComponent {
   @Input({ required: true }) device!: DeviceSummary;
 
+  protected readonly formatBytes = formatBytes;
+  protected readonly count = count;
   protected readonly expanded = signal(false);
+  protected readonly detailsId = `device-details-${made++}`;
 
   toggle(): void {
     this.expanded.update(v => !v);
   }
 
-  archetypeLabel(a: DeviceArchetype): string {
-    return ARCHETYPE_LABEL[a];
+  kind(a: DeviceArchetype): { label: string; icon: string } {
+    return KIND[a] ?? ANOTHER_KIND;
   }
 
-  staleAgo(ms?: number): string {
-    if (ms === undefined) return '';
-    const sec = Math.floor(ms / 1000);
-    if (sec < 60) return `${sec}s ago`;
-    const min = Math.floor(sec / 60);
-    if (min < 60) return `${min} min ago`;
-    return `${Math.floor(min / 60)} h ago`;
+  /** Whether it is on. "We cannot tell" is not the same as off. */
+  status(): string {
+    if (this.device.online) return 'Online';
+    const { state, staleSinceMs } = this.device.freshness;
+    if (state === 'unverifiable') return 'We cannot tell if it is on';
+    return staleSinceMs === undefined
+      ? 'Asleep or switched off'
+      : `Asleep or switched off, last seen ${ago(staleSinceMs)}`;
   }
 
-  formatBytes(value: string | number | null | undefined): string {
-    if (value === null || value === undefined) return '—';
-    const n = typeof value === 'number' ? value : Number(value);
-    if (!Number.isFinite(n)) return '—';
-    if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`;
-    if (n >= 1e6) return `${(n / 1e6).toFixed(1)} MB`;
-    if (n >= 1e3) return `${(n / 1e3).toFixed(1)} KB`;
-    return `${n} B`;
+  lastAnswer(): string {
+    const { state, staleSinceMs } = this.device.freshness;
+    if (staleSinceMs !== undefined) return ago(staleSinceMs);
+    return state === 'live' ? 'just now' : 'not recorded';
+  }
+
+  /** A dash stands for a size nobody measured; the tile explains it once. */
+  cell(value: number | null): string {
+    return value === null ? '—' : formatBytes(value);
   }
 }

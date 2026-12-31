@@ -29,9 +29,6 @@ export type { LamadEventType } from './event.service';
 // Attention tracking (dwell-qualified view recording, session dedup)
 export { AttentionTrackerService } from './attention-tracker.service';
 
-// Device stewardship (unified device view)
-export { DeviceStewardshipService } from './device-stewardship.service';
-
 // Resource explorer (Drive-like resource browsing)
 export { ResourceExplorerService } from './resource-explorer.service';
 

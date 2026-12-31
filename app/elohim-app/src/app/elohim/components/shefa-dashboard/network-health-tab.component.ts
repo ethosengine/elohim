@@ -1,34 +1,37 @@
 /**
  * Network Health Tab Component
  *
- * Renders P2P mesh posture metrics pulled from GET /api/v1/network/posture,
- * plus a household-grouped peer breakdown built from:
- *   - GET /api/v1/collectives (to enumerate households)
- *   - GET /api/v1/households/{id}/devices  (per-household peer vitals)
- *   - GET /api/v1/commitments?state=active (REA commitment counts per household)
- *
- * The posture summary cards are retained at top; the new grouped list lives
- * below. Gracefully degrades to an "unavailable" state when endpoints are not
- * yet deployed.
+ * How many peers answer, from GET /api/v1/network/posture, and which households
+ * they belong to, built from:
+ *   - GET /api/v1/collectives (the households and their names)
+ *   - GET /api/v1/households/{id}/devices  (the devices each one registered)
+ *   - GET /api/v1/commitments?state=active (what their devices promised to keep)
  */
 
-import { CommonModule } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import {
+  ChangeDetectionStrategy,
   Component,
-  OnInit,
-  OnDestroy,
-  inject,
-  signal,
+  computed,
   CUSTOM_ELEMENTS_SCHEMA,
+  DestroyRef,
+  inject,
+  OnInit,
+  signal,
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
-import { catchError, map, switchMap, takeUntil } from 'rxjs/operators';
+import { catchError, map, switchMap } from 'rxjs/operators';
 
-import { combineLatest, forkJoin, of, Subject } from 'rxjs';
+import { combineLatest, forkJoin, Observable, of } from 'rxjs';
+
+import 'elohim-core/register';
 
 import { CollectiveService } from '@app/qahal/services/collective.service';
+import { AmountBarComponent } from '@app/shefa/components/shared/amount-bar.component';
 import { HouseholdDevicesService } from '@app/shefa/services/household-devices.service';
+import { count } from '@app/shefa/utils/plain-words';
 
 import {
   NetworkPostureService,
@@ -38,171 +41,184 @@ import {
 import type { HouseholdDevicesView } from '@app/generated/household-devices-view';
 import type { CollectiveView } from '@elohim/storage-client/generated';
 
-// ---------------------------------------------------------------------------
-// View models
-// ---------------------------------------------------------------------------
+type Device = HouseholdDevicesView['devices'][number];
 
-export interface HouseholdPeerRow {
-  peerId: string;
-  archetype?: string;
-  lifecycleState: string;
+export interface HouseholdDeviceRow {
+  key: string;
+  /** What kind of device it is, or plain words when the record does not say. */
+  kind: string;
+  hostname: string;
+  /** "Online", "Offline", … or "Not seen yet" for a device that only registered. */
+  status: string;
+  seen: boolean;
 }
 
 export interface HouseholdGroup {
   householdId: string;
-  label: string;
-  peerCount: number;
+  name: string;
+  devices: HouseholdDeviceRow[];
   activeCommitments: number;
-  peers: HouseholdPeerRow[];
+  /** The household's devices could not be read, so none being listed says nothing. */
+  unread: boolean;
 }
 
-/** REA commitment used only for counting active commitments per household. */
+/** The part of an REA commitment that is counted here. */
 interface ReaCommitmentSummary {
   provider: string;
   state: string;
 }
 
-interface CommitmentsListResponse {
-  items: ReaCommitmentSummary[];
-  total: number;
-}
+const KIND: Record<string, string> = {
+  'home-nuc': 'Small home server',
+  'raspberry-pi': 'Raspberry Pi',
+  blade: 'Server',
+  desktop: 'Desktop computer',
+  laptop: 'Laptop',
+  mobile: 'Phone',
+  'cloud-vps': 'Rented server',
+  'family-node-base': 'Home server',
+};
 
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
+const STATUS: Record<NonNullable<Device['peer']>['status'], string> = {
+  online: 'Online',
+  degraded: 'Online, with trouble',
+  leaving: 'Leaving',
+  offline: 'Offline',
+};
+
+const isHousehold = (c: CollectiveView): boolean =>
+  c.id.startsWith('household-') || c.governanceLayer === 'household';
 
 @Component({
   selector: 'app-network-health-tab',
   standalone: true,
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
-  imports: [CommonModule],
+  imports: [DatePipe, AmountBarComponent],
   templateUrl: './network-health-tab.component.html',
   styleUrl: './network-health-tab.component.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class NetworkHealthTabComponent implements OnInit, OnDestroy {
+export class NetworkHealthTabComponent implements OnInit {
   private readonly networkPosture = inject(NetworkPostureService);
   private readonly householdDevices = inject(HouseholdDevicesService);
   private readonly collectiveService = inject(CollectiveService);
   private readonly http = inject(HttpClient);
-  private readonly destroy$ = new Subject<void>();
+  private readonly destroyRef = inject(DestroyRef);
+
+  protected readonly count = count;
 
   readonly posture = signal<NetworkPostureView | null>(null);
   readonly loading = signal(true);
 
-  /** Household-grouped peer breakdown. Null while loading; empty array when no peers. */
+  /** Every household, or null until they are read. */
   readonly householdGroups = signal<HouseholdGroup[] | null>(null);
-  readonly groupsLoading = signal(true);
+  readonly groupsState = signal<'loading' | 'could-not-load' | 'loaded'>('loading');
+
+  /** The households there is something to say about. The rest share one line. */
+  readonly withDevices = computed(() =>
+    (this.householdGroups() ?? []).filter(h => h.devices.length > 0)
+  );
+
+  /** "15 households have no device yet." and how many could not be read. */
+  readonly theRest = computed(() => {
+    const rest = (this.householdGroups() ?? []).filter(h => h.devices.length === 0);
+    const unread = rest.filter(h => h.unread).length;
+    const none = rest.length - unread;
+    const parts: string[] = [];
+    if (none > 0) {
+      parts.push(`${count(none, 'household')} ${none === 1 ? 'has' : 'have'} no device yet.`);
+    }
+    if (unread > 0) parts.push(`We couldn't load the devices of ${count(unread, 'household')}.`);
+    return parts.join(' ');
+  });
 
   ngOnInit(): void {
-    // Existing posture summary stream
+    this.load();
+  }
+
+  load(): void {
     this.networkPosture
       .get()
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(data => {
         this.posture.set(data);
         this.loading.set(false);
       });
-
-    // Household-grouped breakdown
-    this.loadHouseholdGroups();
+    this.loadHouseholds();
   }
 
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
-  }
+  private loadHouseholds(): void {
+    const households$ = this.collectiveService
+      .listCollectives({ activeOnly: true })
+      .pipe(map(collectives => collectives.filter(isHousehold)));
 
-  // -------------------------------------------------------------------------
-  // Household grouping reducer
-  // -------------------------------------------------------------------------
-
-  private loadHouseholdGroups(): void {
-    // Step 1: list all collectives and filter to households
-    const households$ = this.collectiveService.listCollectives({ activeOnly: true }).pipe(
-      map((collectives: CollectiveView[]) =>
-        collectives.filter(c => {
-          const isHouseholdById = c.id.startsWith('household-');
-          const isHouseholdByLayer = c.governanceLayer === 'household';
-          return isHouseholdById ? true : isHouseholdByLayer;
-        })
-      ),
-      catchError(() => of([] as CollectiveView[]))
-    );
-
-    // Step 2: fetch devices-per-household + active commitments in parallel
-    combineLatest([households$, this.fetchActiveCommitments()])
+    combineLatest([households$, this.commitmentsByProvider()])
       .pipe(
-        switchMap(([households, commitments]) => {
-          if (households.length === 0) {
-            return of([] as HouseholdGroup[]);
-          }
-
-          // Build commitment-count map keyed by provider agent pubkey
-          // (commitments.provider is the agent who made the commitment)
-          const commitmentsByProvider = new Map<string, number>();
-          for (const c of commitments) {
-            if (c.state === 'active') {
-              commitmentsByProvider.set(
-                c.provider,
-                (commitmentsByProvider.get(c.provider) ?? 0) + 1
-              );
-            }
-          }
-
-          // Fetch devices for each household in parallel
-          const deviceCalls = households.map(h =>
-            this.householdDevices
-              .list(h.id)
-              .pipe(
-                catchError(() => of({ householdId: h.id, devices: [] } as HouseholdDevicesView))
-              )
-          );
-
-          return forkJoin(deviceCalls).pipe(
-            map((householdViews: HouseholdDevicesView[]) =>
-              householdViews.map((hv): HouseholdGroup => {
-                const peers: HouseholdPeerRow[] = hv.devices
-                  .filter(d => d.peer !== null)
-                  .map(d => ({
-                    peerId: d.peer!.peerId,
-                    archetype: d.peer!.archetypeClass ?? undefined,
-                    lifecycleState: d.peer!.status,
-                  }));
-
-                // Sum active commitments where the provider is a peer in this household
-                const peerIds = new Set(peers.map(p => p.peerId));
-                let activeCommitments = 0;
-                for (const [provider, count] of commitmentsByProvider) {
-                  if (peerIds.has(provider)) {
-                    activeCommitments += count;
-                  }
-                }
-
-                return {
-                  householdId: hv.householdId,
-                  label: hv.householdId,
-                  peerCount: peers.length,
-                  activeCommitments,
-                  peers,
-                };
-              })
-            )
-          );
-        }),
-        catchError(() => of([] as HouseholdGroup[])),
-        takeUntil(this.destroy$)
+        switchMap(([households, promised]) =>
+          households.length === 0
+            ? of([])
+            : forkJoin(households.map(h => this.readHousehold(h, promised)))
+        ),
+        takeUntilDestroyed(this.destroyRef)
       )
-      .subscribe(groups => {
-        this.householdGroups.set(groups);
-        this.groupsLoading.set(false);
+      .subscribe({
+        next: groups => {
+          this.householdGroups.set(groups);
+          this.groupsState.set('loaded');
+        },
+        error: () => {
+          if (this.groupsState() !== 'loaded') this.groupsState.set('could-not-load');
+        },
       });
   }
 
-  private fetchActiveCommitments() {
-    return this.http.get<CommitmentsListResponse>('/api/v1/commitments?state=active').pipe(
-      map(res => res.items ?? []),
-      catchError(() => of([] as ReaCommitmentSummary[]))
+  private readHousehold(
+    { id, name }: CollectiveView,
+    promised: ReadonlyMap<string, number>
+  ): Observable<HouseholdGroup> {
+    return this.householdDevices.list(id).pipe(
+      map(({ devices }) => ({
+        householdId: id,
+        name: name || 'A household',
+        devices: devices.map(asRow),
+        activeCommitments: devices.reduce(
+          (sum, d) => sum + (d.peer ? (promised.get(d.peer.peerId) ?? 0) : 0),
+          0
+        ),
+        unread: false,
+      })),
+      catchError(() =>
+        of({
+          householdId: id,
+          name: name || 'A household',
+          devices: [],
+          activeCommitments: 0,
+          unread: true,
+        })
+      )
     );
+  }
+
+  /**
+   * How many active commitments each peer made. The node answers with a bare list;
+   * older ones wrapped it in `items`. Without an answer the count is left out.
+   */
+  private commitmentsByProvider(): Observable<ReadonlyMap<string, number>> {
+    return this.http
+      .get<
+        ReaCommitmentSummary[] | { items?: ReaCommitmentSummary[] }
+      >('/api/v1/commitments?state=active')
+      .pipe(
+        map(answer => (Array.isArray(answer) ? answer : (answer.items ?? []))),
+        catchError(() => of([])),
+        map(list => {
+          const promised = new Map<string, number>();
+          for (const { provider, state } of list) {
+            if (state === 'active') promised.set(provider, (promised.get(provider) ?? 0) + 1);
+          }
+          return promised;
+        })
+      );
   }
 
   // -------------------------------------------------------------------------
@@ -218,10 +234,19 @@ export class NetworkHealthTabComponent implements OnInit, OnDestroy {
     return `${Math.round(pressure * 100)}%`;
   }
 
-  /** CSS class for storage pressure bar fill — matches dashboard health palette */
-  pressureClass(pressure: number): string {
-    if (pressure < 0.6) return 'pressure-ok';
-    if (pressure < 0.85) return 'pressure-warning';
-    return 'pressure-critical';
+  /** How worried to be about how full the peers are. */
+  pressureTone(pressure: number): 'plain' | 'caution' | 'error' {
+    if (pressure < 0.6) return 'plain';
+    return pressure < 0.85 ? 'caution' : 'error';
   }
+}
+
+function asRow({ shape, peer }: Device): HouseholdDeviceRow {
+  return {
+    key: peer?.peerId ?? shape.nodeId,
+    kind: KIND[peer?.archetypeClass ?? shape.deviceArchetypeId] ?? 'Device',
+    hostname: shape.hostname,
+    status: peer ? STATUS[peer.status] : 'Not seen yet',
+    seen: peer?.status === 'online' || peer?.status === 'degraded',
+  };
 }

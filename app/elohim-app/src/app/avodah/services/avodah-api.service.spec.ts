@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 
+import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
 import { StorageApiService } from '../../elohim/services/storage-api.service';
 import { RequestFailure } from '../../elohim/utils/request-failure';
 import { AvodahApiService } from './avodah-api.service';
+
+const ME = { humanId: 'human-ada', agentPubKey: null, displayName: 'Ada' };
 
 const MOCK_PROJECT_VIEW = {
   id: 'proj-1',
@@ -84,7 +87,11 @@ describe('AvodahApiService', () => {
     };
 
     TestBed.configureTestingModule({
-      providers: [AvodahApiService, { provide: StorageApiService, useValue: storageSpy }],
+      providers: [
+        AvodahApiService,
+        { provide: StorageApiService, useValue: storageSpy },
+        { provide: SignedInPersonService, useValue: { require: () => ME } },
+      ],
     });
     service = TestBed.inject(AvodahApiService);
   });
@@ -124,19 +131,19 @@ describe('AvodahApiService', () => {
     });
   });
 
-  it('updateStoryStatus does NOT emit economic event for non-terminal status', async () => {
-    await service.updateStoryStatus('story-1', 'in-progress', false);
+  it('updateStoryStatus records no work by itself', async () => {
+    await service.updateStoryStatus('story-1', 'in-progress');
     expect(storageSpy.createEconomicEvent).not.toHaveBeenCalled();
   });
 
-  it('updateStoryStatus emits economic event when isTerminal=true', async () => {
-    await service.updateStoryStatus('story-1', 'done', true);
-    expect(storageSpy.updateContent).toHaveBeenCalledWith('story-1', {
-      metadata: { status: 'done' },
+  it('recordWork names the person who did it, which the node requires', async () => {
+    await service.recordWork('story-1');
+    expect(storageSpy.createEconomicEvent).toHaveBeenCalledWith({
+      action: 'work',
+      provider: ME.humanId,
+      receiver: ME.humanId,
+      contentId: 'story-1',
     });
-    expect(storageSpy.createEconomicEvent).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'work', contentId: 'story-1' })
-    );
   });
 
   it('updateStoryField patches via storageApi', async () => {

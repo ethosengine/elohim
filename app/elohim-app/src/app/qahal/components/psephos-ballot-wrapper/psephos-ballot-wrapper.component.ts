@@ -9,7 +9,9 @@
  * Governance levels 3-7 route here via the gateway's renderTarget === 'psephos'.
  */
 
-import { DecimalPipe, TitleCasePipe } from '@angular/common';
+import 'elohim-core/register';
+
+import { DecimalPipe } from '@angular/common';
 import {
   Component,
   CUSTOM_ELEMENTS_SCHEMA,
@@ -21,7 +23,12 @@ import {
   signal,
 } from '@angular/core';
 
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+
 import { GovernanceApiService } from '@elohim/service';
+
+import { plainWords, proposalKindLabel } from '../../utils/plain-words';
+import { SignInStepComponent } from '../sign-in-step/sign-in-step.component';
 
 import type {
   ProposalView,
@@ -66,112 +73,93 @@ interface PsephosBallot {
 interface BallotRecognition {
   ballots: BallotEntry[];
   reasoning?: string;
-  humanId?: string;
 }
 
 @Component({
   selector: 'app-psephos-ballot-wrapper',
   standalone: true,
-  imports: [DecimalPipe, TitleCasePipe],
+  imports: [DecimalPipe, SignInStepComponent],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
-    @if (loading()) {
-      <div class="ballot-loading">Loading ballot options...</div>
-    } @else if (tallyResult()) {
-      <div class="ballot-results">
-        <h4>Results: {{ tallyResult()!.mechanism }}</h4>
-        <div class="results-summary">
-          {{ tallyResult()!.recommendation | titlecase }} &mdash;
-          {{ tallyResult()!.totalVoters }} voters
-        </div>
-        @for (result of tallyResult()!.optionResults; track result.optionId) {
-          <div class="option-result">
-            <span class="label">{{ result.label }}</span>
-            <span class="percentage">{{ result.percentage | number: '1.0-1' }}%</span>
-            <div class="bar" [style.width.%]="result.percentage"></div>
-          </div>
+    @if (loading() || loadFailed()) {
+      <elohim-state-panel
+        compact
+        [attr.state]="loading() ? 'loading' : 'could-not-load'"
+        (retry)="loadOptions(proposal().id)"
+      >
+        <h2 slot="heading">
+          {{ loading() ? 'Gathering the choices' : 'We couldn't load the choices' }}
+        </h2>
+      </elohim-state-panel>
+    } @else if (tallyResult(); as tally) {
+      <h2>{{ proposal().title }}</h2>
+      <p>
+        {{ plainWords(tally.recommendation) }}.
+        {{ tally.totalVoters === 1 ? '1 person has' : tally.totalVoters + ' people have' }} voted.
+      </p>
+      <ul>
+        @for (result of tally.optionResults; track result.optionId) {
+          <li>
+            <span>{{ result.label }}</span>
+            <progress
+              [value]="result.percentage"
+              max="100"
+              [attr.aria-label]="result.label"
+            ></progress>
+            <span>{{ result.percentage | number: '1.0-0' }}%</span>
+          </li>
         }
-      </div>
+      </ul>
     } @else {
-      <div class="ballot-container">
-        <h4>{{ proposal().title }}</h4>
-        <p class="mechanism-badge">{{ mechanism() }}</p>
+      <h2>{{ proposal().title }}</h2>
+      <p>{{ proposalKindLabel(mechanism()) }}</p>
+      @if (me.isSignedIn()) {
         <app-psephos-ballot [ballot]="ballot()" (recognized)="onRecognized($any($event))" />
-      </div>
+        @if (error()) {
+          <p class="problem" role="alert">{{ error() }}</p>
+        }
+      } @else {
+        <app-sign-in-step [compact]="true" heading="Sign in to vote" />
+      }
     }
   `,
   styles: `
     :host {
-      display: block;
+      display: grid;
+      gap: var(--el-space-xs);
     }
 
-    .ballot-loading {
-      display: flex;
+    h2,
+    p,
+    ul {
+      margin: 0;
+      padding: 0;
+    }
+
+    h2 {
+      font-size: 1.125rem;
+    }
+
+    ul {
+      display: grid;
+      gap: var(--el-space-2xs);
+      list-style: none;
+    }
+
+    li {
+      display: grid;
+      grid-template-columns: minmax(6rem, 1fr) 1fr 3rem;
       align-items: center;
-      justify-content: center;
-      padding: 1rem;
-      font-size: 0.875rem;
-      color: var(--text-secondary, #999);
+      gap: var(--el-space-xs);
     }
 
-    .ballot-container h4 {
-      margin: 0 0 0.5rem;
-      font-size: 1rem;
-      font-weight: 600;
+    progress {
+      inline-size: 100%;
+      accent-color: var(--el-action);
     }
 
-    .mechanism-badge {
-      display: inline-block;
-      margin: 0 0 1rem;
-      padding: 0.125rem 0.5rem;
-      font-size: 0.75rem;
-      font-weight: 500;
-      text-transform: capitalize;
-      color: var(--text-on-primary, #fff);
-      background: var(--primary, #6366f1);
-      border-radius: 9999px;
-    }
-
-    .ballot-results h4 {
-      margin: 0 0 0.5rem;
-      font-size: 1rem;
-      font-weight: 600;
-    }
-
-    .results-summary {
-      margin-bottom: 0.75rem;
-      font-size: 0.875rem;
-      color: var(--text-secondary, #666);
-    }
-
-    .option-result {
-      position: relative;
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-      padding: 0.5rem 0;
-    }
-
-    .option-result .label {
-      flex: 1;
-      font-size: 0.875rem;
-    }
-
-    .option-result .percentage {
-      flex-shrink: 0;
-      font-size: 0.8125rem;
-      font-weight: 600;
-      color: var(--text-secondary, #666);
-    }
-
-    .option-result .bar {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      height: 3px;
-      background: var(--primary, #6366f1);
-      border-radius: 2px;
-      transition: width 0.3s ease;
+    .problem {
+      color: var(--el-error);
     }
   `,
 })
@@ -186,6 +174,10 @@ export class PsephosBallotWrapperComponent {
   ballotSubmitted = output<TallyResult>();
 
   private readonly governanceApi = inject(GovernanceApiService);
+  protected readonly me = inject(SignedInPersonService);
+
+  readonly plainWords = plainWords;
+  readonly proposalKindLabel = proposalKindLabel;
 
   /** Whether we are loading proposal options from the backend. */
   readonly loading = signal(true);
@@ -193,7 +185,10 @@ export class PsephosBallotWrapperComponent {
   /** Loaded proposal options. */
   private readonly options = signal<ProposalOptionView[]>([]);
 
-  /** Error message if loading or submission fails. */
+  /** The choices did not arrive, so there is nothing to vote on. */
+  readonly loadFailed = signal(false);
+
+  /** What to say when a vote was not kept. */
   readonly error = signal<string | null>(null);
 
   /** Whether a vote submission is in progress. */
@@ -252,43 +247,46 @@ export class PsephosBallotWrapperComponent {
    * Converts the BallotRecognition into a CastRankedVoteInputView and submits.
    */
   async onRecognized(event: BallotRecognition): Promise<void> {
-    const prop = this.proposal();
+    const humanId = this.me.humanId();
+    if (!humanId || this.submitting()) return;
+
+    const { id } = this.proposal();
+    const input: CastRankedVoteInputView = {
+      humanId,
+      ballots: event.ballots,
+      reasoning: event.reasoning ?? null,
+      proxyElohimId: null,
+      proxyJustification: null,
+    };
     this.submitting.set(true);
     this.error.set(null);
+    try {
+      await this.governanceApi.castRankedVotes(id, input);
+    } catch {
+      this.error.set('Your vote was not saved. Please try again.');
+      this.submitting.set(false);
+      return;
+    }
 
     try {
-      const input: CastRankedVoteInputView = {
-        humanId: event.humanId ?? '',
-        ballots: event.ballots,
-        reasoning: event.reasoning ?? null,
-        proxyElohimId: null,
-        proxyJustification: null,
-      };
-
-      await this.governanceApi.castRankedVotes(prop.id, input);
-
-      // Load and display tally results
-      const tally = await this.governanceApi.getTally(prop.id);
+      const tally = await this.governanceApi.getTally(id);
       this.tallyResult.set(tally);
       this.ballotSubmitted.emit(tally);
-    } catch (err) {
-      this.error.set('Failed to submit ballot. Please try again.');
-      console.error('[PsephosBallotWrapper] Vote submission failed:', err);
+    } catch {
+      this.error.set('Your vote is kept. The count so far did not load.');
     } finally {
       this.submitting.set(false);
     }
   }
 
-  private async loadOptions(proposalId: string): Promise<void> {
+  async loadOptions(proposalId: string): Promise<void> {
     this.loading.set(true);
+    this.loadFailed.set(false);
     this.error.set(null);
-
     try {
-      const opts = await this.governanceApi.getProposalOptions(proposalId);
-      this.options.set(opts);
-    } catch (err) {
-      this.error.set('Failed to load ballot options.');
-      console.error('[PsephosBallotWrapper] Failed to load options:', err);
+      this.options.set(await this.governanceApi.getProposalOptions(proposalId));
+    } catch {
+      this.loadFailed.set(true);
     } finally {
       this.loading.set(false);
     }

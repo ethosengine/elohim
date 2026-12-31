@@ -1,14 +1,17 @@
-import { CommonModule, DatePipe, SlicePipe } from '@angular/common';
+import { DatePipe } from '@angular/common';
 import { Component, inject, signal } from '@angular/core';
 
 import { AccountService } from '../../../services/account.service';
 import { RevocationService } from '../../../services/revocation.service';
 
+const NOTHING_SENT = 'We could not send your answer, so nothing was changed. Try again later.';
+
 @Component({
   selector: 'app-vote-as-ec',
   standalone: true,
-  imports: [CommonModule, DatePipe, SlicePipe],
+  imports: [DatePipe],
   templateUrl: './vote-as-ec.component.html',
+  styleUrl: '../../../../imagodei/components/identity-page.css',
 })
 export class VoteAsEcComponent {
   readonly account = inject(AccountService);
@@ -23,7 +26,7 @@ export class VoteAsEcComponent {
     if (ok) {
       await this.account.refresh();
     } else {
-      this.errorMsg.set(this.rev.error() ?? '[M5 stub — recovery voting lands in Phase 11]');
+      this.errorMsg.set(this.rev.error() ?? NOTHING_SENT);
     }
   }
 }

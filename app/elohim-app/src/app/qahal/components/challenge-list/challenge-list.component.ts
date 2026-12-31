@@ -1,125 +1,162 @@
-/**
- * ChallengeListComponent - Lists governance challenges
- *
- * Routable component for /community/governance/challenges.
- * Displays all challenges, with future sprint work for filtering and sorting.
- */
+import 'elohim-core/register';
 
-import { Component, inject, signal, type OnInit } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { DatePipe } from '@angular/common';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, computed, effect, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { GovernanceApiService } from '@elohim/service';
 
+import { GovernedItemService, type GovernedItem } from '../../services/governed-item.service';
+import { nameTab } from '../../utils/name-tab';
+import { challengeStateLabel, groundsLabel, kindWords } from '../../utils/plain-words';
+
 import type { ChallengeView } from '@elohim/storage-client/generated';
 
+/**
+ * The challenges to one thing (`?entityType=content&entityId=…`).
+ *
+ * The node keeps challenges with the thing they question and has no list of them
+ * all. Without a thing to ask about, the page says where to start and asks nothing.
+ */
 @Component({
   selector: 'app-challenge-list',
   standalone: true,
-  imports: [RouterLink],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [DatePipe, RouterLink],
   template: `
-    <div class="challenge-list">
-      <h2 class="list-title">Governance Challenges</h2>
-
-      @if (loading()) {
-        <p class="list-status">Loading challenges...</p>
-      } @else if (challenges().length === 0) {
-        <p class="list-status">No challenges have been filed yet.</p>
-      } @else {
-        <ul class="challenges">
-          @for (challenge of challenges(); track challenge.id) {
-            <li class="challenge-item">
-              <a [routerLink]="challenge.id" class="challenge-link">
-                <span class="challenge-grounds">{{ challenge.groundsPrimary }}</span>
-                <span class="challenge-entity">
-                  {{ challenge.entityType }} &middot; {{ challenge.state }}
-                </span>
-              </a>
-            </li>
-          }
-        </ul>
+    <elohim-page-header>
+      <h1 slot="heading">Challenges</h1>
+      <p slot="purpose">
+        @if (item()?.title; as title) {
+          What people have questioned about “{{ title }}”.
+        } @else {
+          When something here is wrong or unfair, anyone can question it and ask for an answer.
+        }
+      </p>
+      @if (about(); as about) {
+        <a slot="actions" data-primary routerLink="new" [queryParams]="about">File a challenge</a>
       }
-    </div>
+    </elohim-page-header>
+
+    @if (!about()) {
+      <elohim-state-panel state="empty">
+        <h2 slot="heading">Start from the thing you want to question</h2>
+        <p>
+          Each challenge is kept with what it is about, so there is no one list of them all yet.
+          Open a household or group to question it. What you read in Learn lists its own challenges.
+        </p>
+        <a slot="action" routerLink="/community/directory" [queryParams]="{ view: 'groups' }">
+          Choose a group
+        </a>
+      </elohim-state-panel>
+    } @else if (state(); as state) {
+      <elohim-state-panel [attr.state]="state" (retry)="load()">
+        @switch (state) {
+          @case ('loading') {
+            <h2 slot="heading">Looking for challenges</h2>
+          }
+          @case ('empty') {
+            <h2 slot="heading">Nobody has challenged this</h2>
+          }
+          @default {
+            <h2 slot="heading">We couldn't load the challenges</h2>
+            <p>There may be some. Try again in a moment.</p>
+          }
+        }
+      </elohim-state-panel>
+    } @else {
+      <elohim-card-grid surface>
+        @for (challenge of challenges(); track challenge.id) {
+          <article>
+            <h2>
+              <a [routerLink]="['/community/governance/challenges', challenge.id]">
+                {{ groundsLabel(challenge.groundsPrimary) }}
+              </a>
+            </h2>
+            <p>{{ challengeStateLabel(challenge.state) }}</p>
+            <p class="quiet">
+              About {{ item()?.title ?? kindWords(challenge.entityType) }}, filed
+              {{ challenge.filedAt || challenge.createdAt | date: 'mediumDate' }}
+            </p>
+          </article>
+        }
+      </elohim-card-grid>
+    }
   `,
   styles: `
-    .challenge-list {
-      padding: 1.5rem;
+    article {
+      display: grid;
+      align-content: start;
+      gap: var(--el-space-2xs);
+      overflow-wrap: anywhere;
     }
 
-    .list-title {
-      margin: 0 0 1rem;
-      font-size: 1.25rem;
-      font-weight: 600;
-      color: var(--text-primary, #e2e8f0);
-    }
-
-    .list-status {
-      color: var(--text-secondary, #999);
-      font-size: 0.875rem;
-    }
-
-    .challenges {
-      list-style: none;
-      padding: 0;
+    h2,
+    p {
       margin: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
     }
 
-    .challenge-item {
-      border: 1px solid var(--border, rgba(99, 102, 241, 0.15));
-      border-radius: 8px;
-      overflow: hidden;
+    article h2 {
+      font-size: 1.125rem;
     }
 
-    .challenge-link {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      padding: 0.75rem 1rem;
-      text-decoration: none;
-      color: inherit;
-      transition: background 0.15s;
-    }
-
-    .challenge-link:hover {
-      background: var(--surface-elevated, rgba(99, 102, 241, 0.05));
-    }
-
-    .challenge-grounds {
-      font-weight: 500;
+    .quiet {
+      color: var(--el-text-muted);
       font-size: 0.875rem;
-      color: var(--text-primary, #e2e8f0);
-      text-transform: capitalize;
-    }
-
-    .challenge-entity {
-      font-size: 0.75rem;
-      color: var(--text-secondary, #64748b);
     }
   `,
 })
-export class ChallengeListComponent implements OnInit {
+export class ChallengeListComponent {
   private readonly governanceApi = inject(GovernanceApiService);
+  private readonly items = inject(GovernedItemService);
+  private readonly query = toSignal(inject(ActivatedRoute).queryParamMap);
 
+  readonly groundsLabel = groundsLabel;
+  readonly challengeStateLabel = challengeStateLabel;
+  readonly kindWords = kindWords;
+
+  /** The thing the address names, or null when it names none. */
+  readonly about = computed(() => {
+    const entityType = this.query()?.get('entityType');
+    const entityId = this.query()?.get('entityId');
+    return entityType && entityId ? { entityType, entityId } : null;
+  });
+
+  readonly item = signal<GovernedItem | null>(null);
   readonly challenges = signal<ChallengeView[]>([]);
-  readonly loading = signal(true);
+  readonly state = signal<'loading' | 'empty' | 'could-not-load' | null>('loading');
 
-  ngOnInit(): void {
-    // Angular never awaits ngOnInit, so returning a promise from it silently
-    // discards the result. Delegate and mark the hand-off explicitly.
-    void this.initialize();
+  constructor() {
+    nameTab(() => {
+      const title = this.item()?.title;
+      return title ? `Challenges to ${title}` : null;
+    });
+    effect(() => {
+      if (this.about()) void this.load();
+    });
   }
 
-  private async initialize(): Promise<void> {
+  async load(): Promise<void> {
+    const about = this.about();
+    if (!about) return;
+    const isCurrent = (): boolean => this.about() === about;
+
+    this.state.set('loading');
+    this.item.set(null);
+    void this.items.describe(about.entityType, about.entityId).then(item => {
+      if (isCurrent()) this.item.set(item);
+    });
     try {
-      // Load all challenges (empty contentId returns all)
-      const results = await this.governanceApi.queryChallenges('');
-      this.challenges.set(results);
+      const challenges = await this.governanceApi.getChallengesForEntity(
+        about.entityType,
+        about.entityId
+      );
+      if (!isCurrent()) return;
+      this.challenges.set(challenges);
+      this.state.set(challenges.length === 0 ? 'empty' : null);
     } catch {
-      // Silently handle — empty list shown
-    } finally {
-      this.loading.set(false);
+      if (isCurrent()) this.state.set('could-not-load');
     }
   }
 }

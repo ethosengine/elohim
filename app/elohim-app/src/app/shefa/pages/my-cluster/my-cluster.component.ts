@@ -1,94 +1,80 @@
-import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
-  OnDestroy,
-  OnInit,
+  computed,
+  CUSTOM_ELEMENTS_SCHEMA,
   inject,
-  signal,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
+
+import 'elohim-core/register';
 
 import { DeviceTileComponent } from '@app/elohim/components/device-tile/device-tile.component';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
+import { AmountBarComponent } from '../../components/shared/amount-bar.component';
+import { ShefaAnswerComponent } from '../../components/shared/shefa-answer.component';
 import { ClusterService } from '../../services/cluster.service';
+import { SHEFA_PAGE_STYLES } from '../../utils/page-styles';
+import { count, formatBytes } from '../../utils/plain-words';
+import { answerFor, readAgain, readForPerson } from '../../utils/signed-in-view';
 
 import type { MyClusterView } from '@app/generated/my-cluster-view';
 
+/** How well the whole list could be checked, in words. */
+const CHECKED: Record<MyClusterView['freshness']['state'], string> = {
+  live: 'Every device answered just now.',
+  stale: 'Some of this is from earlier: not every device answered just now.',
+  offline: 'None of your devices answered just now.',
+  all_offline: 'None of your devices answered just now.',
+  cached_offline_until_reconnect: 'This is what was last known. Your devices could not be reached.',
+  unverifiable: 'We cannot tell yet which of your devices are on.',
+};
+
+/** The devices that keep the signed-in person's things. */
 @Component({
   selector: 'app-shefa-my-cluster',
   standalone: true,
-  imports: [CommonModule, DeviceTileComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [RouterLink, DeviceTileComponent, AmountBarComponent, ShefaAnswerComponent],
   templateUrl: './my-cluster.component.html',
   styleUrls: ['./my-cluster.component.scss'],
+  styles: [SHEFA_PAGE_STYLES],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class MyClusterComponent implements OnInit, OnDestroy {
+export class MyClusterComponent {
   protected readonly cluster = inject(ClusterService);
-  protected readonly showDetails = signal(false);
-  protected readonly capacityExpanded = signal(false);
-  private stopPolling?: () => void;
+  protected readonly me = inject(SignedInPersonService);
+  protected readonly formatBytes = formatBytes;
 
-  ngOnInit(): void {
-    void this.cluster.getMyCluster();
+  protected readonly view = this.cluster.cluster;
+  protected readonly answer = computed(() => answerFor(this.me, this.cluster, this.view()));
+
+  /** "3 devices, 1 online": how many there are, and how many are on. */
+  protected readonly summary = computed(() => {
+    const devices = this.view()?.devices ?? [];
+    return `${count(devices.length, 'device')}, ${devices.filter(d => d.online).length} online`;
+  });
+
+  protected readonly checked = computed(() => {
+    const view = this.view();
+    // A device that is off did not answer, however fresh the rest of the view is.
+    if (!view || (view.freshness.state === 'live' && view.devices.some(d => !d.online))) return '';
+    return CHECKED[view.freshness.state];
+  });
+
+  constructor() {
+    readForPerson(
+      () => this.cluster.getMyCluster(),
+      () => this.view.set(null)
+    );
   }
 
-  ngOnDestroy(): void {
-    this.stopPolling?.();
+  refresh(): void {
+    readAgain(() => this.cluster.getMyCluster());
   }
 
-  startPolling(intervalMs = 5000): void {
-    this.stopPolling?.();
-    this.stopPolling = this.cluster.startPolling(intervalMs);
-  }
-
-  toggleDetails(): void {
-    this.showDetails.update(v => !v);
-  }
-
-  toggleCapacity(): void {
-    this.capacityExpanded.update(v => !v);
-  }
-
-  /**
-   * Width percentage (0–100) of the "used" segment of the cluster capacity bar,
-   * computed from observed used/total bytes only. Guards against a zero total
-   * (Epic B data may read 0) so the bar never divides by zero.
-   */
-  usedPct(totals: MyClusterView['totals']): number {
-    const total = totals.storageTotalBytes;
-    if (!Number.isFinite(total) || total <= 0) return 0;
-    const used = Math.max(0, Math.min(totals.storageUsedBytes, total));
-    return (used / total) * 100;
-  }
-
-  /** Remaining (free) width percentage of the capacity bar. */
-  freePct(totals: MyClusterView['totals']): number {
-    return 100 - this.usedPct(totals);
-  }
-
-  onlineCount(devices: MyClusterView['devices']): number {
-    return devices.filter(d => d.online).length;
-  }
-
-  offlineCount(devices: MyClusterView['devices']): number {
-    return devices.filter(d => !d.online).length;
-  }
-
-  formatBytes(n: number): string {
-    if (n === 0) return '0 B';
-    const gb = n / 1e9;
-    if (gb >= 1) return `${gb.toFixed(1)} GB`;
-    const mb = n / 1e6;
-    if (mb >= 1) return `${mb.toFixed(1)} MB`;
-    const kb = n / 1e3;
-    return `${kb.toFixed(1)} KB`;
-  }
-
-  statusText(view: MyClusterView): string {
-    return `${view.freshness.state}`;
-  }
-
-  reciprocityInBytes(net: number): number {
-    return Math.abs(net);
+  usedPercent({ storageUsedBytes, storageTotalBytes }: MyClusterView['totals']): number {
+    return storageTotalBytes > 0 ? (storageUsedBytes / storageTotalBytes) * 100 : 0;
   }
 }

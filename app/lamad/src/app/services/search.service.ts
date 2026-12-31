@@ -29,6 +29,7 @@ import {
 } from '../models/search.model';
 
 import { ContentIndexEntry } from './content.service';
+import { readableSnippet } from './search-snippet';
 
 import type { ContentSearchQuery } from '@elohim/service';
 import type {
@@ -197,6 +198,7 @@ export class SearchService {
       rankingKnown: view.rankingKnown,
       foldState: view.fold.state,
       unresolved: [...view.unresolved, ...this.unhonoured(query)],
+      omissions: view.omissions,
     };
 
     return {
@@ -218,7 +220,8 @@ export class SearchService {
    *
    * `score` is the fused reciprocal rank: carried through for display, never compared across
    * answers and never used to reorder. The matched section is the peer's own account of where the
-   * match landed, so it becomes both the card's description and its single highlight.
+   * match landed, so it becomes the card's single highlight and, where it reads as prose, its
+   * description.
    */
   private readCandidate(candidate: ContentSearchCandidateView): SearchResult {
     const section = candidate.bestSection;
@@ -234,7 +237,7 @@ export class SearchService {
     return {
       id: candidate.contentId,
       title: candidate.title,
-      description: section?.snippet ?? '',
+      description: readableSnippet(section, candidate.title),
       contentType: candidate.contentType as ContentType,
       tags: candidate.tags,
       // The wire's declared-visibility Reach and the client's LocalityLevel are two vocabularies
@@ -291,7 +294,10 @@ export class SearchService {
           selected: query.trustLevels?.includes(value) ?? false,
         }))
         .sort((a, b) => b.count - a.count),
-      byTag: read<string>(view.facets.tags, query.tags).slice(0, DEFAULT_SEARCH_CONFIG.maxFacetTags),
+      byTag: read<string>(view.facets.tags, query.tags).slice(
+        0,
+        DEFAULT_SEARCH_CONFIG.maxFacetTags
+      ),
       byFlagStatus: { flagged: 0, unflagged: results.length },
     };
   }

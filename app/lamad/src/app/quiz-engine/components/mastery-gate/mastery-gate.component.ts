@@ -141,7 +141,7 @@ export interface MasteryQuizRequestEvent {
               } @else if (attemptsRemaining() === 0) {
                 No Attempts Left
               } @else if (bestScore() > 0) {
-                Try Again
+                Try again
               } @else {
                 Start Mastery Check
               }

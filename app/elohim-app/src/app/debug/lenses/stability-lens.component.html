@@ -1,15 +1,18 @@
 <p class="lens-note">{{ contextNote() }}</p>
-<p class="lens-error" *ngIf="error()">{{ error() }}</p>
+@if (error(); as why) {
+  <p class="lens-error" role="status">{{ why }}</p>
+}
 
-<div class="block" *ngFor="let row of rows">
-  <div class="block-head">
-    <span class="block-label">{{ row.label }}</span>
-    <span class="block-badge" [attr.data-state]="blocks()[row.key].state">
-      {{ blocks()[row.key].state }}
-    </span>
-  </div>
-  <pre class="block-value" *ngIf="blocks()[row.key].state === 'real'">{{
-    blocks()[row.key].value | json
-  }}</pre>
-  <p class="block-note" *ngIf="blocks()[row.key].note">{{ blocks()[row.key].note }}</p>
-</div>
+@for (row of rows; track row.key) {
+  @let block = blocks()[row.key];
+  <section class="block">
+    <h2>{{ row.label }}</h2>
+    <p class="block-state" [attr.data-state]="block.state">{{ stateNames[block.state] }}</p>
+    @if (block.state === 'real') {
+      <pre tabindex="0" [attr.aria-label]="row.label">{{ block.value | json }}</pre>
+    }
+    @if (block.note) {
+      <p class="block-note">{{ block.note }}</p>
+    }
+  </section>
+}

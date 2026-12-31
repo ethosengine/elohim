@@ -9,15 +9,16 @@
  * - View content being stewarded with allocation ratios
  * - Recognition accumulated totals
  * - Pending disputes indicator
- * - Quick actions: claim stewardship, view details
  */
 
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
+import 'elohim-core/register';
+
+import { CUSTOM_ELEMENTS_SCHEMA, Component, OnInit, inject, signal, computed } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
 // @coverage: 98.0% (2026-02-24)
 
+import { DataLoaderService } from '@app/elohim/services/data-loader.service';
 import { type GovernanceState } from '@app/lamad/models/stewardship-allocation.model';
 import {
   StewardshipAllocationService,
@@ -36,20 +37,30 @@ interface AllocationDisplay {
   stateColor: string;
 }
 
+/** What stands in for a title we do not hold. An id is not a title. */
+const NO_TITLE = 'Content whose title has not arrived';
+
+const NOT_READ = 'It is still yours: we just could not reach the record of it.';
+
 @Component({
   selector: 'app-stewardship-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [RouterModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './stewardship-dashboard.component.html',
-  styleUrls: ['./stewardship-dashboard.component.css'],
+  styleUrl: '../identity-page.css',
 })
 export class StewardshipDashboardComponent implements OnInit {
   private readonly identityService = inject(IdentityService);
   private readonly stewardshipService = inject(StewardshipAllocationService);
 
+  private readonly content = inject(DataLoaderService);
+
   // ===========================================================================
   // State
   // ===========================================================================
+
+  readonly lamadHref = '/lamad'; // route-literal-ok: cross-bundle mount link, not a minted content link
 
   readonly isLoading = signal(true);
   readonly error = signal<string | null>(null);
@@ -92,6 +103,13 @@ export class StewardshipDashboardComponent implements OnInit {
   /** Whether user has any allocations */
   readonly hasAllocations = computed(() => this.allocations().length > 0);
 
+  /** The state to show in place of the list, or null when there is a list. */
+  readonly panel = computed(() => {
+    if (this.isLoading()) return 'loading' as const;
+    if (this.error() !== null) return 'could-not-load' as const;
+    return this.hasAllocations() ? null : ('empty' as const);
+  });
+
   // ===========================================================================
   // Lifecycle
   // ===========================================================================
@@ -111,7 +129,7 @@ export class StewardshipDashboardComponent implements OnInit {
     const presenceId = this.presenceId();
     if (!presenceId) {
       this.isLoading.set(false);
-      this.error.set('No steward presence linked to your account.');
+      this.error.set(NOT_READ);
       return;
     }
 
@@ -123,11 +141,27 @@ export class StewardshipDashboardComponent implements OnInit {
         this.portfolio.set(portfolio);
         this.allocations.set(portfolio.allocations.map(a => this.toAllocationDisplay(a)));
         this.isLoading.set(false);
+        this.loadTitles(portfolio.allocations.map(a => a.contentId));
       },
       error: _err => {
-        this.error.set('Failed to load stewardship portfolio.');
+        this.error.set(NOT_READ);
         this.isLoading.set(false);
       },
+    });
+  }
+
+  /** Put each title in place of its stand-in, as far as the records hold one. */
+  private loadTitles(contentIds: string[]): void {
+    if (contentIds.length === 0) return;
+    this.content.batchGetContent(contentIds).subscribe(nodes => {
+      this.allocations.update(items =>
+        items.map(item => {
+          const node = nodes.get(item.allocation.contentId);
+          return node && node.contentType !== 'placeholder'
+            ? { ...item, contentTitle: node.title }
+            : item;
+        })
+      );
     });
   }
 
@@ -148,21 +182,10 @@ export class StewardshipDashboardComponent implements OnInit {
   private toAllocationDisplay(allocation: StewardshipAllocationView): AllocationDisplay {
     return {
       allocation,
-      contentTitle: this.formatContentId(allocation.contentId),
+      contentTitle: NO_TITLE,
       stateLabel: this.getStateLabel(allocation.governanceState as GovernanceState),
       stateColor: this.getStateColor(allocation.governanceState as GovernanceState),
     };
-  }
-
-  /**
-   * Format content ID for display (fallback when title not available).
-   */
-  private formatContentId(contentId: string): string {
-    // Convert kebab-case to Title Case
-    return contentId
-      .split('-')
-      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-      .join(' ');
   }
 
   /**
@@ -172,8 +195,8 @@ export class StewardshipDashboardComponent implements OnInit {
     const labels: Record<GovernanceState, string> = {
       active: 'Active',
       disputed: 'Disputed',
-      pending_review: 'Pending Review',
-      superseded: 'Superseded',
+      pending_review: 'Being looked at',
+      superseded: 'Replaced by a newer share',
     };
     return labels[state] ?? state;
   }

@@ -1,44 +1,49 @@
-<div class="level-control">
-  <span class="control-label" id="log-level-label">App log level (live):</span>
-  <button
-    type="button"
-    *ngFor="let lvl of angularLevels"
-    class="level-btn"
-    [class.active]="lvl === current()"
-    [attr.data-testid]="'level-btn-' + lvl"
-    (click)="setLevel(lvl)"
-  >
-    {{ lvl }}
-  </button>
+<div class="toolbar" role="group" aria-labelledby="log-level-label">
+  <span class="toolbar-label" id="log-level-label">Record from</span>
+  @for (lvl of angularLevels; track lvl) {
+    <button
+      type="button"
+      class="level-btn"
+      [attr.aria-pressed]="lvl === current()"
+      [attr.data-testid]="'level-btn-' + lvl"
+      (click)="setLevel(lvl)"
+    >
+      {{ lvl }}
+    </button>
+  }
 </div>
 
-<p class="rust-levels" *ngIf="isTauri()">
-  Native (Rust) range:
-  <code>{{ rustLevels.join(' · ') }}</code>
-  — current set via
-  <code>RUST_LOG</code>
-  at launch; live adjust is a follow-on.
-</p>
+@if (isTauri()) {
+  <p class="rust-levels">
+    The desktop app's own log runs from
+    <code>{{ rustLevels.join(' · ') }}</code>
+    and is set with
+    <code>RUST_LOG</code>
+    when it starts.
+  </p>
+}
 
-<div class="log-toolbar">
-  <span>Recent logs ({{ logs().length }}):</span>
-  <label for="log-level-filter" class="visually-hidden">Filter log level</label>
-  <select
-    id="log-level-filter"
-    data-testid="log-level-filter"
-    aria-label="Filter log level"
-    (change)="onFilterChange($event)"
-  >
-    <option value="all">all</option>
-    <option *ngFor="let lvl of angularLevels" [value]="lvl">{{ lvl }}</option>
+<div class="toolbar">
+  <label class="toolbar-label" for="log-level-filter">Show</label>
+  <select id="log-level-filter" data-testid="log-level-filter" (change)="onFilterChange($event)">
+    <option value="all">everything</option>
+    @for (lvl of angularLevels; track lvl) {
+      <option [value]="lvl">{{ lvl }}</option>
+    }
   </select>
-  <button type="button" data-testid="clear-logs" (click)="clear()">clear</button>
+  <button type="button" data-testid="clear-logs" (click)="clear()">Clear</button>
 </div>
 
-<ul class="log-list">
-  <li class="log-line" *ngFor="let e of logs()" [attr.data-level]="e.level">
-    <span class="log-ts">{{ e.timestamp.split('T')[1].split('.')[0] }}</span>
-    <span class="log-level">{{ e.level }}</span>
-    <span class="log-msg">{{ e.message }}</span>
-  </li>
-</ul>
+@if (logs().length) {
+  <ul class="log-list" tabindex="0" aria-label="Recent log lines">
+    @for (e of logs(); track $index) {
+      <li class="log-line" [attr.data-level]="e.level">
+        <span>{{ e.timestamp.split('T')[1].split('.')[0] }}</span>
+        <span class="log-level">{{ e.level }}</span>
+        <span class="log-msg">{{ e.message }}</span>
+      </li>
+    }
+  </ul>
+} @else {
+  <p>No log lines to show.</p>
+}

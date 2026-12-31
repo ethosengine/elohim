@@ -414,7 +414,7 @@ describe('IdentityService', () => {
       setupTestBed();
       await new Promise(resolve => setTimeout(resolve));
 
-      expect(service.error()).toContain('could not load your profile');
+      expect(service.error()).toContain("couldn't load your profile");
       expect(service.isLoading()).toBe(false);
       expect(service.mode()).toBe('hosted');
     });

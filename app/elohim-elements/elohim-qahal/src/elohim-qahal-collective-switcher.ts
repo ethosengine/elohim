@@ -36,8 +36,9 @@ export class ElohimQahalCollectiveSwitcher extends CapabilityAwareElement(LitEle
     :host {
       display: block;
       padding-block: 0.5rem;
-      background: var(--elohim-color-surface-1, #f7f7f5);
-      border-inline-end: 1px solid var(--elohim-color-border, #ddd);
+      background: var(--elohim-color-surface-1, color-mix(in oklch, CanvasText 3%, Canvas));
+      border-inline-end: 1px solid
+        var(--elohim-color-border, color-mix(in oklch, CanvasText 20%, Canvas));
       block-size: 100%;
     }
 
@@ -61,11 +62,11 @@ export class ElohimQahalCollectiveSwitcher extends CapabilityAwareElement(LitEle
     }
 
     button[aria-pressed='true'] {
-      background: var(--elohim-color-surface-2, #ebebe8);
+      background: var(--elohim-color-surface-2, color-mix(in oklch, CanvasText 7%, Canvas));
     }
 
     button:focus-visible {
-      outline: 2px solid var(--elohim-color-focus, #6c9);
+      outline: 2px solid var(--elohim-color-focus, Highlight);
       outline-offset: 2px;
     }
   `;

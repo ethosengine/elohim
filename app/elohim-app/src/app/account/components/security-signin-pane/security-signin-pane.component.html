@@ -1,38 +1,87 @@
-<h1 data-testid="pane-title-security">Security &amp; sign-in</h1>
+<elohim-page-header>
+  <h1 slot="heading" data-testid="pane-title-security">Security &amp; sign-in</h1>
+  <p slot="purpose">
+    The key that proves you are you, and what to do if you lose it or stop trusting it.
+  </p>
+</elohim-page-header>
 
-@if (showStewardRedirect()) {
-  <section class="card" data-testid="steward-redirect-section">
-    <h2>Manage from your steward</h2>
-    <p>Your account is stewarded by peer-native infrastructure you control.</p>
-    <button
-      type="button"
-      class="steward-redirect"
-      data-testid="portal-host-redirect"
-      aria-label="Manage your account from your steward’s portal host"
-      (click)="redirectToStewardPortal()"
-    >
-      Manage from your steward
-      <elohim-icon name="arrow_forward"></elohim-icon>
-    </button>
-  </section>
+@if (panel(); as state) {
+  <elohim-state-panel data-testid="account-state" [attr.state]="state" (retry)="account.refresh()">
+    @switch (state) {
+      @case ('loading') {
+        <h2 slot="heading">Loading your account</h2>
+      }
+      @case ('not-permitted') {
+        @if (account.status() === 'signed-out') {
+          <h2 slot="heading">You are signed out</h2>
+          <p>Sign in again to see your keys.</p>
+          <a slot="action" routerLink="/identity/login" [queryParams]="{ returnUrl: here }">
+            Sign in
+          </a>
+        } @else {
+          <h2 slot="heading">You can't open this account</h2>
+          <p>{{ account.error() }}</p>
+          <a slot="action" routerLink="/identity/profile">Open your profile</a>
+        }
+      }
+      @default {
+        <h2 slot="heading">We couldn't load your account</h2>
+        <p>{{ account.error() }}</p>
+      }
+    }
+  </elohim-state-panel>
+} @else {
+  @if (account.status() === 'could-not-load') {
+    <p class="notice caution" role="status" data-testid="account-stale">
+      We couldn't refresh this page, so it shows what we loaded last.
+      <button type="button" class="button" (click)="account.refresh()">Try again</button>
+    </p>
+  }
+
+  <elohim-card-grid surface style="--elohim-card-grid-min: 20rem">
+    @if (showStewardRedirect()) {
+      <section class="part" data-testid="steward-redirect-section">
+        <h2>Manage from your steward</h2>
+        <p>Your own device keeps your account. You can manage it there.</p>
+        <div class="actions">
+          <button
+            type="button"
+            class="button primary"
+            data-testid="portal-host-redirect"
+            aria-label="Manage from your steward: open your account on your own device"
+            (click)="redirectToStewardPortal()"
+          >
+            Manage from your steward
+            <elohim-icon name="arrow_forward"></elohim-icon>
+          </button>
+        </div>
+        @if (redirectProblem()) {
+          <p class="notice problem" role="alert">
+            We could not open your account on your device. Nothing has changed. Try again in a
+            moment.
+          </p>
+        }
+      </section>
+    }
+
+    <section class="part" data-testid="my-keys-section">
+      <h2>My keys</h2>
+      <app-key-list class="stack" />
+    </section>
+
+    <section class="part" data-testid="self-revoke-section">
+      <h2>Revoke this key</h2>
+      <app-self-revoke class="stack" />
+    </section>
+
+    <section class="part" data-testid="vote-as-ec-section">
+      <h2>Help someone recover</h2>
+      <app-vote-as-ec class="stack" />
+    </section>
+
+    <section class="part" data-testid="lost-key-section">
+      <h2>I lost my key</h2>
+      <app-lost-key-entry class="stack" />
+    </section>
+  </elohim-card-grid>
 }
-
-<section class="card" data-testid="my-keys-section">
-  <h2>My keys</h2>
-  <app-key-list />
-</section>
-
-<section class="card" data-testid="self-revoke-section">
-  <h2>Revoke this key</h2>
-  <app-self-revoke />
-</section>
-
-<section class="card" data-testid="vote-as-ec-section">
-  <h2>Help someone recover</h2>
-  <app-vote-as-ec />
-</section>
-
-<section class="card" data-testid="lost-key-section">
-  <h2>I lost my key</h2>
-  <app-lost-key-entry />
-</section>

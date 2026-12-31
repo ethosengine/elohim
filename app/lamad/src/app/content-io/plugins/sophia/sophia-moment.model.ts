@@ -235,3 +235,38 @@ export function perseusItemToMoment(item: Record<string, unknown>): Moment {
   // Already in Moment format
   return item as unknown as Moment;
 }
+
+/**
+ * What the chosen answers add to each subscale, read from the map the question
+ * carries. The served Sophia bundle returns the choice and not its score; this is
+ * the rule of `recognizeResonance` in sophia's psyche-survey package.
+ */
+export function contributionsOf(
+  moment: Moment | undefined,
+  userInput: Record<string, unknown>
+): SubscaleContribution {
+  const totals: SubscaleContribution = {};
+  for (const [widgetId, input] of Object.entries(userInput)) {
+    const byChoice = moment?.subscaleContributions?.[widgetId];
+    if (!byChoice || !input) continue;
+    for (const key of chosenKeys(input)) {
+      // Choices are keyed by id or by position; ids end in the position.
+      const position = key.slice(key.lastIndexOf('-') + 1);
+      for (const [subscale, value] of Object.entries(byChoice[key] ?? byChoice[position] ?? {})) {
+        totals[subscale] = (totals[subscale] ?? 0) + value;
+      }
+    }
+  }
+  return totals;
+}
+
+function chosenKeys(input: unknown): string[] {
+  const { selectedChoiceIds, choicesSelected, value } = input as {
+    selectedChoiceIds?: string[];
+    choicesSelected?: boolean[];
+    value?: number | null;
+  };
+  if (selectedChoiceIds?.length) return selectedChoiceIds;
+  if (choicesSelected) return choicesSelected.flatMap((on, index) => (on ? [String(index)] : []));
+  return typeof value === 'number' ? [String(value)] : [];
+}

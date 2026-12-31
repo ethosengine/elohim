@@ -1,987 +1,508 @@
+import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
-import { of, throwError, BehaviorSubject, NEVER } from 'rxjs';
-import { PathNavigatorComponent } from './path-navigator.component';
-import { PathService } from '../../services/path.service';
-import { LAMAD_AGENT, type ILamadAgent } from '../../interfaces/agent.interface';
-import { LAMAD_STORAGE_CLIENT } from '../../interfaces/storage.interface';
-import { DataLoaderService } from '../../services/data-loader.service';
-import {
-  LAMAD_EPR_NAV,
-  LAMAD_GOVERNANCE_SIGNAL,
-  LAMAD_EPR_RESOLVER,
-} from '../../interfaces/cross-pillar.interface';
-import { PathContextService } from '../../services/path-context.service';
+import { ObservationEmitterService } from '@elohim/rea-runtime';
+import { AgentProgress } from '@elohim/service/angular/models/agent.model';
+import { BehaviorSubject, Subject, of, throwError } from 'rxjs';
+import { vi } from 'vitest';
+import { LAMAD_AGENT } from '../../interfaces/agent.interface';
+import { LAMAD_EPR_NAV, LAMAD_GOVERNANCE_SIGNAL } from '../../interfaces/cross-pillar.interface';
+import { ContentNode } from '../../models/content-node.model';
+import { parsePathView } from '../../models/learning-path.model';
+import { RendererCompletionEvent } from '../../renderers/renderer-registry.service';
 import { ContentMasteryService } from '../../services/content-mastery.service';
+import { DataLoaderService } from '../../services/data-loader.service';
+import { PathContextService } from '../../services/path-context.service';
+import { PathService } from '../../services/path.service';
 import { SeoService } from '../../shared/services/seo.service';
-import { PathStepView, LearningPath } from '../../models/learning-path.model';
-import { provideElohimClient, GOVERNANCE } from '@elohim/service';
-import { vi, Mock } from 'vitest';
+import { ExplorationSidebarComponent } from '../exploration-sidebar/exploration-sidebar.component';
+import { LessonViewComponent } from '../lesson-view/lesson-view.component';
+import { PathNavigatorComponent } from './path-navigator.component';
 
-describe('PathNavigatorComponent', () => {
-  let component: PathNavigatorComponent;
-  let fixture: ComponentFixture<PathNavigatorComponent>;
-  let pathService: any;
-  let agentService: any;
-  let contentMasteryService: any;
-  let router: Router;
-  let eprNavSpy: any;
-  let paramsSubject: BehaviorSubject<any>;
+@Component({
+  selector: 'app-lesson-view',
+  template: '<h1>{{ content.title }}</h1>',
+})
+class LessonStub {
+  @Input() content!: ContentNode;
+  @Input() pathContext: unknown;
+  @Input() refreshKey: unknown;
+  @Input() tocGutter: unknown;
+  @Input() layout: unknown;
+  @Input() explorationMode: unknown;
+  @Output() complete = new EventEmitter<RendererCompletionEvent>();
+}
 
-  const mockPath: LearningPath = {
+@Component({ selector: 'app-exploration-sidebar', template: '' })
+class ExploreStub {
+  @Input() contentId!: string;
+  @Input() collapsible: unknown;
+  @Input() sticky: unknown;
+  @Input() open: unknown;
+  @Input() compact: unknown;
+  @Input() relatedLimit: unknown;
+  @Input() graphDepth: unknown;
+  @Input() graphHeight: unknown;
+  @Output() openChange = new EventEmitter<boolean>();
+  @Output() exploreContent = new EventEmitter<string>();
+  @Output() exploreInGraph = new EventEmitter<void>();
+}
+
+const node = (fields: Partial<ContentNode>): ContentNode =>
+  ({
+    title: '',
+    description: '',
+    contentType: 'epic',
+    contentFormat: 'markdown',
+    content: '',
+    tags: [],
+    relatedNodeIds: [],
+    metadata: {},
+    ...fields,
+  }) as ContentNode;
+
+const path = parsePathView(
+  node({
     id: 'test-path',
-    version: '1.0.0',
     title: 'Test Path',
-    description: 'A test learning path',
-    purpose: 'Testing purposes',
-    createdBy: 'test-user',
-    contributors: [],
-    createdAt: '2025-01-01T00:00:00.000Z',
-    updatedAt: '2025-01-01T00:00:00.000Z',
-    difficulty: 'beginner',
-    estimatedDuration: '1 hour',
-    tags: ['test'],
-    visibility: 'public',
-    steps: [
-      {
-        order: 0,
-        resourceId: 'node-1',
-        stepTitle: 'Step 1',
-        stepNarrative: 'Narrative 1',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-      {
-        order: 1,
-        resourceId: 'node-2',
-        stepTitle: 'Step 2',
-        stepNarrative: 'Narrative 2',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-      {
-        order: 2,
-        resourceId: 'node-3',
-        stepTitle: 'Step 3',
-        stepNarrative: 'Narrative 3',
-        learningObjectives: [],
-        optional: false,
-        completionCriteria: [],
-      },
-    ],
-  };
-
-  const mockStepView: PathStepView = {
-    step: {
-      order: 1,
-      resourceId: 'node-2',
-      stepTitle: 'Step 2',
-      stepNarrative: 'This is step 2',
-      learningObjectives: [],
-      optional: false,
-      completionCriteria: [],
-    },
+    contentType: 'path',
     content: {
-      id: 'node-2',
-      title: 'Content 2',
-      description: 'Content for step 2',
-      contentType: 'concept',
-      contentFormat: 'markdown',
-      content: '# Test Content\n\nThis is **markdown** content.',
-      tags: [],
-      relatedNodeIds: [],
-      metadata: {},
-    },
-    hasNext: true,
-    hasPrevious: true,
-    nextStepIndex: 2,
-    previousStepIndex: 0,
-  };
-
-  beforeEach(async () => {
-    const pathServiceSpy = {
-      getPath: vi.fn(),
-      getPathStep: vi.fn(),
-      getContentById: vi.fn(),
-    };
-    const agentServiceSpy = {
-      completeStep: vi.fn(),
-      markContentSeen: vi.fn(),
-      getContentMastery: vi.fn(),
-      updateContentMastery: vi.fn(),
-    };
-    const contentMasteryServiceSpy = {
-      recordView: vi.fn(),
-      setMasteryLevel: vi.fn(),
-      getMasteryLevelSync: vi.fn(),
-    };
-    const pathContextServiceSpy = {
-      enterPath: vi.fn(),
-      exitPath: vi.fn(),
-      startDetour: vi.fn(),
-    };
-    const seoServiceSpy = {
-      updateSeo: vi.fn(),
-      updateForPath: vi.fn(),
-      setTitle: vi.fn(),
-    };
-    const governanceSignalServiceSpy = {
-      recordLearningSignal: vi.fn(),
-      recordInteractiveCompletion: vi.fn(),
-    };
-
-    paramsSubject = new BehaviorSubject({ pathId: 'test-path', stepIndex: '1' });
-
-    await TestBed.configureTestingModule({
-      imports: [PathNavigatorComponent],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        provideRouter([]),
-        provideElohimClient({
-          mode: { type: 'browser', doorway: { url: 'http://localhost:8888' } },
-        }),
-        { provide: PathService, useValue: pathServiceSpy },
-        { provide: LAMAD_AGENT, useValue: agentServiceSpy },
-        { provide: ContentMasteryService, useValue: contentMasteryServiceSpy },
-        { provide: PathContextService, useValue: pathContextServiceSpy },
-        { provide: SeoService, useValue: seoServiceSpy },
-        { provide: LAMAD_GOVERNANCE_SIGNAL, useValue: governanceSignalServiceSpy },
+      sections: [
         {
-          provide: LAMAD_EPR_RESOLVER,
-          useValue: { resolve: vi.fn().mockReturnValue(of(null)), resolveEprHead: vi.fn().mockReturnValue(of(null)) },
-        },
-        { provide: GOVERNANCE, useValue: {} },
-        {
-          provide: LAMAD_EPR_NAV,
-          useValue: { navigate: vi.fn(), ownsPath: vi.fn(() => true), recordHandoff: vi.fn() },
-        },
-        {
-          provide: LAMAD_STORAGE_CLIENT,
-          useValue: {
-            getBlobUrl: (h: string) => `https://test/blob/${h}`,
-            getStorageBaseUrl: () => 'https://test',
-          },
-        },
-        {
-          provide: DataLoaderService,
-          useValue: {
-            getContent: vi.fn().mockReturnValue(of(null)),
-            getContentIndex: vi.fn().mockReturnValue(of({ nodes: [] })),
-            getAgent: vi.fn(),
-            getAgentProgress: vi.fn(),
-            getRelatedConcepts: vi.fn().mockReturnValue(of([])),
-            getRelationshipsForNode: vi.fn().mockReturnValue(of([])),
-            getResolvedRelationshipsForNode: vi.fn().mockReturnValue(of([])),
-            getGraph: vi.fn().mockReturnValue(of({ nodes: [], edges: [] })),
-          },
-        },
-        {
-          provide: ActivatedRoute,
-          useValue: { params: paramsSubject.asObservable() },
-        },
-      ],
-    }).compileComponents();
-
-    pathService = TestBed.inject(PathService) as { [K in keyof PathService]?: Mock };
-    agentService = TestBed.inject(LAMAD_AGENT) as { [K in keyof ILamadAgent]?: Mock };
-    contentMasteryService = TestBed.inject(ContentMasteryService) as {
-      [K in keyof ContentMasteryService]?: Mock;
-    };
-    router = TestBed.inject(Router);
-    eprNavSpy = TestBed.inject(LAMAD_EPR_NAV);
-    vi.spyOn(router, 'navigate').mockReturnValue(Promise.resolve(true));
-
-    pathService.getPath.mockReturnValue(of(mockPath));
-    pathService.getPathStep.mockReturnValue(of(mockStepView));
-    pathService.getContentById.mockReturnValue(of(mockStepView.content));
-    agentService.completeStep.mockReturnValue(of(undefined));
-    agentService.markContentSeen.mockReturnValue(of(undefined));
-    agentService.getContentMastery.mockReturnValue(of('not_started'));
-    agentService.updateContentMastery.mockReturnValue(of(undefined));
-    contentMasteryServiceSpy.getMasteryLevelSync.mockReturnValue('not_started');
-    governanceSignalServiceSpy.recordLearningSignal.mockReturnValue(of(undefined));
-    governanceSignalServiceSpy.recordInteractiveCompletion.mockReturnValue(of(undefined));
-
-    fixture = TestBed.createComponent(PathNavigatorComponent);
-    component = fixture.componentInstance;
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
-  it('should load path and step on init', () => {
-    fixture.detectChanges();
-
-    expect(pathService.getPath).toHaveBeenCalledWith('test-path');
-    expect(component.path).toEqual(mockPath);
-    expect(component.isLoading).toBe(false);
-  });
-
-  it('should parse stepIndex from route params', () => {
-    fixture.detectChanges();
-
-    expect(component.pathId).toBe('test-path');
-    expect(component.stepIndex).toBe(1);
-  });
-
-  it('should default stepIndex to 0 if invalid', () => {
-    paramsSubject.next({ pathId: 'test-path', stepIndex: 'invalid' });
-    fixture.detectChanges();
-
-    expect(component.stepIndex).toBe(0);
-  });
-
-  it('should handle path load error', () => {
-    pathService.getPath.mockReturnValue(throwError(() => new Error('Network error')));
-
-    fixture.detectChanges();
-
-    expect(component.isLoading).toBe(false);
-    expect(component.error).toBe('Network error');
-  });
-
-  it('should navigate to previous step', () => {
-    fixture.detectChanges();
-    component.goToPrevious();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path', 'step', 0]);
-  });
-
-  it('should not navigate to previous if hasPrevious is false', () => {
-    component.stepView = { ...mockStepView, hasPrevious: false };
-    component.goToPrevious();
-
-    expect(router.navigate).not.toHaveBeenCalled();
-  });
-
-  it('should navigate to next step', () => {
-    fixture.detectChanges();
-    component.goToNext();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path', 'step', 2]);
-  });
-
-  it('should not navigate to next if hasNext is false', () => {
-    component.stepView = { ...mockStepView, hasNext: false };
-    component.goToNext();
-
-    expect(router.navigate).not.toHaveBeenCalled();
-  });
-
-  it('should navigate to path overview', () => {
-    fixture.detectChanges();
-    component.goToPathOverview();
-
-    expect(router.navigate).toHaveBeenCalledWith(['/path', 'test-path']);
-  });
-
-  it('should cycle through Bloom levels on markComplete', () => {
-    // Use NEVER to prevent completeStep from triggering loadContext reload
-    agentService.completeStep.mockReturnValue(NEVER);
-    fixture.detectChanges();
-    expect(component.currentBloomLevel).toBe('not_started');
-
-    component.markComplete();
-    expect(component.currentBloomLevel).toBe('seen');
-
-    component.markComplete();
-    expect(component.currentBloomLevel).toBe('remember');
-  });
-
-  it('should mark step as complete when reaching remember level', () => {
-    fixture.detectChanges();
-    // Cycle from not_started -> seen -> remember
-    component.markComplete(); // seen
-    component.markComplete(); // remember - triggers completeStep
-
-    expect(agentService.completeStep).toHaveBeenCalledWith('test-path', 1);
-  });
-
-  it('should reload context after marking complete at remember level', () => {
-    fixture.detectChanges();
-    pathService.getPath.mockClear();
-
-    component.markComplete(); // seen
-    component.markComplete(); // remember - triggers reload
-
-    expect(pathService.getPath).toHaveBeenCalled();
-  });
-
-  it('should persist mastery level to ContentMasteryService on markComplete', () => {
-    fixture.detectChanges();
-
-    component.markComplete(); // not_started -> seen
-
-    expect(contentMasteryService.setMasteryLevel).toHaveBeenCalledWith(
-      'node-2',
-      'seen',
-      'practice'
-    );
-  });
-
-  it('should sync mastery to AgentService on markComplete', () => {
-    fixture.detectChanges();
-
-    component.markComplete(); // not_started -> seen
-
-    expect(agentService.updateContentMastery).toHaveBeenCalledWith('node-2', 'seen');
-  });
-
-  it('should update stepView.isCompleted after markComplete', () => {
-    fixture.detectChanges();
-    expect(component.stepView?.isCompleted).toBe(false);
-
-    component.markComplete(); // not_started -> seen
-
-    expect(component.stepView?.isCompleted).toBe(true);
-  });
-
-  it('should record view in ContentMasteryService when loading concept content', () => {
-    fixture.detectChanges();
-
-    expect(contentMasteryService.recordView).toHaveBeenCalled();
-  });
-
-  it('should set stepView.isCompleted from mastery state', () => {
-    contentMasteryService.getMasteryLevelSync.mockReturnValue('seen');
-    fixture.detectChanges();
-
-    expect(component.stepView?.isCompleted).toBe(true);
-  });
-
-  it('should calculate progress percentage when path has chapters', () => {
-    // Progress requires chapters structure now
-    // Without chapters, progress returns 0 (no hierarchy loaded)
-    fixture.detectChanges();
-
-    expect(component.getProgressPercentage()).toBe(0); // Path needs chapters for progress
-  });
-
-  it('should return 0 progress if no path', () => {
-    component.path = null;
-    expect(component.getProgressPercentage()).toBe(0);
-  });
-
-  it('should get Bloom display formatted', () => {
-    component.currentBloomLevel = 'not_started';
-    expect(component.getBloomDisplay()).toBe('NOT STARTED');
-
-    component.currentBloomLevel = 'remember';
-    expect(component.getBloomDisplay()).toBe('REMEMBER');
-  });
-
-  it('should cleanup on destroy', () => {
-    fixture.detectChanges();
-
-    vi.spyOn(component['destroy$'], 'next');
-    vi.spyOn(component['destroy$'], 'complete');
-
-    component.ngOnDestroy();
-
-    expect(component['destroy$'].next).toHaveBeenCalled();
-    expect(component['destroy$'].complete).toHaveBeenCalled();
-  });
-
-  it('should reload step when route params change', () => {
-    fixture.detectChanges();
-    pathService.getPath.mockClear();
-
-    paramsSubject.next({ pathId: 'test-path', stepIndex: '2' });
-
-    expect(component.stepIndex).toBe(2);
-    expect(pathService.getPath).toHaveBeenCalledWith('test-path');
-  });
-
-  it('should toggle sidebar', () => {
-    expect(component.sidebarOpen).toBe(true);
-    component.toggleSidebar();
-    expect(component.sidebarOpen).toBe(false);
-    component.toggleSidebar();
-    expect(component.sidebarOpen).toBe(true);
-  });
-
-  it('should get current chapter title from lessonContext', () => {
-    fixture.detectChanges();
-    // Set up lesson context with a chapter
-    component.lessonContext = {
-      chapter: { id: 'ch1', title: 'Chapter 1', order: 0 },
-      chapterIndex: 0,
-      module: { id: 'm1', title: 'Module 1', order: 0, sections: [] },
-      moduleIndex: 0,
-      section: { id: 's1', title: 'Section 1', order: 0, conceptIds: [] },
-      sectionIndex: 0,
-      concepts: [],
-      currentConceptIndex: 0,
-    };
-
-    expect(component.getCurrentChapterTitle()).toBe('Chapter 1');
-  });
-
-  it('should return undefined for current chapter title if no lessonContext', () => {
-    fixture.detectChanges();
-    component.lessonContext = null;
-
-    expect(component.getCurrentChapterTitle()).toBeUndefined();
-  });
-
-  describe('hierarchical path loading (4-level)', () => {
-    const hierarchicalPath: LearningPath = {
-      id: 'hierarchical-path',
-      version: '1.0.0',
-      title: 'Hierarchical Path',
-      description: 'A 4-level hierarchical path',
-      purpose: 'Testing hierarchies',
-      createdBy: 'test-user',
-      contributors: [],
-      createdAt: '2025-01-01T00:00:00.000Z',
-      updatedAt: '2025-01-01T00:00:00.000Z',
-      difficulty: 'intermediate',
-      estimatedDuration: '2 hours',
-      tags: ['hierarchical'],
-      visibility: 'public',
-      steps: [],
-      chapters: [
-        {
-          id: 'chapter-1',
-          title: 'Chapter 1',
-          order: 0,
-          modules: [
+          id: 'unit',
+          title: 'Unit One',
+          sections: [
             {
-              id: 'module-1',
-              title: 'Module 1',
-              order: 0,
-              sections: [
-                {
-                  id: 'section-1',
-                  title: 'Section 1',
-                  order: 0,
-                  conceptIds: ['concept-1', 'concept-2', 'concept-3'],
-                },
-                {
-                  id: 'section-2',
-                  title: 'Section 2',
-                  order: 1,
-                  conceptIds: ['concept-4', 'concept-5'],
-                },
+              id: 'lesson',
+              title: 'First Lesson',
+              items: [
+                { ref: 'manifesto', role: 'step', title: 'Manifesto' },
+                { ref: 'quiz-who', role: 'step', title: 'Who are you?' },
               ],
+            },
+            {
+              id: 'lesson-2',
+              title: 'Second Lesson',
+              items: [{ ref: 'dust', role: 'step', title: 'Dust' }],
             },
           ],
         },
+        {
+          id: 'unit-2',
+          title: 'Unit Two',
+          items: [{ ref: 'last', role: 'step', title: 'The last word' }],
+        },
       ],
+    },
+  } as unknown as Partial<ContentNode>)
+);
+
+const held = (id: string): ContentNode =>
+  node({
+    id,
+    title: `Held at private reach: ${id}`,
+    contentType: 'placeholder' as ContentNode['contentType'],
+    tags: ['held', 'placeholder'],
+  });
+
+describe('PathNavigatorComponent', () => {
+  let fixture: ComponentFixture<PathNavigatorComponent>;
+  let params: BehaviorSubject<Record<string, string>>;
+  let progress: AgentProgress;
+
+  const paths = { getPath: vi.fn(), getContentById: vi.fn() };
+  const agent = {
+    getProgressForPath: vi.fn(),
+    completeStep: vi.fn(),
+    markContentSeen: vi.fn(),
+    updateContentMastery: vi.fn(),
+  };
+  const mastery = { recordView: vi.fn(), recordAssessment: vi.fn(), getMasteryLevelSync: vi.fn() };
+  const loader = { saveAgentProgress: vi.fn() };
+  const context = { enterPath: vi.fn(), exitPath: vi.fn(), startDetour: vi.fn() };
+  const signals = { recordLearningSignal: vi.fn(), recordInteractiveCompletion: vi.fn() };
+  const eprNav = { navigate: vi.fn() };
+  const seo = { updateSeo: vi.fn() };
+  const attention = { begin: vi.fn(), end: vi.fn(), noteScroll: vi.fn() };
+
+  const page = (): HTMLElement => fixture.nativeElement;
+  const control = (testId: string): HTMLButtonElement | null =>
+    page().querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`);
+  const click = (testId: string): void => {
+    control(testId)!.click();
+    fixture.detectChanges();
+  };
+  const open = (stepIndex: string): void => {
+    params.next({ pathId: 'test-path', stepIndex });
+    fixture.detectChanges();
+  };
+  const finishQuiz = (passed: boolean, details?: Record<string, unknown>): void => {
+    fixture.debugElement
+      .query(el => el.name === 'app-lesson-view')
+      .componentInstance.complete.emit({ type: 'quiz', passed, score: 80, details });
+    fixture.detectChanges();
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    params = new BehaviorSubject<Record<string, string>>({ pathId: 'test-path', stepIndex: '0' });
+    progress = {
+      agentId: 'a',
+      pathId: 'test-path',
+      currentStepIndex: 0,
+      completedStepIndices: [],
+      startedAt: '',
+      lastActivityAt: '',
+      stepAffinity: {},
+      stepNotes: {},
+      reflectionResponses: {},
+      attestationsEarned: [],
     };
+    paths.getPath.mockReturnValue(of(path));
+    paths.getContentById.mockImplementation((id: string) =>
+      of(node({ id, title: `Record of ${id}` }))
+    );
+    agent.getProgressForPath.mockImplementation(() => of(progress));
+    agent.completeStep.mockReturnValue(of(undefined));
+    agent.markContentSeen.mockReturnValue(of(undefined));
+    agent.updateContentMastery.mockReturnValue(of(undefined));
+    mastery.recordAssessment.mockReturnValue('remember');
+    loader.saveAgentProgress.mockReturnValue(of(undefined));
+    signals.recordLearningSignal.mockReturnValue(of(undefined));
+    signals.recordInteractiveCompletion.mockReturnValue(of(undefined));
 
-    it('should build lesson context for hierarchical path', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(
-        of({
-          id: 'concept-1',
-          title: 'Concept 1',
-          description: 'First concept',
-          contentType: 'concept',
-          contentFormat: 'markdown',
-          content: '# Concept 1',
-          tags: [],
-          relatedNodeIds: [],
-          metadata: {},
-        })
+    TestBed.configureTestingModule({
+      imports: [PathNavigatorComponent],
+      providers: [
+        provideRouter([]),
+        { provide: PathService, useValue: paths },
+        { provide: LAMAD_AGENT, useValue: agent },
+        { provide: ContentMasteryService, useValue: mastery },
+        { provide: DataLoaderService, useValue: loader },
+        { provide: PathContextService, useValue: context },
+        { provide: SeoService, useValue: seo },
+        { provide: ObservationEmitterService, useValue: attention },
+        { provide: LAMAD_GOVERNANCE_SIGNAL, useValue: signals },
+        { provide: LAMAD_EPR_NAV, useValue: eprNav },
+        { provide: ActivatedRoute, useValue: { params } },
+      ],
+    }).overrideComponent(PathNavigatorComponent, {
+      remove: { imports: [LessonViewComponent, ExplorationSidebarComponent] },
+      add: { imports: [LessonStub, ExploreStub] },
+    });
+    vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture = TestBed.createComponent(PathNavigatorComponent);
+  });
+
+  describe('where the step sits', () => {
+    it("lists the lesson's steps and says which one is open", () => {
+      open('1');
+      const steps = Array.from(page().querySelectorAll('.step-link'));
+      expect(steps.map(s => s.getAttribute('href'))).toEqual([
+        '/path/test-path/step/0',
+        '/path/test-path/step/1',
+      ]);
+      expect(steps.map(s => s.getAttribute('aria-current'))).toEqual([null, 'step']);
+      expect(page().textContent).toContain('Step 2 of 2 in First Lesson');
+    });
+
+    it('finds the lesson of a step deep in the path, and of a chapter without lessons', () => {
+      open('2');
+      expect(page().textContent).toContain('Step 1 of 1 in Second Lesson');
+      open('3');
+      expect(page().textContent).toContain('Step 1 of 1 in Unit Two');
+    });
+
+    it("titles the page with the step and its path, using the record's name for a file name", () => {
+      fixture.detectChanges();
+      expect(seo.updateSeo).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Record of manifesto - Test Path' })
       );
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.lessonContext).toBeTruthy();
-      expect(component.lessonContext?.chapter.title).toBe('Chapter 1');
-      expect(component.lessonContext?.module.title).toBe('Module 1');
-      expect(component.lessonContext?.section.title).toBe('Section 1');
-      expect(component.lessonContext?.concepts.length).toBe(3);
-      expect(component.lessonContext?.currentConceptIndex).toBe(0);
     });
 
-    it('should navigate between concepts in hierarchical path', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(
-        of({
-          id: 'concept-2',
-          title: 'Concept 2',
-          description: 'Second concept',
-          contentType: 'concept',
-          contentFormat: 'markdown',
-          content: '# Concept 2',
-          tags: [],
-          relatedNodeIds: [],
-          metadata: {},
-        })
+    it('moves to the steps on either side, and stops at the ends', () => {
+      const navigate = TestBed.inject(Router).navigate;
+      fixture.detectChanges();
+      expect(control('path-nav-prev')!.disabled).toBe(true);
+      click('path-nav-next');
+      expect(navigate).toHaveBeenLastCalledWith(['/path', 'test-path', 'step', 1]);
+
+      open('3');
+      expect(control('path-nav-next')!.disabled).toBe(true);
+      click('path-nav-prev');
+      expect(navigate).toHaveBeenLastCalledWith(['/path', 'test-path', 'step', 2]);
+    });
+
+    it('opens the first step for an address whose step is not a number', () => {
+      open('first');
+      expect(page().textContent).toContain('Step 1 of 2 in First Lesson');
+    });
+
+    it('never shows a lesson that arrives after the reader has moved on', () => {
+      const slow = new Subject<ContentNode>();
+      paths.getContentById.mockImplementation((id: string) =>
+        id === 'manifesto' ? slow : of(node({ id, title: `Record of ${id}` }))
       );
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '1' });
       fixture.detectChanges();
-
-      expect(component.lessonContext?.currentConceptIndex).toBe(1);
-      expect(component.stepIndex).toBe(1);
+      open('1');
+      slow.next(node({ id: 'manifesto', title: 'Too late' }));
+      fixture.detectChanges();
+      expect(page().querySelector('h1')?.textContent).toBe('Record of quiz-who');
     });
 
-    it('should calculate total concepts in hierarchical path', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      // 3 concepts in section-1 + 2 concepts in section-2 = 5 total
-      expect(component.getTotalConcepts()).toBe(5);
+    it('tells the pages it leads to which step to come back to', () => {
+      open('2');
+      expect(context.enterPath).toHaveBeenLastCalledWith({
+        pathId: 'test-path',
+        pathTitle: 'Test Path',
+        stepIndex: 2,
+        totalSteps: 4,
+        chapterTitle: 'Unit One',
+        returnRoute: ['/path', 'test-path', 'step', '2'],
+      });
     });
 
-    it('should get lesson progress percentage in hierarchical context', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '1' });
+    it('starts the next step at its title', () => {
+      document.body.append(page());
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
       fixture.detectChanges();
-
-      // Concept 2 of 3 in section = (1 + 1) / 3 = 67%
-      expect(component.getLessonProgressPercentage()).toBe(67);
-    });
-
-    it('should get current module title from lesson context', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.getCurrentModuleTitle()).toBe('Module 1');
-    });
-
-    it('should get current section title from lesson context', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.getCurrentSectionTitle()).toBe('Section 1');
-    });
-
-    it('should navigate to specific concept by index', () => {
-      pathService.getPath.mockReturnValue(of(hierarchicalPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'hierarchical-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      component.goToConcept(2);
-
-      expect(router.navigate).toHaveBeenCalledWith(['/path', 'hierarchical-path', 'step', 2]);
+      expect(scrollTo).not.toHaveBeenCalled();
+      open('1');
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+      expect(document.activeElement?.tagName).toBe('H1');
     });
   });
 
-  describe('exploration events', () => {
-    beforeEach(() => {
+  describe('reading', () => {
+    it('does not count opening a step as reading it', () => {
       fixture.detectChanges();
+      expect(control('path-nav-mark-complete')!.textContent).toContain('Mark as read');
+      expect(page().textContent).toContain('0 of 2 read');
+      expect(agent.completeStep).not.toHaveBeenCalled();
+      expect(agent.updateContentMastery).not.toHaveBeenCalled();
     });
 
-    it('should handle explore content event', () => {
-      const pathContextService = TestBed.inject(PathContextService);
+    it('marks a step as read, and takes it back', () => {
+      fixture.detectChanges();
+      click('path-nav-mark-complete');
+      expect(agent.completeStep).toHaveBeenCalledWith('test-path', 0);
+      expect(page().textContent).toContain('1 of 2 read');
 
-      component.onExploreContent('related-node-1');
-
-      expect(pathContextService.startDetour).toHaveBeenCalledWith(
-        expect.objectContaining({
-          toContentId: 'related-node-1',
-          detourType: 'related',
-        })
+      progress.completedStepIndices = [0];
+      click('path-nav-mark-complete');
+      expect(loader.saveAgentProgress).toHaveBeenCalledWith(
+        expect.objectContaining({ completedStepIndices: [] })
       );
-      expect(eprNavSpy.navigate).toHaveBeenCalledWith('/epr/related-node-1');
+      expect(page().textContent).toContain('0 of 2 read');
     });
 
-    it('should handle explore in graph event', () => {
-      const pathContextService = TestBed.inject(PathContextService);
-      component.stepView = mockStepView;
-
-      component.onExploreInGraph();
-
-      expect(pathContextService.startDetour).toHaveBeenCalledWith(
-        expect.objectContaining({
-          detourType: 'graph-explore',
-        })
-      );
-      expect(router.navigate).toHaveBeenCalledWith(
-        ['/explore'],
-        expect.objectContaining({
-          queryParams: expect.objectContaining({
-            focus: 'node-2',
-            fromPath: 'test-path',
-            returnStep: 1,
-          }),
-        })
-      );
+    it('says so when the mark was not saved', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      agent.completeStep.mockReturnValue(throwError(() => new Error('offline')));
+      fixture.detectChanges();
+      click('path-nav-mark-complete');
+      expect(page().textContent).toContain('That was not saved.');
+      expect(page().textContent).toContain('0 of 2 read');
     });
 
-    it('should not explore in graph if no step view', () => {
-      const pathContextService = TestBed.inject(PathContextService);
-      component.stepView = null;
+    it('opens the lesson even when what was read could not be loaded', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      agent.getProgressForPath.mockReturnValue(throwError(() => new Error('offline')));
+      fixture.detectChanges();
+      expect(page().querySelector('h1')?.textContent).toBe('Record of manifesto');
+      expect(page().textContent).toContain('0 of 2 read');
+    });
 
-      component.onExploreInGraph();
+    it('keeps the step someone is on, so that the path can carry on from it', () => {
+      open('2');
+      expect(localStorage.getItem('lamad-resume-test-path')).toBe('2');
+    });
 
-      expect(pathContextService.startDetour).not.toHaveBeenCalled();
+    it('offers the place someone had reached in a long lesson, but not its very end', () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+      localStorage.setItem('lamad-place-test-path-0', '0.5');
+      localStorage.setItem('lamad-place-test-path-1', '0.99');
+      const offer = (): HTMLElement | null => page().querySelector('.step-strip .link-button');
+      fixture.detectChanges();
+      offer()!.click();
+      fixture.detectChanges();
+      expect(scrollTo).toHaveBeenCalled();
+      expect(offer()).toBeNull();
+      open('1');
+      expect(offer()).toBeNull();
+    });
+
+    it('raises mastery only from a passed quiz', () => {
+      open('1');
+      finishQuiz(false);
+      expect(mastery.recordAssessment).not.toHaveBeenCalled();
+      finishQuiz(true);
+      expect(mastery.recordAssessment).toHaveBeenCalledWith('quiz-who', 'recall', 1);
+      expect(agent.updateContentMastery).toHaveBeenCalledWith('quiz-who', 'remember');
+      expect(agent.completeStep).toHaveBeenCalledWith('test-path', 1);
+      expect(signals.recordInteractiveCompletion).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['discovery', 'reflection'])(
+      'marks a %s quiz as read without raising mastery, since nothing in it can be wrong',
+      assessmentMode => {
+        open('1');
+        finishQuiz(true, { assessmentMode });
+        expect(agent.completeStep).toHaveBeenCalledWith('test-path', 1);
+        expect(mastery.recordAssessment).not.toHaveBeenCalled();
+        expect(agent.updateContentMastery).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe('a step that did not open', () => {
+    it('says a held step is held, by the name its author gave it, and records no view', () => {
+      paths.getContentById.mockImplementation((id: string) => of(held(id)));
+      open('1');
+      expect(page().querySelector('h1')?.textContent).toBe('Who are you?');
+      expect(page().textContent).toContain('This step is not open to you yet');
+      expect(page().textContent).toContain('Sign in');
+      expect(page().textContent).not.toContain('Held at private reach');
+      expect(control('path-nav-mark-complete')).toBeNull();
+      expect(control('path-nav-explore-reopen')).toBeNull();
+      expect(control('path-nav-next')).not.toBeNull();
+      expect(mastery.recordView).not.toHaveBeenCalled();
+      expect(agent.markContentSeen).not.toHaveBeenCalled();
+      expect(attention.begin).not.toHaveBeenCalled();
+    });
+
+    it('does not count a held step against the reader', () => {
+      const readable = paths.getContentById.getMockImplementation()!;
+      paths.getContentById.mockImplementation((id: string) =>
+        id === 'quiz-who' ? of(held(id)) : readable(id)
+      );
+      fixture.detectChanges();
+      expect(page().textContent).toContain('0 of 1 read');
+    });
+
+    it('never shows an id as the name of a step nobody titled', () => {
+      paths.getContentById.mockImplementation((id: string) => of(held(id)));
+      fixture.detectChanges();
+      expect(page().querySelector('h1')?.textContent).toBe('Step 1');
+    });
+
+    it('tells a step that failed to load from a held one', () => {
+      paths.getContentById.mockReturnValue(of(null));
+      open('1');
+      expect(page().textContent).toContain("We couldn't load this step");
+      expect(page().textContent).not.toContain('Sign in');
+    });
+
+    it('says the path has no such step for an address past its end', () => {
+      open('99');
+      expect(page().textContent).toContain('This path has no such step');
+      expect(control('path-nav-error-back')?.getAttribute('href')).toBe('/path/test-path');
+    });
+
+    it('tells a held path from one that failed to load', () => {
+      paths.getPath.mockReturnValue(throwError(() => new Error('Path held at private reach: x')));
+      fixture.detectChanges();
+      expect(page().textContent).toContain('This path is not open to you yet');
+
+      paths.getPath.mockReturnValue(throwError(() => new Error('Network error')));
+      open('1');
+      expect(page().textContent).toContain("We couldn't load this path");
+      expect(page().textContent).not.toContain('Network error');
     });
   });
 
-  describe('interactive content completion', () => {
-    beforeEach(() => {
+  describe('rails and focused view', () => {
+    it('takes a closed list of steps out of reach', () => {
       fixture.detectChanges();
-      component.stepView = mockStepView;
-      (component as any).contentViewStartTime = Date.now() - 10000; // 10 seconds ago
+      const rail = page().querySelector('#lesson-steps')!;
+      expect(rail.hasAttribute('inert')).toBe(false);
+      click('path-nav-sidebar-toggle');
+      expect(rail.hasAttribute('inert')).toBe(true);
+      expect(control('path-nav-sidebar-toggle')!.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('should handle lesson completion event', () => {
-      const governanceSignalService = TestBed.inject(LAMAD_GOVERNANCE_SIGNAL) as {
-        [key: string]: Mock;
-      };
-
-      const completionEvent = {
-        type: 'quiz' as const,
-        passed: true,
-        score: 85,
-        details: { attempts: 1 },
-      };
-
-      component.onLessonComplete(completionEvent);
-
-      expect(governanceSignalService.recordInteractiveCompletion).toHaveBeenCalledWith(
-        expect.objectContaining({
-          contentId: 'node-2',
-          interactionType: 'quiz',
-          passed: true,
-          score: 85,
-        })
-      );
-    });
-
-    it('should advance mastery level on successful completion', () => {
-      // Use NEVER to prevent completeStep reload
-      agentService.completeStep.mockReturnValue(NEVER);
-
-      component.currentBloomLevel = 'not_started';
-      const completionEvent = {
-        type: 'quiz' as const,
-        passed: true,
-        score: 90,
-        details: {},
-      };
-
-      component.onLessonComplete(completionEvent);
-
-      expect(component.currentBloomLevel).toBe('seen');
-    });
-
-    it('should not advance mastery level on failed completion', () => {
-      component.currentBloomLevel = 'not_started';
-      const completionEvent = {
-        type: 'quiz' as const,
-        passed: false,
-        score: 45,
-        details: {},
-      };
-
-      component.onLessonComplete(completionEvent);
-
-      expect(component.currentBloomLevel).toBe('not_started');
-    });
-  });
-
-  describe('focused view mode', () => {
-    it('should toggle focused view on', () => {
-      fixture.detectChanges();
-      expect(component.isFocusedView).toBe(false);
-
-      component.onFocusedViewToggle(true);
-
-      expect(component.isFocusedView).toBe(true);
-      expect(component.sidebarOpen).toBe(false);
-    });
-
-    it('should toggle focused view off', () => {
-      fixture.detectChanges();
-      component.isFocusedView = true;
-
-      component.onFocusedViewToggle(false);
-
-      expect(component.isFocusedView).toBe(false);
-    });
-
-    it('should exit focused view on escape key', () => {
-      fixture.detectChanges();
-      component.isFocusedView = true;
-
-      component.onEscapeKey();
-
-      expect(component.isFocusedView).toBe(false);
-    });
-
-    it('should not exit focused view on escape if not in focused view', () => {
-      fixture.detectChanges();
-      component.isFocusedView = false;
-
-      component.onEscapeKey();
-
-      expect(component.isFocusedView).toBe(false);
-    });
-
-    it('should increment content refresh key when toggling focused view', () => {
+    it('has the lesson measure itself again once focused view has settled', () => {
       vi.useFakeTimers();
       try {
         fixture.detectChanges();
-        const initialKey = component.contentRefreshKey;
-
-        component.onFocusedViewToggle(true);
-        vi.advanceTimersByTime(350);
-
-        expect(component.contentRefreshKey).toBeGreaterThan(initialKey);
+        const lesson = fixture.debugElement.query(el => el.name === 'app-lesson-view');
+        const before = lesson.componentInstance.refreshKey;
+        click('focused-view-toggle');
+        expect(lesson.componentInstance.refreshKey).toBe(before);
+        vi.advanceTimersByTime(400);
+        expect(lesson.componentInstance.refreshKey).not.toBe(before);
       } finally {
         vi.useRealTimers();
       }
     });
-  });
 
-  describe('path context service integration', () => {
-    it('should enter path context on load', () => {
-      const pathContextService = TestBed.inject(PathContextService);
-
-      fixture.detectChanges();
-
-      expect(pathContextService.enterPath).toHaveBeenCalled();
-    });
-
-    it('should exit path context on destroy', () => {
-      const pathContextService = TestBed.inject(PathContextService);
-      fixture.detectChanges();
-
-      component.ngOnDestroy();
-
-      expect(pathContextService.exitPath).toHaveBeenCalled();
-    });
-
-    it('should build path context correctly', () => {
-      fixture.detectChanges();
-      component.path = mockPath;
-      component.stepIndex = 1;
-
-      const context = component.buildPathContext();
-
-      expect(context.pathId).toBe('test-path');
-      expect(context.pathTitle).toBe('Test Path');
-      expect(context.stepIndex).toBe(1);
-      expect(context.returnRoute).toEqual(['/path', 'test-path', 'step', '1']);
+    it('leaves focused view on Escape, and when the page is left', () => {
+      vi.useFakeTimers();
+      try {
+        fixture.detectChanges();
+        click('focused-view-toggle');
+        expect(document.body.classList).toContain('focused-view-mode');
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(document.body.classList).not.toContain('focused-view-mode');
+        vi.advanceTimersByTime(400);
+        click('focused-view-toggle');
+        vi.advanceTimersByTime(400);
+      } finally {
+        vi.useRealTimers();
+      }
+      fixture.destroy();
+      expect(document.body.classList).not.toContain('focused-view-mode');
+      expect(context.exitPath).toHaveBeenCalled();
     });
   });
 
-  describe('learning signal tracking', () => {
-    it('should emit progress signal on navigation', () => {
-      const governanceSignalService: any = {
-        recordLearningSignal: vi.fn(),
-      };
-      (component as any).governanceSignalService = governanceSignalService;
-      governanceSignalService.recordLearningSignal.mockReturnValue(of(undefined));
-
+  describe('exploring', () => {
+    it('opens a related concept at its universal address', () => {
       fixture.detectChanges();
-      component.stepView = mockStepView;
-      (component as any).contentViewStartTime = Date.now() - 10000; // 10 seconds ago
-
-      component.goToNext();
-
-      expect(governanceSignalService.recordLearningSignal).toHaveBeenCalledWith(
-        expect.objectContaining({
-          signalType: 'progress_update',
-        })
-      );
+      fixture.componentInstance.onExploreContent('related-concept');
+      expect(eprNav.navigate).toHaveBeenCalledWith('/epr/related-concept');
     });
 
-    it('should not emit progress signal if time is too short', () => {
-      const governanceSignalService: any = {
-        recordLearningSignal: vi.fn(),
-      };
-      (component as any).governanceSignalService = governanceSignalService;
-      governanceSignalService.recordLearningSignal.mockReturnValue(of(undefined));
-
-      fixture.detectChanges();
-      component.stepView = mockStepView;
-      (component as any).contentViewStartTime = Date.now() - 2000; // 2 seconds ago (too short)
-
-      component.goToNext();
-
-      expect(governanceSignalService.recordLearningSignal).not.toHaveBeenCalled();
+    it('opens the graph at this step, with the way back', () => {
+      open('2');
+      fixture.componentInstance.onExploreInGraph();
+      expect(TestBed.inject(Router).navigate).toHaveBeenCalledWith(['/explore'], {
+        queryParams: { focus: 'dust', fromPath: 'test-path', returnStep: 2 },
+      });
     });
   });
 
-  describe('error handling', () => {
-    it('should handle content not found', () => {
-      // Mock getPathStep to return a step with null content (since mockPath has no chapters)
-      pathService.getPathStep.mockReturnValue(
-        of({
-          step: mockPath.steps[0],
-          content: null,
-          hasNext: true,
-          hasPrevious: false,
-          nextStepIndex: 1,
-          previousStepIndex: undefined,
-        } as any)
-      );
+  it('witnesses each lesson opened, from its opening until the person leaves it', () => {
+    fixture.detectChanges();
+    expect(attention.begin.mock.calls).toEqual([['manifesto']]);
+    expect(attention.end).not.toHaveBeenCalled();
 
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
+    open('1');
+    expect(attention.end.mock.calls).toEqual([['manifesto']]);
+    expect(attention.begin.mock.calls).toEqual([['manifesto'], ['quiz-who']]);
 
-      expect(component.error).toContain('Content not found');
-      expect(component.isLoading).toBe(false);
-    });
-
-    it('should handle generic load errors', () => {
-      pathService.getPath.mockReturnValue(throwError(() => ({ message: 'Server unreachable' })));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.error).toBe('Server unreachable');
-      expect(component.isLoading).toBe(false);
-    });
-
-    it('should handle errors without message', () => {
-      pathService.getPath.mockReturnValue(throwError(() => ({})));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.error).toBe('Failed to load learning path');
-    });
+    fixture.destroy();
+    expect(attention.end.mock.calls).toEqual([['manifesto'], ['quiz-who']]);
   });
 
-  describe('edge cases', () => {
-    it('should handle path with no chapters', () => {
-      const emptyPath = { ...mockPath, chapters: [] };
-      pathService.getPath.mockReturnValue(of(emptyPath));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
+  it('reports time spent on a step when leaving it, unless it was only a glance', () => {
+    vi.useFakeTimers();
+    try {
       fixture.detectChanges();
-
-      expect(component.getTotalConcepts()).toBe(0);
-      expect(component.lessonContext).toBeNull();
-    });
-
-    it('should handle undefined path chapters', () => {
-      const noChaptersPath = { ...mockPath, chapters: undefined };
-      pathService.getPath.mockReturnValue(of(noChaptersPath));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.getTotalConcepts()).toBe(0);
-    });
-
-    it('should return 0 lesson progress if no lesson context', () => {
-      fixture.detectChanges();
-      component.lessonContext = null;
-
-      expect(component.getLessonProgressPercentage()).toBe(0);
-    });
-
-    it('should return undefined for module title if no lesson context', () => {
-      fixture.detectChanges();
-      component.lessonContext = null;
-
-      expect(component.getCurrentModuleTitle()).toBeUndefined();
-    });
-
-    it('should return undefined for section title if no lesson context', () => {
-      fixture.detectChanges();
-      component.lessonContext = null;
-
-      expect(component.getCurrentSectionTitle()).toBeUndefined();
-    });
-
-    it('should handle step without resource ID', () => {
-      const stepWithoutResource = {
-        ...mockStepView,
-        step: { ...mockStepView.step, resourceId: '' },
-      };
-      pathService.getPathStep.mockReturnValue(of(stepWithoutResource));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      // Should not crash
-      expect(component.isLoading).toBe(false);
-    });
-  });
-
-  describe('2-level path format', () => {
-    const twoLevelPath: LearningPath = {
-      ...mockPath,
-      chapters: [
-        {
-          id: 'chapter-1',
-          title: 'Chapter 1',
-          order: 0,
-          steps: [
-            {
-              order: 0,
-              resourceId: 'step-1',
-              stepTitle: 'Step 1',
-              stepNarrative: 'First step',
-              learningObjectives: [],
-              optional: false,
-              completionCriteria: [],
-            },
-            {
-              order: 1,
-              resourceId: 'step-2',
-              stepTitle: 'Step 2',
-              stepNarrative: 'Second step',
-              learningObjectives: [],
-              optional: false,
-              completionCriteria: [],
-            },
-          ],
-        },
-      ],
-    };
-
-    it('should handle 2-level path format', () => {
-      pathService.getPath.mockReturnValue(of(twoLevelPath));
-      pathService.getContentById.mockReturnValue(
-        of({
-          id: 'step-1',
-          title: 'Step 1',
-          description: 'First step',
-          contentType: 'concept',
-          contentFormat: 'markdown',
-          content: '# Step 1',
-          tags: [],
-          relatedNodeIds: [],
-          metadata: {},
-        })
-      );
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.lessonContext).toBeTruthy();
-      expect(component.lessonContext?.concepts.length).toBe(2);
-    });
-
-    it('should calculate total concepts for 2-level path', () => {
-      pathService.getPath.mockReturnValue(of(twoLevelPath));
-      pathService.getContentById.mockReturnValue(of(mockStepView.content));
-
-      paramsSubject.next({ pathId: 'test-path', stepIndex: '0' });
-      fixture.detectChanges();
-
-      expect(component.getTotalConcepts()).toBe(2);
-    });
+      vi.advanceTimersByTime(2000);
+      open('1');
+      const updates = (): unknown[] =>
+        signals.recordLearningSignal.mock.calls.filter(
+          ([signal]) => signal.signalType === 'progress_update'
+        );
+      expect(updates()).toHaveLength(0);
+      vi.advanceTimersByTime(10_000);
+      open('2');
+      expect(updates()).toHaveLength(1);
+      expect(updates()[0]).toEqual([expect.objectContaining({ contentId: 'quiz-who' })]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

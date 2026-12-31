@@ -10,7 +10,8 @@
  * Lifecycle:
  * 1. UNCLAIMED: Created, not yet stewarded
  * 2. STEWARDED: An Elohim agent or human has taken responsibility
- * 3. CLAIMED: The actual contributor has verified ownership
+ * 3. CLAIMING: Someone says this is them, and it is being checked
+ * 4. CLAIMED: The actual contributor has verified ownership
  */
 
 // =============================================================================
@@ -23,6 +24,7 @@
 export const PresenceStates = {
   UNCLAIMED: 'unclaimed',
   STEWARDED: 'stewarded',
+  CLAIMING: 'claiming',
   CLAIMED: 'claimed',
 } as const;
 
@@ -115,14 +117,6 @@ export interface CreatePresenceRequest {
 }
 
 /**
- * Input for beginning stewardship.
- */
-export interface BeginStewardshipRequest {
-  presenceId: string;
-  commitmentNote?: string;
-}
-
-/**
  * Input for initiating a claim.
  */
 export interface InitiateClaimRequest {
@@ -150,59 +144,6 @@ export interface PresenceQueryFilters {
 // =============================================================================
 // Display Helpers
 // =============================================================================
-
-/**
- * Get human-readable label for presence state.
- */
-export function getPresenceStateLabel(state: PresenceState): string {
-  const labels: Record<PresenceState, string> = {
-    unclaimed: 'Unclaimed',
-    stewarded: 'Stewarded',
-    claimed: 'Claimed',
-  };
-  return labels[state] ?? state;
-}
-
-/**
- * Get description for presence state.
- */
-export function getPresenceStateDescription(state: PresenceState): string {
-  const descriptions: Record<PresenceState, string> = {
-    unclaimed: 'This contributor has not yet been claimed and has no steward',
-    stewarded: "A steward is caring for this contributor's recognition",
-    claimed: 'This contributor has verified ownership of their presence',
-  };
-  return descriptions[state] ?? '';
-}
-
-/**
- * Get color class for presence state (for UI badges).
- */
-export function getPresenceStateColor(state: PresenceState): string {
-  const colors: Record<PresenceState, string> = {
-    unclaimed: 'gray',
-    stewarded: 'blue',
-    claimed: 'green',
-  };
-  return colors[state] ?? 'gray';
-}
-
-/**
- * Get icon for external identifier provider.
- */
-export function getProviderIcon(provider: string): string {
-  const icons: Record<string, string> = {
-    orcid: 'badge',
-    github: 'code',
-    email: 'email',
-    twitter: 'tag',
-    website: 'language',
-    linkedin: 'work',
-    youtube: 'play_circle',
-    mastodon: 'conversation',
-  };
-  return icons[provider] ?? 'link';
-}
 
 /**
  * Get display label for external identifier provider.

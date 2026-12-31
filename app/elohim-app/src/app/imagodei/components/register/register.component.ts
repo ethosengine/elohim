@@ -70,7 +70,7 @@ import { safeReturnUrl } from '../../services/return-address';
       h1 {
         font-family: var(--el-font-display);
         font-size: 2rem;
-        font-weight: 500;
+        font-weight: 600;
         line-height: 1.15;
       }
 

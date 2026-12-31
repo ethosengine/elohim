@@ -1,292 +1,98 @@
-/* Hero component styles */
+/* The first screen: one figure, the name, one sentence, one next step. It fills the window
+   when there is room and grows when there is not, so nothing is ever cut off. */
+
+:host {
+  display: block;
+}
+
 .hero {
-  position: relative;
-  height: calc(100dvh - var(--elohim-nav-block-size)); /* the first screen, below the bar */
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.hero-content {
-  position: relative;
-  z-index: 2;
-  text-align: center;
-  max-width: 800px;
-  padding: 0 2rem;
-}
-
-/* Content container for smooth transitions */
-.content-container {
-  position: relative;
-  min-height: 500px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* Logo section */
-.logo-section {
-  opacity: 100%;
-  transform: translateY(0);
-  transition:
-    opacity 0.6s ease,
-    transform 0.6s ease;
-}
-
-.logo-section.hidden {
-  opacity: 0%;
-  transform: translateY(-30px);
-  pointer-events: none;
-}
-
-.logo-container {
-  margin-bottom: 0.5rem;
-  animation: float 6s ease-in-out infinite;
-}
-
-.hero-logo {
-  max-width: 400px;
-  width: 100%;
-  height: auto;
-  filter: drop-shadow(0 0 20px var(--el-border-strong));
-}
-
-.hero-content h1 {
-  font-size: clamp(2.25rem, 6vw, 3.5rem);
-  color: var(--el-text-strong);
-  margin: 0.75rem 0;
-  cursor: pointer;
-}
-
-.hero-subtitle {
-  font-family: var(--el-font-body);
-  font-size: 1.5rem;
-  color: var(--el-text-strong);
-  line-height: 1.6;
-  margin: 0 0 2rem;
-}
-
-/* Button styles */
-.listen-button,
-.back-to-logo-button,
-.deep-dive-button,
-.intro-video-button {
-  background: var(--el-surface);
-  border: 1px solid var(--el-border-control);
-  color: var(--el-text-strong);
-  padding: 12px 24px;
-  font-family: var(--el-font-ui);
-  font-size: 1rem;
-  font-weight: 500;
-  border-radius: var(--el-radius-md);
-  cursor: pointer;
-  transition: background-color var(--el-duration-normal) var(--el-ease-default);
-}
-
-.listen-button:hover,
-.back-to-logo-button:hover,
-.deep-dive-button:hover,
-.intro-video-button:hover {
-  background: var(--el-surface-hover);
-}
-
-/* Landing CTA cluster: primary journey link + secondary vision video */
-.hero-cta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  justify-content: center;
-  align-items: center;
-}
-
-.hero-cta-primary.cta-button {
-  padding: 0.9rem 2.25rem;
-  font-size: 1.1rem;
-}
-
-/* Video section */
-.video-section {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  opacity: 0%;
-  pointer-events: none;
-  transition:
-    opacity 0.6s ease,
-    transform 0.6s ease;
-}
-
-/* Intro video - vertical transition */
-.intro-video {
-  transform: translateY(20px);
-}
-
-.intro-video.visible {
-  opacity: 100%;
-  transform: translateY(0);
-  pointer-events: all;
-}
-
-/* Deep dive video - horizontal transition */
-.deep-dive-video {
-  transform: translateX(30px);
-}
-
-.deep-dive-video.visible {
-  opacity: 100%;
-  transform: translateX(0);
-  pointer-events: all;
-}
-
-/* Video subtitle */
-.video-subtitle {
-  font-size: 1rem;
-  color: var(--el-text-strong);
-  margin: 0.75rem 0 0;
+  gap: var(--el-space-sm);
+  min-height: calc(100dvh - var(--elohim-nav-block-size));
+  padding: var(--el-space-lg) var(--el-space-sm);
   text-align: center;
 }
 
-/* Video button container */
-.video-buttons {
+.hero-figure {
+  width: auto;
+  height: auto;
+  max-width: min(100%, 25rem);
+  max-height: 40dvh;
+  filter: drop-shadow(0 0 20px var(--el-border-strong));
+  animation: drift 8s ease-in-out infinite;
+}
+
+h1 {
+  font-size: clamp(2.25rem, 6vw, 3.5rem);
+}
+
+.hero-subtitle {
+  max-width: 34ch;
+  font-family: var(--el-font-body);
+  font-size: clamp(1.2rem, 2.4vw, 1.5rem);
+  line-height: 1.5;
+  color: var(--el-text-strong);
+  text-wrap: balance;
+}
+
+.hero-greeting {
+  font-size: 1.125rem;
+  color: var(--el-text-strong);
+}
+
+.hero-actions {
   display: flex;
-  gap: 1rem;
-  margin-top: 1.5rem;
-  justify-content: center;
   flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--el-space-sm);
+  margin-block-start: var(--el-space-sm);
 }
 
-@keyframes float {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-10px);
-  }
-}
-
-.scroll-indicator {
-  position: absolute;
-  bottom: 2rem;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  cursor: pointer;
-  animation: bounce 2s infinite;
-}
-
-.scroll-indicator svg {
-  width: 2rem;
-  height: 2rem;
-  fill: var(--el-text-strong);
-  transition: fill 0.3s ease;
-}
-
-@keyframes bounce {
-  0%,
-  20%,
-  50%,
-  80%,
-  100% {
-    transform: translateX(-50%) translateY(0);
-  }
-
-  40% {
-    transform: translateX(-50%) translateY(-10px);
-  }
-
-  60% {
-    transform: translateX(-50%) translateY(-5px);
-  }
+.hero-read-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  margin-block-start: var(--el-space-xs);
+  color: var(--el-text-strong);
 }
 
 .hero-video {
-  width: 100%;
-  max-width: 700px;
-  position: relative;
-  padding-bottom: 56.25%; /* 16:9 aspect ratio */
-  height: 0;
-  overflow: hidden;
-  border-radius: 12px;
-  box-shadow: var(--el-shadow-medium);
+  width: min(100%, 42rem);
 }
 
-/* Desktop specific adjustments */
-@media (width >= 769px) {
+.hero-video:focus {
+  outline: none;
+}
+
+.hero-video:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 4px;
+  border-radius: var(--el-radius-md);
+}
+
+/* A phone on its side, or a page zoomed to twice its size: the next step still has to be
+   on the first screen. */
+@media (height < 35rem) {
   .hero {
-    align-items: flex-start;
-    padding-top: 4vh;
+    gap: var(--el-space-xs);
+    padding-block: var(--el-space-sm);
   }
 
-  .hero-video {
-    max-width: 640px;
-  }
-
-  .hero-content {
-    max-width: 800px;
-  }
-
-  .content-container {
-    min-height: 400px;
-  }
-}
-
-.hero-video iframe {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 12px;
-  border: none;
-}
-
-/* The outside-content facade fills the 16:9 well; the component owns its own frame. */
-.hero-video .hero-video__embed {
-  position: absolute;
-  inset: 0;
-}
-
-/* Responsive adjustments */
-@media (width <= 768px) {
-  .hero-logo {
-    max-width: 300px;
+  .hero-figure {
+    max-height: 22dvh;
   }
 
   .hero-subtitle {
-    font-size: 1.2rem;
-    margin-bottom: 1.5rem;
+    max-width: none;
   }
+}
 
-  .hero-content {
-    padding: 0 1rem;
-  }
-
-  .content-container {
-    min-height: 400px;
-  }
-
-  .hero-video {
-    max-width: 95vw;
-  }
-
-  .listen-button,
-  .back-to-logo-button,
-  .deep-dive-button,
-  .intro-video-button {
-    padding: 10px 20px;
-    font-size: 0.9rem;
-  }
-
-  .video-buttons {
-    gap: 0.75rem;
+@keyframes drift {
+  50% {
+    transform: translateY(-8px);
   }
 }

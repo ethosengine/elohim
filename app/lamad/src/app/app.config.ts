@@ -1,4 +1,4 @@
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { ApplicationConfig, inject, provideZoneChangeDetection } from '@angular/core';
 import { provideRouter } from '@angular/router';
 
@@ -16,6 +16,7 @@ import {
   type BundleRouteContext,
 } from '@elohim/service';
 import { resolveDoorwayUrl } from '@elohim/service/angular/services/runtime-doorway';
+import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
 import { LAMAD_ROUTE_CLAIMS } from './generated/route-claims';
 import {
   AGENT_CONTEXT,
@@ -39,7 +40,6 @@ import {
   LAMAD_EPR_RESOLVER,
   LAMAD_EPR_NAV,
   LAMAD_GOVERNANCE_SIGNAL,
-  LAMAD_ELOHIM_PRESENCE,
   LAMAD_HUMAN_CONSENT,
   LAMAD_GOVERNANCE,
   LAMAD_PROFILE,
@@ -58,7 +58,6 @@ import {
   EPR_RESOLUTION_PROVIDER,
 } from '@app/elohim/providers/epr-resolution.provider';
 import { GovernanceSignalService } from '@app/elohim/services/governance-signal.service';
-import { ElohimPresenceService } from '@app/elohim/services/elohim-presence.service';
 import { HumanConsentService } from '@app/elohim/services/human-consent.service';
 import { GovernanceService } from '@app/elohim/services/governance.service';
 import { ProfileService } from '@app/elohim/services/profile.service';
@@ -95,7 +94,9 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
-    provideHttpClient(withXhr()),
+    // The shell and this bundle share one sign-in, so a refused one ends in both.
+    provideHttpClient(withXhr(), withInterceptors([signInRefusedInterceptor])),
+    { provide: SIGN_IN_KEEPER, useExisting: AuthService },
     // ELOHIM_ENV — maps lamad-local environment to the @elohim/service token contract.
     // doorwayUrl uses the same origin-first resolution as the ElohimClient below.
     {
@@ -132,11 +133,11 @@ export const appConfig: ApplicationConfig = {
     { provide: ECONOMIC_EVENT_FACTORY, useExisting: EconomicEventsApiService },
     // EVENT_API — rea-runtime's EventService injects this token. StorageApiService
     // provides the emitLamadIntent/createEconomicEvent surface (M-REA-1).
-    // content-viewer.component.ts imports EventService from @elohim/rea-runtime
+    // lamad-event.service.ts imports EventService from @elohim/rea-runtime
     // which is providedIn:'root' and injects EVENT_API with a fail-fast factory.
     { provide: EVENT_API, useExisting: StorageApiService },
     // AGENT_CONTEXT — rea-runtime's AttentionTrackerService injects this token.
-    // AttentionTrackerService is providedIn:'root' and injected by content-viewer.
+    // AttentionTrackerService is providedIn:'root'.
     // AgentService satisfies IAgentContext via getCurrentAgentId().
     { provide: AGENT_CONTEXT, useExisting: AgentService },
     // LOCAL_ELOHIM_CLIENT — @app/elohim/services/content.service injects the
@@ -210,7 +211,8 @@ export const appConfig: ApplicationConfig = {
       } satisfies BundleRouteContext,
     },
     { provide: LAMAD_GOVERNANCE_SIGNAL, useExisting: GovernanceSignalService },
-    { provide: LAMAD_ELOHIM_PRESENCE, useExisting: ElohimPresenceService },
+    // LAMAD_ELOHIM_PRESENCE is left out on purpose: in this bundle only a simulated
+    // backend could answer it, and a made-up suggestion must not reach a learner.
     { provide: LAMAD_HUMAN_CONSENT, useExisting: HumanConsentService },
     { provide: LAMAD_GOVERNANCE, useExisting: GovernanceService },
     { provide: LAMAD_PROFILE, useExisting: ProfileService },

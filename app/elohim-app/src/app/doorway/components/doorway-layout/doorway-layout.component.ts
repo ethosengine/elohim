@@ -7,7 +7,6 @@ import type { PageSection } from '@app/elohim/components/elohim-navigator/sectio
 
 export const DOORWAY_SECTIONS: readonly PageSection[] = [
   { label: 'Dashboard', route: '/doorway', exact: true },
-  { label: 'Configuration', route: '/doorway/config' },
   { label: 'Elohim', route: '/doorway/elohim' },
 ];
 

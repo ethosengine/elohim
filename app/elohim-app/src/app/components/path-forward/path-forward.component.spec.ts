@@ -2,22 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { of } from 'rxjs';
-
-import { EPR_RESOLUTION_PROVIDER } from '@app/elohim/providers/epr-resolution.provider';
-import { ResilienceService } from '@app/lamad/services/resilience.service';
+import { provideQuietEprCards } from '@app/testing/mocks/epr-cards';
 
 import { PathForwardComponent } from './path-forward.component';
-
-// Embedded epr-relationship-card resolves live heads through the ambient
-// EprResolutionProvider (I2); stub it + resilience so structural assertions
-// stay network-free.
-const resolutionStub = {
-  resolveHead: () => Promise.resolve({ state: 'missing' }),
-  resolveRoute: () => null,
-  resolveBody: () => Promise.resolve({ state: 'missing' }),
-};
-const resilienceStub = { getContentResilience: () => of(null) };
 
 describe('PathForwardComponent', () => {
   let component: PathForwardComponent;
@@ -26,12 +13,7 @@ describe('PathForwardComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [PathForwardComponent],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: EPR_RESOLUTION_PROVIDER, useValue: resolutionStub },
-        { provide: ResilienceService, useValue: resilienceStub },
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideQuietEprCards()],
     }).compileComponents();
 
     fixture = TestBed.createComponent(PathForwardComponent);
@@ -52,9 +34,6 @@ describe('PathForwardComponent', () => {
 
   it('should render three epr-linked audience cards', () => {
     const compiled = fixture.nativeElement;
-    const grid = compiled.querySelector('.card-grid');
-    expect(grid).toBeTruthy();
-
     const cards = compiled.querySelectorAll('app-epr-relationship-card');
     expect(cards.length).toBe(3);
     expect(component.audiences.length).toBe(3);

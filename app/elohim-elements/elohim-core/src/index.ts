@@ -102,12 +102,14 @@ export {
   ELOHIM_DEBUG_PLACE,
   ELOHIM_DOORWAY_PLACE,
   ELOHIM_IDENTITY_ROUTES,
+  ELOHIM_SEARCH_ROUTE,
   ELOHIM_PLACES,
   ELOHIM_YOU_PLACE,
   placesFrom,
   personName,
 } from './elohim-navigator-places.js';
 export type { ElohimIdentityRoutes } from './elohim-navigator-places.js';
+export { skipToMain } from './skip-to-main.js';
 
 export { ElohimContentAnalytics } from './elohim-content-analytics.js';
 export type {

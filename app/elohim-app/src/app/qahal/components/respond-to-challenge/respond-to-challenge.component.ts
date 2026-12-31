@@ -130,7 +130,7 @@ const OUTCOME_OPTIONS = [
       margin: 0 0 0.5rem;
       font-size: 1.125rem;
       font-weight: 600;
-      color: var(--text-primary, #333);
+      color: var(--el-text-strong);
     }
 
     .field {
@@ -149,17 +149,17 @@ const OUTCOME_OPTIONS = [
     legend.field-label {
       font-size: 0.8125rem;
       font-weight: 500;
-      color: var(--text-secondary, #666);
+      color: var(--el-text);
       padding: 0;
     }
 
     .field-hint {
       font-size: 0.75rem;
-      color: var(--text-tertiary, #999);
+      color: var(--el-text-muted);
     }
 
     .field-hint--warning {
-      color: var(--warning, #e6a23c);
+      color: var(--el-caution);
     }
 
     .radio-group {
@@ -173,7 +173,7 @@ const OUTCOME_OPTIONS = [
       align-items: center;
       gap: 0.375rem;
       font-size: 0.875rem;
-      color: var(--text-primary, #333);
+      color: var(--el-text-strong);
       cursor: pointer;
     }
 
@@ -182,38 +182,39 @@ const OUTCOME_OPTIONS = [
       align-items: center;
       gap: 0.5rem;
       font-size: 0.875rem;
-      color: var(--text-primary, #333);
+      color: var(--el-text-strong);
       cursor: pointer;
     }
 
     textarea {
       padding: 0.5rem;
-      border: 1px solid var(--border-color, #ddd);
-      border-radius: 4px;
+      border: 1px solid var(--el-border-control);
+      border-radius: var(--el-radius-sm);
       font-size: 0.875rem;
       font-family: inherit;
-      background: var(--surface, #fff);
-      color: var(--text-primary, #333);
+      background: var(--el-surface);
+      color: var(--el-text-strong);
       resize: vertical;
       min-height: 4rem;
     }
 
     .form-error {
       padding: 0.5rem 0.75rem;
-      border-radius: 4px;
-      background: var(--error-bg, #fef0f0);
-      color: var(--error, #f56c6c);
+      border-radius: var(--el-radius-sm);
+      background: var(--el-error-soft);
+      color: var(--el-error);
       font-size: 0.8125rem;
     }
 
     .submit-btn {
       align-self: flex-start;
+      min-height: 44px;
       padding: 0.5rem 1.25rem;
       border: none;
-      border-radius: 4px;
-      background: var(--primary, #409eff);
+      border-radius: var(--el-radius-md);
+      background: var(--el-action);
       color: var(--el-on-action);
-      font-size: 0.875rem;
+      font-size: 1rem;
       font-weight: 500;
       cursor: pointer;
       transition: opacity 0.2s;

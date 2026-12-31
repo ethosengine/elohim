@@ -2,22 +2,9 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { of } from 'rxjs';
-
-import { EPR_RESOLUTION_PROVIDER } from '@app/elohim/providers/epr-resolution.provider';
-import { ResilienceService } from '@app/lamad/services/resilience.service';
+import { provideQuietEprCards } from '@app/testing/mocks/epr-cards';
 
 import { VisionComponent } from './vision.component';
-
-// The embedded epr-relationship-card resolves live heads through the ambient
-// EprResolutionProvider (I2); in unit tests we stub it + resilience so the
-// structural assertions (testids, counts, glosses) don't depend on the network.
-const resolutionStub = {
-  resolveHead: () => Promise.resolve({ state: 'missing' }),
-  resolveRoute: () => null,
-  resolveBody: () => Promise.resolve({ state: 'missing' }),
-};
-const resilienceStub = { getContentResilience: () => of(null) };
 
 describe('VisionComponent', () => {
   let component: VisionComponent;
@@ -26,12 +13,7 @@ describe('VisionComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [VisionComponent],
-      providers: [
-        provideHttpClient(),
-        provideHttpClientTesting(),
-        { provide: EPR_RESOLUTION_PROVIDER, useValue: resolutionStub },
-        { provide: ResilienceService, useValue: resilienceStub },
-      ],
+      providers: [provideHttpClient(), provideHttpClientTesting(), provideQuietEprCards()],
     }).compileComponents();
 
     fixture = TestBed.createComponent(VisionComponent);
@@ -55,7 +37,7 @@ describe('VisionComponent', () => {
     const pillars = compiled.querySelector('[data-testid="landing-pillars"]');
     expect(pillars).toBeTruthy();
 
-    const items = pillars.querySelectorAll('.vision-item');
+    const items = pillars.querySelectorAll('dt');
     expect(items.length).toBe(7);
 
     const text = pillars.textContent;

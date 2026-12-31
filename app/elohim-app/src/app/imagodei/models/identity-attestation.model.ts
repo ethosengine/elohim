@@ -386,20 +386,22 @@ export const DEFAULT_REVOKE_THRESHOLD = 25;
 // Display Helpers
 // =============================================================================
 
+const COLOR_QUIET = 'var(--el-text-muted)';
+
 /** Anomaly severity display info */
 export const ANOMALY_SEVERITY_DISPLAY = {
-  low: { label: 'Low', color: '#6b7280', icon: 'info' },
-  medium: { label: 'Medium', color: '#f59e0b', icon: 'warning' },
-  high: { label: 'High', color: '#ef4444', icon: 'error' },
-  critical: { label: 'Critical', color: '#dc2626', icon: 'dangerous' },
+  low: { label: 'Low', color: COLOR_QUIET, icon: 'info' },
+  medium: { label: 'Medium', color: 'var(--el-caution)', icon: 'warning' },
+  high: { label: 'High', color: 'var(--el-error)', icon: 'error' },
+  critical: { label: 'Critical', color: 'var(--el-error)', icon: 'dangerous' },
 } as const;
 
 /** Challenge status display info */
 export const CHALLENGE_STATUS_DISPLAY = {
-  pending: { label: 'Pending', color: '#f59e0b', icon: 'pending' },
-  upheld: { label: 'Upheld', color: '#22c55e', icon: 'verified' },
-  dismissed: { label: 'Dismissed', color: '#6b7280', icon: 'cancel' },
-  expired: { label: 'Expired', color: '#9ca3af', icon: 'schedule' },
+  pending: { label: 'Pending', color: 'var(--el-caution)', icon: 'pending' },
+  upheld: { label: 'Upheld', color: 'var(--el-success)', icon: 'verified' },
+  dismissed: { label: 'Dismissed', color: COLOR_QUIET, icon: 'cancel' },
+  expired: { label: 'Expired', color: COLOR_QUIET, icon: 'schedule' },
 } as const;
 
 /** Freeze type display info */

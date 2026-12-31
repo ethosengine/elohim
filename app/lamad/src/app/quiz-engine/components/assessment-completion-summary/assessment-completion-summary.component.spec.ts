@@ -3,6 +3,7 @@ import { Component, signal } from '@angular/core';
 
 import { BehaviorSubject, of } from 'rxjs';
 
+import { LAMAD_AGENT } from '../../../interfaces/agent.interface';
 import { LAMAD_ELOHIM_PRESENCE } from '../../../interfaces/cross-pillar.interface';
 import type { LearnerMasteryProfile } from '@app/lamad/models/learner-mastery-profile.model';
 import { MasteryStatsService } from '@app/lamad/services/mastery-stats.service';
@@ -11,6 +12,7 @@ import type { DiscoveryResultSummary } from '../../models/discovery-assessment.m
 import { DiscoveryAttestationService } from '../../services/discovery-attestation.service';
 // Side-effect: register instruments so getInstrument() resolves
 import '../../instruments/attachment-style.instrument';
+import '../../instruments/epic-domain.instrument';
 
 import {
   AssessmentCompletionSummaryComponent,
@@ -24,6 +26,7 @@ describe('AssessmentCompletionSummaryComponent', () => {
   let mockDiscoveryService: any;
   let mockMasteryStats: any;
   let mockPresenceService: any;
+  let agentId: string;
   let profileSubject: BehaviorSubject<LearnerMasteryProfile | null>;
 
   // ─── Fixtures ──────────────────────────────────────────────────────────────
@@ -64,8 +67,8 @@ describe('AssessmentCompletionSummaryComponent', () => {
         [passed]="passed()"
         [correctCount]="correctCount()"
         [totalCount]="totalCount()"
+        [canContinue]="canContinue()"
         (continue)="continued = true"
-        (viewProfile)="profileViewed = true"
       />
     `,
   })
@@ -84,8 +87,8 @@ describe('AssessmentCompletionSummaryComponent', () => {
     passed = signal<boolean | null>(null);
     correctCount = signal<number | null>(null);
     totalCount = signal(10);
+    canContinue = signal(true);
     continued = false;
-    profileViewed = false;
   }
 
   // ─── Setup ─────────────────────────────────────────────────────────────────
@@ -111,6 +114,7 @@ describe('AssessmentCompletionSummaryComponent', () => {
 
   beforeEach(async () => {
     profileSubject = new BehaviorSubject<LearnerMasteryProfile | null>(null);
+    agentId = 'uhCAkSusan';
 
     mockPresenceService = {
       onDiscoveryCompleted: vi.fn(),
@@ -167,6 +171,10 @@ describe('AssessmentCompletionSummaryComponent', () => {
         { provide: DiscoveryAttestationService, useValue: mockDiscoveryService },
         { provide: MasteryStatsService, useValue: mockMasteryStats },
         { provide: LAMAD_ELOHIM_PRESENCE, useValue: mockPresenceService },
+        {
+          provide: LAMAD_AGENT,
+          useValue: { getCurrentAgentId: () => agentId },
+        },
       ],
     }).compileComponents();
 
@@ -204,7 +212,7 @@ describe('AssessmentCompletionSummaryComponent', () => {
 
     it('should show personalized headline', () => {
       const headline = fixture.nativeElement.querySelector('[data-testid="completion-headline"]');
-      expect(headline.textContent).toContain("You're a Secure!");
+      expect(headline.textContent).toContain("You're a match for Secure!");
     });
 
     it('should show description with primary type name', () => {
@@ -260,7 +268,7 @@ describe('AssessmentCompletionSummaryComponent', () => {
       expect(mockPresenceService.onDiscoveryCompleted).toHaveBeenCalledWith(
         'content-attachment-001',
         'Attachment Style Assessment',
-        'current-user'
+        'uhCAkSusan'
       );
     });
 
@@ -281,14 +289,6 @@ describe('AssessmentCompletionSummaryComponent', () => {
       );
       expect(reasoning).toBeTruthy();
       expect(reasoning.textContent).toContain('Love as committed action toward flourishing');
-    });
-
-    it('should display computation cost in reasoning', () => {
-      const reasoning = fixture.nativeElement.querySelector(
-        '[data-testid="elohim-insight-reasoning"]'
-      );
-      expect(reasoning.textContent).toContain('800');
-      expect(reasoning.textContent).toContain('1200');
     });
   });
 
@@ -383,8 +383,10 @@ describe('AssessmentCompletionSummaryComponent', () => {
       );
       expect(preview).toBeTruthy();
       expect(preview.textContent).toContain('450');
-      expect(preview.textContent).toContain('3 Day Streak');
-      expect(preview.textContent).toContain('12 Mastered');
+      expect(preview.textContent).toContain('3 days in a row');
+      // Seeing something is not mastering it.
+      expect(preview.textContent).toContain('8 you can apply');
+      expect(preview.textContent).toContain('12 seen');
     });
   });
 
@@ -428,10 +430,70 @@ describe('AssessmentCompletionSummaryComponent', () => {
       expect(host.continued).toBe(true);
     });
 
-    it('should emit viewProfile when profile link clicked', () => {
+    it('leads to the page that keeps the result', () => {
       const link = fixture.nativeElement.querySelector('[data-testid="completion-profile-link"]');
-      link.click();
-      expect(host.profileViewed).toBe(true);
+      expect(link.getAttribute('href')).toBe('/identity/profile');
+    });
+
+    it('offers no Continue where there is nothing to continue to', () => {
+      host.canContinue.set(false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('[data-testid="completion-continue"]')).toBeNull();
+    });
+  });
+
+  // ─── The result does not depend on the extras around it ────────────────────
+
+  describe('the extras', () => {
+    it('shows the result where nobody can offer a suggestion', () => {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [TestHostComponent],
+        providers: [
+          { provide: DiscoveryAttestationService, useValue: mockDiscoveryService },
+          { provide: MasteryStatsService, useValue: mockMasteryStats },
+        ],
+      });
+      fixture = TestBed.createComponent(TestHostComponent);
+      fixture.detectChanges();
+
+      const headline = fixture.nativeElement.querySelector('[data-testid="completion-headline"]');
+      expect(headline.textContent).toContain("You're a match for Secure!");
+    });
+
+    it('asks for no suggestion on behalf of a visitor, and promises them no profile', () => {
+      agentId = 'session-mj0abc-x1y2z3';
+      fixture.detectChanges();
+      expect(mockPresenceService.onDiscoveryCompleted).not.toHaveBeenCalled();
+      const page: HTMLElement = fixture.nativeElement;
+      expect(page.querySelector('[data-testid="completion-profile-link"]')).toBeNull();
+      expect(page.textContent).toContain('You are not signed in');
+    });
+
+    it('draws a result with the icon of the dimension it names', () => {
+      const elohimAgent = { getCurrentAgentId: () => agentId };
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [TestHostComponent],
+        providers: [
+          { provide: LAMAD_AGENT, useValue: elohimAgent },
+          { provide: MasteryStatsService, useValue: mockMasteryStats },
+        ],
+      });
+      fixture = TestBed.createComponent(TestHostComponent);
+      host = fixture.componentInstance;
+      host.instrumentId.set('epic-domain-discovery');
+      host.subscaleScores.set({ care: 4, governance: 1 });
+      host.primaryType.set(buildPrimaryType({ typeId: 'care', name: 'Value Scanner' }));
+      fixture.detectChanges();
+
+      const iconIn = (testId: string): string | null | undefined =>
+        (fixture.nativeElement as HTMLElement)
+          .querySelector(`[data-testid="${testId}"] elohim-icon`)
+          ?.getAttribute('name');
+      expect(iconIn('subscale-care')).toBe('care');
+      expect(iconIn('completion-icon')).toBe('care');
+      expect(iconIn('completion-hex-badge')).toBe('care');
     });
   });
 
@@ -444,14 +506,6 @@ describe('AssessmentCompletionSummaryComponent', () => {
 
       const headline = fixture.nativeElement.querySelector('[data-testid="completion-headline"]');
       expect(headline.textContent).toContain('Assessment Complete');
-    });
-
-    it('should use "an" article for vowel-starting names', () => {
-      host.primaryType.set(buildPrimaryType({ name: 'Individualist' }));
-      fixture.detectChanges();
-
-      const headline = fixture.nativeElement.querySelector('[data-testid="completion-headline"]');
-      expect(headline.textContent).toContain("You're an Individualist!");
     });
 
     it('should handle empty subscale scores', () => {

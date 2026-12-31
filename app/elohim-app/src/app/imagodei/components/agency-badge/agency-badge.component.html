@@ -1,122 +1,15 @@
-<!-- Agency Badge: At-a-Glance View -->
-<div class="agency-section" data-testid="agency-badge">
-  <button
-    type="button"
-    class="agency-header"
-    (click)="toggleExpand()"
-    [attr.aria-expanded]="expanded()"
-  >
-    <!-- Stage Icon -->
-    <span class="material-icons stage-icon" aria-hidden="true">{{ stageInfo().icon }}</span>
-
-    <!-- Stage Badge -->
-    <span class="stage-badge" data-testid="agency-stage-badge" [ngClass]="getStageBadgeClass()">
-      {{ stageInfo().label }}
-    </span>
-
-    <!-- Connection Status -->
-    <span class="status-indicator">
-      <span class="status-dot" [ngClass]="getStatusDotClass()"></span>
-      <span class="status-text">{{ connectionStatus().label }}</span>
-    </span>
-
-    <!-- Expand Arrow -->
-    <span class="material-icons expand-arrow" [class.expanded]="expanded()" aria-hidden="true">
-      expand_more
-    </span>
-  </button>
-
-  <!-- Tagline -->
-  <p class="stage-tagline" data-testid="agency-stage-tagline">{{ stageInfo().tagline }}</p>
-
-  <!-- Quick Summary -->
-  <div class="quick-summary">
-    <div class="summary-item">
-      <span class="summary-label">Data</span>
-      <span class="summary-value">{{ summary().data }}</span>
-    </div>
-    <div class="summary-item">
-      <span class="summary-label">Progress</span>
-      <span class="summary-value">{{ summary().progress }}</span>
-    </div>
+<!-- At a glance, in the identity menu. The whole of it is on the profile page. -->
+<div class="badge" data-testid="agency-badge">
+  <div class="line">
+    <elohim-icon [attr.name]="stageInfo().icon"></elohim-icon>
+    <span class="stage" data-testid="agency-stage-badge">{{ stageInfo().label }}</span>
   </div>
-
-  <!-- Expanded Details -->
-  <div class="agency-details" *ngIf="expanded()">
-    <p class="stage-description">{{ stageInfo().description }}</p>
-
-    <!-- Connection Details (when connected) -->
-    <div class="connection-details" *ngIf="connectionStatus().state === 'connected'">
-      <div class="detail-row">
-        <span class="detail-label">Admin URL</span>
-        <span class="detail-value monospace">{{ edgeNodeInfo().adminUrl }}</span>
-      </div>
-
-      <div class="detail-row" *ngIf="edgeNodeInfo().agentPubKey">
-        <span class="detail-label">Agent Key</span>
-        <span class="detail-value monospace">
-          {{ truncateHash(edgeNodeInfo().agentPubKey) }}
-          <button
-            type="button"
-            class="copy-btn"
-            (click)="copyToClipboard(edgeNodeInfo().agentPubKey!, $event)"
-            title="Copy"
-          >
-            <span class="material-icons" aria-hidden="true">content_copy</span>
-          </button>
-        </span>
-      </div>
-
-      <div class="detail-row" *ngIf="edgeNodeInfo().dnaHash">
-        <span class="detail-label">DNA Hash</span>
-        <span class="detail-value monospace">
-          {{ truncateHash(edgeNodeInfo().dnaHash) }}
-          <button
-            type="button"
-            class="copy-btn"
-            (click)="copyToClipboard(edgeNodeInfo().dnaHash!, $event)"
-            title="Copy"
-          >
-            <span class="material-icons" aria-hidden="true">content_copy</span>
-          </button>
-        </span>
-      </div>
-
-      <div class="detail-row" *ngIf="edgeNodeInfo().connectedAt">
-        <span class="detail-label">Connected</span>
-        <span class="detail-value">{{ edgeNodeInfo().connectedAt?.toLocaleString() }}</span>
-      </div>
-    </div>
-
-    <!-- Error State -->
-    <div class="error-message" *ngIf="connectionStatus().state === 'error'">
-      <span class="material-icons" aria-hidden="true">error_outline</span>
-      {{ connectionStatus().description }}
-    </div>
-
-    <!-- Reconnect Button -->
-    <button
-      type="button"
-      class="reconnect-btn"
-      *ngIf="connectionStatus().state === 'error' || connectionStatus().state === 'offline'"
-      (click)="onReconnect()"
-      [disabled]="connectionStatus().state === 'connecting'"
-    >
-      <span class="material-icons" aria-hidden="true">refresh</span>
-      Connect to Network
-    </button>
-  </div>
-
-  <!-- Actions -->
-  <div class="agency-actions">
-    <button type="button" class="action-link" (click)="onViewDetails()">
-      View Details
-      <span class="material-icons" aria-hidden="true">arrow_forward</span>
-    </button>
-
-    <button type="button" class="action-upgrade" *ngIf="canUpgrade()" (click)="onUpgrade()">
-      Upgrade
-      <span class="material-icons" aria-hidden="true">arrow_upward</span>
-    </button>
+  <p data-testid="agency-stage-tagline">{{ stageInfo().tagline }}</p>
+  <p>{{ connectionWords() }}</p>
+  <div class="line">
+    <button type="button" (click)="onViewDetails()">Where your account lives</button>
+    @if (canUpgrade()) {
+      <button type="button" (click)="onUpgrade()">What comes next</button>
+    }
   </div>
 </div>

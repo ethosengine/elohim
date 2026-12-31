@@ -67,7 +67,12 @@ describe('<elohim-reaction-bar>', () => {
     const btn = el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="reaction-moved"]');
     btn?.click();
 
-    expect(submitted).to.deep.include({ type: 'moved' });
+    // The thing reacted to is named, or the host would record a reaction to nothing.
+    expect(submitted).to.deep.equal({
+      type: 'moved',
+      entityType: 'content',
+      entityId: 'test-123',
+    });
   });
 
   it('dispatches reaction-remove when a user reaction is clicked again (toggle)', async () => {
@@ -83,7 +88,7 @@ describe('<elohim-reaction-bar>', () => {
     const btn = el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="reaction-moved"]');
     btn?.click();
 
-    expect(removed).to.deep.include({ type: 'moved' });
+    expect(removed).to.deep.equal({ type: 'moved', entityId: 'test-123' });
   });
 
   it('shows mediation dialog for mediated reactions', async () => {
@@ -132,8 +137,11 @@ describe('<elohim-reaction-bar>', () => {
     const btn = el.shadowRoot?.querySelector<HTMLButtonElement>(
       '[data-testid="reaction-uncomfortable"]'
     );
+    btn?.focus();
     btn?.click();
     await elementUpdated(el);
+    // Asked to think again, a person's keyboard is inside the question, not behind it.
+    expect(el.shadowRoot?.activeElement?.closest('[data-testid="mediation-overlay"]')).to.exist;
 
     const cancel = el.shadowRoot?.querySelector<HTMLButtonElement>(
       '[data-testid="mediation-cancel-btn"]'
@@ -142,6 +150,7 @@ describe('<elohim-reaction-bar>', () => {
     await elementUpdated(el);
 
     expect(el.shadowRoot?.querySelector('[data-testid="mediation-dialog"]')).to.be.null;
+    expect(el.shadowRoot?.activeElement).to.equal(btn);
   });
 
   it('calls onReactionSubmit callback when provided', async () => {

@@ -79,38 +79,6 @@ html {
   outline: none;
 }
 
-/* ============================================================================
-   Accessibility: Skip Navigation Link
-   ============================================================================
-   Allows keyboard users to skip repetitive navigation and jump directly
-   to main content. Hidden until focused.
-   ============================================================================ */
-
-.skip-link {
-  position: absolute;
-  left: -10000px;
-  top: auto;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  z-index: 10000;
-}
-
-.skip-link:focus {
-  position: fixed;
-  left: 1rem;
-  top: 1rem;
-  width: auto;
-  height: auto;
-  padding: 0.75rem 1.5rem;
-  background: var(--el-action);
-  color: var(--el-on-action);
-  font-weight: 600;
-  border-radius: var(--el-radius-md);
-  text-decoration: none;
-  box-shadow: var(--el-shadow-medium);
-}
-
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
@@ -125,163 +93,157 @@ html {
   border-radius: var(--el-radius-sm);
 }
 
-/* Global float animation - used by hero component */
-@keyframes float {
-  0%,
-  100% {
-    transform: translate3d(0, 0, 0);
-  }
-  50% {
-    transform: translate3d(0, -10px, 0);
-  }
-}
-
-/* Bounce animation - used by hero component scroll indicator */
-@keyframes bounce {
-  0%,
-  100% {
-    transform: translate3d(-50%, 0, 0);
-  }
-  50% {
-    transform: translate3d(-50%, 10px, 0);
-  }
-}
-
 /* ============================================================================
    The landing page's sections
    ============================================================================
-   Kept inside app-home. These class names (.card, .quote, .section) are common
-   words, and unscoped they reached every page: a story's detail and a device's page
-   each say class="section", and each section stood a full screen tall.
-   Sections drift up as they arrive. They are never hidden, so the words are there
-   without scripts, in print, and for whoever scrolls faster than the observer.
+   Kept inside app-home. These class names (.quote, .section) are common words, and
+   unscoped they reached every page. One column carries everything: running text keeps a
+   reading measure, and cards, lists and quotes use the whole column.
    ============================================================================ */
 
 :where(app-home) .section {
-  padding: var(--el-space-2xl) var(--el-space-md);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
+  padding: var(--el-space-xl) var(--el-space-md);
 }
 
 :where(app-home) .section-content {
-  max-width: 900px;
-  width: 100%;
-  transform: translateY(16px);
-  transition: transform 0.8s ease-out;
-}
-
-:where(app-home) .section-content.visible {
-  transform: none;
+  max-width: 54rem;
+  margin-inline: auto;
 }
 
 :where(app-home) .section h2 {
-  font-size: clamp(2rem, 5vw, 3.25rem);
-  margin-bottom: var(--el-space-lg);
+  max-width: 24ch;
+  margin-block-end: var(--el-space-md);
+  font-size: clamp(2rem, 5vw, 3rem);
+  line-height: 1.15;
   color: var(--el-text-strong);
+  text-wrap: balance;
 }
 
 :where(app-home) .section h3 {
-  font-size: 1.375rem;
-  margin: var(--el-space-lg) 0 var(--el-space-xs);
+  margin-block: var(--el-space-xl) var(--el-space-xs);
+  font-size: 1.5rem;
   color: var(--el-text-strong);
 }
 
 :where(app-home) .section p {
+  max-width: 68ch;
+  margin-block-end: var(--el-space-md);
   font-family: var(--el-font-body);
-  font-size: 1.2rem;
+  font-size: 1.1875rem;
   line-height: 1.7;
-  margin-bottom: var(--el-space-md);
 }
 
-:where(app-home) .card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: var(--el-space-md);
-  margin: var(--el-space-xl) 0;
+:where(app-home) .section strong {
+  color: var(--el-text-strong);
 }
 
-:where(app-home) .card {
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: var(--el-radius-md);
-  box-shadow: var(--el-shadow-soft);
-  padding: var(--el-space-lg);
-  transition: box-shadow var(--el-duration-normal) var(--el-ease-default);
+:where(app-home) .section elohim-card-grid {
+  display: block;
+  margin-block: var(--el-space-md) var(--el-space-lg);
 }
 
-:where(app-home) .card:hover {
-  box-shadow: var(--el-shadow-medium);
-}
-
-:where(app-home) .section .card h3 {
-  color: var(--el-accent-text);
-  margin: 0 0 var(--el-space-sm);
+:where(app-home) .section elohim-card-grid :is(h3, h4) {
+  margin: 0 0 var(--el-space-xs);
   font-size: 1.25rem;
+  color: var(--el-text-strong);
 }
 
-:where(app-home) .section .card p:last-child {
-  margin-bottom: 0;
+:where(app-home) .section elohim-card-grid p {
+  font-size: 1.0625rem;
+  line-height: 1.6;
+}
+
+:where(app-home) .section elohim-card-grid[surface] p:last-child {
+  margin-block-end: 0;
+}
+
+/* Names on the left, what they mean on the right, a hairline between. */
+:where(app-home) .terms {
+  margin-block: var(--el-space-md) var(--el-space-lg);
+  border-block-end: 1px solid var(--el-border-strong);
+}
+
+:where(app-home) .terms > div {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  gap: var(--el-space-2xs) var(--el-space-md);
+  padding-block: var(--el-space-sm);
+  border-block-start: 1px solid var(--el-border-strong);
+}
+
+:where(app-home) .terms dt {
+  font-family: var(--el-font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--el-text-strong);
+}
+
+:where(app-home) .terms small {
+  display: block;
+  font-family: var(--el-font-ui);
+  font-size: 0.9375rem;
+  font-weight: 400;
+  color: var(--el-text);
+}
+
+:where(app-home) .terms dd {
+  max-width: 60ch;
+  font-family: var(--el-font-body);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+:where(app-home) .underneath {
+  margin-block-end: var(--el-space-md);
+}
+
+:where(app-home) .underneath summary {
+  width: fit-content;
+  padding-block: var(--el-space-xs);
+  font-weight: 600;
+  color: var(--el-link);
+  cursor: pointer;
+}
+
+:where(app-home) .underneath[open] summary {
+  margin-block-end: var(--el-space-xs);
 }
 
 :where(app-home) .quote {
-  font-family: var(--el-font-body);
-  font-size: 1.5rem;
-  font-style: italic;
+  max-width: 40rem;
+  margin: var(--el-space-xl) auto;
   text-align: center;
+}
+
+:where(app-home) .section .quote :is(blockquote, p) {
+  margin: 0;
+  font-family: var(--el-font-body);
+  font-size: clamp(1.3rem, 2.4vw, 1.5rem);
+  font-style: italic;
+  line-height: 1.5;
   color: var(--el-text-strong);
-  margin: var(--el-space-xl) 0;
-  padding: var(--el-space-lg);
-  border-left: 4px solid var(--el-accent);
-  background: var(--el-surface-2);
-  border-radius: var(--el-radius-md);
+  text-wrap: balance;
 }
 
 :where(app-home) .quote-author {
-  font-size: 1rem;
-  font-style: normal;
-  margin-top: var(--el-space-sm);
-  color: var(--el-text-muted);
-}
-
-:where(app-home) .vision-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: var(--el-space-sm);
-  margin: var(--el-space-xl) 0;
-}
-
-:where(app-home) .vision-item {
-  padding: var(--el-space-md);
-  background: var(--el-surface);
-  border: 1px solid var(--el-border);
-  border-radius: var(--el-radius-md);
-  box-shadow: var(--el-shadow-soft);
-}
-
-:where(app-home) .cta {
-  text-align: center;
-  padding: var(--el-space-2xl) var(--el-space-lg);
-  background: var(--el-action-soft);
-  border-radius: var(--el-radius-md);
-  margin: var(--el-space-xl) 0;
-}
-
-:where(app-home) .section .cta h3 {
-  font-size: 2.25rem;
-  margin: 0 0 var(--el-space-lg);
+  margin-block-start: var(--el-space-xs);
+  color: var(--el-text);
 }
 
 :where(app-home) .cta-button {
-  display: inline-block;
-  padding: 1rem 3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--el-space-xs);
+  min-height: 48px;
+  padding: 0.75rem 1.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--el-radius-md);
   background: var(--el-action);
   color: var(--el-on-action);
+  font: 600 1.0625rem/1.3 var(--el-font-ui);
   text-decoration: none;
-  border-radius: var(--el-radius-md);
-  font-size: 1.125rem;
-  font-weight: 600;
+  cursor: pointer;
   transition: background-color var(--el-duration-normal) var(--el-ease-default);
 }
 
@@ -290,15 +252,23 @@ html {
   color: var(--el-on-action);
 }
 
-/* Four in a grid stand two by two, so none is left alone on the last row. */
-@media (min-width: 769px) {
-  :where(app-home) :is(.card-grid, .vision-grid):has(> :nth-child(4):last-child) {
-    grid-template-columns: 1fr 1fr;
-  }
+:where(app-home) .cta-button--quiet {
+  border-color: var(--el-border-control);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
 }
 
-@media (max-width: 768px) {
-  :where(app-home) .card-grid {
+:where(app-home) .cta-button--quiet:hover {
+  background: var(--el-surface-hover);
+  color: var(--el-text-strong);
+}
+
+@media (width < 48rem) {
+  :where(app-home) .section {
+    padding: var(--el-space-lg) var(--el-space-sm);
+  }
+
+  :where(app-home) .terms > div {
     grid-template-columns: 1fr;
   }
 }
@@ -323,36 +293,16 @@ html {
 }
 
 /* ============================================================================
-   Touch Target Utilities
+   Touch Targets
    ============================================================================
-   Global utility classes for ensuring touch-friendly tap targets.
    iOS Human Interface Guidelines and WCAG 2.2 recommend minimum 44x44px.
    ============================================================================ */
-
-/* Apply to buttons, links, and other tappable elements */
-.touch-target {
-  min-height: 44px;
-  min-width: 44px;
-}
-
-/* Larger touch target for primary actions */
-.touch-target-lg {
-  min-height: 48px;
-  min-width: 48px;
-}
-
-/* Inline touch targets (for link text that shouldn't be too wide) */
-.touch-target-inline {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-}
 
 /* On touch devices, ensure interactive elements meet minimums */
 @media (pointer: coarse) {
   /* Buttons should be touch-friendly */
-  button:not([class*='touch']),
-  [role='button']:not([class*='touch']) {
+  button,
+  [role='button'] {
     min-height: 44px;
   }
 
@@ -364,25 +314,6 @@ html {
     display: inline-flex;
     align-items: center;
   }
-}
-
-/* ============================================================================
-   Table Scroll Wrapper Utility
-   ============================================================================
-   Use .table-scroll-wrapper around tables to enable horizontal scrolling
-   on mobile devices while maintaining readable table content.
-   ============================================================================ */
-
-.table-scroll-wrapper {
-  display: block;
-  width: 100%;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin-bottom: 1rem;
-}
-
-.table-scroll-wrapper table {
-  margin-bottom: 0;
 }
 
 /* ============================================================================
@@ -404,33 +335,7 @@ html {
   }
 }
 
-/* ============================================================================
-   Focused View Mode (Immersive Content Display)
-   ============================================================================
-   CSS-based fullscreen mode for distraction-free content viewing.
-   Activated via .focused-view-active class on container elements.
-   Uses fixed positioning to fill viewport while hiding app navigation.
-   ============================================================================ */
-
-.focused-view-container {
-  position: relative;
-}
-
-.focused-view-active {
-  position: fixed !important;
-  top: 0 !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  width: 100vw !important;
-  height: 100vh !important;
-  z-index: 1000;
-  background: var(--el-ground);
-  overflow: auto;
-  transition: all 0.3s ease;
-}
-
-/* Lock body scroll when focused view is active */
+/* Lock body scroll while a page fills the window with one thing to read. */
 body.focused-view-mode {
   overflow: hidden;
 }

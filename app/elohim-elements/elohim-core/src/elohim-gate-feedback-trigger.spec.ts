@@ -1,4 +1,4 @@
-import { elementUpdated, expect, fixture, html } from '@open-wc/testing';
+import { aTimeout, elementUpdated, expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
 
 import './register.js';
@@ -174,12 +174,90 @@ describe('<elohim-gate-feedback-trigger>', () => {
     expect(submitted).to.deep.include({ type: 'feedback', contentId: 'test-123' });
   });
 
+  it('keeps the words, and says so, until a send is accepted', async () => {
+    const answers = [() => Promise.reject(new Error('refused')), () => Promise.resolve()];
+    const el = await fixture<ElohimGateFeedbackTrigger>(html`
+      <elohim-gate-feedback-trigger
+        content-id="lesson-1"
+        .onFeedbackSubmit=${() => answers.shift()!()}
+      ></elohim-gate-feedback-trigger>
+    `);
+    const root = el.shadowRoot!;
+    const find = <T extends HTMLElement>(id: string) =>
+      root.querySelector<T>(`[data-testid="${id}"]`);
+    const send = async (): Promise<void> => {
+      find('feedback-modal-submit')!.click();
+      await aTimeout(0);
+      await elementUpdated(el);
+    };
+
+    find('feedback-trigger-btn')!.click();
+    await elementUpdated(el);
+    find('feedback-menu-item-feedback')!.click();
+    await elementUpdated(el);
+    const area = find<HTMLTextAreaElement>('feedback-modal-textarea')!;
+    area.value = 'The second step is missing';
+    area.dispatchEvent(new Event('input'));
+    await elementUpdated(el);
+
+    await send();
+    expect(find<HTMLTextAreaElement>('feedback-modal-textarea')?.value).to.equal(
+      'The second step is missing'
+    );
+    expect(root.querySelector('[role="alert"]')?.textContent).to.contain('not sent');
+    expect(root.activeElement?.getAttribute('data-testid')).to.equal('feedback-modal-textarea');
+
+    await send();
+    expect(root.querySelectorAll('dialog')).to.have.lengthOf(0);
+  });
+
   it('trigger button has aria-label', async () => {
     const el = await fixture<ElohimGateFeedbackTrigger>(html`
       <elohim-gate-feedback-trigger></elohim-gate-feedback-trigger>
     `);
     const btn = el.shadowRoot?.querySelector('[data-testid="feedback-trigger-btn"]');
     expect(btn?.getAttribute('aria-label')).to.equal('Governance feedback');
+  });
+
+  it('puts its label on the button, as the words and as the name', async () => {
+    const el = await fixture<ElohimGateFeedbackTrigger>(html`
+      <elohim-gate-feedback-trigger label="Raise a concern"></elohim-gate-feedback-trigger>
+    `);
+    const btn = el.shadowRoot!.querySelector('[data-testid="feedback-trigger-btn"]')!;
+    expect(btn.textContent?.trim()).to.equal('Raise a concern');
+    expect(btn.hasAttribute('aria-label')).to.be.false;
+  });
+
+  it('opens above everything on the page, and gives the keyboard back when it closes', async () => {
+    const page = await fixture<HTMLElement>(html`
+      <div>
+        <elohim-gate-feedback-trigger></elohim-gate-feedback-trigger>
+        <div style="position: fixed; inset: 0; z-index: 9999"></div>
+      </div>
+    `);
+    const el = page.querySelector<ElohimGateFeedbackTrigger>('elohim-gate-feedback-trigger')!;
+    const root = el.shadowRoot!;
+    const trigger = root.querySelector<HTMLButtonElement>('.trigger-btn')!;
+    trigger.click();
+    await elementUpdated(el);
+    root.querySelector<HTMLButtonElement>('[data-testid="feedback-menu-item-flag"]')!.click();
+    await elementUpdated(el);
+
+    const area = root.querySelector('textarea')!;
+    const box = area.getBoundingClientRect();
+    // Compared here, not by expect: on a failure it would print the whole page.
+    expect(document.elementFromPoint(box.x + 5, box.y + 5) === el).to.be.true;
+    expect(root.activeElement === area).to.be.true;
+
+    let heardBehind = false;
+    page.addEventListener('keydown', () => (heardBehind = true));
+    area.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true })
+    );
+    await elementUpdated(el);
+    expect(root.querySelectorAll('dialog')).to.have.lengthOf(0);
+    expect(heardBehind).to.be.false;
+    expect(root.activeElement === trigger).to.be.true;
   });
 
   it('passes axe-core a11y scan', async () => {

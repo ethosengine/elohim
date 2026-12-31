@@ -1,40 +1,54 @@
 <article class="path-outline" data-testid="epr-composite-outline">
-  <header class="path-outline__header">
-    <h1 class="path-outline__title">{{ node.title }}</h1>
-    <p class="path-outline__description" *ngIf="node.description">{{ node.description }}</p>
+  <header>
+    <h1>{{ node.title }}</h1>
+    @if (node.description) {
+      <p class="description">{{ node.description }}</p>
+    }
+    @if (!isEmpty) {
+      <a class="open-path" [attr.href]="pathHref">Follow this path step by step</a>
+    }
   </header>
 
-  <!-- Graceful empty / parse-failure state — never a crash, never raw JSON. -->
-  <p class="path-outline__empty" *ngIf="isEmpty" data-testid="epr-composite-empty">
-    This path has no sections yet.
-  </p>
-
-  <ol class="path-outline__sections" *ngIf="!isEmpty">
-    <li class="path-outline__section" *ngFor="let section of sections">
-      <h2 class="path-outline__section-title" *ngIf="section.title">
-        {{ section.title }}
-        <span
-          class="path-outline__duration"
-          *ngIf="section.estimatedDuration"
-          aria-label="estimated duration"
-        >
-          {{ section.estimatedDuration }}
-        </span>
-      </h2>
-
-      <p class="path-outline__section-description" *ngIf="section.description">
-        {{ section.description }}
-      </p>
-
-      <ul class="path-outline__items" *ngIf="section.items.length">
-        <li class="path-outline__item" *ngFor="let item of section.items">
-          <a class="path-outline__item-link" [attr.href]="item.href" [attr.data-epr-ref]="item.ref">
-            <span class="path-outline__item-title">{{ item.title || item.ref }}</span>
-            <span class="path-outline__item-role" *ngIf="item.role">{{ item.role }}</span>
-          </a>
-          <p class="path-outline__item-narrative" *ngIf="item.narrative">{{ item.narrative }}</p>
+  @if (isEmpty) {
+    <p data-testid="epr-composite-empty">This path has no steps yet.</p>
+  } @else {
+    <ol>
+      @for (section of sections; track section.id) {
+        <li class="section">
+          <details [open]="$first" (toggle)="readNames(section, $event)">
+            <summary>
+              <h2>{{ section.title || 'Part ' + ($index + 1) }}</h2>
+              @if (section.estimatedDuration) {
+                <span class="duration">{{ section.estimatedDuration }}</span>
+              }
+            </summary>
+            @if (section.description) {
+              <p class="description">{{ section.description }}</p>
+            }
+            @for (lesson of section.lessons; track lesson.id) {
+              @if (lesson.title) {
+                <h3>{{ lesson.title }}</h3>
+              }
+              @if (lesson.description) {
+                <p class="description">{{ lesson.description }}</p>
+              }
+              <ul>
+                @for (item of lesson.items; track item.ref) {
+                  <li>
+                    <a [attr.href]="item.href" [attr.data-epr-ref]="item.ref">{{ nameOf(item) }}</a>
+                    @if (isHeld(item)) {
+                      <span class="duration">Not open to you yet</span>
+                    }
+                    @if (item.narrative) {
+                      <p class="description">{{ item.narrative }}</p>
+                    }
+                  </li>
+                }
+              </ul>
+            }
+          </details>
         </li>
-      </ul>
-    </li>
-  </ol>
+      }
+    </ol>
+  }
 </article>

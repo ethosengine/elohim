@@ -4,8 +4,8 @@
   "license": "Apache-2.0",
   "scripts": {
     "ng": "ng",
-    "prestart": "pnpm --filter @elohim/storage-client build && bash scripts/fetch-fonts.sh && pnpm run build:sw && pnpm run build:wasm",
-    "prebuild": "pnpm --filter @elohim/storage-client build && bash scripts/check-sophia.sh && bash scripts/fetch-fonts.sh && pnpm run build:sw && pnpm run build:wasm",
+    "prestart": "pnpm --filter @elohim/storage-client build && pnpm run build:sw && pnpm run build:wasm",
+    "prebuild": "pnpm --filter @elohim/storage-client build && bash scripts/check-sophia.sh && pnpm run build:sw && pnpm run build:wasm",
     "build:sw": "esbuild src/apps-sw.ts --bundle --outfile=src/assets/apps-sw.js --format=iife --target=es2020",
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:sophia": "cd ../../sophia && pnpm install && pnpm build && pnpm --filter @ethosengine/sophia-element build:umd",

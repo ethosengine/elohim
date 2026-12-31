@@ -1,36 +1,32 @@
-<div class="profile-details">
+<div class="stack">
   @if (profile().bio) {
-    <div class="detail-group">
-      <span class="detail-label">Bio</span>
-      <p class="detail-value bio">{{ profile().bio }}</p>
-    </div>
+    <p>{{ profile().bio }}</p>
   }
 
-  @if (profile().affinities && profile().affinities.length > 0) {
-    <div class="detail-group">
-      <span class="detail-label">Interests</span>
-      <div class="affinities">
-        @for (affinity of profile().affinities; track affinity) {
-          <span class="affinity-tag">{{ affinity }}</span>
-        }
+  @if (profile().affinities.length > 0) {
+    <ul class="plain row" aria-label="Your interests">
+      @for (affinity of profile().affinities; track affinity) {
+        <li class="tag">{{ readable(affinity) }}</li>
+      }
+    </ul>
+  }
+
+  <dl class="facts">
+    @if (profile().location) {
+      <div>
+        <dt>Where you are</dt>
+        <dd>{{ profile().location }}</dd>
       </div>
+    }
+    <div>
+      <dt>Who can see your profile</dt>
+      <dd>{{ reach() }}</dd>
     </div>
-  }
-
-  @if (profile().location) {
-    <div class="detail-group">
-      <span class="detail-label">Location</span>
-      <span class="detail-value">{{ profile().location }}</span>
-    </div>
-  }
-
-  <div class="detail-group">
-    <span class="detail-label">Visibility</span>
-    <span class="detail-value">{{ getReachLabel(profile().profileReach) }}</span>
-  </div>
-
-  <div class="detail-group">
-    <span class="detail-label">Member Since</span>
-    <span class="detail-value">{{ formatDate(profile().createdAt) }}</span>
-  </div>
+    @if (joined(); as date) {
+      <div>
+        <dt>Here since</dt>
+        <dd>{{ date }}</dd>
+      </div>
+    }
+  </dl>
 </div>

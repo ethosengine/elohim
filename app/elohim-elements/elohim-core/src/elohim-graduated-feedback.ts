@@ -107,6 +107,11 @@ function stepPaint(index: number): { fill: string; words: string } {
  *
  * Service dependencies accepted as callbacks — no Angular DI.
  *
+ * An answer counts as given at once, unless the host says it is still saving
+ * it. A host that saves calls `preventDefault()` on `feedback-submit` and then
+ * `settle(true)` or `settle(false)`; or its `onSubmit` returns a promise. Until
+ * then the button reads "Submitting..." and what the person wrote stays.
+ *
  * Migrated from GraduatedFeedbackComponent (app/elohim-app/qahal).
  *
  * @element elohim-graduated-feedback
@@ -120,9 +125,9 @@ function stepPaint(index: number): { fill: string; words: string } {
  * @prop {FeedbackDistribution | null} distribution - Aggregate distribution from parent
  * @prop {number} totalResponses - Total response count for distribution bar
  * @prop {boolean} hasSubmitted - Whether the current user has already submitted
- * @prop {Function | null} onSubmit - Called when user submits feedback
+ * @prop {Function | null} onSubmit - Called when user submits feedback; may return a promise that rejects when it was not saved
  *
- * @fires feedback-submit - { detail: GraduatedFeedbackInput } when feedback is submitted
+ * @fires feedback-submit - { detail: GraduatedFeedbackInput }, cancelable: call preventDefault() to answer later with settle()
  * @fires feedback-reset - when form is reset
  *
  * @cssprop --elohim-feedback-padding - Container padding
@@ -364,8 +369,8 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
     }
   `;
 
-  @property() entityType = 'content';
-  @property() entityId = '';
+  @property({ attribute: 'entity-type' }) entityType = 'content';
+  @property({ attribute: 'entity-id' }) entityId = '';
   @property() context: FeedbackContext = 'usefulness';
   @property({ type: Boolean }) requiresReasoning = false;
   @property({ type: Boolean }) showAggregates = true;
@@ -373,8 +378,9 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
   @property({ attribute: false }) distribution: FeedbackDistribution | null = null;
   @property({ type: Number }) totalResponses = 0;
   @property({ type: Boolean }) hasSubmitted = false;
-  @property({ attribute: false }) onSubmit: ((feedback: GraduatedFeedbackInput) => void) | null =
-    null;
+  @property({ attribute: false }) onSubmit:
+    | ((feedback: GraduatedFeedbackInput) => void | Promise<unknown>)
+    | null = null;
 
   @state() private selectedPosition: number | null = null;
   @state() private intensity = 5;
@@ -386,6 +392,7 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
     return DEFAULT_SCALES[this.context];
   }
 
+  // eslint-disable-next-line sonarjs/function-return-type -- a step, or none while nothing is chosen
   private get selectedPositionData(): ScalePosition | null {
     if (this.selectedPosition === null) return null;
     return this.currentScale.positions.find(p => p.index === this.selectedPosition) ?? null;
@@ -630,22 +637,31 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
 
     this.isSubmitting = true;
 
-    if (this.onSubmit) {
-      this.onSubmit(feedback);
-      this.isSubmitting = false;
-      this.hasSubmitted = true;
-    }
-
-    this.dispatchEvent(
+    const saving = this.onSubmit?.(feedback);
+    const answered = this.dispatchEvent(
       new CustomEvent('feedback-submit', {
         detail: feedback,
         bubbles: true,
         composed: true,
+        cancelable: true,
       })
     );
 
+    if (saving instanceof Promise) {
+      saving.then(
+        () => this.settle(true),
+        () => this.settle(false)
+      );
+    } else if (answered) {
+      this.settle(true);
+    }
+  }
+
+  /** The host's word on the answer it is saving: kept, or not kept so that the person can try again. */
+  settle(saved: boolean): void {
+    if (!this.isSubmitting) return;
     this.isSubmitting = false;
-    this.hasSubmitted = true;
+    if (saved) this.hasSubmitted = true;
   }
 
   private reset(): void {

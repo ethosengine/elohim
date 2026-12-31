@@ -294,6 +294,14 @@ describe('MiniGraphComponent', () => {
     });
   });
 
+  it('draws a neighbourhood that was already read before the map was on the page', () => {
+    relatedConceptsService.getNeighborhood.mockReturnValue(of(mockGraphData));
+    fixture.componentRef.setInput('focusNodeId', 'concept-1');
+    fixture.detectChanges();
+    const neighbour = (fixture.nativeElement as HTMLElement).querySelector('[role="link"]');
+    expect(neighbour?.getAttribute('aria-label')).toBe('Related Concept');
+  });
+
   // TODO: Add rendering tests
   // Complex D3 force simulation rendering logic requires integration tests with actual DOM
   // and D3 tick events. Test cases needed:

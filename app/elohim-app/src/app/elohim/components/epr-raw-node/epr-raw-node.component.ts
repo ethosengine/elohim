@@ -18,6 +18,7 @@
  */
 
 import { CommonModule } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -29,10 +30,17 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 
-import { catchError, map, of } from 'rxjs';
+import { Subject, map, startWith, switchMap } from 'rxjs';
+
+import 'elohim-core/register';
+
+import { AuthService } from '@app/imagodei/services/auth.service';
+
+import { eprToUniversalHref } from '@elohim/service';
 
 import { SeoService } from '../../../services/seo.service';
 import { StorageClientService } from '../../services/storage-client.service';
+import { readRecord } from '../epr-home/read-record';
 
 // ── View model ──────────────────────────────────────────────────────────────
 //
@@ -74,8 +82,15 @@ interface MetaEntry {
 type LoadState =
   | { status: 'loading' }
   | { status: 'loaded'; node: RawNode }
-  | { status: 'not-found' }
-  | { status: 'error' };
+  | { status: 'not-found' | 'held' | 'error' };
+
+const PANEL_STATE: Readonly<Record<LoadState['status'], string>> = {
+  loading: 'loading',
+  loaded: 'loading',
+  'not-found': 'empty',
+  held: 'not-permitted',
+  error: 'could-not-load',
+};
 
 // ── Wire → view-model projection (read-as-delivered, no reshape) ─────────────
 
@@ -119,7 +134,10 @@ function metaEntries(metadata: Record<string, unknown> | null): MetaEntry[] {
 })
 export class EprRawNodeComponent {
   private readonly route = inject(ActivatedRoute);
+  private readonly http = inject(HttpClient);
   private readonly storage = inject(StorageClientService);
+  /** The reader is signed in, so signing in is not what is missing. */
+  readonly signedIn = inject(AuthService).isAuthenticated;
   private readonly seo = inject(SeoService);
 
   /**
@@ -132,15 +150,26 @@ export class EprRawNodeComponent {
    */
   readonly resourceId = this.route.snapshot.paramMap.get('resourceId') ?? '';
 
+  /** This page's own address, to come back to after signing in. */
+  readonly address = `${eprToUniversalHref({ id: this.resourceId, tier: 'head' })}/raw`;
+
+  readonly searchHref = '/lamad/search'; // route-literal-ok: cross-bundle mount link, not a minted content link
+
+  private readonly retries = new Subject<void>();
   private readonly state = toSignal(
-    this.storage.getContent(this.resourceId).pipe(
-      map(
-        (node): LoadState =>
-          node === null
-            ? { status: 'not-found' }
-            : { status: 'loaded', node: toRawNode(node as unknown as Record<string, unknown>) }
-      ),
-      catchError(() => of<LoadState>({ status: 'error' }))
+    this.retries.pipe(
+      startWith(undefined),
+      switchMap(() =>
+        readRecord(this.http, this.storage.getStorageBaseUrl(), this.resourceId, false).pipe(
+          map(
+            (answer): LoadState =>
+              answer.status === 'loaded'
+                ? { status: 'loaded', node: toRawNode(answer.raw) }
+                : { status: answer.status }
+          ),
+          startWith<LoadState>({ status: 'loading' })
+        )
+      )
     ),
     { initialValue: { status: 'loading' } as LoadState }
   );
@@ -157,15 +186,33 @@ export class EprRawNodeComponent {
     const author = this.node()?.metadata?.['author'];
     return typeof author === 'string' && author ? author : null;
   });
-  /** An app's bytes are a zip of its files. */
-  readonly isApp = computed(() => this.node()?.contentFormat === 'html5-app');
+  readonly panelState = computed(() => PANEL_STATE[this.status()]);
+  /** The stored bytes are the record's picture, not its content. */
+  readonly bytesAreCover = computed(() => {
+    const n = this.node();
+    const cover = n?.metadata?.['thumbnailUrl'];
+    return !!n?.blobCid && typeof cover === 'string' && cover.endsWith(n.blobCid);
+  });
+  readonly blobLabel = computed(() => {
+    if (this.bytesAreCover()) return 'Open the cover image';
+    // An app's bytes are a zip of its files.
+    return this.node()?.contentFormat === 'html5-app'
+      ? 'Download the files (zip)'
+      : 'Open the stored bytes';
+  });
 
   constructor() {
     effect(() => {
       const s = this.state();
-      if (s.status === 'loaded') this.seo.setTitle(`Raw node: ${s.node.title || s.node.id}`);
+      if (s.status === 'loaded') this.seo.setTitle(`Raw record: ${s.node.title || s.node.id}`);
       if (s.status === 'not-found') this.seo.setTitle('Out of reach');
+      if (s.status === 'held') this.seo.setTitle('Not open to you yet');
+      if (s.status === 'error') this.seo.setTitle("Couldn't load this record");
     });
+  }
+
+  retry(): void {
+    this.retries.next();
   }
 
   /** Plain href to the canonical blob path (same-origin, served by storage/doorway). */

@@ -1,33 +1,59 @@
-<section class="signals-card" data-testid="shefa-signals-card">
-  <header>
-    <h3>Signals</h3>
-    <span class="subline" *ngIf="!loading">
-      {{ totalGaps }} placement gap{{ totalGaps === 1 ? '' : 's' }}
-    </span>
-  </header>
+<section class="signals-card" data-testid="shefa-signals-card" aria-labelledby="signals-heading">
+  <elohim-page-header variant="section">
+    <h2 slot="heading" id="signals-heading">Content that needs more homes</h2>
+    @if (state() === 'loaded') {
+      <p slot="purpose">
+        {{ totalGaps() }} placement gap{{ totalGaps() === 1 ? '' : 's' }}: pieces of content kept by
+        fewer households than they asked for.
+      </p>
+    }
+  </elohim-page-header>
 
-  <ng-container *ngIf="loading">Loading…</ng-container>
-  <ng-container *ngIf="error">Signals unavailable: {{ error }}</ng-container>
-
-  <ng-container *ngIf="!loading && !error">
-    <div *ngIf="totalGaps === 0" class="empty">All distribution is within contract bounds.</div>
-
-    <div *ngIf="byKind('peers-unavailable').length > 0" class="signal signal-peers-unavailable">
-      <strong>{{ byKind('peers-unavailable').length }}</strong>
-      shards need more online peers
-      <small>(recruit — peers with commitments are offline)</small>
-    </div>
-
-    <div *ngIf="byKind('contracts-short').length > 0" class="signal signal-contracts-short">
-      <strong>{{ byKind('contracts-short').length }}</strong>
-      shards lack matching commitments
-      <small>(propose contracts — coverage is insufficient)</small>
-    </div>
-
-    <div *ngIf="byKind('under-committed').length > 0" class="signal signal-under-committed">
-      <strong>{{ byKind('under-committed').length }}</strong>
-      shards placed but diversity-short
-      <small>(subsidize — commitments exist but households are concentrated)</small>
-    </div>
-  </ng-container>
+  @if (state() !== 'loaded') {
+    <elohim-state-panel compact [attr.state]="state()" (retry)="load()">
+      <p slot="heading">
+        {{
+          state() === 'loading'
+            ? 'Counting where content is kept'
+            : "We couldn't load where content is kept"
+        }}
+      </p>
+    </elohim-state-panel>
+  } @else if (totalGaps() === 0) {
+    <p class="settled">Every piece of content has all the homes it asked for.</p>
+  } @else {
+    <ul class="signals">
+      @if (byKind('peers-unavailable').length; as n) {
+        <li class="signal signal-peers-unavailable">
+          <strong>{{ n }}</strong>
+          <span>
+            could not reach a household that promised to keep {{ n === 1 ? 'it' : 'them' }}.
+            <small>More of those households need to be online.</small>
+          </span>
+        </li>
+      }
+      @if (byKind('contracts-short').length; as n) {
+        <li class="signal signal-contracts-short">
+          <strong>{{ n }}</strong>
+          <span>
+            {{ n === 1 ? 'has' : 'have' }} no household that promised to keep
+            {{ n === 1 ? 'it' : 'them' }}.
+            <small>More households need to offer room.</small>
+          </span>
+        </li>
+      }
+      @if (byKind('under-committed').length; as n) {
+        <li class="signal signal-under-committed">
+          <strong>{{ n }}</strong>
+          <span>
+            {{ n === 1 ? 'has a home, but fewer than it' : 'have a home, but fewer than they' }}
+            asked for.
+            <small>
+              A copy with one more household would make {{ n === 1 ? 'it' : 'them' }} safer.
+            </small>
+          </span>
+        </li>
+      }
+    </ul>
+  }
 </section>

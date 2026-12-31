@@ -1,371 +1,331 @@
-import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, input } from '@angular/core';
+import 'elohim-core/register';
+
+import { NgTemplateOutlet } from '@angular/common';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
+
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
 import { GovernanceApiService } from '@elohim/service';
 
-import type { StatementView, CreateStatementInputView } from '@elohim/storage-client/generated';
+import { SignInStepComponent } from '../sign-in-step/sign-in-step.component';
+
+import type { StatementView } from '@elohim/storage-client/generated';
+
+const NOT_SAVED = 'That was not saved. Please try again.';
 
 /**
- * ContributeStatementComponent - Polis-style One-at-a-Time Voting
+ * What people have said about one thing, a statement at a time: agree, disagree
+ * or pass, then add your own words.
  *
- * The core sensemaking UX. Surfaces statements one at a time and asks
- * the participant to agree, disagree, or pass. Once all statements are
- * voted on, invites the participant to contribute their own perspective.
- *
- * Design principle: "The goal is not to win, but to understand."
- * Each vote feeds into the clustering algorithm that discovers where
- * the community already agrees and where genuine tensions exist.
+ * An answer counts here only once the node has kept it. Answers given before are
+ * read back, so nobody is asked the same thing twice. Without a signed-in person
+ * the statements can be read and the controls give way to a way to sign in.
  */
 @Component({
   selector: 'app-contribute-statement',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  imports: [NgTemplateOutlet, FormsModule, SignInStepComponent],
   template: `
-    @if (loading) {
-      <div class="contribute-loading" data-testid="contribute-loading">
-        <p>Loading statements...</p>
+    @if (loading()) {
+      <elohim-state-panel compact state="loading" data-testid="contribute-loading">
+        <h3 slot="heading">Gathering what people have said</h3>
+      </elohim-state-panel>
+    } @else if (failed()) {
+      <elohim-state-panel
+        compact
+        state="could-not-load"
+        data-testid="contribute-error"
+        (retry)="loadStatements()"
+      >
+        <h3 slot="heading">We couldn't load what people have said</h3>
+      </elohim-state-panel>
+    } @else if (!me.isSignedIn()) {
+      @if (statements().length > 0) {
+        <ul data-testid="contribute-read">
+          @for (statement of statements(); track statement.id) {
+            <li>{{ statement.text }}</li>
+          }
+        </ul>
+      } @else {
+        <p>Nobody has said anything yet.</p>
+      }
+      <app-sign-in-step [compact]="true" heading="Sign in to answer, or to add your own words" />
+    } @else if (statements().length === 0) {
+      <div class="stack" data-testid="contribute-empty">
+        <p>Nobody has said anything yet. You can be the first.</p>
+        <ng-container [ngTemplateOutlet]="contributeForm"></ng-container>
       </div>
-    } @else if (error) {
-      <div class="contribute-error" data-testid="contribute-error">
-        <p>{{ error }}</p>
-        <button class="retry-btn" data-testid="retry-btn" (click)="loadStatements()">Retry</button>
-      </div>
-    } @else if (statements.length === 0) {
-      <!-- No statements yet: show contribute input immediately -->
-      <div class="contribute-empty" data-testid="contribute-empty">
-        <h3>Be the first to share a perspective</h3>
-        <p>No statements yet. Start the conversation by adding your viewpoint.</p>
-        <ng-container *ngTemplateOutlet="contributeForm"></ng-container>
-      </div>
-    } @else if (currentStatement) {
-      <!-- Polis-style one-at-a-time voting -->
-      <div class="contribute-vote" data-testid="contribute-vote">
-        <div class="progress-bar-container">
-          <div class="progress-bar-fill" [style.width.%]="progressPercent"></div>
+    } @else if (currentStatement(); as statement) {
+      <div class="stack" data-testid="contribute-vote">
+        <div>
+          <progress
+            [value]="votedCount()"
+            [max]="statements().length"
+            aria-label="Statements you have answered"
+          ></progress>
+          <p class="quiet">You have answered {{ votedCount() }} of {{ statements().length }}</p>
         </div>
-        <p class="progress-text">Voted on {{ votedCount }} of {{ statements.length }} statements</p>
 
-        <div class="statement-card" [class.voting]="isVoting" data-testid="statement-card">
-          <p class="statement-text">{{ currentStatement.text }}</p>
-        </div>
+        <p class="statement" data-testid="statement-card" aria-live="polite">
+          {{ statement.text }}
+        </p>
 
-        <div class="vote-actions">
-          <button
-            class="vote-btn vote-agree"
-            [disabled]="isVoting"
-            data-testid="vote-agree"
-            (click)="vote('agree')"
-          >
-            Agree
-          </button>
-          <button
-            class="vote-btn vote-pass"
-            [disabled]="isVoting"
-            data-testid="vote-pass"
-            (click)="vote('pass')"
-          >
-            Pass
-          </button>
-          <button
-            class="vote-btn vote-disagree"
-            [disabled]="isVoting"
-            data-testid="vote-disagree"
-            (click)="vote('disagree')"
-          >
-            Disagree
-          </button>
+        <div class="answers">
+          @for (answer of answers; track answer.value) {
+            <elohim-button
+              variant="secondary"
+              [attr.disabled]="isVoting() ? '' : null"
+              [attr.data-testid]="'vote-' + answer.value"
+              (click)="vote(answer.value)"
+            >
+              {{ answer.label }}
+            </elohim-button>
+          }
         </div>
+        <ng-container [ngTemplateOutlet]="notSaved"></ng-container>
       </div>
     } @else {
-      <!-- All voted: show contribute input -->
-      <div class="contribute-done" data-testid="contribute-done">
-        <div class="completion-banner">
-          <p>You have voted on all {{ statements.length }} statements.</p>
-        </div>
-
-        @if (submitted) {
-          <div class="confirmation" data-testid="submit-confirmation">
-            <p>Your perspective has been added. Thank you for contributing.</p>
-          </div>
+      <div class="stack" data-testid="contribute-done">
+        @if (submitted()) {
+          <p role="status" data-testid="submit-confirmation">
+            Your words are in. Others can answer them now.
+          </p>
         } @else {
-          <ng-container *ngTemplateOutlet="contributeForm"></ng-container>
+          <p>You have answered everything people have said here so far.</p>
+          <ng-container [ngTemplateOutlet]="contributeForm"></ng-container>
         }
       </div>
     }
 
     <ng-template #contributeForm>
-      <div class="contribute-form" data-testid="contribute-form">
-        <label class="contribute-label" for="new-statement">Add your own perspective</label>
+      <div class="form" data-testid="contribute-form">
+        <label for="new-statement">Say what you think, in a sentence or two</label>
         <textarea
           id="new-statement"
-          [(ngModel)]="newStatementText"
-          class="contribute-textarea"
-          placeholder="Share a concise viewpoint for others to consider..."
+          [ngModel]="newStatementText()"
+          (ngModelChange)="newStatementText.set($event)"
           rows="3"
           data-testid="statement-input"
         ></textarea>
-        <button
-          class="submit-btn"
-          [disabled]="!newStatementText.trim() || isSubmitting"
+        <elohim-button
+          variant="secondary"
+          [attr.disabled]="!newStatementText().trim() || isSubmitting() ? '' : null"
           data-testid="submit-statement"
           (click)="submitStatement()"
         >
-          {{ isSubmitting ? 'Submitting...' : 'Submit' }}
-        </button>
+          {{ isSubmitting() ? 'Adding it' : 'Add your words' }}
+        </elohim-button>
+        <ng-container [ngTemplateOutlet]="notSaved"></ng-container>
       </div>
     </ng-template>
+
+    <ng-template #notSaved>
+      @if (problem()) {
+        <p class="problem" role="alert" data-testid="not-saved">{{ problem() }}</p>
+      }
+    </ng-template>
   `,
-  styles: [
-    `
-      .contribute-loading,
-      .contribute-error {
-        padding: 1rem;
-        text-align: center;
-        color: var(--text-secondary, #666);
-      }
-      .retry-btn {
-        margin-top: 0.5rem;
-        padding: 0.375rem 0.75rem;
-        border: 1px solid var(--border-color, #ddd);
-        border-radius: 0.25rem;
-        background: transparent;
-        cursor: pointer;
-      }
-      .contribute-empty h3 {
-        margin: 0 0 0.5rem;
-        font-size: 1.125rem;
-      }
-      .contribute-empty p {
-        color: var(--text-secondary, #666);
-        margin: 0 0 1rem;
-      }
-      .progress-bar-container {
-        height: 0.375rem;
-        background: var(--surface-secondary, #eee);
-        border-radius: 0.25rem;
-        overflow: hidden;
-      }
-      .progress-bar-fill {
-        height: 100%;
-        background: var(--primary-color, #2196f3);
-        border-radius: 0.25rem;
-        transition: width 0.3s ease;
-      }
-      .progress-text {
-        font-size: 0.813rem;
-        color: var(--text-secondary, #666);
-        margin: 0.375rem 0 1rem;
-        text-align: center;
-      }
-      .statement-card {
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #ddd);
-        border-radius: 0.5rem;
-        padding: 1.25rem;
-        margin-bottom: 1rem;
-        transition: opacity 0.2s ease;
-      }
-      .statement-card.voting {
-        opacity: 0.6;
-      }
-      .statement-text {
-        font-size: 1rem;
-        line-height: 1.5;
-        margin: 0;
-      }
-      .vote-actions {
-        display: flex;
-        gap: 0.75rem;
-        justify-content: center;
-      }
-      .vote-btn {
-        padding: 0.5rem 1.25rem;
-        border: 2px solid;
-        border-radius: 0.375rem;
-        font-size: 0.875rem;
-        font-weight: 500;
-        cursor: pointer;
-        transition: all 0.15s ease;
-        background: transparent;
-      }
-      .vote-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
-      .vote-agree {
-        border-color: #27ae60;
-        color: #27ae60;
-      }
-      .vote-agree:hover:not(:disabled) {
-        background: #27ae60;
-        color: #fff;
-      }
-      .vote-pass {
-        border-color: #95a5a6;
-        color: #95a5a6;
-      }
-      .vote-pass:hover:not(:disabled) {
-        background: #95a5a6;
-        color: #fff;
-      }
-      .vote-disagree {
-        border-color: #e67e22;
-        color: #e67e22;
-      }
-      .vote-disagree:hover:not(:disabled) {
-        background: #e67e22;
-        color: #fff;
-      }
-      .completion-banner {
-        text-align: center;
-        padding: 0.75rem;
-        background: var(--success-light, #e8f5e9);
-        border-radius: 0.375rem;
-        margin-bottom: 1rem;
-      }
-      .completion-banner p {
-        margin: 0;
-        color: var(--success-color, #27ae60);
-        font-weight: 500;
-      }
-      .confirmation {
-        text-align: center;
-        padding: 0.75rem;
-        color: var(--success-color, #27ae60);
-      }
-      .confirmation p {
-        margin: 0;
-      }
-      .contribute-form {
-        display: flex;
-        flex-direction: column;
-        gap: 0.5rem;
-      }
-      .contribute-label {
-        font-size: 0.875rem;
-        font-weight: 500;
-      }
-      .contribute-textarea {
-        width: 100%;
-        padding: 0.5rem;
-        border: 1px solid var(--border-color, #ddd);
-        border-radius: 0.25rem;
-        font-family: inherit;
-        font-size: 0.875rem;
-        resize: vertical;
-      }
-      .submit-btn {
-        align-self: flex-end;
-        padding: 0.5rem 1rem;
-        border: none;
-        border-radius: 0.25rem;
-        background: var(--primary-color, #2196f3);
-        color: var(--el-on-action);
-        cursor: pointer;
-        font-size: 0.875rem;
-      }
-      .submit-btn:disabled {
-        opacity: 0.5;
-        cursor: not-allowed;
-      }
-    `,
-  ],
+  styles: `
+    .stack,
+    .form {
+      display: grid;
+      justify-items: start;
+      gap: var(--el-space-sm);
+    }
+
+    p,
+    ul {
+      margin: 0;
+    }
+
+    ul {
+      display: grid;
+      gap: var(--el-space-xs);
+      padding-inline-start: var(--el-space-md);
+    }
+
+    progress {
+      inline-size: 16rem;
+      max-inline-size: 100%;
+      accent-color: var(--el-action);
+    }
+
+    .quiet {
+      color: var(--el-text-muted);
+      font-size: 0.875rem;
+    }
+
+    .statement {
+      box-sizing: border-box;
+      inline-size: 100%;
+      padding: var(--el-space-md);
+      border: 1px solid var(--el-border);
+      border-radius: var(--el-radius-md);
+      background: var(--el-surface);
+      color: var(--el-text-strong);
+      font-family: var(--el-font-body);
+      font-size: 1.125rem;
+      overflow-wrap: anywhere;
+    }
+
+    .answers {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--el-space-xs);
+    }
+
+    textarea {
+      box-sizing: border-box;
+      inline-size: 100%;
+      padding: var(--el-space-xs);
+      border: 1px solid var(--el-border-control);
+      border-radius: var(--el-radius-sm);
+      background: var(--el-surface);
+      color: var(--el-text-strong);
+      font: inherit;
+      resize: vertical;
+    }
+
+    textarea:focus-visible {
+      outline: 2px solid var(--el-focus-ring);
+      outline-offset: 2px;
+    }
+
+    .form {
+      inline-size: 100%;
+    }
+
+    .problem {
+      color: var(--el-error);
+    }
+  `,
 })
-export class ContributeStatementComponent implements OnInit {
-  /** Entity type for sensemaking context (e.g. 'content', 'proposal') */
+export class ContributeStatementComponent {
+  /** What kind of thing it is about (e.g. 'content', 'proposal'). */
   readonly entityType = input.required<string>();
 
-  /** Entity ID for sensemaking context */
+  /** The id of the thing it is about. */
   readonly entityId = input.required<string>();
 
-  /** Human ID of the current participant */
-  readonly humanId = input<string>('current-user');
+  /** Emitted when the node has kept an answer or a new statement. */
+  readonly contributed = output<void>();
 
   private readonly governanceApi = inject(GovernanceApiService);
+  protected readonly me = inject(SignedInPersonService);
 
-  // State
-  statements: StatementView[] = [];
-  votedIds = new Set<string>();
-  loading = true;
-  error = '';
-  isVoting = false;
-  isSubmitting = false;
-  submitted = false;
-  newStatementText = '';
+  readonly answers = [
+    { value: 'agree', label: 'Agree' },
+    { value: 'pass', label: 'Pass' },
+    { value: 'disagree', label: 'Disagree' },
+  ] as const;
 
-  /** The next unvoted statement to show, or null if all voted. */
-  get currentStatement(): StatementView | null {
-    return this.statements.find(s => !this.votedIds.has(s.id)) ?? null;
-  }
+  readonly statements = signal<StatementView[]>([]);
+  /** The statements this person has answered, as the node has kept them. */
+  readonly votedIds = signal<ReadonlySet<string>>(new Set());
+  readonly loading = signal(true);
+  readonly failed = signal(false);
+  readonly isVoting = signal(false);
+  readonly isSubmitting = signal(false);
+  readonly submitted = signal(false);
+  readonly problem = signal('');
+  readonly newStatementText = signal('');
 
-  get votedCount(): number {
-    return this.votedIds.size;
-  }
+  /** The next statement to answer, or null when all have been. */
+  readonly currentStatement = computed(
+    () => this.statements().find(({ id }) => !this.votedIds().has(id)) ?? null
+  );
+  readonly votedCount = computed(
+    () => this.statements().filter(({ id }) => this.votedIds().has(id)).length
+  );
 
-  get progressPercent(): number {
-    return this.statements.length > 0 ? (this.votedCount / this.statements.length) * 100 : 0;
-  }
-
-  ngOnInit(): void {
-    void this.loadStatements();
+  constructor() {
+    effect(() => {
+      this.entityType();
+      this.entityId();
+      this.me.humanId();
+      void this.loadStatements();
+    });
   }
 
   async loadStatements(): Promise<void> {
-    this.loading = true;
-    this.error = '';
+    const [entityType, entityId, humanId] = [this.entityType(), this.entityId(), this.me.humanId()];
+    const isCurrent = (): boolean => this.entityId() === entityId && this.me.humanId() === humanId;
 
+    this.loading.set(true);
+    this.failed.set(false);
     try {
-      this.statements = await this.governanceApi.getStatements(this.entityType(), this.entityId());
+      const [statements, votes] = await Promise.all([
+        this.governanceApi.getStatements(entityType, entityId),
+        // Without them a person may be asked again; their newest answer is the one kept.
+        humanId ? this.governanceApi.getStatementVotes(entityType, entityId).catch(() => []) : [],
+      ]);
+      if (!isCurrent()) return;
+      this.statements.set(statements);
+      // Nobody is asked whether they agree with their own words.
+      const own = statements.filter(statement => statement.humanId === humanId);
+      const answered = votes.filter(vote => vote.humanId === humanId);
+      this.votedIds.set(
+        new Set([...own.map(({ id }) => id), ...answered.map(({ statementId }) => statementId)])
+      );
     } catch {
-      this.error = 'Failed to load statements. Please try again.';
+      if (isCurrent()) this.failed.set(true);
     } finally {
-      this.loading = false;
+      if (isCurrent()) this.loading.set(false);
     }
   }
 
   async vote(value: 'agree' | 'pass' | 'disagree'): Promise<void> {
-    const statement = this.currentStatement;
-    if (!statement || this.isVoting) return;
+    const humanId = this.me.humanId();
+    const statement = this.currentStatement();
+    if (!humanId || !statement || this.isVoting()) return;
 
-    this.isVoting = true;
-
+    this.isVoting.set(true);
+    this.problem.set('');
     try {
-      await this.governanceApi.voteOnStatement(statement.id, {
-        humanId: this.humanId(),
-        vote: value,
-      });
-      this.votedIds.add(statement.id);
+      await this.governanceApi.voteOnStatement(statement.id, { humanId, vote: value });
+      this.votedIds.update(ids => new Set(ids).add(statement.id));
+      this.contributed.emit();
     } catch {
-      // Optimistically advance even on failure to keep the UX flowing.
-      // The vote can be retried if the API recovers.
-      this.votedIds.add(statement.id);
+      this.problem.set(NOT_SAVED);
     } finally {
-      this.isVoting = false;
+      this.isVoting.set(false);
     }
   }
 
   async submitStatement(): Promise<void> {
-    const text = this.newStatementText.trim();
-    if (!text || this.isSubmitting) return;
+    const humanId = this.me.humanId();
+    const text = this.newStatementText().trim();
+    if (!humanId || !text || this.isSubmitting()) return;
 
-    this.isSubmitting = true;
-
+    this.isSubmitting.set(true);
+    this.problem.set('');
     try {
-      const input: CreateStatementInputView = {
+      const created = await this.governanceApi.submitStatement({
         entityType: this.entityType(),
         entityId: this.entityId(),
-        humanId: this.humanId(),
+        humanId,
         text,
-      };
-      const created = await this.governanceApi.submitStatement(input);
-      this.statements.push(created);
-      this.newStatementText = '';
-      this.submitted = true;
+      });
+      this.statements.update(statements => [...statements, created]);
+      this.votedIds.update(ids => new Set(ids).add(created.id));
+      this.newStatementText.set('');
+      this.submitted.set(true);
+      this.contributed.emit();
     } catch {
-      // Submission failed — leave the text so the user can retry
+      this.problem.set(NOT_SAVED);
     } finally {
-      this.isSubmitting = false;
+      this.isSubmitting.set(false);
     }
   }
 }

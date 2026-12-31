@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 
 import type { LocalityLevel } from '@elohim/storage-client';
@@ -21,6 +22,7 @@ import {
   getCategoryIcon,
   interpolateTemplate,
 } from '../models/discovery-assessment.model';
+import { LAMAD_AGENT } from '../../interfaces/agent.interface';
 import type { AggregationContext } from '../models/community-insights.model';
 import { getDisplayConfigByFramework } from '../instruments/instrument-registry';
 // Side-effect import: triggers self-registration of all instruments
@@ -41,6 +43,13 @@ import {
 
 describe('DiscoveryAttestationService', () => {
   let service: DiscoveryAttestationService;
+
+  /** Who is using the browser: a person's id, or a visitor's session. */
+  const agentId = signal('human-123');
+  const providers = [
+    DiscoveryAttestationService,
+    { provide: LAMAD_AGENT, useValue: { getCurrentAgentId: () => agentId() } },
+  ];
 
   // ===========================================================================
   // Fixture Builders
@@ -116,7 +125,7 @@ describe('DiscoveryAttestationService', () => {
   /** Create service (must be called after seedStorage if pre-seeded data needed) */
   function createService(): DiscoveryAttestationService {
     TestBed.resetTestingModule();
-    TestBed.configureTestingModule({ providers: [DiscoveryAttestationService] });
+    TestBed.configureTestingModule({ providers });
     return TestBed.inject(DiscoveryAttestationService);
   }
 
@@ -141,7 +150,8 @@ describe('DiscoveryAttestationService', () => {
 
   beforeEach(() => {
     localStorage.clear();
-    TestBed.configureTestingModule({ providers: [DiscoveryAttestationService] });
+    agentId.set('human-123');
+    TestBed.configureTestingModule({ providers });
     service = TestBed.inject(DiscoveryAttestationService);
   });
 
@@ -282,15 +292,29 @@ describe('DiscoveryAttestationService', () => {
       expect(result.displayString).toBe('Words of Affirmation');
     });
 
-    it('should get humanId from localStorage session key', () => {
-      localStorage.setItem('elohim:session-human-id', 'my-human-id');
-      const result = recordDefault();
-      expect(result.humanId).toBe('my-human-id');
+    it("keeps a visitor's result from whoever signs in next on the same browser", () => {
+      agentId.set('session-mj0abc-x1y2z3');
+      recordDefault();
+      expect(service.results()).toHaveLength(1);
+
+      agentId.set('human-123');
+      expect(service.results()).toEqual([]);
+      expect(service.featuredResults()).toEqual([]);
+      expect(createService().results()).toEqual([]);
     });
 
-    it('should fall back to anonymous when no session human ID', () => {
-      const result = recordDefault();
-      expect(result.humanId).toBe('anonymous');
+    it("keeps each person's own result when both take the same assessment", () => {
+      recordDefault({}, { name: 'Individualist' });
+      agentId.set('human-456');
+      recordDefault({}, { name: 'Peacemaker' });
+
+      expect(service.results().map(r => r.primaryType.name)).toEqual(['Peacemaker']);
+      agentId.set('human-123');
+      expect(
+        createService()
+          .results()
+          .map(r => r.primaryType.name)
+      ).toEqual(['Individualist']);
     });
 
     it('should include secondaryTypes when provided', () => {
@@ -1056,19 +1080,19 @@ describe('DiscoveryAttestationService', () => {
       it('should fall back to category color when primaryType has no color', () => {
         const result = recordDefault({ category: 'personality' });
         const badge = service.getBadgeDisplay(result);
-        expect(badge.color).toBe('#8B5CF6'); // personality = purple
+        expect(badge.color).toBe('var(--el-rest)');
       });
 
       it('should return correct color for each category', () => {
         const expected: Record<DiscoveryCategory, string> = {
-          personality: '#8B5CF6',
-          strengths: '#10B981',
-          values: '#F59E0B',
-          learning: '#3B82F6',
-          emotional: '#EC4899',
-          relational: '#F97316',
-          vocational: '#6366F1',
-          spiritual: '#14B8A6',
+          personality: 'var(--el-rest)',
+          strengths: 'var(--el-success)',
+          values: 'var(--el-caution)',
+          learning: 'var(--el-info)',
+          emotional: 'var(--el-error)',
+          relational: 'var(--el-caution)',
+          vocational: 'var(--el-info)',
+          spiritual: 'var(--el-action)',
         };
 
         for (const [category, color] of Object.entries(expected)) {
@@ -1205,12 +1229,12 @@ describe('DiscoveryAttestationService', () => {
         expect(formatDiscoveryShort(result)).toBe('CUS');
       });
 
-      it('should use name substring for unknown frameworks without shortCode', () => {
+      it('writes the whole name for a framework without a short code', () => {
         const result = buildResult({
           framework: 'custom',
           primaryType: buildResultSummary({ name: 'Individualist' }),
         });
-        expect(formatDiscoveryShort(result)).toBe('Indi');
+        expect(formatDiscoveryShort(result)).toBe('Individualist');
       });
     });
 
@@ -1238,7 +1262,7 @@ describe('DiscoveryAttestationService', () => {
         });
         // shortTemplate is {{primaryType.shortCode}} which resolves to empty string,
         // so falls back to switch default
-        expect(formatDiscoveryShort(result)).toBe('Open');
+        expect(formatDiscoveryShort(result)).toBe('Openness to Change');
       });
 
       it('should use registry frameworkDisplayName for registered instruments', () => {

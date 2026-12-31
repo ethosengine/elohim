@@ -39,7 +39,7 @@ export class ElohimQahalStandingRing extends CapabilityAwareElement(LitElement) 
       display: inline-flex;
       align-items: center;
       gap: 0.125em;
-      color: var(--elohim-color-fg-2, #555);
+      color: var(--elohim-color-fg-2, color-mix(in oklch, CanvasText 75%, Canvas));
     }
 
     /* A reached tier is a dot that is all border, so forced colours keep it filled. */

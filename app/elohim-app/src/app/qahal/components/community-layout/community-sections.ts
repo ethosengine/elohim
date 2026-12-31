@@ -2,7 +2,8 @@ import type { PageSection } from '@app/elohim/components/elohim-navigator/sectio
 
 /**
  * Community's own pages. Sensemaking is not here: it works on one piece of
- * content and is reached from it.
+ * content and is reached from it. Votes cast for you and Your governance profile join
+ * the list when the node answers for them; until then their addresses say so.
  */
 export const COMMUNITY_SECTIONS: readonly PageSection[] = [
   { label: 'Overview', route: '/community', exact: true, testid: 'community-nav-overview' },
@@ -11,15 +12,5 @@ export const COMMUNITY_SECTIONS: readonly PageSection[] = [
     label: 'Challenges',
     route: '/community/governance/challenges',
     testid: 'community-nav-challenges',
-  },
-  {
-    label: 'Votes cast for you',
-    route: '/community/governance/proxy-votes',
-    testid: 'community-nav-proxy-votes',
-  },
-  {
-    label: 'Your governance profile',
-    route: '/community/governance/disposition',
-    testid: 'community-nav-disposition',
   },
 ];

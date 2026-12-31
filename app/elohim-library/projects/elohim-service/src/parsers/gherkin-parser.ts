@@ -10,6 +10,8 @@ import * as crypto from 'crypto';
 import { ParsedContent, ParsedScenario } from '../models/import-context.model';
 import { PathMetadata } from '../models/path-metadata.model';
 
+import { toPlainText } from './plain-text';
+
 /**
  * Gherkin tag with name and optional value
  */
@@ -310,7 +312,7 @@ function tagsToFrontmatter(tags: GherkinTag[]): Record<string, unknown> {
 export function extractGherkinDescription(parsed: ParsedContent): string {
   // Use feature description if available
   if (parsed.frontmatter['description'] && typeof parsed.frontmatter['description'] === 'string') {
-    return parsed.frontmatter['description'];
+    return toPlainText(parsed.frontmatter['description']);
   }
 
   // Generate from scenarios

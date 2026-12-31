@@ -1,139 +1,89 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { DomInteractionService } from '../../services/dom-interaction.service';
+import {
+  type SignedInPerson,
+  SignedInPersonService,
+} from '@app/elohim/services/signed-in-person.service';
 
 import { HeroComponent } from './hero.component';
-import { vi, Mock } from 'vitest';
 
 describe('HeroComponent', () => {
-  let component: HeroComponent;
   let fixture: ComponentFixture<HeroComponent>;
-  let domInteractionService: any;
+  let root: HTMLElement;
+  const person = signal<SignedInPerson | null>(null);
+
+  const byId = (id: string) => root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  const press = async (id: string) => {
+    byId(id)!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+  };
 
   beforeEach(async () => {
-    const domInteractionServiceSpy = {
-      setupScrollIndicator: vi.fn(),
-      setupHeroTitleAnimation: vi.fn(),
-    };
-
+    person.set(null);
     await TestBed.configureTestingModule({
       imports: [HeroComponent],
       providers: [
         {
-          provide: DomInteractionService,
-          useValue: domInteractionServiceSpy,
+          provide: SignedInPersonService,
+          useValue: { person, isSignedIn: () => person() !== null },
         },
       ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(HeroComponent);
-    component = fixture.componentInstance;
-    domInteractionService = TestBed.inject(DomInteractionService) as {
-      [K in keyof DomInteractionService]?: Mock;
-    };
+    root = fixture.nativeElement as HTMLElement;
+    document.body.append(root);
+    fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  afterEach(() => root.remove());
+
+  it('has nothing from outside on the page, and no player out of sight, until it is asked for', () => {
+    const outside = Array.from(root.querySelectorAll<HTMLElement>('*')).filter(el =>
+      ['src', 'href', 'srcset'].some(attr => /^(https?:)?\/\//i.test(el.getAttribute(attr) ?? ''))
+    );
+    expect(outside).toEqual([]);
+    expect(root.querySelector('app-external-embed')).toBeNull();
   });
 
-  describe('outside video', () => {
-    it('renders both videos as facades and no iframe on load', () => {
-      fixture.detectChanges();
-      const root = fixture.nativeElement as HTMLElement;
-      expect(root.querySelectorAll('app-external-embed').length).toBe(2);
-      expect(root.querySelectorAll('iframe').length).toBe(0);
-    });
+  it('offers the conversation, then the summary, one at a time and before any frame loads', async () => {
+    await press('hero-play-button');
+    expect(root.querySelectorAll('app-external-embed').length).toBe(1);
+    expect(root.textContent).toContain('51 minute conversation');
 
-    it('makes no request to an outside host on load', () => {
-      fixture.detectChanges();
-      const root = fixture.nativeElement as HTMLElement;
-      const outside = Array.from(root.querySelectorAll<HTMLElement>('*')).filter(el =>
-        ['src', 'href', 'srcset'].some(attr => /^(https?:)?\/\//i.test(el.getAttribute(attr) ?? ''))
-      );
-      expect(outside).toEqual([]);
-    });
+    await press('hero-summary');
+    expect(root.querySelectorAll('app-external-embed').length).toBe(1);
+    expect(root.textContent).toContain('Reimagining Digital Infrastructure');
+    expect(root.querySelector('iframe')).toBeNull();
   });
 
-  describe('Property Initialization', () => {
-    it('should initialize isVideoVisible to false', () => {
-      expect(component.isVideoVisible).toBe(false);
-    });
+  it('does not carry a started film over to the other one', async () => {
+    await press('hero-play-button');
+    await press('external-embed-load');
+    expect(root.querySelector('iframe')).not.toBeNull();
 
-    it('should initialize isDeepDiveVisible to false', () => {
-      expect(component.isDeepDiveVisible).toBe(false);
-    });
+    await press('hero-summary');
+    expect(root.querySelector('iframe')).toBeNull();
   });
 
-  describe('ngOnInit', () => {
-    it('should call setupScrollIndicator on DomInteractionService', () => {
-      fixture.detectChanges();
-      expect(domInteractionService.setupScrollIndicator).toHaveBeenCalled();
-    });
+  it('moves focus to the film and back to the button that opened it', async () => {
+    await press('hero-play-button');
+    expect(byId('hero-video')!.contains(document.activeElement)).toBe(true);
 
-    it('should call setupHeroTitleAnimation on DomInteractionService', () => {
-      fixture.detectChanges();
-      expect(domInteractionService.setupHeroTitleAnimation).toHaveBeenCalled();
-    });
+    await press('hero-deep-dive-back');
+    expect(document.activeElement).toBe(byId('hero-play-button'));
   });
 
-  describe('toggleVideo', () => {
-    it('should set isVideoVisible to true', () => {
-      component.toggleVideo();
-      expect(component.isVideoVisible).toBe(true);
-    });
+  it('starts a stranger on the learning path and lets a member carry on', () => {
+    expect(byId('landing-cta-start')!.textContent).toContain('Start the journey');
+    expect(byId('landing-cta-start')!.getAttribute('href')).toBe('/lamad/path/elohim-protocol');
+    expect(byId('landing-greeting')).toBeNull();
 
-    it('should set isDeepDiveVisible to false', () => {
-      component.isDeepDiveVisible = true;
-      component.toggleVideo();
-      expect(component.isDeepDiveVisible).toBe(false);
-    });
-
-    it('should toggle video and hide deep dive together', () => {
-      component.toggleVideo();
-      expect(component.isVideoVisible).toBe(true);
-      expect(component.isDeepDiveVisible).toBe(false);
-    });
-  });
-
-  describe('toggleDeepDive', () => {
-    it('should set isDeepDiveVisible to true', () => {
-      component.toggleDeepDive();
-      expect(component.isDeepDiveVisible).toBe(true);
-    });
-
-    it('should set isVideoVisible to false', () => {
-      component.isVideoVisible = true;
-      component.toggleDeepDive();
-      expect(component.isVideoVisible).toBe(false);
-    });
-
-    it('should toggle deep dive and hide video together', () => {
-      component.toggleDeepDive();
-      expect(component.isDeepDiveVisible).toBe(true);
-      expect(component.isVideoVisible).toBe(false);
-    });
-  });
-
-  describe('hideVideo', () => {
-    it('should set isVideoVisible to false', () => {
-      component.isVideoVisible = true;
-      component.hideVideo();
-      expect(component.isVideoVisible).toBe(false);
-    });
-
-    it('should set isDeepDiveVisible to false', () => {
-      component.isDeepDiveVisible = true;
-      component.hideVideo();
-      expect(component.isDeepDiveVisible).toBe(false);
-    });
-
-    it('should hide both video and deep dive', () => {
-      component.isVideoVisible = true;
-      component.isDeepDiveVisible = true;
-      component.hideVideo();
-      expect(component.isVideoVisible).toBe(false);
-      expect(component.isDeepDiveVisible).toBe(false);
-    });
+    person.set({ humanId: 'h1', agentPubKey: null, displayName: 'Adam' } as SignedInPerson);
+    fixture.detectChanges();
+    expect(byId('landing-greeting')!.textContent).toContain('Adam');
+    expect(byId('landing-cta-start')!.textContent).toContain('Continue learning');
   });
 });

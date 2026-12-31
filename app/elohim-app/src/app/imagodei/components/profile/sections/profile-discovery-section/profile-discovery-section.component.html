@@ -1,59 +1,60 @@
-@if (results().length > 0) {
-  <div class="discovery-section">
-    <span class="section-title">Self-Discovery</span>
-    <div class="discovery-results">
+<section class="part" aria-labelledby="discovery-heading">
+  @if (results().length > 0) {
+    <h2 id="discovery-heading">What you found out about yourself</h2>
+    <ul class="plain">
       @for (result of results(); track result.id) {
-        <button
-          type="button"
-          class="discovery-card"
-          [class.discovery-card--linked]="hasLink(result)"
-          (click)="navigateToResult(result)"
-          [attr.aria-label]="getFrameworkName(result) + ': ' + result.displayString"
-          data-testid="discovery-card"
-        >
-          <div class="discovery-icon">
-            <elohim-icon [attr.name]="getCategoryIcon(result)"></elohim-icon>
-          </div>
-          <div class="discovery-content">
-            <span class="discovery-framework">{{ getFrameworkName(result) }}</span>
-            <span class="discovery-result">{{ result.displayString }}</span>
-          </div>
-          <span
-            class="discovery-hex-badge"
-            [style.--badge-color]="getBadgeColor(result)"
-            [title]="result.displayString"
-            data-testid="discovery-hex-badge"
+        <li>
+          <button
+            type="button"
+            class="button discovery-card"
+            [class.discovery-card--linked]="hasLink(result)"
+            (click)="navigateToResult(result)"
+            data-testid="discovery-card"
           >
-            {{ result.shortDisplay }}
-          </span>
-          @if (hasLink(result)) {
-            <span class="material-icons discovery-link-icon" aria-hidden="true">open_in_new</span>
-          }
-        </button>
+            <elohim-icon [attr.name]="getCategoryIcon(result)"></elohim-icon>
+            <span class="words">
+              <span class="discovery-framework">{{ getFrameworkName(result) }}</span>
+              <span class="discovery-result quiet">{{ result.displayString }}</span>
+            </span>
+            <span
+              class="tag discovery-hex-badge"
+              [style.--badge-color]="getBadgeColor(result)"
+              data-testid="discovery-hex-badge"
+            >
+              {{ result.shortDisplay }}
+            </span>
+            @if (hasLink(result)) {
+              <elohim-icon class="discovery-link-icon" name="arrow_forward"></elohim-icon>
+            }
+          </button>
+        </li>
       }
+    </ul>
+    <div class="actions">
+      <button
+        type="button"
+        class="button"
+        (click)="navigateToDiscovery.emit()"
+        data-testid="discovery-add-btn"
+      >
+        Find another one to take
+      </button>
     </div>
-    <button
-      type="button"
-      class="discovery-add-btn"
-      (click)="navigateToDiscovery.emit()"
-      data-testid="discovery-add-btn"
-    >
-      + Take a Discovery Assessment
-    </button>
-  </div>
-} @else {
-  <div class="discovery-section discovery-empty">
-    <span class="section-title">Self-Discovery</span>
-    <p class="discovery-empty-text">
-      Learn about yourself through personality, strengths, and values assessments.
-    </p>
-    <button
-      type="button"
-      class="btn btn-secondary"
-      (click)="navigateToDiscovery.emit()"
-      data-testid="discovery-start-btn"
-    >
-      Start a Discovery Assessment
-    </button>
-  </div>
-}
+  } @else {
+    <elohim-state-panel class="discovery-empty" state="empty" compact>
+      <h2 slot="heading" id="discovery-heading">Find out something about yourself</h2>
+      <p>
+        Some questions in Lamad are about you, not about right answers. What you find out shows up
+        here, and only you decide whether others see it.
+      </p>
+      <button
+        type="button"
+        slot="action"
+        (click)="navigateToDiscovery.emit()"
+        data-testid="discovery-start-btn"
+      >
+        Look for one
+      </button>
+    </elohim-state-panel>
+  }
+</section>

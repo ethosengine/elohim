@@ -954,6 +954,18 @@ importers:
       '@angular/ssr':
         specifier: ~22.2.8
         version: 22.2.8(e74eb7b731bb4caa013edc9c414c5c5e)
+      '@fontsource-variable/dm-sans':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/fraunces':
+        specifier: ^5.2.9
+        version: 5.2.9
+      '@fontsource-variable/jetbrains-mono':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/source-serif-4':
+        specifier: ^5.2.9
+        version: 5.2.9
       '@noble/hashes':
         specifier: ^1.5.0
         version: 1.8.0
