@@ -55,7 +55,7 @@ Valley Town votes 212 to 14 to move its Saturday market from the square to a pav
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-On a page we have built but not yet linked from anywhere a reader would find it, those who answer each other's statements alike are drawn together into clusters. A statement is listed as shared only if most people in every cluster agree, so a large majority cannot carry it alone. The page knows nothing about people who never answered, and it would not have shown anyone the egg seller. We can store a minimum turnout for a vote, but our count does not enforce it yet.
+On a page that a group's own page leads to, those who answer each other's statements alike are drawn together into clusters. A statement is listed as shared only if most people in every cluster agree, so a large majority cannot carry it alone. The page knows nothing about people who never answered, and it would not have shown anyone the egg seller. We can store a minimum turnout for a vote, but our count does not enforce it yet.
 
 ### What we have not worked out
 

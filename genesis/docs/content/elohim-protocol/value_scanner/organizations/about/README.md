@@ -52,7 +52,7 @@ Community Church serves soup on Thursdays, and Pastor Pete keeps the list of job
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-We have a page where people who sign in can add a sentence about their group and answer other people's, though the group's own page does not lead there yet. A helper could write "Nobody tells us when we are unkind" and see who agrees. Nothing here would notice on its own that something had gone missing from the kitchen, and the list of jobs would still look complete.
+We have a page where people who sign in can add a sentence about their group and answer other people's, and the group's own page leads there. A helper could write "Nobody tells us when we are unkind" and see who agrees. Nothing here would notice on its own that something had gone missing from the kitchen, and the list of jobs would still look complete.
 
 ### What we have not worked out
 

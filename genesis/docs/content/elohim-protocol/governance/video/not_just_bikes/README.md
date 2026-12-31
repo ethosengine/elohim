@@ -55,7 +55,7 @@ Valley Town has money for one safe crossing. For two weeks a counter on Mill Roa
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-Very little. Our map of places has no way to mark a street or a walk. We have a page where people write short statements about their group and answer each other's, and Janice could add what she knows there without the boy's name or route. Nothing on a group's own page leads to it yet, so somebody would have to send her the address, and we cannot yet promise that only members would read it. Before any of that, she would want to speak to his family.
+Very little. Our map of places has no way to mark a street or a walk. We have a page where people write short statements about their group and answer each other's, and Janice could add what she knows there without the boy's name or route. A link on the group's own page leads to it, but we cannot yet promise that only members would read it. Before any of that, she would want to speak to his family.
 
 ### What we have not worked out
 

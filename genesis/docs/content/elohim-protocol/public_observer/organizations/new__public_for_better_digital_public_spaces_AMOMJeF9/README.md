@@ -58,7 +58,7 @@ Miriam looks after Riverside's online noticeboard. On Monday night a man posts t
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-We have no moderators, and no list of what was removed or why. A signed-in person can challenge something that is still here, and a page shows what they questioned and their reasons. No page starts a challenge about something already taken away. Our lessons have a box for comments, but nothing yet keeps what people type into it, so here the man's words would be gone before anyone could take them down.
+We have no moderators, and no list of what was removed or why. A signed-in person can challenge something that is still here, and a page shows what they questioned and their reasons. No page starts a challenge about something already taken away. A signed-in reader can send us a comment on a lesson, and we keep it, but no page shows it yet, so here the man's words would never have been up for anyone to take down.
 
 ### What we have not worked out
 

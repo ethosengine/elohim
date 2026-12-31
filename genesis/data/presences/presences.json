@@ -134,7 +134,7 @@
       "displayName": "About us",
       "presenceType": "organization",
       "standing": "inspirational",
-      "bio": "&amp;nbsp; About Us The Cities Coalition for Digital Rights, launched by the Cities of Amsterdam, Barcelona and New York in November 2018 and now with a membership of over 50 cities worldwide,",
+      "bio": "The Cities Coalition for Digital Rights, launched by the Cities of Amsterdam, Barcelona and New York in November 2018 and now with a membership of over 50 cities worldwide...",
       "observations": [
         {
           "observerId": "human-matthew-manager",
@@ -489,7 +489,7 @@
       "displayName": "BlockchainGov",
       "presenceType": "organization",
       "standing": "inspirational",
-      "bio": "<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]</p>\\n",
+      "bio": "Blockchain-powered distributed governance for communities, institutions and the world. We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]",
       "observations": [
         {
           "observerId": "human-matthew-manager",
@@ -929,10 +929,10 @@
     },
     {
       "id": "presence-conversence-39-s-idealoom-platform",
-      "displayName": "Conversence&#39;s IdeaLoom platform",
+      "displayName": "Conversence's IdeaLoom platform",
       "presenceType": "organization",
       "standing": "inspirational",
-      "bio": "IdeaLoom is our flagship Collective Intelligence platform, which allows large communities to hold a meaningful conversation at scale, converge to a common understanding, and elaborate solutions beyond what each participant could have envisioned. IdeaLoom allows a structured navigation through conversations on&nbsp;...",
+      "bio": "IdeaLoom is our flagship Collective Intelligence platform, which allows large communities to hold a meaningful conversation at scale, converge to a common understanding, and elaborate solutions beyond what each participant could have envisioned. IdeaLoom allows a structured navigation through conversations on ...",
       "observations": [
         {
           "observerId": "human-matthew-manager",
@@ -4683,7 +4683,7 @@
       "displayName": "Strong Towns",
       "presenceType": "organization",
       "standing": "inspirational",
-      "bio": "<p>Our mission is to support a model of growth that allows America’s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.</p>",
+      "bio": "Our mission is to support a model of growth that allows America’s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.",
       "observations": [
         {
           "observerId": "human-matthew-manager",

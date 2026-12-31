@@ -55,7 +55,7 @@ The low end of Nancy's street floods every spring. She wants the whole block to 
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-We have a page where neighbors who sign in could each say what result would change their mind, and see which of those statements are shared by people who otherwise disagree. It has no way in from the group's own page yet. The trial itself has no home here. There is nowhere to set an end date or to compare before with after, and nothing would remind anyone what they had said would count as failure.
+We have a page where neighbors who sign in could each say what result would change their mind, and see which of those statements are shared by people who otherwise disagree. A link on the group's own page leads to it. The trial itself has no home here. There is nowhere to set an end date or to compare before with after, and nothing would remind anyone what they had said would count as failure.
 
 ### What we have not worked out
 

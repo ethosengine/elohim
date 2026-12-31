@@ -61,14 +61,36 @@ Its only link waits for responses on the group's page. That page takes none, bec
 `create_governance_state` (`elohim-storage/src/db/governance.rs`). The page itself works by address.
 Eleven of the 48 pages wanted to point people to it, more than to any other part of the product.
 
+**Outcome, 2026-12-31 (frontend sweep; tested in the browser code, not against a live write).** A group's
+page now has a link, "Where people agree", as soon as the group has loaded. The storage service has the
+page's five read and write addresses and declares each of them, so a doorway forwards them. The old
+condition could never be met through a doorway: the two addresses it asked
+(`/api/v1/governance/{type}/{id}/mechanism` and `/accumulation`) are handled but not declared, and answer
+404 (`ci-governance-mechanism-accumulation-routes-not-in-manifest`). The link to a group's challenges was
+hidden by the same failure and is now always there. The button that offered to put shared statements to a
+vote now keeps them as a proposal and says that nobody can vote on it yet (row 3 is unchanged). Ten
+reading pages were corrected, nine for this row. **Still open:** anyone can read the page, not only
+members.
+
 ### Row 5 — The comment box on a lesson keeps nothing
 
 `elohim-gate-feedback-trigger` announces what was typed, and `lesson-view` has no listener for it.
+
+**Outcome, 2026-12-31 (frontend sweep; tested in the browser code, not against a live write).** The box
+is gone from the lesson. In its place "Raise a concern" opens the governance part of the record's own page,
+which asks a visitor to sign in first and says, before anyone writes, what becomes of the words. It says
+a concern was recorded only once the server accepts it, and keeps the words in the dialog when it does not. **Still open:** the server stores feedback, flags and
+reports with the writer's account id, answers anyone who asks for them, tells nobody, and no page shows
+them. A challenge is listed on the record's page, and nobody is told of that either.
 
 ### Row 6 — A statement shown without a name still sends the writer's account to every reader
 
 `StatementView` carries `human_id` (`elohim-storage/src/views_convert/qahal.rs`). Someone who reads
 "no name shown" as "nobody can tell" is wrong, and the cost falls on whoever most needed it.
+
+**Outcome, 2026-12-31 (frontend sweep).** The page now says, above the place to write or answer, that
+no names are shown but every reader is sent the writer's account id. The answers carry the id too.
+**Still open:** the server still sends it. Stop sending it to readers, or show the name.
 
 ## Questions the scenes left open
 

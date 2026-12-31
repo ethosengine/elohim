@@ -58,7 +58,7 @@ Ginny delivers parcels in Metro City with an app that counts down the minutes to
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-We cannot change another company's app. If the drivers were a group here, a page we have built would let them say what the clock does to them and find statements that people on both sides share. Nothing on a group's own page leads to it yet. With our own tools we do no better. The people who write it decide how it changes. We have designed councils of ordinary people, chosen by lot, who could reverse a decision made by one of our planned AI agents. None exists yet.
+We cannot change another company's app. If the drivers were a group here, a page we have built would let them say what the clock does to them and find statements that people on both sides share. A link on the group's own page leads to it. With our own tools we do no better. The people who write it decide how it changes. We have designed councils of ordinary people, chosen by lot, who could reverse a decision made by one of our planned AI agents. None exists yet.
 
 ### What we have not worked out
 

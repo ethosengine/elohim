@@ -55,7 +55,7 @@ Mining County holds a hearing on how to seal a closed mine. The cheaper cover is
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-Nothing we have built gives anyone standing to speak for people who are not yet born. Our records for acting on another person's behalf accept six reasons, including care of a child and a court order. All six assume a living person. Our draft constitution lists the role of future generations among its open questions. If Mary belonged to a group here, a page we have built would let her add a sentence about it, though nothing leads people to that page yet. The sentence would count as hers alone.
+Nothing we have built gives anyone standing to speak for people who are not yet born. Our records for acting on another person's behalf accept six reasons, including care of a child and a court order. All six assume a living person. Our draft constitution lists the role of future generations among its open questions. If Mary belonged to a group here, a page linked from the group's own would let her add a sentence about it. The sentence would count as hers alone.
 
 ### What we have not worked out
 

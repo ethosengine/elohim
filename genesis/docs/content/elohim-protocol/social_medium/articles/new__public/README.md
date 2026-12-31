@@ -55,7 +55,7 @@ A library in New Haven asks people to describe the online neighborhood they wish
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-A page made public here can be read by anyone, without an account. We have also built a page where people who sign in can add a sentence in their own words, answer other people's, and see which sentences are shared by those who otherwise differ. Nothing leads to it yet, so the library would have to pass the address round the table. The question in the margin could then be put to everyone who loved the story.
+A page made public here can be read by anyone, without an account. We have also built a page where people who sign in can add a sentence in their own words, answer other people's, and see which sentences are shared by those who otherwise differ. The way in is from a group's own page, so the readers would first have to be a group here. The question in the margin could then be put to everyone who loved the story.
 
 ### What we have not worked out
 

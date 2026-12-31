@@ -61,7 +61,7 @@ Twenty people share a group chat for an evening English class. The room is neede
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-We have a page where people answer one another's sentences and see who answered alike. It could fail Maria twice. The link to it is meant to appear on a group's page after twenty responses, and only when they are mixed enough, which nineteen against one is not. Today a group's page takes no responses, so the link appears for nobody. If she got there anyway and wrote her sentence, and none agreed, it would appear neither under what people share nor under what needs more talking over.
+We have a page where people answer one another's sentences and see who answered alike. It could still fail Maria. If she wrote her sentence there and none agreed, it would appear neither under what people share nor under what needs more talking over.
 
 ### What we have not worked out
 

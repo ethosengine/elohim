@@ -58,7 +58,7 @@ Tech Valley's council is deciding whether to inspect rented houses every year, a
 
 *"We" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. "Here" means in that software.*
 
-Anyone can read a public page here without an account. Speaking is another matter. We have built a page where people add statements about a group, but it takes an account and nothing leads to it yet. It prints no name beside a statement, yet the account it came from is stored with it and sent along to every reader's browser, so this caller would be no safer. We have no phone line either.
+Anyone can read a public page here without an account. Speaking is another matter. We have built a page where people add statements about a group, but writing there takes an account. It prints no name beside a statement, yet the account it came from is stored with it and sent along to every reader's browser, so this caller would be no safer. We have no phone line either.
 
 ### What we have not worked out
 

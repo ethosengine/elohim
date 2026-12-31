@@ -23,7 +23,7 @@
     {
       "id": "organizations-decomposition",
       "title": "Organizations Decomposition Summary",
-      "description": "**Date:** 2025-11-18 **Source:** `docs/keen.json` **Total Organizations:** 103",
+      "description": "How 103 organizations were sorted across the protocol's five epics.",
       "contentType": "organization",
       "tags": [
         "organization"
@@ -53,7 +53,7 @@
     {
       "id": "manifesto",
       "title": "Elohim Protocol - Digital Infrastructure for Human Flourishing: A Manifesto for Love-Centered Technology",
-      "description": "Learn more at [https://elohim.host](https://elohim.host) a vision-setting project of Ethosengine.",
+      "description": "The founding vision of the Elohim Protocol, a project of Ethosengine.",
       "contentType": "epic",
       "tags": [
         "epic"
@@ -3946,7 +3946,7 @@
     {
       "id": "governance-organizations-strong-towns-readme",
       "title": "Epic relationships (NO DUPLICATION NEEDED)",
-      "description": "<p>Our mission is to support a model of growth that allows America\u2019s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.</p>",
+      "description": "Our mission is to support a model of growth that allows America\u2019s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.",
       "contentType": "organization",
       "tags": [
         "organization",
@@ -4111,7 +4111,7 @@
     {
       "id": "governance-organizations-strong-towns-lfnozrau-readme",
       "title": "Epic relationships (NO DUPLICATION NEEDED)",
-      "description": "<p>Our mission is to support a model of growth that allows America\u2019s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.</p>",
+      "description": "Our mission is to support a model of growth that allows America\u2019s cities, towns and neighborhoods to become financially strong and resilient. Join the Strong towns movement today.",
       "contentType": "organization",
       "tags": [
         "organization",
@@ -4336,7 +4336,7 @@
     {
       "id": "governance-organizations-about-us-readme",
       "title": "Epic relationships (NO DUPLICATION NEEDED)",
-      "description": "&amp;nbsp; About Us The Cities Coalition for Digital Rights, launched by the Cities of Amsterdam, Barcelona and New York in November 2018 and now with a membership of over 50 cities worldwide,",
+      "description": "The Cities Coalition for Digital Rights, launched by the Cities of Amsterdam, Barcelona and New York in November 2018 and now with a membership of over 50 cities worldwide...",
       "contentType": "organization",
       "tags": [
         "organization",
@@ -8284,7 +8284,7 @@
         "autonomous-entity"
       ],
       "url": "https://www.conversence.com/pages/idealoom.html",
-      "name": "Conversence&#39;s IdeaLoom platform",
+      "name": "Conversence's IdeaLoom platform",
       "publisher": "Conversence",
       "primaryEpic": "autonomous_entity",
       "category": "autonomous-entity"
@@ -17151,7 +17151,7 @@
     {
       "id": "public-observer-organizations-blockchaingov-readme",
       "title": "Epic relationships (NO DUPLICATION NEEDED)",
-      "description": "<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the communit",
+      "description": "Blockchain-powered distributed governance for communities, institutions and the world. We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the communit",
       "contentType": "organization",
       "tags": [
         "organization",
