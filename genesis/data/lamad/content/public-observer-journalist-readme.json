@@ -2,6 +2,7 @@
   "id": "public-observer-journalist-readme",
   "did": "did:web:elohim.host:content:public-observer:journalist:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Journalist - Public Observer",
   "description": "The journalist archetype represents professional sense-makers, investigators, and accountability journalists who are supposed to inform the public and hold power accountable—but increasingly can't. Local newspapers have collapsed, replaced by nothing or by national outlets covering only sensational stories. The journalists who remain are stretched impossibly thin: one reporter covering city hall, county government, school board, planning commission, and five other civic bodies. They can't attend",

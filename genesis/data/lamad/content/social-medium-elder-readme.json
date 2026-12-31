@@ -2,6 +2,7 @@
   "id": "social-medium-elder-readme",
   "did": "did:web:elohim.host:content:social-medium:elder:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Elder - Social Medium",
   "description": "An elder user represents older adults (typically 65+) who seek meaningful connection, wish to share accumulated wisdom, and desire to remain engaged with family and community. In the Social Medium context, elders maintain dignity and autonomy while being protected from exploitation. The system adapts to their needs without infantilizing them, ensuring bad actors can't exploit cognitive changes while preserving full agency and participation.",

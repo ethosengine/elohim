@@ -2,6 +2,7 @@
   "id": "autonomous-entity-customer-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:customer:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Customer - Autonomous Entity",
   "description": "Ms. Johnson is a retired teacher, widow of six months, living on modest pension in the neighborhood where she's spent forty years. ChickenMax #247 is part of her routine—Sunday after church, she gets the fried chicken special, sits in the corner booth, exchanges pleasantries with Maria who always remembers her order. In a life suddenly lonely, these small interactions matter. But she's just a customer. The business doesn't know she exists beyond transaction data—$8.99 charged to her card, one se",

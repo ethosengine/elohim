@@ -2,6 +2,7 @@
   "id": "public-observer-activist-readme",
   "did": "did:web:elohim.host:content:public-observer:activist:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Activist - Public Observer",
   "description": "The activist archetype represents individuals committed to sustained advocacy around specific civic issues—environmental justice warriors tracking pollution patterns, housing advocates fighting displacement, education equity organizers challenging segregation, labor activists building worker power, transit justice advocates demanding accessible transportation. Unlike citizens who engage episodically or parents mobilized by immediate family needs, activists make civic engagement central to their ",

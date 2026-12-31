@@ -1,6 +1,7 @@
 {
   "id": "quiz-civic-engagement",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Civic Engagement Assessment",
   "description": "Test your readiness for public participation in AI oversight",
   "content": [

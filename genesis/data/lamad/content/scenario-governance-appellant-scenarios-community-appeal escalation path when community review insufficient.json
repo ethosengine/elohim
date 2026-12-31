@@ -2,6 +2,7 @@
   "id": "scenario-governance-appellant-scenarios-community-appeal escalation path when community review insufficient",
   "did": "did:web:elohim.host:content:governance:appellant:scenarios:community-appeal escalation path when community review insufficient",
   "contentType": "scenario",
+  "reach": "commons",
   "activityPubType": "Note",
   "title": "Appeal escalation path when community review insufficient",
   "description": "Appeal escalation path when community review insufficient",

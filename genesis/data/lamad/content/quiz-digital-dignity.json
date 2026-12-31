@@ -1,6 +1,7 @@
 {
   "id": "quiz-digital-dignity",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Digital Dignity Check",
   "description": "Assess understanding of dignity-preserving platform design",
   "content": [

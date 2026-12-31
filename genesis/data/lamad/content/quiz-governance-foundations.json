@@ -1,6 +1,7 @@
 {
   "id": "quiz-governance-foundations",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Governance Foundations",
   "description": "Test your understanding of constitutional AI governance principles",
   "content": [

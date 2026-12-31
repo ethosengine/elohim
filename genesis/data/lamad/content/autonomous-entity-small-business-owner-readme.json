@@ -2,6 +2,7 @@
   "id": "autonomous-entity-small-business-owner-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:small-business-owner:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Small Business Owner - Autonomous Entity",
   "description": "Rosa owns Rosa's Auto Repair, a neighborhood institution for fifteen years. She started the business with a Small Business Administration loan, sweat equity, and dreams of independence from corporate bosses. At first it worked—she paid herself and two mechanics fairly, built customer loyalty through honest work, became embedded in community life. But the past five years have been grinding. National chains (Jiffy Lube, Midas, Pep Boys) expand aggressively, undercutting her prices through volume p",

@@ -1,6 +1,7 @@
 {
   "id": "assessment-personal-values",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Personal Values Reflection",
   "description": "Reflect on what you value most in contributing to community",
   "content": [

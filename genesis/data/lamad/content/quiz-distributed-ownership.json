@@ -1,6 +1,7 @@
 {
   "id": "quiz-distributed-ownership",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Distributed Ownership Models",
   "description": "Test your understanding of worker ownership and autonomous entities",
   "content": [

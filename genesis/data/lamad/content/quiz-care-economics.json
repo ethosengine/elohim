@@ -1,6 +1,7 @@
 {
   "id": "quiz-care-economics",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Care Economics",
   "description": "Test your understanding of care work economics and recognition",
   "content": [

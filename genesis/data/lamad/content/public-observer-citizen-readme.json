@@ -2,6 +2,7 @@
   "id": "public-observer-citizen-readme",
   "did": "did:web:elohim.host:content:public-observer:citizen:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Citizen - Public Observer",
   "description": "The citizen archetype represents the general public engaging with civic democracy—people who care about their communities but face overwhelming barriers to meaningful participation. They are working professionals, retirees, students, and community members who want their voices heard but find traditional civic engagement designed for a bygone era when one household member could attend endless evening meetings. They understand that local decisions—zoning, budgets, infrastructure, services—directly",

@@ -2,6 +2,7 @@
   "id": "autonomous-entity-supplier-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:supplier:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Supplier - Autonomous Entity",
   "description": "Tom Johnson runs Johnson Farm, forty acres of vegetables and fruit serving the local region. His grandparents farmed this land; he's trying to keep it viable in an era of corporate consolidation. Big food distributors (Sysco, US Foods, Performance Food Group) dominate the market—they pay commodity prices that barely cover costs, demand perfect standardization (uniform size tomatoes, unblemished apples, predictable delivery schedules), and extract maximum value while giving farmers minimal share.",

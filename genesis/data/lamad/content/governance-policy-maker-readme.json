@@ -2,6 +2,7 @@
   "id": "governance-policy-maker-readme",
   "did": "did:web:elohim.host:content:governance:policy-maker:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Policy Maker - Governance",
   "description": "Senator Elena Ruiz chairs the Senate Committee on Artificial Intelligence and Digital Governance. When Elohim Protocol first emerged, she saw it as both opportunity and threat. Opportunity: finally, a governance model for AI that wasn't corporate self-regulation or heavy-handed command-and-control. A protocol that demonstrated constitutional accountability, democratic participation through sortition, and transparent recourse—things her own legislative efforts had struggled to achieve. But also t",

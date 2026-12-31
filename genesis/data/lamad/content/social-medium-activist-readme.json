@@ -2,6 +2,7 @@
   "id": "social-medium-activist-readme",
   "did": "did:web:elohim.host:content:social-medium:activist:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Activist - Social Medium",
   "description": "An activist is a person engaged in organized efforts for social, political, environmental, or cultural change. In the Social Medium context, activists range from grassroots community organizers to international movement coordinators. They work across multiple governance layers to build solidarity, coordinate action, share evidence-based information, and create sustainable change while protecting themselves and their communities from suppression.",

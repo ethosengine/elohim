@@ -2,6 +2,7 @@
   "id": "value-scanner-adult-readme",
   "did": "did:web:elohim.host:content:value-scanner:adult:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Adult - Value Scanner",
   "description": "Sarah is 34 years old, mother of Tommy (5) and Emma (8), working full-time as a teacher while managing household economics on a combined family income of $65k/year. She uses the Value Scanner to coordinate family shopping across four different contexts: her own grocery runs (efficiency-focused), shopping with Tommy (wonder-preserving and educational), shopping with Emma (guided autonomy building), and coordinating with her partner on major household purchases. Her personal_agent helps her balanc",

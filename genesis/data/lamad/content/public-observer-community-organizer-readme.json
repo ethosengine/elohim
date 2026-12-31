@@ -2,6 +2,7 @@
   "id": "public-observer-community-organizer-readme",
   "did": "did:web:elohim.host:content:public-observer:community-organizer:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Community Organizer - Public Observer",
   "description": "The community organizer archetype represents individuals who build collective power by developing local leadership, convening diverse coalitions, and facilitating democratic participation. Unlike activists who champion specific issues or citizens who engage episodically, organizers focus on the meta-work of democracy: helping communities discover their own power, developing leaders from within affected populations, building relationships across difference, and creating sustained civic infrastruc",

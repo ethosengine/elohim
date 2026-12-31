@@ -2,6 +2,7 @@
   "id": "governance-community-leader-readme",
   "did": "did:web:elohim.host:content:governance:community-leader:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Community Leader - Governance",
   "description": "Jamal Washington has been the elected mayor of Riverside (population 45,000) for six years. When Elohim Protocol first launched, he was wary—another tech solution promising to solve everything while understanding nothing about local governance realities. He'd seen \"smart city\" initiatives crash against the complexity of actual communities, algorithmic systems that optimized for metrics while making life worse, and plenty of consultants who talked about \"stakeholder engagement\" without ever liste",

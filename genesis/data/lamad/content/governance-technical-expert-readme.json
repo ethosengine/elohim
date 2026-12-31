@@ -2,6 +2,7 @@
   "id": "governance-technical-expert-readme",
   "did": "did:web:elohim.host:content:governance:technical-expert:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Technical Expert - Governance",
   "description": "Dr. Amara Okonkwo is a cryptographer specializing in verifiable AI alignment. She's spent fifteen years studying how to create cryptographic proofs that AI systems actually follow the principles they claim to follow. When the Elohim Protocol launched, she was skeptical—\"love as committed action\" sounded like philosophy, not engineering. But then she saw the constitutional verification architecture, the cryptographic reasoning trails, the transparent decision pathways, and she understood: this mi",

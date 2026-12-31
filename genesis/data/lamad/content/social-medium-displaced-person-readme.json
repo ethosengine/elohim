@@ -2,6 +2,7 @@
   "id": "social-medium-displaced-person-readme",
   "did": "did:web:elohim.host:content:social-medium:displaced-person:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Displaced Person - Social Medium",
   "description": "A displaced person is someone separated from their community due to various causes including climate disasters, economic hardship, domestic violence, gentrification, or internal conflict. Unlike refugees who crossed international borders, displaced persons may be within their own country or region but have lost connection to their original community. They need to maintain relationships across distance, build new community connections, and often face economic and social vulnerability.",

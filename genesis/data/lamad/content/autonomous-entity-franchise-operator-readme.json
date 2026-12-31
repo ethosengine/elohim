@@ -2,6 +2,7 @@
   "id": "autonomous-entity-franchise-operator-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:franchise-operator:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Franchise Operator - Autonomous Entity",
   "description": "James owns three ChickenMax franchises—technically. He invested $400K of family money plus $600K in loans to buy the franchise rights, build out locations, install corporate-mandated equipment. ChickenMax corporate collects $30K per location annually in franchise fees, $18K per location in marketing fees, mandates purchasing from their approved suppliers (who charge 30% markup), requires specific equipment vendors (who charge premium prices), controls menu pricing, dictates operational procedure",

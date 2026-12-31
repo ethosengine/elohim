@@ -2,6 +2,7 @@
   "id": "governance-researcher-readme",
   "did": "did:web:elohim.host:content:governance:researcher:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Researcher - Governance",
   "description": "Dr. James Chen is a political scientist specializing in democratic innovation and deliberative governance. For fifteen years, he studied how citizens engage with complex policy decisions: participatory budgeting in Brazil, citizens' assemblies in Ireland, deliberative polling in China, and jury systems worldwide. When Elohim Protocol launched with sortition-based Constitutional Councils at its governance core, James saw it as the largest natural experiment in democratic governance in human histo",

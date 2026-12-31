@@ -2,6 +2,7 @@
   "id": "public-observer-politician-readme",
   "did": "did:web:elohim.host:content:public-observer:politician:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Politician - Public Observer",
   "description": "The politician archetype represents elected officials at various levels of government—city council members, mayors, county commissioners, state legislators, school board members who've professionalized beyond volunteer status. These are people who sought public office (ideally) to serve their communities and (realistically) navigate complex pressures: constituent demands, party expectations, donor relationships, media dynamics, special interest lobbying, bureaucratic constraints, and political a",

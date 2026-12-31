@@ -2,6 +2,7 @@
   "id": "social-medium-community-moderator-readme",
   "did": "did:web:elohim.host:content:social-medium:community-moderator:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Community Moderator - Social Medium",
   "description": "A community moderator is someone who maintains healthy, productive spaces at various governance layers. Unlike platform moderators enforcing top-down rules, Elohim moderators serve their communities by upholding locally-determined standards, responding to conflicts with restorative approaches, and working alongside AI agents to maintain spaces where human flourishing is possible. They may be volunteer community members, elected representatives, or recognized leaders.",

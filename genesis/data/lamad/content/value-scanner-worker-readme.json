@@ -2,6 +2,7 @@
   "id": "value-scanner-worker-readme",
   "did": "did:web:elohim.host:content:value-scanner:worker:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Worker - Value Scanner",
   "description": "Devon is 29, working full-time as a restaurant line cook earning $32k/year, living in a shared apartment, managing a tight personal budget, and trying to navigate the impossible bind between employment demands and personal care needs. His work schedule is unpredictable—sometimes morning shifts, sometimes evening, sometimes doubles—making household management, meal planning, and personal well-being incredibly difficult. He works long hours preparing food for others while barely having time to fee",

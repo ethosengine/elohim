@@ -2,6 +2,7 @@
   "id": "autonomous-entity-manager-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:manager:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Manager - Autonomous Entity",
   "description": "Marcus managed three ChickenMax locations for corporate before the EAE acquisition. He wasn't cruel—just effective at extraction. He learned to read surveillance footage for productivity gaps, schedule workers to minimize overtime, enforce franchise protocols that prioritized speed over care. Corporate trained him well: labor is a cost to minimize, workers are replaceable, efficiency means doing more with less. He earned $65K salary to ensure three locations generated maximum profit for distant ",

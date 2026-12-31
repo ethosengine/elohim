@@ -2,6 +2,7 @@
   "id": "governance-constitutional-council-member-readme",
   "did": "did:web:elohim.host:content:governance:constitutional-council-member:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Constitutional Council Member - Governance",
   "description": "Sarah Martinez never imagined herself as a constitutional architect. She's a nurse, mother of two, never politically active. Then one Tuesday morning, she receives a notification: she's been selected—randomly, via cryptographic sortition—to serve on her Regional Constitutional Council for three months. The compensation matches local median income ($4,500/month), and the time commitment is 20 hours per week. It's not a request. It's more like jury duty, but for governing AI.",

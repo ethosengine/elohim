@@ -2,6 +2,7 @@
   "id": "autonomous-entity-community-investor-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:community-investor:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Community Investor - Autonomous Entity",
   "description": "Patricia is a mid-career software engineer, household income $180K, living in the neighborhood for twelve years with her partner and two kids. She's accumulated savings—$60K in index funds earning ~7% annually, growing her wealth while funding Amazon warehouses, Facebook data extraction, fossil fuel companies, private equity buyouts, and other enterprises she morally opposes. The contradiction gnaws at her: progressive politics, exploitative investment portfolio. She's tried \"socially responsibl",

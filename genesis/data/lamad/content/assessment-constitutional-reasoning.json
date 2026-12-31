@@ -1,6 +1,7 @@
 {
   "id": "assessment-constitutional-reasoning",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Constitutional Reasoning Assessment",
   "description": "Demonstrate your ability to reason about constitutional principles",
   "content": [

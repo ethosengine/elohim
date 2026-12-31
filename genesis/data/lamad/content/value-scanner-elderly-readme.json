@@ -2,6 +2,7 @@
   "id": "value-scanner-elderly-readme",
   "did": "did:web:elohim.host:content:value-scanner:elderly:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Elderly - Value Scanner",
   "description": "Helen is 82 years old, living in her own home with support from family and community care networks. She manages early-stage dementia, mobility limitations, and multiple chronic health conditions. She uses the Value Scanner with assistance—her daughter helps her shop weekly, her personal_agent is configured for cognitive support (reminders, simple interfaces, voice-primary), and her care token accumulation reflects both her continued contributions (mentoring great-grandchildren, sharing household",

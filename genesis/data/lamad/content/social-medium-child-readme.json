@@ -2,6 +2,7 @@
   "id": "social-medium-child-readme",
   "did": "did:web:elohim.host:content:social-medium:child:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Child - Social Medium",
   "description": "A child user represents young people (ages 8-17) learning to navigate digital space safely and wisely. In the Social Medium context, children have protected profiles that start with minimal reach and expand gradually as they demonstrate good judgment. The system prioritizes protection through design while actively creating age-appropriate opportunities for growth, creative expression, and community participation.",

@@ -1,6 +1,7 @@
 {
   "id": "quiz-manifesto-foundations",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Manifesto Foundations Quiz",
   "description": "Test your understanding of the core concepts from the Elohim Protocol Manifesto",
   "content": [

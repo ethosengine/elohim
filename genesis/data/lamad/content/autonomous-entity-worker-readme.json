@@ -2,6 +2,7 @@
   "id": "autonomous-entity-worker-readme",
   "did": "did:web:elohim.host:content:autonomous-entity:worker:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Worker - Autonomous Entity",
   "description": "Maria has managed ChickenMax #247 for eight years. She arrives before dawn to prep, stays late to close, covers shifts when people call out sick, and trains every new hire with patience her corporate supervisors never valued. She makes $11/hour while corporate cameras watch her every move—not to document her care, but to catch her stealing. When customers harass her staff, the footage \"isn't clear enough\" for action. When she works through breaks, it's called dedication. When she takes one, it's",

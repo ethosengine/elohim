@@ -2,6 +2,7 @@
   "id": "value-scanner-caregiver-readme",
   "did": "did:web:elohim.host:content:value-scanner:caregiver:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Caregiver - Value Scanner",
   "description": "James is 48, working part-time as an IT contractor while providing full-time care for his husband David, who has early-onset Alzheimer's at age 52. James's care responsibilities are comprehensive and exhausting: medication management, meal preparation for special dietary needs, cognitive support and emotional care, safety monitoring, coordination with medical providers, financial and household management for both of them, and maintaining David's dignity as his capability declines. James also pro",

@@ -2,6 +2,7 @@
   "id": "scenario-governance-appellant-scenarios-community-multiple appellants challenge same community decision",
   "did": "did:web:elohim.host:content:governance:appellant:scenarios:community-multiple appellants challenge same community decision",
   "contentType": "scenario",
+  "reach": "commons",
   "activityPubType": "Note",
   "title": "Multiple appellants challenge same community decision",
   "description": "Multiple appellants challenge same community decision",

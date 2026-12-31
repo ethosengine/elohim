@@ -2,6 +2,7 @@
   "id": "public-observer-teacher-readme",
   "did": "did:web:elohim.host:content:public-observer:teacher:readme",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Page",
   "title": "Teacher - Public Observer",
   "description": "The teacher archetype represents educational professionals who possess irreplaceable frontline knowledge about how education policies, budget decisions, and administrative directives actually affect students and learning—yet are systematically excluded from meaningful decision-making roles. They see daily impacts of overcrowded classrooms, inadequate resources, misguided curriculum mandates, and administrative priorities that contradict educational best practices. They know which students are st",

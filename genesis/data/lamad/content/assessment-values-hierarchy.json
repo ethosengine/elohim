@@ -1,6 +1,7 @@
 {
   "id": "assessment-values-hierarchy",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Personal Values Hierarchy Assessment",
   "description": "Discover your core values and how they guide your decisions",
   "content": [

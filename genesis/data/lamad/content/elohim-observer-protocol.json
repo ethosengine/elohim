@@ -2,6 +2,7 @@
   "id": "elohim-observer-protocol",
   "did": "did:web:elohim.host:content:elohim-observer-protocol",
   "contentType": "epic",
+  "reach": "commons",
   "activityPubType": "Article",
   "title": "The Elohim Observer: When Being Seen Becomes Sacred",
   "description": "No description available",

@@ -2,6 +2,7 @@
   "id": "elohim-lamad",
   "did": "did:web:elohim.host:content:elohim-lamad",
   "contentType": "concept",
+  "reach": "commons",
   "activityPubType": "Article",
   "title": "Lamad: Learning for Human Flourishing",
   "description": "Introduction to the Lamad learning system - how the Elohim Protocol approaches education and skill development",
