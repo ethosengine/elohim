@@ -24,6 +24,7 @@ use http_body_util::Full;
 use hyper::{body::Incoming, Method, Request, Response};
 
 use crate::db::humans::{CreateHumanInput, UpdateHumanInput};
+use crate::db::models::Human;
 use crate::db::{humans, session_human_view, upgrade_prompt_view, AppContext, DbPool};
 use crate::error::StorageError;
 use crate::services::response;
@@ -120,8 +121,18 @@ async fn register_human(
     };
 
     let mut conn = get_conn(pool)?;
-    let human = humans::create_human(&mut conn, input)?;
-    Ok(response::created(&HumanView::from(human)))
+    registration_response(humans::create_human(&mut conn, input))
+}
+
+/// A row that exists is answered here with 409: an error that leaves the handler goes out as 500.
+fn registration_response(
+    created: Result<Human, StorageError>,
+) -> Result<Response<Full<Bytes>>, StorageError> {
+    match created {
+        Ok(human) => Ok(response::created(&HumanView::from(human))),
+        Err(taken @ StorageError::AlreadyExists(_)) => Ok(response::error_response(taken)),
+        Err(other) => Err(other),
+    }
 }
 
 /// Request body for `POST /api/v1/identity/heal`.
@@ -293,10 +304,11 @@ async fn get_agent_upgrade_prompts(
 /// GET /api/v1/identity/{id}/profile
 ///
 /// The viewer-relative disclosure lens: returns the facets of subject `{id}`
-/// that the **authenticated session viewer** may see (spec §3 / §5). The viewer
-/// is resolved from `X-Agent-Cid` (the general /api/v1 proxy header = `human_id`)
-/// with a Tauri local-session fallback; there is NEVER a `?viewer=` query param (a
-/// raw-identity spoof surface). An anonymous caller (no session) resolves to commons.
+/// that the viewer **this request names** may see (spec §3 / §5). The viewer is
+/// resolved from `X-Agent-Cid` alone (the general /api/v1 proxy header =
+/// `human_id`); a desktop client sends the same header. There is NEVER a
+/// `?viewer=` query param (a raw-identity spoof surface). A request that carries
+/// no identity resolves to commons.
 ///
 /// Not `auth_required` — anonymous must reach it (→ commons face). The handler
 /// resolves the viewer optionally; `None` means anon.
@@ -305,23 +317,19 @@ async fn get_agent_upgrade_prompts(
 /// the SAME human-`id` namespace inside the consent read (NOT an agent pubkey —
 /// feeding a pubkey into the id-keyed consent read would empty the join and
 /// silently collapse every viewer to the commons floor).
-async fn get_profile_lens(
-    req: &Request<Incoming>,
+async fn get_profile_lens<B>(
+    req: &Request<B>,
     subject_id: &str,
     pool: &DbPool,
     ctx: &AppContext,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
     let mut conn = get_conn(pool)?;
 
-    // Resolve the viewer's session agent key, then to the viewer's human id.
-    // Anonymous (no header, no session) → viewer_id = None → commons floor.
-    // Resolve the viewer's human id. The GENERAL /api/v1 doorway proxy injects
-    // X-Agent-Cid (= human_id; see api::account::extract_agent_cid), with a Tauri
-    // local-session fallback. X-Agent-Id / agent-pubkey is the WRONG namespace here —
-    // it is set only by bespoke portal handlers (not this general-proxy route), so
-    // feeding it to the id-keyed consent read would collapse every doorway viewer to
-    // the commons floor. Anonymous (no session) → None → commons floor.
-    let viewer_human_id: Option<String> = crate::api::account::extract_agent_cid(req, &mut conn)?;
+    // X-Agent-Id / agent-pubkey is the WRONG namespace here: it is set only by
+    // bespoke portal handlers (not this general-proxy route), so feeding it to the
+    // id-keyed consent read would collapse every doorway viewer to the commons floor.
+    // This decides what a read may see, so it uses the explicit reader.
+    let viewer_human_id = crate::api::account::extract_agent_cid_explicit(req);
 
     let view = crate::services::viewer_lens_facing::build_profile_lens_view(
         &mut conn,
@@ -370,4 +378,69 @@ fn extract_agent_key(
     }
 
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registering_a_human_that_exists_answers_409_and_other_errors_still_escape() {
+        let taken = registration_response(Err(StorageError::AlreadyExists("human".into())));
+        assert_eq!(taken.unwrap().status(), hyper::StatusCode::CONFLICT);
+        let fault = registration_response(Err(StorageError::Internal("disk".into())));
+        assert!(matches!(fault, Err(StorageError::Internal(_))));
+    }
+
+    /// The viewer is whoever the request names, whatever session this node holds.
+    #[tokio::test]
+    async fn profile_lens_viewer_comes_from_the_request() {
+        let dir = tempfile::tempdir().expect("dir");
+        let pool = crate::db::init_pool_from_dir(dir.path()).expect("pool");
+        {
+            let mut conn = get_conn(&pool).expect("conn");
+            let human = CreateHumanInput {
+                id: "subject".into(),
+                agent_pub_key: Some("uhCAk-subject".into()),
+                display_name: "Subject".into(),
+                bio: Some("a bio".into()),
+                affinities: "[]".into(),
+                profile_reach: "self".into(),
+                location: None,
+                profile_photo_url: None,
+                h_app_id: "imagodei".into(),
+                household_id: None,
+            };
+            humans::create_human(&mut conn, human).expect("human");
+            let session = crate::db::local_sessions::CreateLocalSessionInput {
+                id: None,
+                human_id: "subject".into(),
+                agent_pub_key: "uhCAk-subject".into(),
+                doorway_url: "http://localhost".into(),
+                doorway_id: None,
+                identifier: "subject".into(),
+                display_name: None,
+                profile_image_hash: None,
+                bootstrap_url: None,
+            };
+            crate::db::local_sessions::create_session(&mut conn, session).expect("session");
+        }
+        let ctx = AppContext::new("imagodei");
+        for (viewer, corridor) in [(None, "commons"), (Some("subject"), "self")] {
+            let mut request = Request::builder().uri("/api/v1/identity/subject/profile");
+            if let Some(id) = viewer {
+                request = request.header("X-Agent-Cid", id);
+            }
+            let request = request.body(()).expect("request");
+            let answer = get_profile_lens(&request, "subject", &pool, &ctx)
+                .await
+                .expect("answer");
+            let body = http_body_util::BodyExt::collect(answer.into_body())
+                .await
+                .expect("body")
+                .to_bytes();
+            let view: serde_json::Value = serde_json::from_slice(&body).expect("json");
+            assert_eq!(view["corridor"], corridor, "viewer {viewer:?}: {view}");
+        }
+    }
 }

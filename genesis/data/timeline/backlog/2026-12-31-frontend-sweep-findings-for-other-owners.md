@@ -203,6 +203,20 @@ are named after a web page and not the group ("Home", "About us").
 Seen in captures against the recording, before and after the sweep, with no message. Whether the recording
 blocked something the app needs was not established. Look at it on alpha.
 
+### Row 29 — A peer refuses an app whose page names a file with a `?` ending
+
+App build 1829 on dev (6d8114e075, 2026-12-31) was refused with `missing-asset:assets/fonts/google/google-fonts.css?v=2`.
+The file was in the bundle; the check looks for a name that includes `?v=2`. The check is in
+`elohim/elohim-storage/src/app_deliverability.rs` (`judge_deliverability`). The sweep no longer loads that
+stylesheet, so its own build does not meet the fault, but the next address with a `?` will.
+
+### Row 30 — The font copy step makes files no page uses
+
+`app/elohim-app/scripts/fetch-fonts.sh` copies Font Awesome, Material Icons, Noto Sans and Source Sans 3. The
+pages now take their fonts and icons from the design library, and the app's build leaves `src/assets/fonts` out.
+The root `Jenkinsfile` still runs the step, and the orchestrator's suite tests it. When the script goes, its
+test, its four packages, its licence file and those two callers go with it.
+
 ## Closes when
 
 Each row is fixed, moved to its owner's own backlog, or declined, with the outcome written in the row.

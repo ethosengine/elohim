@@ -52,7 +52,9 @@ pub struct UpdateHumanInput {
 
 /// Insert a new human identity record.
 ///
-/// Returns the created `Human` row. Errors if the `id` already exists.
+/// Returns the created `Human` row, or `AlreadyExists` (409) when a unique column such as `id` is
+/// taken. That is an answer about the request, not a fault of this node: a 500 here counts at the
+/// doorway as storage failing, and three of them close its circuit for every route.
 pub fn create_human(
     conn: &mut SqliteConnection,
     input: CreateHumanInput,
@@ -79,7 +81,13 @@ pub fn create_human(
     diesel::insert_into(humans::table)
         .values(&new_human)
         .execute(conn)
-        .map_err(|e| StorageError::Internal(format!("Failed to insert human: {}", e)))?;
+        .map_err(|e| match e {
+            diesel::result::Error::DatabaseError(
+                diesel::result::DatabaseErrorKind::UniqueViolation,
+                _,
+            ) => StorageError::AlreadyExists(format!("Human {} already exists", id)),
+            other => StorageError::Internal(format!("Failed to insert human: {}", other)),
+        })?;
 
     get_human_by_id(conn, &id)?
         .ok_or_else(|| StorageError::Internal("Human not found after insert".to_string()))
@@ -425,6 +433,32 @@ mod tests {
             },
         )
         .expect("insert null human");
+    }
+
+    #[test]
+    fn creating_a_human_that_exists_is_a_conflict_and_not_a_fault() {
+        let pool = test_pool();
+        let mut conn = pool.get().expect("conn");
+        insert_null_human(&mut conn, "human-matthew-manager");
+        let again = create_human(
+            &mut conn,
+            CreateHumanInput {
+                id: "human-matthew-manager".to_string(),
+                agent_pub_key: None,
+                display_name: "Matthew".to_string(),
+                bio: None,
+                affinities: "[]".to_string(),
+                profile_reach: "commons".to_string(),
+                location: None,
+                profile_photo_url: None,
+                h_app_id: "imagodei".to_string(),
+                household_id: None,
+            },
+        );
+        assert!(
+            matches!(again, Err(StorageError::AlreadyExists(_))),
+            "{again:?}"
+        );
     }
 
     /// STOPGAP heal (resolver spec §3.4): a NULL agent_pub_key heals to the
