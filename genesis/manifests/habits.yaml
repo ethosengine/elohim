@@ -1106,22 +1106,14 @@ habits:
       - "a2o @concern:epr-atom-home (genesis/a2o/features/content/epr-atom-home.feature — @browser-only @act:i; 7 frame scenarios live, 3 commons scenarios @wip for the commons plan; runnable locally against the shell on alpha data: cd app/elohim-app && pnpm start:alpha, then cd genesis/a2o && ELOHIM_CAP_OWNED_SUBSTRATE_STATUS=available E2E_DEVICE_MODE=playwright E2E_APP_URL=http://localhost:4200 E2E_DOORWAY_ALPHA=https://doorway-alpha.elohim.host npx cucumber-js --tags '@concern:epr-atom-home and not @wip')"
       - "pnpm look https://alpha.elohim.host/epr/evolution-of-trust (genesis/a2o) — the shot carries data-testid=epr-home and no viewer-back-home"
     evidence: >
-      DELTA 2026-10-15 (LOCAL PROOF of Slice 4, stays GREEN on the fleet frame; the new scenarios need a
-      fleet run): the atom home subsumes the resource viewer (spec §11). Every Network/Attestations/
-      Governance/Content-tab concern lands in a leg; /resource/{id} redirects to /epr/{id} and the legacy
-      fragment is renamed to its leg. Branch feat/epr-home-subsumes-resource-viewer (69b7f2ea7..0b2a9eb04).
-      `just gate` in app/elohim-app green (lint, route + import rails, build, 4707 tests). a2o
-      @concern:epr-atom-home + @native-content-graph against the local shell on alpha data: 16 scenarios,
-      109/114 steps passed. Remaining reds are not the slice: the browser-error contract trips on the
-      unbuilt cache-core wasm (no wasm-pack in this workspace) and on doorway-alpha /hc/connect 502 for
-      signed-in Matthew (also on `/`); one Given fails because no seeded alpha path steps through
-      "manifesto". Renders: genesis/a2o/reports/look/epr-s4-{network,reading,phone,gate}. Codex reviewed
-      the design and the diff; a live render then caught three faults the unit tests missed (See also
-      read a list that ignores sourceId, NG0600 from a logging URL builder inside a computed, a 404 per
-      page from governance state). Flip of the new scenarios needs an app build on alpha and a run there.
-    evidence-fingerprint: sha256:eb92829029d7e706
-    evidence-bytes: 5886
-    evidence-entries: 5
+      DELTA 2026-12-31 (status unchanged): the atom home was redrawn with the rest of the app on the shared graphos tokens. It keeps the
+      wide-screen reading rule of 2026-12-30: measured on a local build against recorded alpha answers, the text is 576 to 720px beside a
+      200px contents menu at 1280, 1440, 1920 and 2560px, on the page and under Focus. A concern whose sending failed now stays open with
+      its words; no send that succeeds has been seen in a browser, because the recording refuses writes. No a2o scenario was run on this
+      build, locally or on alpha.
+    evidence-fingerprint: sha256:5247f2c8e63fa060
+    evidence-bytes: 6956
+    evidence-entries: 7
     first_move: >
       Slice 1 of the spec: extract the renderer host from content-delivery into a shell-owned
       EprFocalComponent (count-neutral under the import ratchet), build EprHomeComponent with the

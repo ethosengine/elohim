@@ -32,6 +32,11 @@ Feature: The EPR atom home — every reachable resource has one place of its own
   #   starting level with the top of the content ("reading").
   # - rail: the side column that holds the legs. Beside an article it starts level
   #   with the top of the text; under a full-width simulation it sits below.
+  # - contents menu: a list of an article's headings, titled Contents. On a wide
+  #   screen it stands to the left of the text, across from the rail; on a narrow
+  #   one it stays closed behind a button.
+  # - Focus: a button that hides the rail and everything else around the article,
+  #   leaving its text and its contents menu. "Leave focus" brings the page back.
   # - the legs: the four supporting sections that ground a resource in its network —
   #   Who holds it, Where this lives, How it's governed, Where it came from.
   # - household: a family or group that runs its own computer on the network and
@@ -118,6 +123,16 @@ Feature: The EPR atom home — every reachable resource has one place of its own
     When Matthew opens the atom home for "succession"
     Then the focal slot renders the content in the reading shape
     And the legs sit in a rail beside the content
+
+  @browser-only
+  Scenario: On a wide screen an article keeps a comfortable line beside its contents menu
+    # The contents menu once took most of the room meant for the text, on the page
+    # and again under Focus, and left a line of three or four words. The text must
+    # keep the larger share in both views.
+    When Matthew opens the atom home for "succession" on a screen 1920 pixels wide
+    Then the article's text is at least twice as wide as its contents menu
+    When Matthew presses Focus
+    Then the article's text is at least twice as wide as its contents menu
 
   @browser-only
   Scenario: The holding verdict is one sentence in household words
