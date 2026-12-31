@@ -462,6 +462,30 @@ describe('PathNavigatorComponent', () => {
       }
     });
 
+    it('closes both rails when the window narrows, and leaves the way out of Focus', () => {
+      const wide = window.innerWidth;
+      const resize = (width: number) => {
+        Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
+        window.dispatchEvent(new Event('resize'));
+        fixture.detectChanges();
+      };
+      try {
+        resize(1280);
+        fixture.detectChanges();
+        click('focused-view-toggle');
+        resize(600);
+        expect(fixture.componentInstance.sidebarOpen).toBe(false);
+        expect(fixture.componentInstance.explorationOpen).toBe(false);
+        expect(control('focused-view-toggle')!.textContent).toContain('Leave focus');
+        click('focused-view-toggle');
+        click('path-nav-sidebar-toggle');
+        resize(500);
+        expect(fixture.componentInstance.sidebarOpen).toBe(true);
+      } finally {
+        resize(wide);
+      }
+    });
+
     it('leaves focused view on Escape, and when the page is left', () => {
       vi.useFakeTimers();
       try {

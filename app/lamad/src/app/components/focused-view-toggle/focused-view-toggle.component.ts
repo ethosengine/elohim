@@ -3,9 +3,9 @@ import { Component, Input, Output, EventEmitter, CUSTOM_ELEMENTS_SCHEMA } from '
 // @coverage: 100.0% (2026-02-24)
 
 /**
- * Toggle button for focused/fullscreen content view.
- * Displays a floating button to expand content for immersive viewing.
- * Hidden on mobile viewports (< 768px).
+ * Gives the lesson the whole window, and gives it back. Shown at every width: a window
+ * can narrow while Focus is on, and this is the way out. On a phone the
+ * words can be for screen readers only.
  */
 @Component({
   selector: 'app-focused-view-toggle',
@@ -28,9 +28,11 @@ import { Component, Input, Output, EventEmitter, CUSTOM_ELEMENTS_SCHEMA } from '
   styles: [
     `
       .focused-view-btn {
-        display: none; /* Hidden on mobile by default */
+        display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 0.5rem;
+        min-width: 44px;
         min-height: 44px;
         padding: 0 var(--el-space-sm);
         color: var(--el-text);
@@ -51,10 +53,30 @@ import { Component, Input, Output, EventEmitter, CUSTOM_ELEMENTS_SCHEMA } from '
         line-height: 1;
       }
 
-      /* Show on tablet and desktop (>= 768px) */
-      @media (min-width: 768px) {
+      /* In Focus the doorway's pill floats at the top centre; the words would sit under it. */
+      @media (width < 540px) {
+        .active .label {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+      }
+
+      @media (width < 390px) {
         .focused-view-btn {
-          display: flex;
+          padding: 0;
+        }
+
+        .label {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
         }
       }
     `,

@@ -242,7 +242,8 @@ h1:focus {
   flex-shrink: 0;
 }
 
-/* Beside two buttons on a phone there is no room for a path's title. */
+/* On a phone the bar holds its three buttons; Steps opens the way back to the path. In
+   Focus those buttons are gone and a short link takes their place. */
 .crumb-short {
   display: none;
 }
@@ -397,6 +398,16 @@ h1:focus {
   --reading-measure: 70ch;
 }
 
+/* The link back keeps clear of the doorway's pill, which floats at the top centre. */
+.focused-view-active .breadcrumb-trail {
+  flex: 0 1 auto;
+  max-width: calc(50% - 5rem);
+}
+
+.focused-view-active app-focused-view-toggle {
+  margin-left: auto;
+}
+
 /* An embedded activity is pinned to the window so it can measure it. */
 .focused-activity {
   --content-gutter: 0px;
@@ -474,6 +485,18 @@ h1:focus {
 }
 
 @media (width <= 480px) {
+  .player-bar {
+    gap: var(--el-space-xs);
+  }
+
+  .path-player-container:not(.focused-view-active) .breadcrumb-trail {
+    display: none;
+  }
+
+  .bar-button[aria-controls='exploration-panel'] {
+    margin-left: auto;
+  }
+
   .crumb-title {
     display: none;
   }
