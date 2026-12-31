@@ -2214,8 +2214,17 @@ Then(
   { timeout: 150_000 },
   async function (this: E2EWorld, seconds: number, peerName: string, format: string) {
     const record = app(this);
-    // The doorway's own read of its projection of content records, by slug.
-    const url = `${resolvePeerUrl(peerName)}/db/content/${encodeURIComponent(record.slug)}`;
+    assert.ok(record.blobCid, 'the run-owned app has no staged bundle to look for');
+    // The doorway's OWN copy of the content record, which is what its /apps/ route reads to
+    // choose between the shell and the bare file. `/db/content/<slug>` is not that copy: the
+    // doorway proxies it to storage, so it can answer before this doorway has heard of the app.
+    // The doorway needs the bundle's blob address in its copy as well as the format; a copy
+    // projected before the release was declared names no bundle and counts as no copy. This
+    // route falls back to the conductor when there is no copy, and the camelCase fields
+    // required here are the projected row's.
+    // This waits on the record only, never on the page: a doorway that knows the app and still
+    // serves no shell must fail the scenario.
+    const url = `${resolvePeerUrl(peerName)}/api/v1/cache/Content/${encodeURIComponent(record.slug)}`;
     let last = '';
     const elapsed = await pollUntil(async () => {
       const row = await getRaw(url, { timeoutMs: 5000 });
@@ -2223,15 +2232,16 @@ Then(
         last = `HTTP ${row.status}`;
         return false;
       }
-      const declared = (JSON.parse(row.text) as { contentFormat?: unknown }).contentFormat;
-      last = `contentFormat ${JSON.stringify(declared)}`;
-      return declared === format;
+      const copy = JSON.parse(row.text) as { contentFormat?: unknown; blobCid?: unknown };
+      last = `contentFormat ${JSON.stringify(copy.contentFormat)}, blobCid ${JSON.stringify(copy.blobCid)}`;
+      return copy.contentFormat === format && copy.blobCid === record.blobCid;
     }, seconds * 1000);
     assert.notEqual(
       elapsed,
       null,
-      `${peerName} did not show a content record "${record.slug}" declared "${format}" within ${seconds}s ` +
-        `(GET ${url}: last ${last}). A doorway that has not heard of the app serves the bare file, ` +
+      `${peerName} did not hold its own copy of content record "${record.slug}" declared "${format}" ` +
+        `and naming bundle ${record.blobCid} within ${seconds}s (GET ${url}: last ${last}). ` +
+        'A doorway that has not heard of the app serves the bare file, ' +
         'which would make the shell scenarios pass or fail for the wrong reason.'
     );
   }
