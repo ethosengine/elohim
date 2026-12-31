@@ -406,11 +406,11 @@ Choose where to work, then which network the app will use. Run the commands from
 curl -fsSL https://raw.githubusercontent.com/ethosengine/elohim/dev/setup.sh | bash
 ```
 
-It clones the repository into `./elohim`, prepares the web app and starts it. Allow a few minutes and about 2.5 GB of disk. You should see the landing page with content read from doorway-alpha. In a clone you already have, run `./setup.sh`; `./setup.sh --check` says what is missing and changes nothing. It never uses `sudo`. If you don't have Node 24.15 or a later 24.x release, it keeps its own copy under `~/.local/share/elohim/tools`. The other commands in this section need that Node and pnpm on your `PATH`; the script prints the line that adds them.
+It clones the repository into `./elohim`, prepares the web app and starts it. Allow a few minutes and about 2.5 GB of disk. When it's ready it prints `Ready: http://localhost:4200/` and, on a desktop, opens that address in your browser. You should see the landing page with content read from doorway-alpha. In a clone you already have, run `./setup.sh` from its root; `./setup.sh --check` says what is missing and changes nothing. It never uses `sudo`. If you don't have Node 24.15 or a later 24.x release, it keeps its own copy under `~/.local/share/elohim/tools`. The other commands in this section need that Node and pnpm on your `PATH`; the script prints the line that adds them.
 
 We have tested the script on Ubuntu 26.04 only, and not on macOS or Windows. You don't need Rust, submodules, a local backend or an account. Save write tests for a local backend. Assessments won't render on this path because the dev server runs without Sophia's renderers. A production build fetches them as a prebuilt bundle.
 
-**Run the full stack locally.** Choose this path for your own conductor, storage peer and doorway. You'll need Node 24.15 or later, pnpm 10 (the root `package.json` pins 10.30.3), Rust with the `wasm32-unknown-unknown` target, [`wasm-pack`](https://github.com/wasm-bindgen/wasm-pack), [`just`](https://just.systems/), and [Holochain](https://developer.holochain.org/get-started/) 0.7 with both `holochain` and `hc` on your `PATH`. CLAUDE.md covers variants and common problems.
+**Run the full stack locally.** Choose this path for your own conductor, storage peer and doorway. You'll need Node 24.15 or a later 24.x release, pnpm 10 (the root `package.json` pins 10.30.3), Rust with the `wasm32-unknown-unknown` target, [`wasm-pack`](https://github.com/wasm-bindgen/wasm-pack), [`just`](https://just.systems/), and [Holochain](https://developer.holochain.org/get-started/) 0.7 with both `holochain` and `hc` on your `PATH`. CLAUDE.md covers variants and common problems.
 
 1. Run `git submodule update --init --recursive` and `pnpm install`.
 2. Start the backend with `just dev start`.
@@ -425,7 +425,7 @@ Open an issue on [GitHub](https://github.com/ethosengine/elohim), or fork the re
 
 Run [`just gate`](#how-we-work) before every push. Include the scenario with a new feature. For fixes and docs, that gate is the only check contributors need to run. Maintainers arrange the blind read of a README before it lands on `dev`.
 
-That path still assumes a maintainer's machine. After `setup.sh` alone, `just gate` stops because it wants the pinned Rust compiler, even for a change to a web page, and the push check asks for a submodule that isn't public. We're tracking both in [what a newcomer's clean machine ran into](./genesis/data/timeline/backlog/newcomer-first-contribution-friction.md). If either one stops you, open an issue that describes your change.
+That path still assumes a maintainer's machine. After `setup.sh` alone, `just gate` stops because it wants the pinned Rust compiler, even for a change to a web page, and the push check asks for a submodule that isn't public (`elohim/rakia`). We're tracking both in [what a newcomer's clean machine ran into](./genesis/data/timeline/backlog/newcomer-first-contribution-friction.md). If either one stops you, open an issue that describes your change.
 
 Your contribution is offered under the licence the crate or package already declares. There's no contributor licence agreement or DCO. [LICENSING.md](./LICENSING.md) explains the tiers, and [License](#license) lists the paths and exceptions.
 
