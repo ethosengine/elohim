@@ -7,7 +7,8 @@
 #      without spending the bound;
 #   3. a peer still on a transient refusal when the bound elapses → exit 3
 #      (UNSTABLE), naming the peer, its state and its reason;
-#   4. a peer that applied an OLDER release is not adopted.
+#   4. a peer that applied an OLDER release is not adopted;
+#   5. a refusal of an OLDER release is not a refusal of this one: poll on.
 
 set -euo pipefail
 
@@ -61,8 +62,9 @@ report() { # <peer> <row-json>
 }
 applied_row="{\"channelId\":\"${CHANNEL}\",\"appliedRelease\":{\"cid\":\"${CID}\"},\"verdict\":{\"state\":\"applied\",\"ok\":true,\"releaseCid\":\"${CID}\",\"vehicle\":\"app_mount_pointers\",\"alreadyCurrent\":false}}"
 verdict_only_row="{\"channelId\":\"${CHANNEL}\",\"appliedRelease\":null,\"verdict\":{\"state\":\"applied\",\"ok\":true,\"releaseCid\":\"${CID}\"}}"
-cannot_boot_row="{\"channelId\":\"${CHANNEL}\",\"appliedRelease\":null,\"verdict\":{\"state\":\"refused\",\"refusal\":{\"reason\":\"app_bundle_cannot_boot\",\"detail\":\"the browser zip for 'lamad-spa' cannot boot (missing-asset:main-X.js)\",\"arm\":\"verify\",\"transient\":false}}}"
-transient_row="{\"channelId\":\"${CHANNEL}\",\"appliedRelease\":null,\"verdict\":{\"state\":\"refused\",\"refusal\":{\"reason\":\"artifact_unavailable\",\"detail\":\"not replicated yet\",\"arm\":\"fetch\",\"transient\":true}}}"
+cannot_boot_row="{\"channelId\":\"${CHANNEL}\",\"resolvedHead\":{\"cid\":\"${CID}\"},\"appliedRelease\":null,\"verdict\":{\"state\":\"refused\",\"refusal\":{\"reason\":\"app_bundle_cannot_boot\",\"detail\":\"the browser zip for 'lamad-spa' cannot boot (missing-asset:main-X.js)\",\"arm\":\"verify\",\"transient\":false}}}"
+transient_row="{\"channelId\":\"${CHANNEL}\",\"resolvedHead\":{\"cid\":\"${CID}\"},\"appliedRelease\":null,\"verdict\":{\"state\":\"refused\",\"refusal\":{\"reason\":\"artifact_unavailable\",\"detail\":\"not replicated yet\",\"arm\":\"fetch\",\"transient\":true}}}"
+stale_refusal_row="${cannot_boot_row/\"resolvedHead\":{\"cid\":\"${CID}\"/\"resolvedHead\":{\"cid\":\"uhCkkOlder\"}"
 older_row="{\"channelId\":\"${CHANNEL}\",\"appliedRelease\":{\"cid\":\"uhCkkOlder\"},\"verdict\":{\"state\":\"applied\",\"ok\":true,\"releaseCid\":\"uhCkkOlder\"}}"
 
 run() {
@@ -103,3 +105,15 @@ set +e; out="$(run 2>&1)"; rc=$?; set -e
 grep -q "APP-NOT-ADOPTED jessica state=applied" <<<"$out" || fail "older: jessica is not adopted: $out"
 grep -q "APP-NOT-ADOPTED matthew state=unreachable reason=HTTP 404" <<<"$out" || fail "older: matthew unreachable: $out"
 echo "ok 4 - an older release, or no report, is not adoption"
+
+# 5. a peer still showing its refusal of the release before this one has not judged this one.
+grep -q uhCkkOlder <<<"${stale_refusal_row}" || fail "stale refusal: the row must name the older head"
+report matthew "${applied_row}"
+report jessica "${stale_refusal_row}"
+set +e; out="$(run 2>&1)"; rc=$?; set -e
+[ "$rc" -eq 3 ] || fail "stale refusal: expected exit 3, got $rc: $out"
+grep -q "APP-NOT-ADOPTED jessica state=refused reason=its verdict is on another release (uhCkkOlder)" <<<"$out" || fail "stale refusal: named: $out"
+(sleep 2; report jessica "${applied_row}") &
+out="$(VERIFY_ADOPTION_BUDGET_SECS=30 VERIFY_ADOPTION_POLL_SECS=1 bash "${SCRIPT}" "${DOORWAY}" "${CID}" matthew jessica 2>&1)" || fail "stale refusal: adopted later: $out"
+wait $!
+echo "ok 5 - a refusal of an older release is waited out"

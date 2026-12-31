@@ -15,8 +15,11 @@
 # Per peer, per poll, the channel row decides:
 #   applied   appliedRelease.cid == <release-cid>, or a verdict
 #             {state: applied, releaseCid: <release-cid>}          → done
-#   refused   verdict.refusal.reason == app_bundle_cannot_boot    → FAILURE now:
-#             the release's own bytes cannot boot, and no later sweep changes that
+#   refused   resolvedHead.cid == <release-cid> and
+#             verdict.refusal.reason == app_bundle_cannot_boot    → FAILURE now:
+#             the release's own bytes cannot boot, and no later sweep changes that.
+#             The peer records the head and its verdict together, so a refusal beside
+#             another head is about that release (App build 1830 read 1829's)
 #   anything else (idle, waiting, a transient refusal, an older release, an
 #             unreadable report)                                   → poll again
 #
@@ -76,6 +79,11 @@ classify() {
         if (applied) { process.stdout.write("applied"); process.exit(0); }
         const refusal = verdict.refusal || null;
         if (verdict.state === "refused" && refusal && refusal.reason === "app_bundle_cannot_boot") {
+            const judged = (row.resolvedHead && row.resolvedHead.cid) || "none";
+            if (judged !== cid) {
+                process.stdout.write("pending\trefused\tits verdict is on another release (" + judged + ")");
+                process.exit(0);
+            }
             process.stdout.write("cannot-boot\t" + String(refusal.detail || "").replace(/\s+/g, " "));
             process.exit(0);
         }
