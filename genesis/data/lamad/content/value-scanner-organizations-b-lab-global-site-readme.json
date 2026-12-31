@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:b-lab-global-site:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "B Lab Global Site",
   "description": "B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.",
-  "content": "---\nnode_type: organization\norg_id: b_lab_global_site\nname: \"B Lab Global Site\"\nurl: \"https://www.bcorporation.net/en-us/\"\ngem_id: \"yWE3yTjvKi5nppCzeT90\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How B Lab Global Site inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How B Lab Global Site inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# B Lab Global Site\n\n## Description\n\nB Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.\n\n**Publisher:** Home Link\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how B Lab Global Site relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How B Lab Global Site also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.bcorporation.net/en-us/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# B Lab Global Site\n\n[Open the saved source](<https://www.bcorporation.net/en-us/>) · Primary reading list **Value Scanner** · Also listed under Governance\n\n### Reading question\n\nWhich claims about a business could a shopper verify before buying?\n\n### Saved source excerpt\n\n> B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA shopper at Valley Market reads a card by the till: \"Everyone on our staff earns a living wage.\" Georgina, who runs the shop, wrote it last spring and is proud of it. The shopper is choosing between this store and a cheaper one on the highway, and she likes to check. Georgina offers to show her the wage list with the names covered. Every line on it is true. Behind the shopper, waiting to ask where the next order goes, stands the young man who carries groceries to people's doors. He is paid by the trip. He is missing from the list because he is not on the staff.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe verify no claim about any business. A page published here can show where it came from, and a copy that somebody has altered can be told from the original. A signed-in reader could challenge the page and give \"It is one-sided\" as the reason. Most of that is protection against a card that lies. This card is accurate, so the shopper would have to turn round and speak to the young man.\n\n### What we have not worked out\n\nGeorgina can be caught out because she wrote a card and opened her books. The store on the highway made no claim, so nobody is checking it. How could shoppers put the same few questions to every shop, so that saying nothing stops being the safest thing a shop can do?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "yWE3yTjvKi5nppCzeT90",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult",
+      "worker"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "Home Link",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How B Lab Global Site inspires the value_scanner epic]",
+        "inspiration": "It describes a movement to make business a force for good, and a shopper who hears such a claim needs some way of telling whether it holds.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How B Lab Global Site inspires the governance epic]",
+        "inspiration": "A claim that a business does good needs somebody with the standing to test it, which makes it a question of governance as well as shopping.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "B Lab Global Site",
     "ogDescription": "B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-b-lab-global-site-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "B Lab Global Site - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-b-lab-global-site-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:b-lab-global-site:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "B Lab Global Site",
     "description": "B Lab is a global nonprofit network transforming the global economy to benefit all people, communities, and the planet. We won’t stop until all business is a force for good.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

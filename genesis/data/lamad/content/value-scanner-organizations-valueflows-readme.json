@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:valueflows:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Valueflows",
   "description": "[Description to be added]",
-  "content": "---\nnode_type: organization\norg_id: valueflows\nname: \"Valueflows\"\nurl: \"https://valueflo.ws/\"\ngem_id: \"RfLGdS8XN4eIyll9lgMo\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [autonomous_entity, governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Valueflows inspires the value_scanner epic]\"\n    parallel_work: []\n  autonomous_entity:\n    inspiration: \"[How Valueflows inspires the autonomous_entity epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Valueflows inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Valueflows\n\n## Description\n\n[Description to be added]\n\n**Publisher:** logo\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Valueflows relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: autonomous_entity\n\n[How Valueflows also inspires the autonomous_entity epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n### Related Epic: governance\n\n[How Valueflows also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://valueflo.ws/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `autonomous_entity` - [Connection description]\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Valueflows\n\n[Open the saved source](<https://valueflo.ws/>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Autonomous Entity, Governance\n\n### Reading question\n\nHow would you distinguish an offer to help from the work someone actually completed?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nOn Monday a woman in Valley Town cancels the carpenter who was going to replace her rotten back steps. Eight neighbors at a supper have told her to save the money, because they will do it on Friday. One of them buys the lumber on Wednesday, and on Thursday is called away to her mother. On Friday evening one man is out there with a borrowed hammer. He was not at the supper, and he has never built a step. By dark two of them are solid and the third wobbles. He is proud of them. She wants to thank him, and she wants to ring the carpenter.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe have boards for shared work. When a task has been given to someone and that person moves it to Done, it is recorded as their work. If anybody else moves it, no work is recorded. That keeps a promise apart from a finished job, up to a point. Nobody except the worker has to agree that the job is finished, so the third step could be marked done while it wobbled. A person cannot start a board from the page yet.\n\n### What we have not worked out\n\nEight offers lost her a carpenter. The rules we have written let an offer carry an end date, and let a promise be marked as accepted or cancelled, but no screen lets a neighbor do any of that. How could an offer say how firmly it is meant, and lapse in time for her to keep the booking?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -29,40 +29,44 @@
     "gem_id": "RfLGdS8XN4eIyll9lgMo",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "logo",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Valueflows inspires the value_scanner epic]",
+        "inspiration": "The question of how an offer differs from finished work comes up in every household, where a kind promise and a mended step are easily confused.",
         "parallel_work": []
       },
       "autonomous_entity": {
-        "inspiration": "[How Valueflows inspires the autonomous_entity epic]",
+        "inspiration": "A business run by its workers has to know which promises became finished work before it can share out what it earned.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Valueflows inspires the governance epic]",
+        "inspiration": "People who rely on one another's promises need an agreed way to say that a promise was made, kept or withdrawn.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Valueflows",
     "ogDescription": "[Description to be added]",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-valueflows-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Valueflows - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-valueflows-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:valueflows:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Valueflows",
     "description": "[Description to be added]",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

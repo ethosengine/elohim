@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:governance:audio:future-thinkers-daniel-schmachtenberger-the-existential-game:readme",
   "contentType": "collective",
   "activityPubType": "Video",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Future Thinkers - Daniel Schmachtenberger - The Existential Game",
   "description": "Daniel Schmachtenberger interview on mitigating natural and human-caused existential risks and designing post-capitalist systems. Show notes: http://futurethinkers.org/46 Listen to previous episodes with Daniel Schmachtenberger: http://futurethinkers.org/daniel…",
-  "content": "---\nnode_type: audio\norg_id: future_thinkers_daniel_schmachtenberger_the_existential_game\nname: \"Future Thinkers - Daniel Schmachtenberger - The Existential Game\"\nurl: \"https://podcasts.google.com/feed/aHR0cHM6Ly9mdXR1cmV0aGlua2Vycy5saWJzeW4uY29tL3Jzcw/episode/ZGEwODgwNTEzYzg1MWEzMDY0NzMyZWE0YmQ3OWZiMjA\"\ngem_id: \"cJfrbjpKw7dvOeBQ6ELX\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: governance\nrelated_epics: []\n\nepic_relationships:\n  governance:\n    inspiration: \"[How Future Thinkers - Daniel Schmachtenberger - The Existential Game inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Future Thinkers - Daniel Schmachtenberger - The Existential Game\n\n## Description\n\nDaniel Schmachtenberger interview on mitigating natural and human-caused existential risks and designing post-capitalist systems. Show notes: http://futurethinkers.org/46 Listen to previous episodes with Daniel Schmachtenberger: http://futurethinkers.org/daniel…\n\n**Publisher:** Google Podcasts\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: governance\n\n[Detailed explanation of how Future Thinkers - Daniel Schmachtenberger - The Existential Game relates to and inspires the governance epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://podcasts.google.com/feed/aHR0cHM6Ly9mdXR1cmV0aGlua2Vycy5saWJzeW4uY29tL3Jzcw/episode/ZGEwODgwNTEzYzg1MWEzMDY0NzMyZWE0YmQ3OWZiMjA\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `governance` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Future Thinkers - Daniel Schmachtenberger - The Existential Game\n\n[Open the saved source](<https://podcasts.google.com/feed/aHR0cHM6Ly9mdXR1cmV0aGlua2Vycy5saWJzeW4uY29tL3Jzcw/episode/ZGEwODgwNTEzYzg1MWEzMDY0NzMyZWE0YmQ3OWZiMjA>) · Primary reading list **Governance**\n\n**Publisher** Google Podcasts\n\n### Reading question\n\nWhat would give two rivals a reason to stop escalating before one of them wins?\n\n### Saved source excerpt\n\n> Daniel Schmachtenberger interview on mitigating natural and human-caused existential risks and designing post-capitalist systems. Show notes: http://futurethinkers.org/46 Listen to previous episodes with Daniel Schmachtenberger: http://futurethinkers.org/daniel…\n\nWhen we last tried them, neither the link above nor the address in the excerpt opened the interview.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nThe creek between Frank's farm and the one across it is low by the middle of July. Both farms pump from it. The neighbor has just bought a bigger pump, and Frank has the price of one written on the back of a feed receipt. If both of them run big pumps, the creek is dry by August and neither has a crop. The neighbor comes over with a fair-sounding offer: each keeps the pump he has today. Frank's is the small one. If he shakes hands now, he agrees to the smaller share for good. If he buys first and then shakes hands, he gets an equal share by doing the very thing they are trying to stop.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nNothing we have built measures water. Our map of places can show how much of what a place can bear is in use, but that figure is whatever somebody wrote down. It would not move if both men eased off, so neither could see the other keeping his word. The closest thing we have is for backup copies. Two households can agree to keep copies of each other's files, and each can see whether the other is keeping them. There is no such page for a creek.\n\n### What we have not worked out\n\nThe neighbor's offer rewards whoever bought last, and it teaches the next pair to buy before they talk. What starting line could two rivals accept instead? The creek in some earlier year might serve, if there were a record of that year both of them believed.",
   "contentFormat": "markdown",
   "tags": [
     "governance",
@@ -23,32 +23,37 @@
     "gem_id": "cJfrbjpKw7dvOeBQ6ELX",
     "node_type": "audio",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "community_leader",
+      "policy_maker"
+    ],
+    "operates_at_layers": [
+      "ecological_bioregional"
+    ],
     "publisher": "Google Podcasts",
     "epic_relationships": {
       "governance": {
-        "inspiration": "[How Future Thinkers - Daniel Schmachtenberger - The Existential Game inspires the governance epic]",
+        "inspiration": "The interview discusses how to reduce the dangers that people cause, and a rivalry that neither side dares to leave first is one way people cause them.",
         "parallel_work": []
       }
     },
     "originalContentType": "video"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Future Thinkers - Daniel Schmachtenberger - The Existential Game",
     "ogDescription": "Daniel Schmachtenberger interview on mitigating natural and human-caused existential risks and designing post-capitalist systems. Show notes: http://futurethinkers.org/46 Listen to previous episodes w",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/governance-audio-future-thinkers-daniel-schmachtenberger-the-existential-game-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/video.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Future Thinkers - Daniel Schmachtenberger - The Existential Game - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "VideoObject",
     "@id": "https://elohim-protocol.org/content/governance-audio-future-thinkers-daniel-schmachtenberger-the-existential-game-readme",
     "identifier": "did:web:elohim.host:content:governance:audio:future-thinkers-daniel-schmachtenberger-the-existential-game:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Future Thinkers - Daniel Schmachtenberger - The Existential Game",
     "description": "Daniel Schmachtenberger interview on mitigating natural and human-caused existential risks and designing post-capitalist systems. Show notes: http://futurethinkers.org/46 Listen to previous episodes with Daniel Schmachtenberger: http://futurethinkers.org/daniel…",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

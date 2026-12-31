@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:home:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Home - Terran Collective",
   "description": "Amplifying cooperation in service to regeneration in the Bay Area bioregion through technology, collective action and rebuilding the commons",
-  "content": "---\nnode_type: organization\norg_id: home\nname: \"Home\"\nurl: \"https://www.terran.io/\"\ngem_id: \"GekxnF3JQMnFnSJZWQ3R\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Home inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Home inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Home\n\n## Description\n\nAmplifying cooperation in service to regeneration in the Bay Area bioregion through technology, collective action and rebuilding the commons\n\n**Publisher:** Terran Collective\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Home relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How Home also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.terran.io/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Terran Collective\n\n[Open the saved source](<https://www.terran.io/>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Governance\n\n**Publisher** Terran Collective\n\n### Reading question\n\nHow could households work together to restore a shared resource in the Bay Area?\n\n### Saved source excerpt\n\n> Amplifying cooperation in service to regeneration in the Bay Area bioregion through technology, collective action and rebuilding the commons\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nFour households on a block in Oakland bring back a row of lemon and persimmon trees behind a laundry that closed. They borrow a saw and ask around for advice, and by the second spring the branches are full of flowers. One Saturday a car stops. The woman driving it lives in Stockton now, because the rent here doubled. Her father planted the trees, and her brothers carried water to them in buckets. She is glad to see them pruned. She asks what will happen to the fruit, and whether anyone looked for the people who used to pick it. The households had thought of the trees as abandoned.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nA signed-in person can add someone who has not joined to a list of people we credit, with a short note, so the households could write there that her father planted the trees. Only people who sign in would see it. We also have a map of places that communities look after. It has no screen for adding a row of trees, and we found nothing on it that says who cared for a place before.\n\n### What we have not worked out\n\nWhen we say \"community,\" we mean the people who are in the group now. What do those who restore a place owe to the ones who tended it and were priced out? How would they be found, and how much say should they have over a street they can no longer afford to live on?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "GekxnF3JQMnFnSJZWQ3R",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult"
+    ],
+    "operates_at_layers": [
+      "neighborhood",
+      "ecological_bioregional"
+    ],
     "publisher": "Terran Collective",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Home inspires the value_scanner epic]",
+        "inspiration": "It works on cooperation and on rebuilding the commons in the Bay Area, where households restoring something together must first ask whose it has been.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Home inspires the governance epic]",
+        "inspiration": "Restoring a shared place means deciding who has a say over it, including people who cared for it once and no longer live nearby.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Home - Terran Collective",
     "ogDescription": "Amplifying cooperation in service to regeneration in the Bay Area bioregion through technology, collective action and rebuilding the commons",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-home-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Home - Terran Collective - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-home-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:home:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Home - Terran Collective",
     "description": "Amplifying cooperation in service to regeneration in the Bay Area bioregion through technology, collective action and rebuilding the commons",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

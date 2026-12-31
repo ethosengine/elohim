@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:about-p2p-foundation:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "About - P2P Foundation",
   "description": "Read about our Story, Mission, and Strategic Priorities",
-  "content": "---\nnode_type: organization\norg_id: about_p2p_foundation\nname: \"About - P2P Foundation\"\nurl: \"https://p2pfoundation.net/the-p2p-foundation/about-the-p2p-foundation\"\ngem_id: \"LYwUXMNJCbRt6EvMc1uk\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How About - P2P Foundation inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How About - P2P Foundation inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# About - P2P Foundation\n\n## Description\n\nRead about our Story, Mission, and Strategic Priorities\n\n**Publisher:** P2P Foundation\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how About - P2P Foundation relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How About - P2P Foundation also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://p2pfoundation.net/the-p2p-foundation/about-the-p2p-foundation\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# About - P2P Foundation\n\n[Open the saved source](<https://p2pfoundation.net/the-p2p-foundation/about-the-p2p-foundation>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Governance\n\n**Publisher** P2P Foundation\n\n### Reading question\n\nHow could peers recognize work that produces a shared benefit?\n\n### Saved source excerpt\n\n> Read about our Story, Mission, and Strategic Priorities\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA plastic gear keeps breaking in a kitchen mixer that half of Riverside seems to have on the counter. Someone posts a drawing for a replacement, and soon dozens of mixers are running again. People thank her by name. Levi had printed the first version, in the wrong plastic, and it came apart in his bread dough. He wrote down how long it lasted and what the break looked like. The next two people broke theirs in new ways and wrote that down too. The drawing that works is mostly made of what they ruled out. Now a shop wants to pay her for the design, and she asks the others whom she should share it with.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nSomething published here has a page that says where it came from and names the people looking after it. A signed-in person can also add someone who has not joined to a list of people we credit, with a short note, and tie them to things of theirs already published here. Both give credit for work that exists. Neither has a place for the attempt that failed, so Levi's entry would have little to point to.\n\n### What we have not worked out\n\nHow could a group give credit for a failed try that saved the next person from repeating it? If failures earn a share, careless ones will turn up as well. Somebody would have to say what made Levi's broken gear useful, and we do not know who that should be.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,40 @@
     "gem_id": "LYwUXMNJCbRt6EvMc1uk",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult"
+    ],
+    "operates_at_layers": [
+      "community"
+    ],
     "publisher": "P2P Foundation",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How About - P2P Foundation inspires the value_scanner epic]",
+        "inspiration": "The value scanner sets out to make unpaid work visible, and this source is here for the question of how equals might recognize work that helps them all.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How About - P2P Foundation inspires the governance epic]",
+        "inspiration": "When nobody is in charge of handing out credit, a group has to decide together what counts as a contribution, and that is a question of governance.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "About - P2P Foundation",
     "ogDescription": "Read about our Story, Mission, and Strategic Priorities",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-about-p2p-foundation-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "About - P2P Foundation - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-about-p2p-foundation-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:about-p2p-foundation:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "About - P2P Foundation",
     "description": "Read about our Story, Mission, and Strategic Priorities",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

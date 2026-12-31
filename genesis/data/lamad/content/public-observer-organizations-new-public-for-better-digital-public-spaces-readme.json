@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:public-observer:organizations:new-public-for-better-digital-public-spaces:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "New_ Public - For Better Digital Public Spaces",
   "description": "New_ Public aims to inspire and connect designers and technologists to build more flourishing, public friendly digital spaces.",
-  "content": "---\nnode_type: organization\norg_id: new__public_for_better_digital_public_spaces\nname: \"New_ Public - For Better Digital Public Spaces\"\nurl: \"https://newpublic.org/\"\ngem_id: \"PYuRdAB1E5wscEUrjJKl\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: public_observer\nrelated_epics: [social_medium]\n\nepic_relationships:\n  public_observer:\n    inspiration: \"[How New_ Public - For Better Digital Public Spaces inspires the public_observer epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How New_ Public - For Better Digital Public Spaces inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# New_ Public - For Better Digital Public Spaces\n\n## Description\n\nNew_ Public aims to inspire and connect designers and technologists to build more flourishing, public friendly digital spaces.\n\n**Publisher:** civic-signals\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: public_observer\n\n[Detailed explanation of how New_ Public - For Better Digital Public Spaces relates to and inspires the public_observer epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: social_medium\n\n[How New_ Public - For Better Digital Public Spaces also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://newpublic.org/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `public_observer` - Primary focus and location\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# New_ Public - For Better Digital Public Spaces\n\n[Open the saved source](<https://newpublic.org/>) \u00b7 Primary reading list **Public Observer** \u00b7 Also listed under Social Medium\n\n**Publisher** civic-signals\n\n### Reading question\n\nHow could a public forum make it easier for a newcomer to speak?\n\n### Saved source excerpt\n\n> New_ Public aims to inspire and connect designers and technologists to build more flourishing, public friendly digital spaces.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nMetro City has an online forum about its old footbridge, which may reopen on Saturday. Manny has never posted there. He runs a machine shop in the next county, and while walking over to see a customer he noticed a crack in a steel support, of a kind he has seen in worn-out presses. He opens the forum and finds about sixty messages. The first one, pinned, asks newcomers to read everything before they post. It is a polite request, and most of the messages refer to a meeting he was not at. It is Thursday night. He starts at the top.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nThe page we have for talking things over would treat him much the same way. It shows what others have said one statement at a time, and asks him to agree, disagree or pass. The box for his own words opens only after he has answered them all. With sixty statements that is a long line at a door. He would need an account first, and nothing here greets a newcomer or lets him mark something as urgent. Manny should telephone the city's engineer in the morning.\n\n### What we have not worked out\n\nBy the time Manny has read to the end, the bridge may be open. How much should a forum ask people to hear before they speak? If something urgent may go first, who decides that it is urgent when nobody there knows the person saying so?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "PYuRdAB1E5wscEUrjJKl",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "citizen",
+      "board_member"
+    ],
+    "operates_at_layers": [
+      "municipality"
+    ],
     "publisher": "civic-signals",
     "epic_relationships": {
       "public_observer": {
-        "inspiration": "[How New_ Public - For Better Digital Public Spaces inspires the public_observer epic]",
+        "inspiration": "It wants digital public spaces where people can flourish, and a forum is only as public as it is to the person who arrived last.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How New_ Public - For Better Digital Public Spaces inspires the social_medium epic]",
+        "inspiration": "It aims to connect the people who design digital spaces, and small choices in a design settle how soon a newcomer gets to speak.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "New_ Public - For Better Digital Public Spaces",
     "ogDescription": "New_ Public aims to inspire and connect designers and technologists to build more flourishing, public friendly digital spaces.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/public-observer-organizations-new-public-for-better-digital-public-spaces-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "New_ Public - For Better Digital Public Spaces - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/public-observer-organizations-new-public-for-better-digital-public-spaces-readme",
     "identifier": "did:web:elohim.host:content:public-observer:organizations:new-public-for-better-digital-public-spaces:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "New_ Public - For Better Digital Public Spaces",
     "description": "New_ Public aims to inspire and connect designers and technologists to build more flourishing, public friendly digital spaces.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

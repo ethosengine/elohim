@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:the-regenerates-regenesis-institute-for-regenerative-practice:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "The Regenerates | Regenesis Institute for Regenerative Practice",
   "description": "[Description to be added]",
-  "content": "---\nnode_type: organization\norg_id: the_regenerates_regenesis_institute_for_regenerative_practice\nname: \"The Regenerates | Regenesis Institute for Regenerative Practice\"\nurl: \"https://www.regenerat.es/\"\ngem_id: \"7hKI9AQsWvFOitKZFxkx\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: []\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How The Regenerates | Regenesis Institute for Regenerative Practice inspires the value_scanner epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# The Regenerates | Regenesis Institute for Regenerative Practice\n\n## Description\n\n[Description to be added]\n\n**Publisher:** The Regenerates\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how The Regenerates | Regenesis Institute for Regenerative Practice relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.regenerat.es/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# The Regenerates | Regenesis Institute for Regenerative Practice\n\n[Open the saved source](<https://www.regenerat.es/>) \u00b7 Primary reading list **Value Scanner**\n\n**Publisher** The Regenerates\n\n### Reading question\n\nHow could a family tell whether a purchase helps restore a place?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nJanice's family heats with wood. For three winters they have paid extra for logs from one hillside in Valley County, where a crew cuts out the crowded young trees so that the old oaks get light. This fall the driver tells her the job is nearly finished. The oaks have room. He has a truck loan, though, and four people on wages, and plenty of customers who ask for the hillside wood by name. There is another slope across the road, he says, that could probably use the same. Janice asks who decided that it could. He laughs, and says that she did, more or less, when she ordered.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe have a map that shows places a community looks after and how close each one is to its limits. Its figures come from whoever entered them. No sensor or public survey feeds it, no screen would let anyone add a hillside, and nothing ties a load of wood to a piece of ground. Janice could not learn here whether the second slope needs cutting, or whether the first one is done.\n\n### What we have not worked out\n\nBuying the wood helped while the hill was too crowded. What would tell a buyer that the work is finished, and that the same order has begun to do harm? The seller will know first, and he is the one with a loan to pay.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,38 @@
     "gem_id": "7hKI9AQsWvFOitKZFxkx",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult",
+      "worker"
+    ],
+    "operates_at_layers": [
+      "county_regional",
+      "ecological_bioregional"
+    ],
     "publisher": "The Regenerates",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How The Regenerates | Regenesis Institute for Regenerative Practice inspires the value_scanner epic]",
+        "inspiration": "Its subject is regenerative practice, and a family asked to pay more for the sake of a place needs to know what its money is doing there.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "The Regenerates | Regenesis Institute for Regenerative Practice",
     "ogDescription": "[Description to be added]",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-the-regenerates-regenesis-institute-for-regenerative-practice-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "The Regenerates | Regenesis Institute for Regenerative Practice - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-the-regenerates-regenesis-institute-for-regenerative-practice-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:the-regenerates-regenesis-institute-for-regenerative-practice:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "The Regenerates | Regenesis Institute for Regenerative Practice",
     "description": "[Description to be added]",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

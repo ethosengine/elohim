@@ -4,9 +4,9 @@
   "contentType": "concept",
   "reach": "commons",
   "activityPubType": "Page",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "New_ Public",
   "description": "​Email us your stories at hello@newpublic.org with 'Flash Fiction' in the subject line. Deadline: 9/1/21. Theme: Social Media Word Limit: 500 words",
-  "content": "---\nnode_type: article\norg_id: new__public\nname: \"New_ Public\"\nurl: \"https://newpublic.substack.com/\"\ngem_id: \"DxQNBtCrd9MWKWx0Wmb1\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: []\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How New_ Public inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# New_ Public\n\n## Description\n\n​Email us your stories at hello@newpublic.org with 'Flash Fiction' in the subject line. Deadline: 9/1/21. Theme: Social Media Word Limit: 500 words\n\n**Publisher:** newpublic.substack.com\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how New_ Public relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://newpublic.substack.com/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# New_ Public\n\n[Open the saved source](<https://newpublic.substack.com/>) · Primary reading list **Social Medium**\n\n**Publisher** newpublic.substack.com\n\n### Reading question\n\nHow might a fictional scene help people describe a social space they would want to inhabit?\n\n### Saved source excerpt\n\n> ​Email us your stories at hello@newpublic.org with 'Flash Fiction' in the subject line. Deadline: 9/1/21. Theme: Social Media Word Limit: 500 words\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA library in New Haven asks people to describe the online neighborhood they wish they had found. Ezra, who moved there this year, writes one page. At two in the morning a woman types that her heat is off and the baby is awake. Within a minute four people answer, and one of them has a spare heater in his truck. Nobody asks how long she has lived there. The page goes round the table and everyone loves it. Then a woman who has answered the old neighborhood mailing list for nine years hands it back with a question in the margin: \"Who are these four, and when do they sleep?\"\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nA page made public here can be read by anyone, without an account. We have also built a page where people who sign in can add a sentence in their own words, answer other people's, and see which sentences are shared by those who otherwise differ. Nothing leads to it yet, so the library would have to pass the address round the table. The question in the margin could then be put to everyone who loved the story.\n\n### What we have not worked out\n\nA story can show a need being met and leave out the cost to the person meeting it. How would a group find what a scene takes for granted, such as someone awake at two, and turn it into a promise that a real person has agreed to and can later put down?",
   "contentFormat": "markdown",
   "tags": [
     "social-medium",
@@ -24,18 +24,23 @@
     "gem_id": "DxQNBtCrd9MWKWx0Wmb1",
     "node_type": "article",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "content_creator",
+      "community_moderator"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "newpublic.substack.com",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How New_ Public inspires the social_medium epic]",
+        "inspiration": "It invited very short stories on the theme of social media, and a story lets people show how a social space should feel to someone inside it.",
         "parallel_work": []
       }
     }
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "New_ Public",
     "ogDescription": "​Email us your stories at hello@newpublic.org with 'Flash Fiction' in the subject line. Deadline: 9/1/21. Theme: Social Media Word Limit: 500 words",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-articles-new-public-readme",
@@ -43,14 +48,14 @@
     "articlePublishedTime": "2025-11-22T01:43:14Z",
     "articleModifiedTime": "2025-11-22T01:43:14Z",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/concept.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "New_ Public - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "CreativeWork",
     "@id": "https://elohim-protocol.org/content/social-medium-articles-new-public-readme",
     "identifier": "did:web:elohim.host:content:social-medium:articles:new-public:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "New_ Public",
     "description": "​Email us your stories at hello@newpublic.org with 'Flash Fiction' in the subject line. Deadline: 9/1/21. Theme: Social Media Word Limit: 500 words",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

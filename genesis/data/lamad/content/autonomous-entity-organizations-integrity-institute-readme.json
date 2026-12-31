@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:autonomous-entity:organizations:integrity-institute:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Integrity Institute",
   "description": "We are a community of integrity professionals, who want a social internet that helps individuals, societies, and democracies thrive. We are here to explore, research, and tech - each other, the platforms, and the world - how to do that best.",
-  "content": "---\nnode_type: organization\norg_id: integrity_institute\nname: \"Integrity Institute\"\nurl: \"https://integrityinstitute.org/\"\ngem_id: \"9dxrmbEj2c6nP2NUJSBi\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: autonomous_entity\nrelated_epics: [social_medium]\n\nepic_relationships:\n  autonomous_entity:\n    inspiration: \"[How Integrity Institute inspires the autonomous_entity epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Integrity Institute inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Integrity Institute\n\n## Description\n\nWe are a community of integrity professionals, who want a social internet that helps individuals, societies, and democracies thrive. We are here to explore, research, and tech - each other, the platforms, and the world - how to do that best.\n\n**Publisher:** Integrity Institute\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: autonomous_entity\n\n[Detailed explanation of how Integrity Institute relates to and inspires the autonomous_entity epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: social_medium\n\n[How Integrity Institute also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://integrityinstitute.org/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `autonomous_entity` - Primary focus and location\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Integrity Institute\n\n[Open the saved source](<https://integrityinstitute.org/>) \u00b7 Primary reading list **Autonomous Entity** \u00b7 Also listed under Social Medium\n\n**Publisher** Integrity Institute\n\nIntegrity professionals describe a shared interest in how social platforms affect people and communities.\n\n### Reading question\n\nHow could a worker raise an integrity concern about a system their employer controls?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nMary works in a mine where a computer listens to the gas sensors and decides when to clear a tunnel. Twice this month the alarm has sounded and then stopped, and both times the log shows an ordinary shift. She is a steward in her union, so speaking up is part of her job. The company's report form asks for the number of the log entry. There is no entry. What she has is four people who heard the alarm. If she stops the next shift and she is wrong, the whole crew loses a day's pay. If she waits for proof and she is right, there will be people in that tunnel.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nFor something published here, a signed-in person can file a challenge that says what is wrong, what they saw and how they are connected to it. It gets its own page, and the page of the thing in question counts down three days to an answer. Nobody is made to answer, and no page exists yet for writing an answer. The challenge is kept on a single machine. If the mine ran that machine, Mary would be back where she began. Four signed accounts on paper would serve her better.\n\n### What we have not worked out\n\nA record kept by the employer cannot be the only witness to its own silence. Where should a concern be written down so that the people it is about can read it and cannot remove it? And what should count as evidence that a system failed to record something?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "9dxrmbEj2c6nP2NUJSBi",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "worker",
+      "manager"
+    ],
+    "operates_at_layers": [
+      "workplace_organizational"
+    ],
     "publisher": "Integrity Institute",
     "epic_relationships": {
       "autonomous_entity": {
-        "inspiration": "[How Integrity Institute inspires the autonomous_entity epic]",
+        "inspiration": "Its integrity professionals attend to how a system affects people, and a worker who notices harm may have to report it through a system the employer also runs.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Integrity Institute inspires the social_medium epic]",
+        "inspiration": "It describes a shared interest in how social platforms affect people and communities, and some of the people best placed to see that work for a platform.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Integrity Institute",
     "ogDescription": "We are a community of integrity professionals, who want a social internet that helps individuals, societies, and democracies thrive. We are here to explore, research, and tech - each other, the platfo",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/autonomous-entity-organizations-integrity-institute-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Integrity Institute - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/autonomous-entity-organizations-integrity-institute-readme",
     "identifier": "did:web:elohim.host:content:autonomous-entity:organizations:integrity-institute:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Integrity Institute",
     "description": "We are a community of integrity professionals, who want a social internet that helps individuals, societies, and democracies thrive. We are here to explore, research, and tech - each other, the platforms, and the world - how to do that best.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

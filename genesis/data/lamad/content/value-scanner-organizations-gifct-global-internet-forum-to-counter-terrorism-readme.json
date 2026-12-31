@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:gifct-global-internet-forum-to-counter-terrorism:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "GIFCT | Global Internet Forum to Counter Terrorism",
   "description": "The Global Internet Forum to Counter Terrorism brings together the technology industry, government, civil society, and academia to foster collaboration and information-sharing to counter terrorist and violent extremist activity online.",
-  "content": "---\nnode_type: organization\norg_id: gifct_global_internet_forum_to_counter_terrorism\nname: \"GIFCT | Global Internet Forum to Counter Terrorism\"\nurl: \"https://gifct.org/\"\ngem_id: \"y11OwThWsZ0xr27JixdR\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [autonomous_entity]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How GIFCT | Global Internet Forum to Counter Terrorism inspires the value_scanner epic]\"\n    parallel_work: []\n  autonomous_entity:\n    inspiration: \"[How GIFCT | Global Internet Forum to Counter Terrorism inspires the autonomous_entity epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# GIFCT | Global Internet Forum to Counter Terrorism\n\n## Description\n\nThe Global Internet Forum to Counter Terrorism brings together the technology industry, government, civil society, and academia to foster collaboration and information-sharing to counter terrorist and violent extremist activity online.\n\n**Publisher:** GIFCT\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how GIFCT | Global Internet Forum to Counter Terrorism relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: autonomous_entity\n\n[How GIFCT | Global Internet Forum to Counter Terrorism also inspires the autonomous_entity epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://gifct.org/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `autonomous_entity` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# GIFCT | Global Internet Forum to Counter Terrorism\n\n[Open the saved source](<https://gifct.org/>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Autonomous Entity\n\n**Publisher** GIFCT\n\n### Reading question\n\nHow could a shared warning protect people without revealing a household\u2019s private activity?\n\n### Saved source excerpt\n\n> The Global Internet Forum to Counter Terrorism brings together the technology industry, government, civil society, and academia to foster collaboration and information-sharing to counter terrorist and violent extremist activity online.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA man in a white van goes door to door after a hailstorm, takes deposits for roof repairs, and never comes back. One older woman gave him two thousand dollars. She tells her neighbor and makes her promise not to say who it was. The neighbor wants the whole street warned by supper. \"One of us lost money\" would set people guessing, so she leaves that out and sends only the description: white van, roof repairs. Bub has a white van. He has been building and mending houses in this county for twenty-five years, and he is halfway through a roof on the next street. By supper his customer has asked him to stop.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe have no shared warning list and no way to alert a street. A person can keep a private note here, and in our tests other people's searches did not turn it up. That would keep the older woman's story from everyone, which is not what the street needs. A page for a group is no better for this, because we cannot yet promise that only its members will read it. Before she sends anything, the neighbor could ask who else on these streets drives a white van.\n\n### What we have not worked out\n\nTaking out the details that pointed to the person who was hurt left only details that pointed to someone innocent. Who could be trusted with the whole story, so that others can act on part of it? And how would a mistaken warning be called back from everyone who had already passed it along?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "y11OwThWsZ0xr27JixdR",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "senior",
+      "worker"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "GIFCT",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How GIFCT | Global Internet Forum to Counter Terrorism inspires the value_scanner epic]",
+        "inspiration": "It exists so that organizations can share information about violent extremism online, and a street that wants to warn itself meets the same question on a smaller scale: how much must be told?",
         "parallel_work": []
       },
       "autonomous_entity": {
-        "inspiration": "[How GIFCT | Global Internet Forum to Counter Terrorism inspires the autonomous_entity epic]",
+        "inspiration": "A business that passes a warning to others can do harm to someone innocent, so any shared warning needs a person who will answer for it.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "GIFCT | Global Internet Forum to Counter Terrorism",
     "ogDescription": "The Global Internet Forum to Counter Terrorism brings together the technology industry, government, civil society, and academia to foster collaboration and information-sharing to counter terrorist and",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-gifct-global-internet-forum-to-counter-terrorism-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "GIFCT | Global Internet Forum to Counter Terrorism - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-gifct-global-internet-forum-to-counter-terrorism-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:gifct-global-internet-forum-to-counter-terrorism:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "GIFCT | Global Internet Forum to Counter Terrorism",
     "description": "The Global Internet Forum to Counter Terrorism brings together the technology industry, government, civil society, and academia to foster collaboration and information-sharing to counter terrorist and violent extremist activity online.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:about:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "About - prosocial.world",
   "description": "[Description to be added]",
-  "content": "---\nnode_type: organization\norg_id: about\nname: \"About\"\nurl: \"https://www.prosocial.world/about\"\ngem_id: \"fwXajnzIdApkemj0KQCG\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [autonomous_entity]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How About inspires the value_scanner epic]\"\n    parallel_work: []\n  autonomous_entity:\n    inspiration: \"[How About inspires the autonomous_entity epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# About\n\n## Description\n\n[Description to be added]\n\n**Publisher:** N/A\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how About relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: autonomous_entity\n\n[How About also inspires the autonomous_entity epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.prosocial.world/about\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `autonomous_entity` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# www.prosocial.world\n\n[Open the saved source](<https://www.prosocial.world/about>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Autonomous Entity\n\n### Reading question\n\nWhich everyday acts help a group sustain cooperation?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nCommunity Church serves soup on Thursdays, and Pastor Pete keeps the list of jobs on the kitchen door. Pam is down for bread. She is also the one who says things out loud. When a helper snapped at a man for taking three rolls, it was Pam who told her, over the sink, to go and sit with him. Some people find Pam hard work. In March she is away, and every job on the door still gets done. The kitchen is more peaceful than it has been in years. By the end of the month two of the regulars have stopped coming to eat, and nobody can say why.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe have a page where people who sign in can add a sentence about their group and answer other people's, though the group's own page does not lead there yet. A helper could write \"Nobody tells us when we are unkind\" and see who agrees. Nothing here would notice on its own that something had gone missing from the kitchen, and the list of jobs would still look complete.\n\n### What we have not worked out\n\nEvery job on the door got done, and two people stopped coming. How could the church learn what Pam was doing without turning it into a post that somebody holds? Once there is a person whose job is to correct everyone else, it may be a different act altogether.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "fwXajnzIdApkemj0KQCG",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult",
+      "vulnerable_temporary"
+    ],
+    "operates_at_layers": [
+      "community"
+    ],
     "publisher": "N/A",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How About inspires the value_scanner epic]",
+        "inspiration": "The value scanner hopes to notice care that usually goes unseen, and this source is here for the question of which small acts keep people working together.",
         "parallel_work": []
       },
       "autonomous_entity": {
-        "inspiration": "[How About inspires the autonomous_entity epic]",
+        "inspiration": "A workplace that its workers are learning to run together depends on everyday cooperation, so it needs to know which acts keep that cooperation alive.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "About - prosocial.world",
     "ogDescription": "[Description to be added]",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-about-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "About - prosocial.world - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-about-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:about:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "About - prosocial.world",
     "description": "[Description to be added]",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

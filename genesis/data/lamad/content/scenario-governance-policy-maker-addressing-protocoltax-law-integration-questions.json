@@ -23,8 +23,7 @@
   ],
   "sourcePath": "/projects/elohim/data/content/elohim-protocol/governance/policy_maker/scenarios/provincial_state.feature",
   "relatedNodeIds": [
-    "feature-governance-policy-maker-provincial-state",
-    "source-governance-policy-maker-provincial-state"
+    "feature-governance-policy-maker-scenarios-provincial-state"
   ],
   "metadata": {
     "category": "scenario",

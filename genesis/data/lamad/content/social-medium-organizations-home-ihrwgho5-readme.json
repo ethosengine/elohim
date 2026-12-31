@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:social-medium:organizations:home-ihrwgho5:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Home - New Zealand Digital government",
   "description": "Supporting Government’s digital transformation.",
-  "content": "---\nnode_type: organization\norg_id: home_IHrwghO5\nname: \"Home\"\nurl: \"https://www.digital.govt.nz\"\ngem_id: \"IHrwghO5ednd8B7Q1eMm\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: []\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How Home inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Home\n\n## Description\n\nSupporting Government’s digital transformation.\n\n**Publisher:** New Zealand Digital government\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how Home relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.digital.govt.nz\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Digital government in New Zealand\n\n[Open the saved source](<https://www.digital.govt.nz>) · Primary reading list **Social Medium**\n\n**Publisher** New Zealand Digital government\n\n### Reading question\n\nWhat would make a public service usable by someone with limited connectivity?\n\n### Saved source excerpt\n\n> Supporting Government’s digital transformation.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA retired miner in Mining County has until midnight to apply for help with his heating. His neighbor Mary fills in the form with him on her phone, then drives up to the pass, the only place it finds a signal. She presses send at twenty past eleven. The wheel turns. The page says it could not be sent, so she sends it again, and again the wheel turns. She drives down in the dark with no idea whether the office has one application, or two, or none. He will ask her whether it went through.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nAnyone can read a public page here without an account, but sending anything needs a working connection. Our own form for reporting that something is wrong would let Mary down too. If the reply is lost on its way back, the form says nothing was filed, even when it was, and a second try files another. For corrections to published writing, we have tested a repeated send that counts once. A message that waits on her own machine, marked undelivered, is designed and not built.\n\n### What we have not worked out\n\nWhen someone sends before a deadline and the words arrive after it, which time counts? Whose clock says so, and what could Mary show the office in the morning? Our own forms have the same gap: the time on a complaint is the moment it reached the machine that keeps it.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,37 @@
     "gem_id": "IHrwghO5ednd8B7Q1eMm",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "elder"
+    ],
+    "operates_at_layers": [
+      "county_regional",
+      "community"
+    ],
     "publisher": "New Zealand Digital government",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How Home inspires the social_medium epic]",
+        "inspiration": "It is a government's own site about its digital work, and a person with a poor connection needs to know whether what they sent to a public office arrived.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Home - New Zealand Digital government",
     "ogDescription": "Supporting Government’s digital transformation.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-organizations-home-ihrwgho5-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Home - New Zealand Digital government - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/social-medium-organizations-home-ihrwgho5-readme",
     "identifier": "did:web:elohim.host:content:social-medium:organizations:home-ihrwgho5:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Home - New Zealand Digital government",
     "description": "Supporting Government’s digital transformation.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

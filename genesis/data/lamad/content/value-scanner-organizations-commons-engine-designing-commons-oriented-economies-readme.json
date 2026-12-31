@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:commons-engine-designing-commons-oriented-economies:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Commons Engine – Designing Commons-Oriented Economies",
   "description": "Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations",
-  "content": "---\nnode_type: organization\norg_id: commons_engine_designing_commons_oriented_economies\nname: \"Commons Engine – Designing Commons-Oriented Economies\"\nurl: \"https://commonsengine.org\"\ngem_id: \"dQGc7crbcxR6TVDBovAe\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Commons Engine – Designing Commons-Oriented Economies inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Commons Engine – Designing Commons-Oriented Economies inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Commons Engine – Designing Commons-Oriented Economies\n\n## Description\n\nCommons Engine solves real-world problems through helping to generate commons-resource sharing organizations\n\n**Publisher:** Logo\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Commons Engine – Designing Commons-Oriented Economies relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How Commons Engine – Designing Commons-Oriented Economies also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://commonsengine.org\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Commons Engine – Designing Commons-Oriented Economies\n\n[Open the saved source](<https://commonsengine.org>) · Primary reading list **Value Scanner** · Also listed under Governance\n\n### Reading question\n\nHow could a household recognize contributions to a shared resource?\n\n### Saved source excerpt\n\n> Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nFive houses on Nancy's block in Tech Valley share one lawn mower. A tag hangs from the handle, and each house writes on it what it did: a new belt, or a sharpened blade. The corner house sharpens the blade every month, and at the summer cookout Nancy raises a glass to the father who lives there. He smiles and says they were happy to help. His daughter is thirteen and is standing right next to him. She learned it from a library book, and she is the only one in the house who can. She looks up at her father. He thinks the tag is fair, since the family bought the sharpening tool and gave up the Saturdays.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe have a page called \"In your household's care.\" It lists the lessons and documents that a household has agreed to help keep, and it counts them by household, so it would make the same mistake as the tag. The page meant for tools is empty and says so. Our records of giving can name one person, but computers in other households can read them, and a child's name needs more care than that. Nancy could ask who did the sharpening.\n\n### What we have not worked out\n\nWhen should thanks go to a household, and when to the person in it who did the work? A father may give one answer and his daughter another. We count some things by household and others by person, and we have never said who gets to choose.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,42 @@
     "gem_id": "dQGc7crbcxR6TVDBovAe",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "parent",
+      "teen"
+    ],
+    "operates_at_layers": [
+      "neighborhood",
+      "family"
+    ],
     "publisher": "Logo",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Commons Engine – Designing Commons-Oriented Economies inspires the value_scanner epic]",
+        "inspiration": "It says it helps to generate organizations that share resources, and a household that shares something needs a way to see who has been looking after it.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Commons Engine – Designing Commons-Oriented Economies inspires the governance epic]",
+        "inspiration": "People who share a resource have to agree on what counts as doing your part, and on whether the credit goes to a family or to a person.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Commons Engine – Designing Commons-Oriented Economies",
     "ogDescription": "Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-commons-engine-designing-commons-oriented-economies-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Commons Engine – Designing Commons-Oriented Economies - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-commons-engine-designing-commons-oriented-economies-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:commons-engine-designing-commons-oriented-economies:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Commons Engine – Designing Commons-Oriented Economies",
     "description": "Commons Engine solves real-world problems through helping to generate commons-resource sharing organizations",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -23,8 +23,7 @@
   ],
   "sourcePath": "/projects/elohim/data/content/elohim-protocol/governance/policy_maker/scenarios/global.feature",
   "relatedNodeIds": [
-    "feature-governance-policy-maker-global",
-    "source-governance-policy-maker-global"
+    "feature-governance-policy-maker-scenarios-global"
   ],
   "metadata": {
     "category": "scenario",

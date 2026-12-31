@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:sustainable-shopping-eco-friendly-fair-trade-clothing-shoes-more:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More",
   "description": "With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.",
-  "content": "---\nnode_type: organization\norg_id: sustainable_shopping_eco_friendly_fair_trade_clothing_shoes_more\nname: \"Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More\"\nurl: \"https://donegood.co/\"\ngem_id: \"PwRU8KtadHuF53zTDvRJ\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: []\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More inspires the value_scanner epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More\n\n## Description\n\nWith a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.\nIf you know someone really nice who likes to do good, you can send them a DoneGood gift card and…\n\n**Publisher:** DoneGood\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://donegood.co/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More\n\n[Open the saved source](<https://donegood.co/>) · Primary reading list **Value Scanner**\n\n**Publisher** DoneGood\n\n### Reading question\n\nWhat would let a shopper check the labor conditions behind a garment?\n\n### Saved source excerpt\n\n> With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.\n> If you know someone really nice who likes to do good, you can send them a DoneGood gift card and…\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nTommy, who teaches in Valley Town, orders thirty shirts for his class. The company sews a small card into each collar, with the first name and photograph of the woman who made it. His students love the card. They write her a letter asking if she likes her job, and whether she can go home when she is sick. A month later an answer comes. It is kind and cheerful, and it says yes to everything. Then a girl in the second row asks who read their letter before she did. Tommy had thought of the card as evidence. He starts to wonder what it would have cost the woman to write anything else.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWhat we have could make this worse. A person who wants to say here that something is wrong must sign in, and is told that a challenge is kept under their own name. That may be reasonable between neighbors. It could be dangerous for someone whose manager can read it. Nothing here checks a factory or a label. Tommy could ask the company who visits, and whether the workers can speak to that visitor alone.\n\n### What we have not worked out\n\nHow could a worker prove to a distant buyer that she really works there, without showing which of the workers she is? And suppose the truth is bad. How could the buyer act on it without canceling the order and putting all of them out of work?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,38 @@
     "gem_id": "PwRU8KtadHuF53zTDvRJ",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "worker",
+      "student"
+    ],
+    "operates_at_layers": [
+      "educational",
+      "global"
+    ],
     "publisher": "DoneGood",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More inspires the value_scanner epic]",
+        "inspiration": "It tells shoppers that their purchase does good for the person who made it, and a shopper who hears that needs some way of asking the maker.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More",
     "ogDescription": "With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gi",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-sustainable-shopping-eco-friendly-fair-trade-clothing-shoes-more-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-sustainable-shopping-eco-friendly-fair-trade-clothing-shoes-more-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:sustainable-shopping-eco-friendly-fair-trade-clothing-shoes-more:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Sustainable Shopping – Eco-Friendly, Fair Trade Clothing, Shoes & More",
     "description": "With a DoneGood gift card your giftee can shop thousands of unique and purposeful goods—and know that no matter what they choose, they’re doing good for the planet and for the person who made their gift.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:social-medium:organizations:ground-news:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Ground News",
   "description": "Top Stories from around you and around the world. Compare how different news publishers frame the same news",
-  "content": "---\nnode_type: organization\norg_id: ground_news\nname: \"Ground News\"\nurl: \"https://ground.news\"\ngem_id: \"eFd64NqOOn7TM1BXYeFM\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: [public_observer]\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How Ground News inspires the social_medium epic]\"\n    parallel_work: []\n  public_observer:\n    inspiration: \"[How Ground News inspires the public_observer epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Ground News\n\n## Description\n\nTop Stories from around you and around the world. Compare how different news publishers frame the same news\n\n**Publisher:** Ground News\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how Ground News relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: public_observer\n\n[How Ground News also inspires the public_observer epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://ground.news\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n- `public_observer` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Ground News\n\n[Open the saved source](<https://ground.news>) \u00b7 Primary reading list **Social Medium** \u00b7 Also listed under Public Observer\n\n**Publisher** Ground News\n\n### Reading question\n\nWhich accounts of a story reach different audiences?\n\n### Saved source excerpt\n\n> Top Stories from around you and around the world. Compare how different news publishers frame the same news\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nFire damages the hall at the end of Pam's street. In the street's group chat someone shares an account that says the wiring was old and the town had been warned. Pam reads a different one, in which two people were seen running away. For a week she and Nancy, a neighbor, are each puzzled by how cold the other has become. Then the fire report comes out. The two people had been running to get help. Pam can write to those who passed her account along. She keeps thinking about the ones who read it, believed it and said nothing.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nThe machine that serves a page keeps a private note of what each person read there, and by our choice passes it to no other machine. So there is no overall record of which account reached whom, though whoever runs that machine may be able to see its notes. Nothing here compares accounts. In our tests, a published correction has traveled from one machine to another by itself. We plan for corrections to follow a story back through the people who shared it, which still leaves out the silent readers.\n\n### What we have not worked out\n\nCan someone who read a thing quietly find out it was wrong, without anyone finding out that they read it? The machine that keeps a person's own reading list could look for corrections to what is on it. We have not worked out how it could ask without giving the list away.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "eFd64NqOOn7TM1BXYeFM",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "community_moderator",
+      "citizen"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "Ground News",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How Ground News inspires the social_medium epic]",
+        "inspiration": "It sets different publishers' accounts of the same news side by side, and neighbors who have read different accounts still have to live on one street.",
         "parallel_work": []
       },
       "public_observer": {
-        "inspiration": "[How Ground News inspires the public_observer epic]",
+        "inspiration": "Comparing how publishers frame a story helps a citizen notice what an account left out, and ask who else was given only that one.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Ground News",
     "ogDescription": "Top Stories from around you and around the world. Compare how different news publishers frame the same news",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-organizations-ground-news-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Ground News - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/social-medium-organizations-ground-news-readme",
     "identifier": "did:web:elohim.host:content:social-medium:organizations:ground-news:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Ground News",
     "description": "Top Stories from around you and around the world. Compare how different news publishers frame the same news",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

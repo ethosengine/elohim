@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:governance:video:not-just-bikes:readme",
   "contentType": "collective",
   "activityPubType": "Video",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Not Just Bikes",
   "description": "Stories of great urban planning and urban experiences from the Netherlands and beyond. There are a lot of reasons why Dutch cities are so great; it’s not just bikes. Unfortunately I’ve been overwhelmed with emails and DMs, and I can’t answer most of them anymore. If you really think you need to con…",
-  "content": "---\nnode_type: video\norg_id: not_just_bikes\nname: \"Not Just Bikes\"\nurl: \"https://www.youtube.com/c/notjustbikes\"\ngem_id: \"RUCapCsCIvKnykbjdI9y\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: governance\nrelated_epics: []\n\nepic_relationships:\n  governance:\n    inspiration: \"[How Not Just Bikes inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Not Just Bikes\n\n## Description\n\nStories of great urban planning and urban experiences from the Netherlands and beyond. There are a lot of reasons why Dutch cities are so great; it’s not just bikes. Unfortunately I’ve been overwhelmed with emails and DMs, and I can’t answer most of them anymore. If you really think you need to con…\n\n**Publisher:** YouTube\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: governance\n\n[Detailed explanation of how Not Just Bikes relates to and inspires the governance epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.youtube.com/c/notjustbikes\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `governance` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Not Just Bikes\n\n[Open the saved source](<https://www.youtube.com/c/notjustbikes>) · Primary reading list **Governance**\n\n**Publisher** YouTube\n\n### Reading question\n\nWhat does a child’s route to school reveal about a street plan?\n\n### Saved source excerpt\n\n> Stories of great urban planning and urban experiences from the Netherlands and beyond. There are a lot of reasons why Dutch cities are so great; it’s not just bikes. Unfortunately I’ve been overwhelmed with emails and DMs, and I can’t answer most of them anymore. If you really think you need to con…\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nValley Town has money for one safe crossing. For two weeks a counter on Mill Road records almost no children on foot, so the crossing will probably go somewhere else. Janice, the school custodian, mops the front hall and knows better. One boy comes in most mornings with mud to his knees and burrs in his socks. He goes the long way, through the drainage ditch, because the last time he tried Mill Road a truck did not stop. She could draw his route for tonight's council meeting. It would be the best evidence in the room. It would also tell the room where an eight-year-old is alone at twenty to eight.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nVery little. Our map of places has no way to mark a street or a walk. We have a page where people write short statements about their group and answer each other's, and Janice could add what she knows there without the boy's name or route. Nothing on a group's own page leads to it yet, so somebody would have to send her the address, and we cannot yet promise that only members would read it. Before any of that, she would want to speak to his family.\n\n### What we have not worked out\n\nA counter cannot record the child who has given up on the road. What should a council have to find out before it reads a zero as \"nobody needs this\"? And how much should one custodian's word weigh against two weeks of counting, when she is right and cannot safely show why?",
   "contentFormat": "markdown",
   "tags": [
     "governance",
@@ -23,32 +23,38 @@
     "gem_id": "RUCapCsCIvKnykbjdI9y",
     "node_type": "video",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "community_leader",
+      "policy_maker"
+    ],
+    "operates_at_layers": [
+      "municipality",
+      "educational"
+    ],
     "publisher": "YouTube",
     "epic_relationships": {
       "governance": {
-        "inspiration": "[How Not Just Bikes inspires the governance epic]",
+        "inspiration": "It tells stories about how streets and cities are planned, and a street plan is a public decision that a child has to walk through every morning.",
         "parallel_work": []
       }
     },
     "originalContentType": "video"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Not Just Bikes",
     "ogDescription": "Stories of great urban planning and urban experiences from the Netherlands and beyond. There are a lot of reasons why Dutch cities are so great; it’s not just bikes. Unfortunately I’ve been overwhelme",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/governance-video-not-just-bikes-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/video.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Not Just Bikes - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "VideoObject",
     "@id": "https://elohim-protocol.org/content/governance-video-not-just-bikes-readme",
     "identifier": "did:web:elohim.host:content:governance:video:not-just-bikes:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Not Just Bikes",
     "description": "Stories of great urban planning and urban experiences from the Netherlands and beyond. There are a lot of reasons why Dutch cities are so great; it’s not just bikes. Unfortunately I’ve been overwhelmed with emails and DMs, and I can’t answer most of them anymore. If you really think you need to con…",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

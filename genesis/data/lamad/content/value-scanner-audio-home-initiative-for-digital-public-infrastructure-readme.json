@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:audio:home-initiative-for-digital-public-infrastructure:readme",
   "contentType": "collective",
   "activityPubType": "Video",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Home - Initiative for Digital Public Infrastructure",
   "description": "We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…",
-  "content": "---\nnode_type: audio\norg_id: home_initiative_for_digital_public_infrastructure\nname: \"Home - Initiative for Digital Public Infrastructure\"\nurl: \"https://publicinfrastructure.org/\"\ngem_id: \"fxIuBvVCEAGvvZFQ0dK6\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [public_observer, social_medium]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Home - Initiative for Digital Public Infrastructure inspires the value_scanner epic]\"\n    parallel_work: []\n  public_observer:\n    inspiration: \"[How Home - Initiative for Digital Public Infrastructure inspires the public_observer epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Home - Initiative for Digital Public Infrastructure inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Home - Initiative for Digital Public Infrastructure\n\n## Description\n\nWe’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…\n\n**Publisher:** Initiative for Digital Public Infrastructure\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Home - Initiative for Digital Public Infrastructure relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: public_observer\n\n[How Home - Initiative for Digital Public Infrastructure also inspires the public_observer epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n### Related Epic: social_medium\n\n[How Home - Initiative for Digital Public Infrastructure also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://publicinfrastructure.org/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `public_observer` - [Connection description]\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Home - Initiative for Digital Public Infrastructure\n\n[Open the saved source](<https://publicinfrastructure.org/>) · Primary reading list **Value Scanner** · Also listed under Public Observer, Social Medium\n\n**Publisher** Initiative for Digital Public Infrastructure\n\n### Reading question\n\nWho should be able to question how a shared digital service spends its resources?\n\n### Saved source excerpt\n\n> We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nThirty or so people in Riverside share a small file service that one of them, an electrician, runs on two computers in his back room. Each member puts a few dollars in a jar. Miriam keeps recordings of repair manuals there for people who cannot read print. One evening the recordings stop playing. To save money, the electrician explains, he cleared out the biggest files that the fewest people opened. The complaint comes from a man who has never put in a dollar and has no account, because he only ever listened at the library. Several members say he should be heard. The electrician says he is glad to answer anybody, and that he has one free evening a week.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nA signed-in person can file a challenge about something published here, saying what is wrong and what they would like done. The page then counts down three days to an answer. Nobody is made to give one, and there is no screen yet for writing it. The man has no account, so Miriam could only file for him under her own name. We have no budget page either, and nothing would show the others how much the electrician was trying to save.\n\n### What we have not worked out\n\nEvery question costs the person who answers it, and in this back room his evenings are scarcer than the money. How could a small service promise answers to people who depend on it without paying for it? And who decides which questions deserve the evening, if the one answering should not be the one to choose?",
   "contentFormat": "markdown",
   "tags": [
     "value-scanner",
@@ -29,40 +29,45 @@
     "gem_id": "fxIuBvVCEAGvvZFQ0dK6",
     "node_type": "audio",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "person_with_disabilities",
+      "adult"
+    ],
+    "operates_at_layers": [
+      "community"
+    ],
     "publisher": "Initiative for Digital Public Infrastructure",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Home - Initiative for Digital Public Infrastructure inspires the value_scanner epic]",
+        "inspiration": "It studies public goods on the internet, and a household that depends on a shared service has a stake in how that service spends what it is given.",
         "parallel_work": []
       },
       "public_observer": {
-        "inspiration": "[How Home - Initiative for Digital Public Infrastructure inspires the public_observer epic]",
+        "inspiration": "It thinks of parts of the internet as public spaces, which raises the question of who may ask how the money for them is spent.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Home - Initiative for Digital Public Infrastructure inspires the social_medium epic]",
+        "inspiration": "It is building public spaces on the internet, and people who meet in such a space also have to settle who keeps it running and who can question the bill.",
         "parallel_work": []
       }
     },
     "originalContentType": "video"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Home - Initiative for Digital Public Infrastructure",
     "ogDescription": "We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative te",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-audio-home-initiative-for-digital-public-infrastructure-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/video.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Home - Initiative for Digital Public Infrastructure - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "VideoObject",
     "@id": "https://elohim-protocol.org/content/value-scanner-audio-home-initiative-for-digital-public-infrastructure-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:audio:home-initiative-for-digital-public-infrastructure:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Home - Initiative for Digital Public Infrastructure",
     "description": "We’re imagining, studying, and building public spaces and public goods on the internet. Listen to our podcast,Reimagining the Internet. Read the latest articles written by members of the Initiative team. Learn about the research we’re conducting at iDPI. What is Digital Public Infrastructure? The In…",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

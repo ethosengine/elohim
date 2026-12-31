@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:public-observer:organizations:home-2021-edemocracy-network:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Home 2021 - eDemocracy Network",
   "description": "This is what democracy looks like? We are a non-profit organization that helps community members achieve fair, accessible and engaging public consultation processes that prioritize ensuring all voices are heard. We are focused on climate solutions, […]",
-  "content": "---\nnode_type: organization\norg_id: home_2021_edemocracy_network\nname: \"Home 2021 - eDemocracy Network\"\nurl: \"https://edemocracy.net\"\ngem_id: \"1Gd5RTqU1c9stmyNNvet\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: public_observer\nrelated_epics: [governance]\n\nepic_relationships:\n  public_observer:\n    inspiration: \"[How Home 2021 - eDemocracy Network inspires the public_observer epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Home 2021 - eDemocracy Network inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Home 2021 - eDemocracy Network\n\n## Description\n\nThis is what democracy looks like? We are a non-profit organization that helps community members achieve fair, accessible and engaging public consultation processes that prioritize ensuring all voices are heard. We are focused on climate solutions, […]\n\n**Publisher:** eDemocracy Network\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: public_observer\n\n[Detailed explanation of how Home 2021 - eDemocracy Network relates to and inspires the public_observer epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How Home 2021 - eDemocracy Network also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://edemocracy.net\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `public_observer` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Home 2021 - eDemocracy Network\n\n[Open the saved source](<https://edemocracy.net>) · Primary reading list **Public Observer** · Also listed under Governance\n\n**Publisher** eDemocracy Network\n\n### Reading question\n\nWho can participate in a local debate outside the meeting room?\n\n### Saved source excerpt\n\n> This is what democracy looks like? We are a non-profit organization that helps community members achieve fair, accessible and engaging public consultation processes that prioritize ensuring all voices are heard. We are focused on climate solutions, […]\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nTech Valley's council is deciding whether to inspect rented houses every year, and for the first time people may speak by phone. Nancy has come in person. She gives her name and street, as the rule asks, and says the inspections are needed. The man who owns nine of the houses is sitting two rows behind her. Then a caller, who gives only \"a tenant on Cedar Street,\" says that one of the inspectors asks for money. The room goes quiet. A council member invites the caller to come in and say so. Nobody answers, and after a moment the line closes.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nAnyone can read a public page here without an account. Speaking is another matter. We have built a page where people add statements about a group, but it takes an account and nothing leads to it yet. It prints no name beside a statement, yet the account it came from is stored with it and sent along to every reader's browser, so this caller would be no safer. We have no phone line either.\n\n### What we have not worked out\n\nSpeaking in the room costs Nancy something, and people weigh her words knowing that. What could a caller offer instead of a name, so that a serious claim gets checked? And what is owed to the inspector while nobody can say who accused him?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,42 @@
     "gem_id": "1Gd5RTqU1c9stmyNNvet",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "citizen",
+      "community_organizer"
+    ],
+    "operates_at_layers": [
+      "municipality",
+      "neighborhood"
+    ],
     "publisher": "eDemocracy Network",
     "epic_relationships": {
       "public_observer": {
-        "inspiration": "[How Home 2021 - eDemocracy Network inspires the public_observer epic]",
+        "inspiration": "It helps community members take part in public consultations that are fair and accessible, which includes the people who cannot be in the room.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Home 2021 - eDemocracy Network inspires the governance epic]",
+        "inspiration": "It works on public consultation, and a decision is only as well informed as the range of people who were able to reach it.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Home 2021 - eDemocracy Network",
     "ogDescription": "This is what democracy looks like? We are a non-profit organization that helps community members achieve fair, accessible and engaging public consultation processes that prioritize ensuring all voices",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/public-observer-organizations-home-2021-edemocracy-network-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Home 2021 - eDemocracy Network - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/public-observer-organizations-home-2021-edemocracy-network-readme",
     "identifier": "did:web:elohim.host:content:public-observer:organizations:home-2021-edemocracy-network:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Home 2021 - eDemocracy Network",
     "description": "This is what democracy looks like? We are a non-profit organization that helps community members achieve fair, accessible and engaging public consultation processes that prioritize ensuring all voices are heard. We are focused on climate solutions, […]",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

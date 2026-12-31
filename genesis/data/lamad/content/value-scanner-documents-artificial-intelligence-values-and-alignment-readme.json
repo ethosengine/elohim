@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:documents:artificial-intelligence-values-and-alignment:readme",
   "contentType": "concept",
   "activityPubType": "Page",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Artificial Intelligence, Values and Alignment",
   "description": "This paper looks at philosophical questions that arise in the context of AI alignment. It defends three propositions. First, normative and technical aspects of the AI alignment problem are interrelated, creating space for productive engagement between people working in both domains. Second, it is…",
-  "content": "---\nnode_type: document\norg_id: artificial_intelligence_values_and_alignment\nname: \"Artificial Intelligence, Values and Alignment\"\nurl: \"https://www.deepmind.com/publications/artificial-intelligence-values-and-alignment\"\ngem_id: \"NvRwhuqOOgBsR0we2Vl1\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [social_medium]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Artificial Intelligence, Values and Alignment inspires the value_scanner epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Artificial Intelligence, Values and Alignment inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Artificial Intelligence, Values and Alignment\n\n## Description\n\nThis paper looks at philosophical questions that arise in the context of AI alignment. It defends three propositions. First, normative and technical aspects of the AI alignment problem are interrelated, creating space for productive engagement between people working in both domains. Second, it is…\n\n**Publisher:** N/A\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Artificial Intelligence, Values and Alignment relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: social_medium\n\n[How Artificial Intelligence, Values and Alignment also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.deepmind.com/publications/artificial-intelligence-values-and-alignment\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Artificial Intelligence, Values and Alignment\n\n[Open the saved source](<https://www.deepmind.com/publications/artificial-intelligence-values-and-alignment>) · Primary reading list **Value Scanner** · Also listed under Social Medium\n\n### Reading question\n\nWhose values guide a recommendation when members of a household disagree?\n\n### Saved source excerpt\n\n> This paper looks at philosophical questions that arise in the context of AI alignment. It defends three propositions. First, normative and technical aspects of the AI alignment problem are interrelated, creating space for productive engagement between people working in both domains. Second, it is…\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nThe dishwasher dies in a house where two people have been married for thirty years. On the kitchen tablet they have a helper that reads what a family has said it cares about and offers advice. Both of them once told it that they wanted to live simply and buy less. It recommends washing by hand. He is delighted, since it is cheap and it is what they said. She has washed up on most nights of their marriage. She does still believe in living simply. She reads the recommendation twice, lays the tablet face down on the counter, and asks him which of them it was talking to.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nNothing we have built advises a household. We have designed a helper that would weigh what the members of a family care about, and this kitchen is a fair test of the design. The most we can say today is that our search names the rule it used to put one result above another. A helper that owed this couple as much would have to say, \"I suggested this because you both said you wanted to buy less, and I did not ask who washes up.\"\n\n### What we have not worked out\n\nTwo people can hold the same value while one of them does the work it asks for. How would a helper learn who bears the cost of its advice without watching the kitchen? And what should it say when a couple's values agree and their burdens do not?",
   "contentFormat": "markdown",
   "tags": [
     "value-scanner",
@@ -27,22 +27,27 @@
     "gem_id": "NvRwhuqOOgBsR0we2Vl1",
     "node_type": "document",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "adult",
+      "middle_aged"
+    ],
+    "operates_at_layers": [
+      "family"
+    ],
     "publisher": "N/A",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Artificial Intelligence, Values and Alignment inspires the value_scanner epic]",
+        "inspiration": "It asks philosophical questions about what an artificial intelligence should be aligned with, and a family feels that question when one recommendation has to serve people who disagree.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Artificial Intelligence, Values and Alignment inspires the social_medium epic]",
+        "inspiration": "The question of whose values a machine follows also decides what a shared feed puts in front of people who want different things from it.",
         "parallel_work": []
       }
     }
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Artificial Intelligence, Values and Alignment",
     "ogDescription": "This paper looks at philosophical questions that arise in the context of AI alignment. It defends three propositions. First, normative and technical aspects of the AI alignment problem are interrelate",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-documents-artificial-intelligence-values-and-alignment-readme",
@@ -50,14 +55,14 @@
     "articlePublishedTime": "2025-11-22T01:43:14Z",
     "articleModifiedTime": "2025-11-22T01:43:14Z",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/concept.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Artificial Intelligence, Values and Alignment - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "CreativeWork",
     "@id": "https://elohim-protocol.org/content/value-scanner-documents-artificial-intelligence-values-and-alignment-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:documents:artificial-intelligence-values-and-alignment:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Artificial Intelligence, Values and Alignment",
     "description": "This paper looks at philosophical questions that arise in the context of AI alignment. It defends three propositions. First, normative and technical aspects of the AI alignment problem are interrelated, creating space for productive engagement between people working in both domains. Second, it is…",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

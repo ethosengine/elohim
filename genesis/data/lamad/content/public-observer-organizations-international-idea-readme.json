@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:public-observer:organizations:international-idea:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "International IDEA",
   "description": "Our objective is to promote and advance sustainable democracy and to ... International Institute for Democracy and Electoral Assistance (International IDEA )",
-  "content": "---\nnode_type: organization\norg_id: international_idea\nname: \"International IDEA\"\nurl: \"https://www.idea.int/\"\ngem_id: \"ThW6LR1Y7KK745TDmhlY\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: public_observer\nrelated_epics: []\n\nepic_relationships:\n  public_observer:\n    inspiration: \"[How International IDEA inspires the public_observer epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# International IDEA\n\n## Description\n\nOur objective is to promote and advance sustainable democracy and to ... International Institute for Democracy and Electoral Assistance (International IDEA )\n\n**Publisher:** www.idea.int\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: public_observer\n\n[Detailed explanation of how International IDEA relates to and inspires the public_observer epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.idea.int/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `public_observer` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# International IDEA\n\n[Open the saved source](<https://www.idea.int/>) \u00b7 Primary reading list **Public Observer**\n\n**Publisher** www.idea.int\n\n### Reading question\n\nWhat evidence would let an observer distinguish a fair process from a popular result?\n\n### Saved source excerpt\n\n> Our objective is to promote and advance sustainable democracy and to ... International Institute for Democracy and Electoral Assistance (International IDEA )\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nValley Town votes 212 to 14 to move its Saturday market from the square to a paved lot beside the highway. The ballots went to every resident, the count was careful, and the offer of the lot ends on Friday. On Monday a woman who has sold eggs on the square for nineteen years stops at the town office. Her farm lies two miles past the town line, and so do most of the others at the market. She asks the clerk where she should have voted. He takes down the list and reads it through twice. Nobody left her off on purpose. If she presses it, the vote may be run again, and the lot will be gone.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nOn a page we have built but not yet linked from anywhere a reader would find it, those who answer each other's statements alike are drawn together into clusters. A statement is listed as shared only if most people in every cluster agree, so a large majority cannot carry it alone. The page knows nothing about people who never answered, and it would not have shown anyone the egg seller. We can store a minimum turnout for a vote, but our count does not enforce it yet.\n\n### What we have not worked out\n\nThe unfairness here began with a list that nobody thought of as a decision. Before anyone votes, who should write down who is affected, and how could a person who was missed get onto the list in time?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,38 @@
     "gem_id": "ThW6LR1Y7KK745TDmhlY",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "citizen",
+      "politician"
+    ],
+    "operates_at_layers": [
+      "municipality",
+      "county_regional"
+    ],
     "publisher": "www.idea.int",
     "epic_relationships": {
       "public_observer": {
-        "inspiration": "[How International IDEA inspires the public_observer epic]",
+        "inspiration": "Its stated aim is to advance sustainable democracy, which depends on people being able to tell a fair process from a result most of them happen to like.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "International IDEA",
     "ogDescription": "Our objective is to promote and advance sustainable democracy and to ... International Institute for Democracy and Electoral Assistance (International IDEA )",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/public-observer-organizations-international-idea-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "International IDEA - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/public-observer-organizations-international-idea-readme",
     "identifier": "did:web:elohim.host:content:public-observer:organizations:international-idea:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "International IDEA",
     "description": "Our objective is to promote and advance sustainable democracy and to ... International Institute for Democracy and Electoral Assistance (International IDEA )",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

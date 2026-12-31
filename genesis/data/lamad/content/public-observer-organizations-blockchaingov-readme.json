@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:public-observer:organizations:blockchaingov:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "BlockchainGov",
   "description": "<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]</p>\\n",
-  "content": "---\nnode_type: organization\norg_id: blockchaingov\nname: \"BlockchainGov\"\nurl: \"https://blockchaingov.eu\"\ngem_id: \"QSeWM1877GM1uifq7OWi\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: public_observer\nrelated_epics: [governance]\n\nepic_relationships:\n  public_observer:\n    inspiration: \"[How BlockchainGov inspires the public_observer epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How BlockchainGov inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# BlockchainGov\n\n## Description\n\n<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]</p>\\n\n\n**Publisher:** N/A\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: public_observer\n\n[Detailed explanation of how BlockchainGov relates to and inspires the public_observer epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How BlockchainGov also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://blockchaingov.eu\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `public_observer` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# BlockchainGov\n\n[Open the saved source](<https://blockchaingov.eu>) · Primary reading list **Public Observer** · Also listed under Governance\n\nThe project describes a five-year research effort on distributed governance and trust in institutions.\n\n### Reading question\n\nWho can change a rule after a community starts relying on it?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nValley Town's council has always heard the public at the start of its meetings. Lenny repairs power lines, and for two years he has swapped shifts with a friend so that he can speak at six and be on call by eight. In March the council moves public comment to the end. The change is posted for ten days and passes in the ordinary way. Lenny finds out when he arrives. The item he came for, the money to trim trees away from the lines, will be voted on at seven. His turn to speak comes at nine.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nThe council followed its rules, and we have no better answer for ours. Today the people who write this software decide what it does. We have tested how a change spreads, on the machines of one make-believe household. An update was tried on one machine first, one person approved it after that machine reported back, and the other machines then took it up. Nobody else in the household was asked. We have designed a way for communities to agree to such changes, and it does not exist yet.\n\n### What we have not worked out\n\nTen days' notice reached the people who read notices, and we do not give even that for our own changes. What is the least we should do first: a longer notice, or a way for one person like Lenny to ask for a delay? Either way, how would the keepers of a rule learn who has built a week around it, without keeping a file on how those people live?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "QSeWM1877GM1uifq7OWi",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "citizen",
+      "politician"
+    ],
+    "operates_at_layers": [
+      "municipality"
+    ],
     "publisher": "N/A",
     "epic_relationships": {
       "public_observer": {
-        "inspiration": "[How BlockchainGov inspires the public_observer epic]",
+        "inspiration": "It describes research on distributed governance and trust in institutions, and that trust is tested when a rule people rely on is changed.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How BlockchainGov inspires the governance epic]",
+        "inspiration": "Research on how governance can be distributed bears directly on who may change a rule, and on what they owe to the people already living by it.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "BlockchainGov",
     "ogDescription": "<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the communit",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/public-observer-organizations-blockchaingov-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "BlockchainGov - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/public-observer-organizations-blockchaingov-readme",
     "identifier": "did:web:elohim.host:content:public-observer:organizations:blockchaingov:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "BlockchainGov",
     "description": "<p>Blockchain-powered distributed governancefor communities, institutions and the world.We are a 5-year long, transdisciplinary research effort aimed at restoring trust in institutions at the community and global levels, by promoting better […]</p>\\n",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:social-medium:organizations:humane-by-design:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Humane by Design",
   "description": "A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.",
-  "content": "---\nnode_type: organization\norg_id: humane_by_design\nname: \"Humane by Design\"\nurl: \"https://humanebydesign.com\"\ngem_id: \"apMozvCFFosPw2leDmkY\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: []\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How Humane by Design inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Humane by Design\n\n## Description\n\nA resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.\n\n**Publisher:** N/A\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how Humane by Design relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://humanebydesign.com\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Humane by Design\n\n[Open the saved source](<https://humanebydesign.com>) \u00b7 Primary reading list **Social Medium**\n\n### Reading question\n\nWhat would help someone leave a conversation when they want to?\n\n### Saved source excerpt\n\n> A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nGinny drives nights in Metro City and belongs to a drivers' group chat. On a good night it saves her an hour: a flooded underpass, a street to avoid after the game. Lately four people quarrel in it until long past midnight, and her phone will not stop buzzing on the dashboard. She opens the menu and her thumb rests on \"Leave\". If she goes, she loses the warning about the underpass. If she stays, she drives all night with a quarrel lighting up the dashboard. Most of the warnings the others read are hers.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nWe send nothing that would buzz her phone, and no page here offers a way to leave a group or to quiet one. Both are designed. The quiet would run out unless she renewed it, and some news of her community could not be hidden by it. In our design, members' computers also keep copies of each other's files. When someone leaves, the others would copy whatever her computer was holding before it let go. Nothing in that plan mentions the warnings a person was giving.\n\n### What we have not worked out\n\nOur plan asks a departing machine to hand over first. Should it ask a person? If Ginny is told that the other drivers rely on her, she may stay when she needed to go. If nobody is told, they find out at the next flood.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,37 @@
     "gem_id": "apMozvCFFosPw2leDmkY",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "community_moderator"
+    ],
+    "operates_at_layers": [
+      "affinity_network",
+      "municipality"
+    ],
     "publisher": "N/A",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How Humane by Design inspires the social_medium epic]",
+        "inspiration": "It gives guidance on designing products with people's well-being in mind, and being able to walk away from a conversation is part of that.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Humane by Design",
     "ogDescription": "A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-organizations-humane-by-design-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Humane by Design - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/social-medium-organizations-humane-by-design-readme",
     "identifier": "did:web:elohim.host:content:social-medium:organizations:humane-by-design:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Humane by Design",
     "description": "A resource that provides guidance for designing ethically humane digital products through patterns focused on user well-being.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

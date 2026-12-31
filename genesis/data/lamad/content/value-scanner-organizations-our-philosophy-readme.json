@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:our-philosophy:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Our Philosophy - The MetaCurrency Project",
   "description": "We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.",
-  "content": "---\nnode_type: organization\norg_id: our_philosophy\nname: \"Our Philosophy\"\nurl: \"https://metacurrency.org/about/\"\ngem_id: \"txkWfZ66BZofqhJ5rFVr\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance, social_medium]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Our Philosophy inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Our Philosophy inspires the governance epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Our Philosophy inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Our Philosophy\n\n## Description\n\nWe are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.\n\n**Publisher:** The MetaCurrency Project\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Our Philosophy relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How Our Philosophy also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n### Related Epic: social_medium\n\n[How Our Philosophy also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://metacurrency.org/about/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# The MetaCurrency Project — Our Philosophy\n\n[Open the saved source](<https://metacurrency.org/about/>) · Primary reading list **Value Scanner** · Also listed under Governance, Social Medium\n\n**Publisher** The MetaCurrency Project\n\n### Reading question\n\nHow could a community recognize care that has no market price?\n\n### Saved source excerpt\n\n> We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nMary comes off the night shift at the mine and, three mornings a week, sits with a neighbor's husband who can no longer be left alone, so that the neighbor can sleep until noon. No money changes hands, and neither woman would want it to. The neighbor would like to do right by her. She starts a list on the refrigerator of the hours she owes. By March it is past fifty. Mary has asked her twice to take it down. Lately the neighbor has stopped calling on the bad mornings. She can see the number from where she sits, and she cannot think how she would ever pay it back.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nOur records can say who gave something, who received it and how much. In this kitchen we would leave them alone. Computers run by people Mary has never met can read them, and this one would tell them that a man is ill. It would also repeat what the refrigerator did, by writing each morning down as something one woman had from the other. We have designed ways to count care without saying whose it was, and they are not in use. Someone could help by taking the list down.\n\n### What we have not worked out\n\nThanks that name both people can turn into a bill. Could a community notice that Mary gives a great deal, and see that she gets some sleep herself, while the person she helps is never shown a total? We do not know how to record a gift so that it stays a gift.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -29,40 +29,45 @@
     "gem_id": "txkWfZ66BZofqhJ5rFVr",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "caregiver",
+      "worker"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "The MetaCurrency Project",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Our Philosophy inspires the value_scanner epic]",
+        "inspiration": "It says it is building tools and social practices for a fairer economy, and care that has no price is the hardest thing for any such economy to see.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Our Philosophy inspires the governance epic]",
+        "inspiration": "If a community starts to count care, somebody has to decide what is counted, who can see it, and when counting should stop.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Our Philosophy inspires the social_medium epic]",
+        "inspiration": "Thanks given in public can feel like a debt to the person who was helped, so how a group says thank you matters as much as whether it does.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Our Philosophy - The MetaCurrency Project",
     "ogDescription": "We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-our-philosophy-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Our Philosophy - The MetaCurrency Project - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-our-philosophy-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:our-philosophy:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Our Philosophy - The MetaCurrency Project",
     "description": "We are building the technological tools and social patterns and practices to enable the next economy — one that is distributed, equitable, and regenerative.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -314,9 +314,7 @@
     "constitutional",
     "competency"
   ],
-  "relatedNodeIds": [
-    "governance-deep-dive"
-  ],
+  "relatedNodeIds": [],
   "metadata": {
     "assessmentType": "mastery",
     "domain": "governance",

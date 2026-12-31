@@ -15,7 +15,7 @@
       "description": "Valuing creativity, curiosity, independence, and stimulation",
       "dimension": "values",
       "color": "#F59E0B",
-      "icon": "\ud83c\udf0a"
+      "icon": "path"
     },
     {
       "id": "conservation",
@@ -23,7 +23,7 @@
       "description": "Valuing security, stability, tradition, and social harmony",
       "dimension": "values",
       "color": "#10B981",
-      "icon": "\ud83c\udfe0"
+      "icon": "household"
     },
     {
       "id": "self-transcendence",
@@ -31,7 +31,7 @@
       "description": "Valuing benevolence, universalism, and welfare of others",
       "dimension": "values",
       "color": "#8B5CF6",
-      "icon": "\ud83c\udf0d"
+      "icon": "everyone"
     },
     {
       "id": "self-enhancement",
@@ -39,7 +39,7 @@
       "description": "Valuing personal achievement, success, and demonstrating competence",
       "dimension": "values",
       "color": "#EF4444",
-      "icon": "\ud83c\udfc6"
+      "icon": "recognition"
     }
   ],
   "resultTypes": [

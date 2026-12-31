@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:transition-network-transition-towns-the-circular-economy:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Transition Network | Transition Towns | The Circular Economy",
   "description": "Transition Network encourage communities to come together and rebuild our world. Step up and address the big challenges we face by starting local.",
-  "content": "---\nnode_type: organization\norg_id: transition_network_transition_towns_the_circular_economy\nname: \"Transition Network | Transition Towns | The Circular Economy\"\nurl: \"https://transitionnetwork.org/\"\ngem_id: \"yiZVGruW1oluoIHLNMw7\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [governance]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Transition Network | Transition Towns | The Circular Economy inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How Transition Network | Transition Towns | The Circular Economy inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Transition Network | Transition Towns | The Circular Economy\n\n## Description\n\nTransition Network encourage communities to come together and rebuild our world. Step up and address the big challenges we face by starting local.\n\n**Publisher:** Transition Network\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Transition Network | Transition Towns | The Circular Economy relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: governance\n\n[How Transition Network | Transition Towns | The Circular Economy also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://transitionnetwork.org/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Transition Network | Transition Towns | The Circular Economy\n\n[Open the saved source](<https://transitionnetwork.org/>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Governance\n\n**Publisher** Transition Network\n\n### Reading question\n\nWhat could a neighborhood reuse that households currently throw away?\n\n### Saved source excerpt\n\n> Transition Network encourage communities to come together and rebuild our world. Step up and address the big challenges we face by starting local.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nTerrance is walking home on the night before the trash is collected, and passes a child's car seat at the curb. It looks almost new. He knows a couple three doors down who are expecting a baby and have been pricing seats. He carries it into his garage before the rain starts. Then he reads the label, which says never to use a seat that has been in a crash. It cannot tell him whether this one has. The family who put it out moved away that morning. He could offer it to the couple and tell them what he does not know. He could also put it back, for somebody else to find.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nA file published here carries a record of where it came from. Nobody has yet tried to do the same for a car seat or a ladder, and we have no list of things to lend or give away. The most our software could keep for Terrance is a picture of the label, and the label is the part that does not help him.\n\n### What we have not worked out\n\nMany things can be reused by whoever finds them. Others are safe only if their history comes too. Which few facts would have to travel with an object, and who could vouch for it once the people who used it are gone?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,41 @@
     "gem_id": "yiZVGruW1oluoIHLNMw7",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "parent",
+      "adult"
+    ],
+    "operates_at_layers": [
+      "neighborhood"
+    ],
     "publisher": "Transition Network",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Transition Network | Transition Towns | The Circular Economy inspires the value_scanner epic]",
+        "inspiration": "It encourages communities to start with what is local, and what the neighbors throw away is about as local as a resource can be.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How Transition Network | Transition Towns | The Circular Economy inspires the governance epic]",
+        "inspiration": "Reusing things safely takes a shared rule about what may be passed on and who answers for it, and a neighborhood has to make that rule itself.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Transition Network | Transition Towns | The Circular Economy",
     "ogDescription": "Transition Network encourage communities to come together and rebuild our world. Step up and address the big challenges we face by starting local.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-transition-network-transition-towns-the-circular-economy-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Transition Network | Transition Towns | The Circular Economy - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-transition-network-transition-towns-the-circular-economy-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:transition-network-transition-towns-the-circular-economy:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Transition Network | Transition Towns | The Circular Economy",
     "description": "Transition Network encourage communities to come together and rebuild our world. Step up and address the big challenges we face by starting local.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

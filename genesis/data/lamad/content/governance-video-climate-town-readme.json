@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:governance:video:climate-town:readme",
   "contentType": "collective",
   "activityPubType": "Video",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Climate Town",
   "description": "Rollie Williams and a ragtag team of climate communicators, creatives and comedians are here to examine climate change in a way that doesn’t make you want to eat a cyanide pill. Get informed about the climate crisis before the weather does it for you.",
-  "content": "---\nnode_type: video\norg_id: climate_town\nname: \"Climate Town\"\nurl: \"https://www.youtube.com/c/ClimateTown\"\ngem_id: \"MSf7QuXhlPPBepxvpCcy\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: governance\nrelated_epics: []\n\nepic_relationships:\n  governance:\n    inspiration: \"[How Climate Town inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Climate Town\n\n## Description\n\nRollie Williams and a ragtag team of climate communicators, creatives and comedians are here to examine climate change in a way that doesn’t make you want to eat a cyanide pill. Get informed about the climate crisis before the weather does it for you.\nPatreon if you’re feeling crazy - https://www.patreon.com/ClimateTown…\n\n**Publisher:** YouTube\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: governance\n\n[Detailed explanation of how Climate Town relates to and inspires the governance epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://www.youtube.com/c/ClimateTown\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `governance` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Climate Town\n\n[Open the saved source](<https://www.youtube.com/c/ClimateTown>) · Primary reading list **Governance**\n\n**Publisher** YouTube\n\nRollie Williams and a team of comedians and climate communicators explore climate change through comedy.\n\n### Reading question\n\nHow could a viewer check the evidence behind a climate policy claim?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nGeorgina must decide this month whether to replace the old coolers at Valley Market or patch them for another year. Her stock clerk shows her a funny clip that says a new rule on cooling gas will do more good than taking half the state's trucks off the road. A flyer by the register says the same rule will do almost nothing. She gives up her lunch to follow both of them back, and they lead to one report and one table. The clip used the row for coolers that leak badly. The flyer used the row for coolers that hardly leak. Both quoted it correctly. Nobody has ever tested hers.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nIf the report were published here, its page would say where it came from, and a short code made from its exact contents would let Georgina and her clerk check that they were reading the same one. It would say nothing about which row fits her store. We have designed a way for a claim to show whether others have reviewed or disputed it, and readers cannot use it yet. How much her own coolers leak is something only a test in her shop can tell her.\n\n### What we have not worked out\n\nBoth claims pass the usual check, because the source says what they say it says. How could a claim carry the assumption it leans on, so that a viewer meets it before the conclusion? And if Georgina does have her coolers tested, the number ought to reach the next shopkeeper too. We have no place for it.",
   "contentFormat": "markdown",
   "tags": [
     "governance",
@@ -23,32 +23,38 @@
     "gem_id": "MSf7QuXhlPPBepxvpCcy",
     "node_type": "video",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "researcher",
+      "policy_maker"
+    ],
+    "operates_at_layers": [
+      "workplace_organizational",
+      "provincial_state"
+    ],
     "publisher": "YouTube",
     "epic_relationships": {
       "governance": {
-        "inspiration": "[How Climate Town inspires the governance epic]",
+        "inspiration": "It explores climate change through comedy, and a joke about a policy can reach far more people than the evidence it came from, which leaves each viewer to find the way back.",
         "parallel_work": []
       }
     },
     "originalContentType": "video"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Climate Town",
     "ogDescription": "Rollie Williams and a ragtag team of climate communicators, creatives and comedians are here to examine climate change in a way that doesn’t make you want to eat a cyanide pill. Get informed about the",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/governance-video-climate-town-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/video.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Climate Town - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "VideoObject",
     "@id": "https://elohim-protocol.org/content/governance-video-climate-town-readme",
     "identifier": "did:web:elohim.host:content:governance:video:climate-town:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Climate Town",
     "description": "Rollie Williams and a ragtag team of climate communicators, creatives and comedians are here to examine climate change in a way that doesn’t make you want to eat a cyanide pill. Get informed about the climate crisis before the weather does it for you.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

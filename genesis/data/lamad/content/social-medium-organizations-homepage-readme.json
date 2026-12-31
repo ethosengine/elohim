@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:social-medium:organizations:homepage:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Homepage - Kleros",
   "description": "The blockchain dispute resolution layer. Fast, open and affordable justice for all.",
-  "content": "---\nnode_type: organization\norg_id: homepage\nname: \"Homepage\"\nurl: \"https://kleros.io/\"\ngem_id: \"qXACAjJWFb1wbnNsAqmS\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: []\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How Homepage inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Homepage\n\n## Description\n\nThe blockchain dispute resolution layer. Fast, open and affordable justice for all.\n\n**Publisher:** Kleros\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how Homepage relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://kleros.io/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Kleros\n\n[Open the saved source](<https://kleros.io/>) \u00b7 Primary reading list **Social Medium**\n\n**Publisher** Kleros\n\n### Reading question\n\nHow could a participant challenge the result of an online dispute?\n\n### Saved source excerpt\n\n> The blockchain dispute resolution layer. Fast, open and affordable justice for all.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nDan sells a guitar to a stranger in an online swap group, and it arrives with a cracked neck. His photograph shows it whole before he packed it. Hers shows it broken when she opened the box. Three volunteers read both sides and say Dan must give the money back. He asks for another look, which the group's rules allow, and three different volunteers say he may keep it. Nobody has learned anything new in between. Now the buyer asks for another look of her own. She wants to know why his second try should count for more than hers. As far as anyone can tell, both photographs are honest.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nA person signed in here can question a group or something it published, say what they saw, and ask for a remedy. The complaint gets its own page. A date for an answer is stored with it, but that page does not show it and nobody is made to answer. There is no screen for writing an answer, or for asking for a second look. Behind the scenes, a second look would be filed under the name of whoever complained first, even if the other side had asked for it.\n\n### What we have not worked out\n\nThe second three saw what the first three saw and decided the other way. What should a group need before it looks again: a new fact, or a fault in how the first look was done? And when two honest accounts cannot both be right about who pays, could the group share the loss instead of choosing a loser?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,37 @@
     "gem_id": "qXACAjJWFb1wbnNsAqmS",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "community_moderator"
+    ],
+    "operates_at_layers": [
+      "affinity_network",
+      "municipality"
+    ],
     "publisher": "Kleros",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How Homepage inspires the social_medium epic]",
+        "inspiration": "It offers to settle disputes online, and people who quarrel in a shared space need to know what they can do when the settlement itself looks wrong.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Homepage - Kleros",
     "ogDescription": "The blockchain dispute resolution layer. Fast, open and affordable justice for all.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-organizations-homepage-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Homepage - Kleros - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/social-medium-organizations-homepage-readme",
     "identifier": "did:web:elohim.host:content:social-medium:organizations:homepage:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Homepage - Kleros",
     "description": "The blockchain dispute resolution layer. Fast, open and affordable justice for all.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

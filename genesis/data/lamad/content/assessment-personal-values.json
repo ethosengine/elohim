@@ -770,9 +770,7 @@
     "reflection",
     "value-scanner"
   ],
-  "relatedNodeIds": [
-    "value-scanner-journey"
-  ],
+  "relatedNodeIds": [],
   "metadata": {
     "assessmentType": "discovery",
     "domain": "values",

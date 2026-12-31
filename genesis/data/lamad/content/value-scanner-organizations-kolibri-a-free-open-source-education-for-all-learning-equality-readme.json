@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:kolibri-a-free-open-source-education-for-all-learning-equality:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Kolibri : A Free, Open Source Education for All | Learning Equality",
   "description": "[Description to be added]",
-  "content": "---\nnode_type: organization\norg_id: kolibri_a_free_open_source_education_for_all_learning_equality\nname: \"Kolibri : A Free, Open Source Education for All | Learning Equality\"\nurl: \"https://learningequality.org/kolibri/\"\ngem_id: \"tpPaBPtMslwRwxyXKL2q\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [social_medium]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Kolibri : A Free, Open Source Education for All | Learning Equality inspires the value_scanner epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Kolibri : A Free, Open Source Education for All | Learning Equality inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Kolibri : A Free, Open Source Education for All | Learning Equality\n\n## Description\n\n[Description to be added]\n\n**Publisher:** Toggle navigation About Us Learning Equality Core Values Team Board of Directors Supporters and Friends Press Jobs Kolibri About Download Demo Documentation Hardware Grant Kolibri Content Library Catalog Community Help translate\nRead our blog\nSubscribe to newsletter\nJoin the forums\nShare your story\nFAQ & Contact Us Donate KA Lite\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Kolibri : A Free, Open Source Education for All | Learning Equality relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: social_medium\n\n[How Kolibri : A Free, Open Source Education for All | Learning Equality also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://learningequality.org/kolibri/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Kolibri : A Free, Open Source Education for All | Learning Equality\n\n[Open the saved source](<https://learningequality.org/kolibri/>) \u00b7 Primary reading list **Value Scanner** \u00b7 Also listed under Social Medium\n\n### Reading question\n\nWhat could a learner still do when the household loses its connection?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nA storm takes out the internet on a Monday. It hardly matters at first, because Tommy's school has put every lesson on the tablets. By Wednesday one of his students has reached the end of fractions at her grandmother's kitchen table, and she has got the last eight questions wrong in the same way. The tablet marks each one and shows her the same worked example. Tommy would see the trouble in a minute, and he is on the far side of a flooded road. Her grandmother never learned fractions at school, but she has cut quilts all her life. The next unit builds on this one. The girl can go on, or she can stop and wait.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nKolibri's own page says it is designed for teaching and learning without the internet, so a family in this position should look there before here. Our lessons are kept on more than one machine, which means a lesson survives when one of them stops, but reading it takes a connection. We have designed lessons that stay on a person's own device, with a plain notice for any that are missing. That is not built. Even then, somebody would have to notice that her eight mistakes are one mistake.\n\n### What we have not worked out\n\nThe lessons reached that kitchen without a connection, and the teacher could not. What could a lesson carry for the person sitting beside the learner, who may know the thing by hand and not by name? And when the connection comes back, what should Tommy see of those days, so that he can help without the girl feeling watched?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -27,36 +27,42 @@
     "gem_id": "tpPaBPtMslwRwxyXKL2q",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "student",
+      "grandparent"
+    ],
+    "operates_at_layers": [
+      "family",
+      "educational"
+    ],
     "publisher": "Toggle navigation About Us Learning Equality Core Values Team Board of Directors Supporters and Friends Press Jobs Kolibri About Download Demo Documentation Hardware Grant Kolibri Content Library Catalog Community Help translate",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Kolibri : A Free, Open Source Education for All | Learning Equality inspires the value_scanner epic]",
+        "inspiration": "It offers free, open source education, and a household can only count on free lessons if they are still there when the connection is gone.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Kolibri : A Free, Open Source Education for All | Learning Equality inspires the social_medium epic]",
+        "inspiration": "Learning often depends on asking other people, so it matters what is left to a learner when nobody else can be reached.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Kolibri : A Free, Open Source Education for All | Learning Equality",
     "ogDescription": "[Description to be added]",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-kolibri-a-free-open-source-education-for-all-learning-equality-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Kolibri : A Free, Open Source Education for All | Learning Equality - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-kolibri-a-free-open-source-education-for-all-learning-equality-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:kolibri-a-free-open-source-education-for-all-learning-equality:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Kolibri : A Free, Open Source Education for All | Learning Equality",
     "description": "[Description to be added]",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -414,11 +414,11 @@
     "personalization"
   ],
   "relatedNodeIds": [
-    "governance",
-    "value_scanner",
-    "public_observer",
-    "autonomous_entity",
-    "social_medium"
+    "governance-epic",
+    "value-scanner-epic",
+    "public-observer-epic",
+    "autonomous-entity-epic",
+    "social-medium-epic"
   ],
   "metadata": {
     "assessmentType": "discovery",

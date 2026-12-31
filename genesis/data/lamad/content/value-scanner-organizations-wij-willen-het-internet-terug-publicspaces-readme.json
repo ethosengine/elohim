@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:value-scanner:organizations:wij-willen-het-internet-terug-publicspaces:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Wij willen het internet terug - PublicSpaces",
   "description": "Door PublicSpaces zijn in 2026 zijn alle privacy officers en CTO’s van publieke organisaties in Nederland op de hoogte van alternatieve digitale instrumenten gebaseerd op publieke waarden.",
-  "content": "---\nnode_type: organization\norg_id: wij_willen_het_internet_terug_publicspaces\nname: \"Wij willen het internet terug - PublicSpaces\"\nurl: \"https://publicspaces.net\"\ngem_id: \"mYqU9xQNRJ8EzaeXt70P\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: value_scanner\nrelated_epics: [public_observer, social_medium]\n\nepic_relationships:\n  value_scanner:\n    inspiration: \"[How Wij willen het internet terug - PublicSpaces inspires the value_scanner epic]\"\n    parallel_work: []\n  public_observer:\n    inspiration: \"[How Wij willen het internet terug - PublicSpaces inspires the public_observer epic]\"\n    parallel_work: []\n  social_medium:\n    inspiration: \"[How Wij willen het internet terug - PublicSpaces inspires the social_medium epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Wij willen het internet terug - PublicSpaces\n\n## Description\n\nDoor PublicSpaces zijn in 2026 zijn alle privacy officers en CTO’s van publieke organisaties in Nederland op de hoogte van alternatieve digitale instrumenten gebaseerd op publieke waarden.\n\n**Publisher:** PublicSpaces\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: value_scanner\n\n[Detailed explanation of how Wij willen het internet terug - PublicSpaces relates to and inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: public_observer\n\n[How Wij willen het internet terug - PublicSpaces also inspires the public_observer epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n### Related Epic: social_medium\n\n[How Wij willen het internet terug - PublicSpaces also inspires the social_medium epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://publicspaces.net\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `value_scanner` - Primary focus and location\n- `public_observer` - [Connection description]\n- `social_medium` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Wij willen het internet terug - PublicSpaces\n\n[Open the saved source](<https://publicspaces.net>) · Primary reading list **Value Scanner** · Also listed under Public Observer, Social Medium\n\n**Publisher** PublicSpaces\n\nThe title is Dutch for \"We want the internet back.\" The text saved with this page set a goal for 2026: to make privacy officers and technology leaders in Dutch public organizations aware of alternative digital tools grounded in public values.\n\n### Reading question\n\nWhat choices should a household retain when it depends on a public digital service?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nMaria's family pays a reduced price at the public clinic in Tech Valley, and each spring they prove again that they qualify. This year the clinic's website offers two ways. She can tick a box, and the clinic will ask her employer, her bank and her son's school, and be finished in a day. Or she can bring the papers herself, which takes six weeks. Her son's inhaler runs out in two. Both ways are explained clearly, in Spanish. The tick also covers next year and the year after, unless she remembers to come back and remove it. She thinks about who opens the mail at her son's school.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nPublic pages here can be read without an account. A person can download a file with their profile and account details, though not the things they wrote, and can close an account that we host. Those are choices about leaving. Maria wants to stay, on terms she can live with, and we have little for that. Our page for seeing which outside apps may use an account, and taking that back, says it is not built yet.\n\n### What we have not worked out\n\nBoth ways are open to her, and one of them takes six weeks. How slow may the careful way be before it stops being a choice? And should a yes given in a hurry run out by itself, so that the clinic must ask again on a day when nobody is waiting for medicine?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -29,40 +29,46 @@
     "gem_id": "mYqU9xQNRJ8EzaeXt70P",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "parent",
+      "vulnerable_temporary"
+    ],
+    "operates_at_layers": [
+      "neighborhood",
+      "family"
+    ],
     "publisher": "PublicSpaces",
     "epic_relationships": {
       "value_scanner": {
-        "inspiration": "[How Wij willen het internet terug - PublicSpaces inspires the value_scanner epic]",
+        "inspiration": "It wants Dutch public organizations to know about digital tools grounded in public values, and a household feels the lack of such values when a service it needs makes one choice far easier than the other.",
         "parallel_work": []
       },
       "public_observer": {
-        "inspiration": "[How Wij willen het internet terug - PublicSpaces inspires the public_observer epic]",
+        "inspiration": "Its attention to the tools that public organizations use raises the question of who watches what those tools ask of the people who need them.",
         "parallel_work": []
       },
       "social_medium": {
-        "inspiration": "[How Wij willen het internet terug - PublicSpaces inspires the social_medium epic]",
+        "inspiration": "A public service that moves online also decides how people must be reached, which is a choice about how they are spoken to.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Wij willen het internet terug - PublicSpaces",
     "ogDescription": "Door PublicSpaces zijn in 2026 zijn alle privacy officers en CTO’s van publieke organisaties in Nederland op de hoogte van alternatieve digitale instrumenten gebaseerd op publieke waarden.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/value-scanner-organizations-wij-willen-het-internet-terug-publicspaces-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Wij willen het internet terug - PublicSpaces - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/value-scanner-organizations-wij-willen-het-internet-terug-publicspaces-readme",
     "identifier": "did:web:elohim.host:content:value-scanner:organizations:wij-willen-het-internet-terug-publicspaces:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Wij willen het internet terug - PublicSpaces",
     "description": "Door PublicSpaces zijn in 2026 zijn alle privacy officers en CTO’s van publieke organisaties in Nederland op de hoogte van alternatieve digitale instrumenten gebaseerd op publieke waarden.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

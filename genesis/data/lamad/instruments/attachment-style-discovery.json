@@ -15,7 +15,7 @@
       "description": "Worry about abandonment and need for reassurance in relationships",
       "dimension": "attachment",
       "color": "#EF4444",
-      "icon": "\ud83d\udcad"
+      "icon": "request"
     },
     {
       "id": "avoidance",
@@ -23,7 +23,7 @@
       "description": "Discomfort with closeness and reluctance to depend on others",
       "dimension": "attachment",
       "color": "#6366F1",
-      "icon": "\ud83d\udee1\ufe0f"
+      "icon": "private"
     }
   ],
   "resultTypes": [

@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:public-observer:organizations:democracy-earth-foundation:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "Democracy Earth Foundation",
   "description": "Tools for a borderless democracy. For everyone, anywhere.",
-  "content": "---\nnode_type: organization\norg_id: democracy_earth_foundation\nname: \"Democracy Earth Foundation\"\nurl: \"https://democracy.earth\"\ngem_id: \"EiM1d9QbQvi6jhfErR6L\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: public_observer\nrelated_epics: []\n\nepic_relationships:\n  public_observer:\n    inspiration: \"[How Democracy Earth Foundation inspires the public_observer epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# Democracy Earth Foundation\n\n## Description\n\nTools for a borderless democracy. For everyone, anywhere.\n\n**Publisher:** democracy.earth\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: public_observer\n\n[Detailed explanation of how Democracy Earth Foundation relates to and inspires the public_observer epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://democracy.earth\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `public_observer` - Primary focus and location\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# Democracy Earth Foundation\n\n[Open the saved source](<https://democracy.earth>) \u00b7 Primary reading list **Public Observer**\n\n**Publisher** democracy.earth\n\n### Reading question\n\nHow would an observer verify a vote while protecting the voter?\n\n### Saved source excerpt\n\n> Tools for a borderless democracy. For everyone, anywhere.\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nThe teachers at one school in Valley Town vote on whether to walk out. Tommy, who speaks for the building in the union, is asked to watch the count. The slips come out of a shoebox: fourteen for, nine against. He counts them twice and gets the same answer. That evening a colleague stops him in the parking lot. She voted against. She and nine others have compared notes, so there should be at least ten. If she says that aloud, ten people have told the whole school how they voted. If Tommy keeps quiet, he has vouched for a count he no longer believes.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nNothing here is ready for this vote, and no page can take one yet. Our software can show a result without names. But the computer that keeps the votes still knows who cast each one, and leaving off the names does not yet hide a voter from someone determined to find out. A voter gets no receipt. We cannot yet stop one person from voting under several accounts. Tommy would do better with paper, a box opened in front of everyone, and two counters who want opposite results.\n\n### What we have not worked out\n\nCould a voter check that her own ballot was counted, using something that would be worthless to anyone pressing her to prove how she voted? And if the check fails, how could she report it without giving up the secret it was protecting?",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -23,32 +23,37 @@
     "gem_id": "EiM1d9QbQvi6jhfErR6L",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "teacher",
+      "citizen"
+    ],
+    "operates_at_layers": [
+      "educational"
+    ],
     "publisher": "democracy.earth",
     "epic_relationships": {
       "public_observer": {
-        "inspiration": "[How Democracy Earth Foundation inspires the public_observer epic]",
+        "inspiration": "It offers tools for a borderless democracy, and any such tool has to let a stranger check the count without learning how anyone voted.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "Democracy Earth Foundation",
     "ogDescription": "Tools for a borderless democracy. For everyone, anywhere.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/public-observer-organizations-democracy-earth-foundation-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "Democracy Earth Foundation - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/public-observer-organizations-democracy-earth-foundation-readme",
     "identifier": "did:web:elohim.host:content:public-observer:organizations:democracy-earth-foundation:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "Democracy Earth Foundation",
     "description": "Tools for a borderless democracy. For everyone, anywhere.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

@@ -23,8 +23,7 @@
   ],
   "sourcePath": "/projects/elohim/data/content/elohim-protocol/governance/policy_maker/scenarios/nation_state.feature",
   "relatedNodeIds": [
-    "feature-governance-policy-maker-nation-state",
-    "source-governance-policy-maker-nation-state"
+    "feature-governance-policy-maker-scenarios-nation-state"
   ],
   "metadata": {
     "category": "scenario",

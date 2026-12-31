@@ -3,9 +3,9 @@
   "did": "did:web:elohim.host:content:social-medium:organizations:pubhubs:readme",
   "contentType": "collective",
   "activityPubType": "Organization",
-  "title": "Epic relationships (NO DUPLICATION NEEDED)",
+  "title": "PubHubs",
   "description": "PubHubs - Sociaal platform gebaseerd op publieke waarden.",
-  "content": "---\nnode_type: organization\norg_id: pubhubs\nname: \"PubHubs\"\nurl: \"https://pubhubs.net/en/\"\ngem_id: \"HmXDGeFchnjIRbRWjkDs\"\n\n# Epic relationships (NO DUPLICATION NEEDED)\nprimary_epic: social_medium\nrelated_epics: [value_scanner, governance]\n\nepic_relationships:\n  social_medium:\n    inspiration: \"[How PubHubs inspires the social_medium epic]\"\n    parallel_work: []\n  value_scanner:\n    inspiration: \"[How PubHubs inspires the value_scanner epic]\"\n    parallel_work: []\n  governance:\n    inspiration: \"[How PubHubs inspires the governance epic]\"\n    parallel_work: []\n\n# What they demonstrate\ndemonstrates_principles: []\n\n# Who they inspire (across ALL epics)\ninspires_users: []\n\n# Where they operate\noperates_at_layers: []\n\n# Graph relationships (automatically generated from above)\nedge_types:\n  - inspires_epic\n  - demonstrates_principle\n  - aligns_with_user\n  - operates_at_layer\n---\n\n# PubHubs\n\n## Description\n\nPubHubs - Sociaal platform gebaseerd op publieke waarden.\n\n**Publisher:** N/A\n\n## Vision Alignment\n\nHow this organization's work aligns with the Elohim Protocol vision:\n\n- [Alignment point 1 - to be filled in]\n- [Alignment point 2 - to be filled in]\n\n## Multi-Epic Inspiration\n\n### Primary Epic: social_medium\n\n[Detailed explanation of how PubHubs relates to and inspires the social_medium epic]\n\n**Parallel Work:**\n- [What they're doing that parallels this epic]\n\n### Related Epic: value_scanner\n\n[How PubHubs also inspires the value_scanner epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n### Related Epic: governance\n\n[How PubHubs also inspires the governance epic]\n\n**Parallel Work:**\n- [What relates to this epic]\n\n## Demonstrations of Principles\n\n### [Principle 1]\nHow this organization demonstrates this principle in practice\n\n### [Principle 2]  \nHow this organization demonstrates this principle in practice\n\n## Key Resources\n\n- **Website:** https://pubhubs.net/en/\n- **Key reading:** [Links to important content]\n- **People:** [Key figures]\n\n## Graph Connections\n\n### Inspires Epics\n- `social_medium` - Primary focus and location\n- `value_scanner` - [Connection description]\n- `governance` - [Connection description]\n\n### Inspires Users\n- `[epic:user_type]` - [how/why]\n\n### Demonstrates Principles\n- `[principle_name]` - [how they demonstrate it]\n\n### Operates At Layers\n- `[layer_name]` - [what they do at this layer]\n",
+  "content": "# PubHubs\n\n[Open the saved source](<https://pubhubs.net/en/>) \u00b7 Primary reading list **Social Medium** \u00b7 Also listed under Value Scanner, Governance\n\nPubHubs is described, in Dutch, as a social platform built around public values.\n\n### Reading question\n\nWhat would people expect to stay private when they move between groups?\n\n### Suppose\n\n*We made this scene up. It does not come from the source.*\n\nRonald has spent two years in an online group for people who fled the same war. He trained as an engineer, and there he is known as the one who checks the numbers twice. Now he joins a group of working engineers in Metro City. To them he is a stranger with a foreign degree that nobody has recognized yet. He would like the two years to count. He would also like, for one evening, to be an engineer before he is a refugee. The organizer means well, and asks whether anyone here can vouch for him.\n\n### What would help today\n\n*\"We\" are the people writing the Elohim Protocol, unfinished software for learning, sharing and deciding things together. \"Here\" means in that software.*\n\nRonald would have one name here and one card with his own words about himself, and the same card would stand in the member list of every group he joined. We cannot yet promise that a list meant for one group's members is seen only by them. He has no way to show one group that another trusted him. Whatever he wrote on the card for the engineers, the first group could read too.\n\n### What we have not worked out\n\nCould one group say of someone, \"We have found him careful,\" in a way that another group can check, without revealing which group is speaking? If the listeners cannot know who is vouching, we do not know what would make the words worth anything to them.",
   "contentFormat": "markdown",
   "tags": [
     "organization",
@@ -29,40 +29,46 @@
     "gem_id": "HmXDGeFchnjIRbRWjkDs",
     "node_type": "organization",
     "demonstrates_principles": [],
-    "inspires_users": [],
-    "operates_at_layers": [],
+    "inspires_users": [
+      "refugee",
+      "community_moderator"
+    ],
+    "operates_at_layers": [
+      "affinity_network",
+      "municipality"
+    ],
     "publisher": "N/A",
     "epic_relationships": {
       "social_medium": {
-        "inspiration": "[How PubHubs inspires the social_medium epic]",
+        "inspiration": "It describes a social platform built around public values, and people who belong to several groups there would need to know what each group learns about them.",
         "parallel_work": []
       },
       "value_scanner": {
-        "inspiration": "[How PubHubs inspires the value_scanner epic]",
+        "inspiration": "The years someone has spent helping one group have worth that a second group cannot see, and showing it can reveal more than the person meant to.",
         "parallel_work": []
       },
       "governance": {
-        "inspiration": "[How PubHubs inspires the governance epic]",
+        "inspiration": "When a person belongs to several groups, someone has to decide which facts each group may ask for and which it may pass on.",
         "parallel_work": []
       }
     },
     "originalContentType": "organization"
   },
   "openGraphMetadata": {
-    "ogTitle": "Epic relationships (NO DUPLICATION NEEDED)",
+    "ogTitle": "PubHubs",
     "ogDescription": "PubHubs - Sociaal platform gebaseerd op publieke waarden.",
     "ogType": "website",
     "ogUrl": "https://elohim-protocol.org/content/social-medium-organizations-pubhubs-readme",
     "ogSiteName": "Elohim Protocol - Lamad Learning Platform",
     "ogImage": "https://elohim-protocol.org/assets/images/og-defaults/organization.jpg",
-    "ogImageAlt": "Epic relationships (NO DUPLICATION NEEDED) - Elohim Protocol"
+    "ogImageAlt": "PubHubs - Elohim Protocol"
   },
   "linkedData": {
     "@context": "https://schema.org/",
     "@type": "Organization",
     "@id": "https://elohim-protocol.org/content/social-medium-organizations-pubhubs-readme",
     "identifier": "did:web:elohim.host:content:social-medium:organizations:pubhubs:readme",
-    "name": "Epic relationships (NO DUPLICATION NEEDED)",
+    "name": "PubHubs",
     "description": "PubHubs - Sociaal platform gebaseerd op publieke waarden.",
     "dateCreated": "2025-11-22T01:43:14Z",
     "dateModified": "2025-11-22T01:43:14Z",

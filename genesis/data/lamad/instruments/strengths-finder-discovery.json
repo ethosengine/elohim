@@ -15,7 +15,7 @@
       "description": "Finding new ways to look at things, imagination and independent thinking",
       "dimension": "character-strengths",
       "color": "#F59E0B",
-      "icon": "\ud83c\udfa8"
+      "icon": "insight"
     },
     {
       "id": "curiosity",
@@ -23,7 +23,7 @@
       "description": "Being curious about the world, seeking new experiences and knowledge",
       "dimension": "character-strengths",
       "color": "#3B82F6",
-      "icon": "\ud83d\udd0d"
+      "icon": "learning"
     },
     {
       "id": "fairness",
@@ -31,7 +31,7 @@
       "description": "Treating all people fairly, giving everyone a chance",
       "dimension": "character-strengths",
       "color": "#8B5CF6",
-      "icon": "\u2696\ufe0f"
+      "icon": "governance"
     },
     {
       "id": "kindness",
@@ -39,7 +39,7 @@
       "description": "Being generous and helpful to others, showing compassion",
       "dimension": "character-strengths",
       "color": "#EC4899",
-      "icon": "\ud83d\udc9d"
+      "icon": "care"
     },
     {
       "id": "perseverance",
@@ -47,7 +47,7 @@
       "description": "Finishing what you start, persistence through challenges",
       "dimension": "character-strengths",
       "color": "#10B981",
-      "icon": "\ud83c\udfd4\ufe0f"
+      "icon": "path"
     },
     {
       "id": "hope",
@@ -55,7 +55,7 @@
       "description": "Finding the positive in difficult situations, optimism about the future",
       "dimension": "character-strengths",
       "color": "#06B6D4",
-      "icon": "\ud83c\udf1f"
+      "icon": "stewardship"
     }
   ],
   "resultTypes": [
