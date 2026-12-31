@@ -149,6 +149,31 @@ describe('DoorwayClient bearer authentication', () => {
     expect(putCall?.headers['Authorization']).toBe('Bearer shared-jwt');
   });
 
+  it('sends the configured apiKey as X-API-Key when no JWT is held', async () => {
+    const { impl, calls } = mockFetch({ '/admin/seed/blob': () => jsonResponse({}) });
+    globalThis.fetch = impl as unknown as typeof fetch;
+
+    const client = new DoorwayClient({ baseUrl: 'http://localhost:8888', apiKey: 'operator-key' });
+    await client.pushBlob(DATA_CID, DATA, META);
+
+    const putCall = calls.find((c) => c.url.endsWith('/admin/seed/blob'));
+    expect(putCall?.headers['X-API-Key']).toBe('operator-key');
+    expect(putCall?.headers['Authorization']).toBe('Bearer operator-key');
+  });
+
+  it('sends the JWT and no X-API-Key when a JWT is held', async () => {
+    const { impl, calls } = mockFetch({ '/admin/seed/blob': () => jsonResponse({}) });
+    globalThis.fetch = impl as unknown as typeof fetch;
+
+    const client = new DoorwayClient({ baseUrl: 'http://localhost:8888', apiKey: 'operator-key' });
+    client.setBearerToken('shared-jwt');
+    await client.pushBlob(DATA_CID, DATA, META);
+
+    const putCall = calls.find((c) => c.url.endsWith('/admin/seed/blob'));
+    expect(putCall?.headers['Authorization']).toBe('Bearer shared-jwt');
+    expect(putCall?.headers['X-API-Key']).toBeUndefined();
+  });
+
   it('login() throws an actionable error naming the env vars on 401', async () => {
     const { impl } = mockFetch({
       '/auth/login': () => new Response('invalid credentials', { status: 401 }),

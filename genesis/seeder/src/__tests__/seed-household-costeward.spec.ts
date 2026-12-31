@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   activationDecision,
   buildCoStewardCommitmentBody,
   distributionLadderRung,
+  seedConsentPin,
   stewardAgentKeysByHousehold,
   DEFAULT_COMMONS_EPR_ID,
   DEFAULT_CO_STEWARD_HUMAN_ID,
@@ -130,5 +131,26 @@ describe('activationDecision', () => {
     expect(activationDecision('')).toBe('activate');
     expect(activationDecision(null)).toBe('missing');
     expect(activationDecision(undefined)).toBe('missing');
+  });
+});
+
+describe('seedConsentPin', () => {
+  it('sends the operator key on the pin write', async () => {
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify({ id: 1 }), { status: 201 })
+        : new Response(JSON.stringify({ pins: [] }), { status: 200 }),
+    );
+
+    const result = await seedConsentPin({
+      storageUrl: 'http://localhost:8090',
+      contentId: DEFAULT_COMMONS_EPR_ID,
+      apiKey: 'operator-key',
+      fetchImpl,
+    });
+
+    expect(result.status).toBe('created');
+    const post = fetchImpl.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect((post?.[1]?.headers as Record<string, string>)['X-Api-Key']).toBe('operator-key');
   });
 });

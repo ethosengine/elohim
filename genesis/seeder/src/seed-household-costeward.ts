@@ -411,6 +411,7 @@ export interface ConsentPinLegResult {
 export async function seedConsentPin(opts: {
   storageUrl: string;
   contentId: string;
+  apiKey?: string;
   fetchImpl?: typeof fetch;
 }): Promise<ConsentPinLegResult> {
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -440,7 +441,10 @@ export async function seedConsentPin(opts: {
 
   const created = await fetchImpl(`${base}/api/v1/pins`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(opts.apiKey ? { 'X-Api-Key': opts.apiKey } : {}),
+    },
     body: JSON.stringify({ headRef: opts.contentId, kind: 'item', provide: true }),
     signal: AbortSignal.timeout(15_000),
   });
@@ -788,7 +792,7 @@ if (isMain) {
     );
   }
   try {
-    const pinResult = await seedConsentPin({ storageUrl: pinStorageUrl, contentId });
+    const pinResult = await seedConsentPin({ storageUrl: pinStorageUrl, contentId, apiKey });
     const pinMark =
       pinResult.status === 'failed' ? 'X' : pinResult.status === 'already-pinned' ? '=' : '+';
     console.log(`  [${pinMark}] ${pinStorageUrl} ${pinResult.status} — ${pinResult.detail}`);
@@ -888,12 +892,13 @@ if (isMain) {
   console.log("\n-- leg 3: co-steward commons capacity pledge (ch09 bytes) --");
   // Fail-soft by construction (see seedCapacityPledge): a storage build that
   // predates the ratios endpoint is a valid deployment state, not an error.
+  // A refused operator key is one, and counts as a blocked leg.
   // Both nodes pledge: the provider is injected server-side from the receiving
   // node's OWN conductor cell, so a pledge posted to A names matthew and one
   // posted to B names jessica — two households' byte budgets, and a
   // totalPledgedBytes that is non-zero on either doorway's card.
-  await seedCapacityPledge(clientA);
-  await seedCapacityPledge(clientB);
+  if ((await seedCapacityPledge(clientA)) === 'refused') partial += 1;
+  if ((await seedCapacityPledge(clientB)) === 'refused') partial += 1;
 
   // --- Measure ---------------------------------------------------------------
   console.log('\n-- measure --');

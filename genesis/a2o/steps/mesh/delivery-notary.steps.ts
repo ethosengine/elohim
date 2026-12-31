@@ -102,6 +102,7 @@ import { fileURLToPath } from 'node:url';
 
 import { Given, When, Then } from '@cucumber/cucumber';
 
+import { adminBootstrapKey } from '../../src/framework/api/admin-bootstrap.js';
 import {
   getRaw,
   postRaw,
@@ -885,15 +886,15 @@ When(
     const adoptingDoorway = this.getDoorway('elohim.host');
     const declared = await probeDeclaredHead(declaringDoorway.url, contentId);
     // DESTRUCTIVE — declares a cross-root canonical head on elohim.host.
+    const operatorKey = adminBootstrapKey();
     const resp = await postRaw(
       `${adoptingDoorway.url}/db/content/${encodeURIComponent(contentId)}/canonical-head`,
-      { headActionHash: declared.headActionHash }
+      { headActionHash: declared.headActionHash },
+      operatorKey ? { 'X-API-Key': operatorKey } : {}
     );
-    if (resp.status === 401 || resp.status === 403) {
-      // Gap: this suite carries no steward/admin credential for the notary
-      // cross-root canonical-head declare route (`.auth_required()`) — same
-      // auth-gated-mutation discipline as steps/doorway/native-epr-projection
-      // .steps.ts's re-grant step.
+    if ((resp.status === 401 || resp.status === 403) && !operatorKey) {
+      // The route needs the operator's key and this run holds none. With a key,
+      // a refusal falls through to the assertion below and fails.
       return 'pending';
     }
     assert.ok(

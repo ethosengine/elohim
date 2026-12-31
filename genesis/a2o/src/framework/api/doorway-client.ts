@@ -13,6 +13,8 @@
 import { DoorwaySessionClient, InMemorySessionTokenStore } from '@elohim/identity/core';
 import { request } from 'undici';
 
+import { adminBootstrapKey } from './admin-bootstrap.js';
+
 import type {
   AccountResponse,
   AuthResponse,
@@ -650,7 +652,11 @@ export class DoorwayClient {
 
   /** `GET /admin/hosted-users` — rows that hold a cell on a pool conductor. */
   async adminListHostedUsers(): Promise<AdminHostedUsersResponse> {
-    return this.get<AdminHostedUsersResponse>('/admin/hosted-users');
+    const key = adminBootstrapKey();
+    return this.get<AdminHostedUsersResponse>(
+      '/admin/hosted-users',
+      key ? { 'x-api-key': key } : {}
+    );
   }
 
   /**
@@ -693,10 +699,10 @@ export class DoorwayClient {
 
   // -- HTTP helpers ---------------------------------------------------------
 
-  private async get<T>(path: string): Promise<T> {
+  private async get<T>(path: string, extra: Record<string, string> = {}): Promise<T> {
     const { statusCode, body } = await request(`${this.baseUrl}${path}`, {
       method: 'GET',
-      headers: this.headers(),
+      headers: { ...this.headers(), ...extra },
     });
     const text = await body.text();
     if (statusCode < 200 || statusCode >= 300) {

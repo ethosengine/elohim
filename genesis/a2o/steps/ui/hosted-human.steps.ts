@@ -6,6 +6,7 @@ import { After, Given, Then, When } from '@cucumber/cucumber';
 
 import { request } from 'undici';
 
+import { adminBootstrapKey } from '../../src/framework/api/admin-bootstrap.js';
 import { BrowserDevice } from '../../src/framework/devices/browser-device.js';
 import { PlaywrightDevice, type PWPage } from '../../src/framework/devices/playwright-device.js';
 import {
@@ -141,10 +142,13 @@ function withoutTrailingSlash(value: string): string {
 }
 
 async function api(url: string, token: string, method = 'GET', body?: Json): Promise<Attempt> {
+  // Operator routes take the doorway's own key; a login token covers the rest.
+  const operatorKey = new URL(url).pathname.startsWith('/admin/') ? adminBootstrapKey() : undefined;
   const response = await request(url, {
     method,
     headers: {
       authorization: `Bearer ${token}`,
+      ...(operatorKey ? { 'x-api-key': operatorKey } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),

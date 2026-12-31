@@ -938,6 +938,17 @@ describe('seedCapacityPledge (offline, injected mock client)', () => {
     expect(createCapacityPledge).toHaveBeenCalledTimes(1);
   });
 
+  it.each([401, 403])('POST HTTP %i: reports the pledge as refused', async (status) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = {
+      getCapacityRatios: vi.fn(async () => new Response(JSON.stringify(RATIOS), { status: 200 })),
+      createCapacityPledge: vi.fn(async () => new Response('', { status })),
+    } as unknown as CommitmentClient;
+
+    await expect(seedCapacityPledge(client)).resolves.toBe('refused');
+  });
+
   it('POST throws (network error): logs and does not throw', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});

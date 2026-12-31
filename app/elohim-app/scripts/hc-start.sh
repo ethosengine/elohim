@@ -1078,7 +1078,13 @@ else
         fi
     fi
 
-    DOORWAY_ENV=()
+    # Both postures hold an operator key: the seed writes to operator routes.
+    # It grants nothing to a caller that does not present it.
+    if [ ! -s "$ADMIN_KEY_FILE" ]; then
+        head -c 32 /dev/urandom | base64 | tr -d '\n' > "$ADMIN_KEY_FILE"
+        chmod 600 "$ADMIN_KEY_FILE"
+    fi
+    DOORWAY_ENV=("API_KEY_ADMIN=$(cat "$ADMIN_KEY_FILE")")
     if [ "$DOORWAY_POSTURE" = "secure" ]; then
         # mongod must be listening BEFORE the doorway boots: the projection
         # archive is bound at startup and a doorway that boots archive-less
@@ -1105,16 +1111,11 @@ else
             chmod 600 "$JWT_SECRET_FILE"
             echo "   🔑 Generated this workspace's doorway JWT secret"
         fi
-        if [ ! -s "$ADMIN_KEY_FILE" ]; then
-            head -c 32 /dev/urandom | base64 | tr -d '\n' > "$ADMIN_KEY_FILE"
-            chmod 600 "$ADMIN_KEY_FILE"
-        fi
 
         DOORWAY_ENV+=(
             "MONGODB_URI=mongodb://127.0.0.1:$MONGO_PORT"
             "MONGODB_DB=doorway-dev"
             "JWT_SECRET=$(cat "$JWT_SECRET_FILE")"
-            "API_KEY_ADMIN=$(cat "$ADMIN_KEY_FILE")"
             "HAPP_BUNDLE_PATH=$DOORWAY_HAPP_PATH"
             "DOORWAY_ID=${DOORWAY_ID:-workspace-local}"
         )
@@ -1164,8 +1165,12 @@ if [ "$RUN_SEED" = true ]; then
     echo "│ Step 4: Seeding content ($SEED_LIMIT items)                   │"
     echo "└──────────────────────────────────────────────────────────────┘"
 
+    # This workspace's doorway operator key; without the file, the caller's own.
+    SEED_API_KEY="$(cat "$ADMIN_KEY_FILE" 2>/dev/null || true)"
+
     cd "$HC_DIR/../../genesis/seeder"
     DOORWAY_URL="http://localhost:$DOORWAY_PORT" \
+    DOORWAY_API_KEY="${SEED_API_KEY:-${DOORWAY_API_KEY:-}}" \
     STORAGE_URL="http://localhost:$STORAGE_PORT" \
     HOLOCHAIN_ADMIN_URL="ws://localhost:$ADMIN_PORT" \
     npx tsx src/seed.ts --limit "$SEED_LIMIT"

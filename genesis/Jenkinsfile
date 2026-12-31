@@ -909,7 +909,8 @@ def shouldRunStep(String stepName) {
  * storage-api-key-admin, which is the storage X-API-Key / DOORWAY_API_KEY write key,
  * a different value). Returns '' when not visible — the bootstrap-key scenario then
  * uses its fallback and the doorway 403s loudly (ADMIN_KEY_REJECTED) instead of
- * silently issuing an Authenticated token. Extracted for the CPS method-size limit.
+ * silently issuing an Authenticated token. The seed steps that write to the doorway's
+ * operator routes bind the same key as DOORWAY_API_KEY. Extracted for the CPS method-size limit.
  */
 def resolveE2eAdminKey() {
     def key = ''
@@ -918,7 +919,7 @@ def resolveE2eAdminKey() {
             key = env.ADMIN_KEY
         }
     } catch (e) {
-        echo "doorway-admin-bootstrap-key credential not visible — bootstrap-key scenario will use its fallback"
+        echo "doorway-admin-bootstrap-key credential not visible — continuing without the doorway operator key"
     }
     return key
 }
@@ -927,7 +928,7 @@ def seedOperatorBindings(String doorwayHost) {
     // Read deployments at the workspace root. Verify Peer Mesh set PEER_STORAGE_URLS.
     def operatorEnv = doorwayHost == 'https://doorway-alpha.elohim.host' ?
         ["CONDUCTOR_URLS=${getConductorAppUrls()}", 'OPERATOR_STEWARD_FROM_PEERS=true'] : []
-    withEnv(operatorEnv) {
+    withEnv(operatorEnv + ["DOORWAY_API_KEY=${resolveE2eAdminKey()}"]) {
         dir('genesis/seeder') {
             sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-operator-bindings.sh' '${doorwayHost}'"
         }
@@ -1901,7 +1902,7 @@ Seed IDs: ${params.SEED_IDS ?: '(all)'}
                         // that human's OWN conductor (seeder node-identity.ts), the same
                         // reach Seed Conductor Identities uses.
                         catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
-                            withEnv(["CONDUCTOR_URLS=${getConductorAppUrls() ?: ''}"]) {
+                            withEnv(["CONDUCTOR_URLS=${getConductorAppUrls() ?: ''}", "DOORWAY_API_KEY=${resolveE2eAdminKey()}"]) {
                                 sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-provide-rows.sh'"
                             }
                         }
@@ -2034,7 +2035,7 @@ Seed IDs: ${params.SEED_IDS ?: '(all)'}
                             // had no entry, 4 of 7 pairs skipped).
                             def custodyConductorUrls = getConductorAppUrls() ?: ''
                             dir('genesis/seeder') {
-                                withEnv(["CONDUCTOR_URLS=${custodyConductorUrls}"]) {
+                                withEnv(["CONDUCTOR_URLS=${custodyConductorUrls}", "DOORWAY_API_KEY=${resolveE2eAdminKey()}"]) {
                                     sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-custody-commitments.sh' '${doorwayHost}' '${blobCid}' '${blobSize}'"
                                 }
                             }

@@ -26,6 +26,7 @@ import { After, Given, When, Then } from '@cucumber/cucumber';
 
 import { request } from 'undici';
 
+import { adminBootstrapKey } from '../../src/framework/api/admin-bootstrap.js';
 import { resolveDoorwayUrl as resolveFixtureDoorwayUrl } from '../../src/framework/fixtures/household-mesh.js';
 import {
   destructiveAllowed,
@@ -593,17 +594,21 @@ When(
       }
     }
 
+    const operatorKey = adminBootstrapKey();
     const postResp = await request(`${base.replace(/\/$/, '')}/api/v1/commitments`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        ...(operatorKey ? { 'X-API-Key': operatorKey } : {}),
+      },
       body: JSON.stringify(body),
     });
     const status = postResp.statusCode;
     const respText = Buffer.from(await postResp.body.arrayBuffer()).toString('utf-8');
 
-    // Auth-gated environments: a steward POST without an admin credential is
-    // refused. Record the contract and skip rather than false-fail.
-    if (status === 401 || status === 403) {
+    // The route needs the operator's key. A run that holds none records that and
+    // stays pending; with a key, a refusal falls through to the assertion and fails.
+    if ((status === 401 || status === 403) && !operatorKey) {
       this.contentIds.set(REGRANT_SKIP_KEY, `auth-${status}`);
       return 'pending';
     }

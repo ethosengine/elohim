@@ -1289,11 +1289,13 @@ export class DoorwayClient {
 
     // A login() JWT takes precedence — it carries Stage-A identity+audit and is
     // what the doorway's require_seed_authority gate accepts. Fall back to the
-    // configured apiKey (dev / legacy shared secret) when not authenticated.
+    // configured apiKey (dev / legacy shared secret) when not authenticated:
+    // the doorway reads the operator's key from X-API-Key.
     if (this.jwt) {
       headers['Authorization'] = `Bearer ${this.jwt}`;
     } else if (this.config.apiKey) {
       headers['Authorization'] = `Bearer ${this.config.apiKey}`;
+      headers['X-API-Key'] = this.config.apiKey;
     }
 
     // Convert Buffer to Uint8Array for fetch compatibility

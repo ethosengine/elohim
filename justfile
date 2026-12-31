@@ -524,7 +524,11 @@ seed action="validate" profile="local" scope="content" limit="" ids="":
       local) ;;
       alpha)
         export DOORWAY_URL=https://doorway-alpha.elohim.host
-        export DOORWAY_API_KEY=dev-elohim-auth-2024
+        # The doorway's operator key comes from the caller's environment, never from this file.
+        export DOORWAY_API_KEY="${DOORWAY_API_KEY:-}"
+        if [[ "{{ action }}" == apply && -z "$DOORWAY_API_KEY" ]]; then
+          echo "seed: DOORWAY_API_KEY is unset; alpha's operator routes need the doorway's operator key" >&2
+        fi
         export STORAGE_URL=https://storage-alpha.elohim.host
         export HOLOCHAIN_ADMIN_URL='wss://doorway-alpha.elohim.host?apiKey=dev-elohim-auth-2024'
         export ADMIN_PROXY_URL=https://doorway-alpha.elohim.host

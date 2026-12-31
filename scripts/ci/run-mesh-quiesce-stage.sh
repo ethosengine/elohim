@@ -397,10 +397,12 @@ SEED_LOG="$MESH_DIR/seed.log"
 
 left="$(remaining)"
 seed_timeout=$(( left < 300 ? left : 300 ))
+# The seed needs the operator key hc-mesh.sh gave these doorways (same default).
 (
     cd "$WORKSPACE_ROOT/genesis/seeder" || exit 1
     DOORWAY_URL="$DOORWAY_A_URL" \
     STORAGE_URL="$STORAGE_A_URL" \
+    DOORWAY_API_KEY="${MESH_API_KEY_ADMIN:-mesh-admin-dev-key}" \
     SKIP_VERIFICATION=true \
     timeout "$seed_timeout" pnpm exec tsx src/seed.ts
 ) > "$SEED_LOG" 2>&1

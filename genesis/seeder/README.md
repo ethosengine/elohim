@@ -96,6 +96,8 @@ Select a scope for a particular part of the corpus. For example,
 `just seed validate local deployments` checks deployment data.
 `just seed apply alpha humans` **writes** to alpha. The numeric limit
 applies to content, as in `just seed apply alpha content 10`.
+The alpha profile takes the doorway operator key from `DOORWAY_API_KEY` in your
+environment; steps that write to operator routes are refused without it.
 The optional comma-separated IDs apply only to `apply content`.
 
 To repair named content locally, leave the limit empty and supply the IDs

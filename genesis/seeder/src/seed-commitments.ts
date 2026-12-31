@@ -605,14 +605,8 @@ export function clearProviderClientCache(): void {
  * `services::rea_commitment_service::create`), so hitting the provider's
  * storage peer directly guarantees the root Create/activation lands on the
  * provider's own cell no matter which doorway (or none, as with a
- * doorway-less peer) fronts it. It also needs no bearer/apiKey: storage's
- * `auth_required()` on this route is manifest metadata the DOORWAY enforces
- * (`elohim/elohim-storage/src/api/qahal.rs`: "The handler does NOT enforce
- * this directly — the doorway manifest declares auth_required() and doorway
- * rejects unauthenticated requests before they reach storage") — storage
- * itself never checks it, the same unauthenticated posture `peer-id.ts`
- * already relies on for `/p2p/status` against these same
- * peers.
+ * doorway-less peer) fronts it. This client is given no apiKey: the
+ * operator's key is the doorway's, and these requests do not go through one.
  */
 export function providerCommitmentClientResolver(
   opts: ResolvePeerIdOptions = {},
@@ -885,17 +879,18 @@ const DEFAULT_CAPACITY_COMMONS_BYTES = 25 * 1024 * 1024 * 1024; // 26_843_545_60
  * state, not an error — this pledge is skipped, loudly, without failing the
  * seeder.
  *
- * Fail-soft throughout: any failure (network error, non-2xx GET, non-2xx
- * POST) is logged and returns without throwing. Custody-commitment seeding's
- * outcome is never affected by a capacity-pledge failure — this MUST run
- * after `seedCustodyCommitments`, never gate it.
+ * Never throws: a failure (network error, non-2xx GET, non-2xx POST) is
+ * logged. A POST answered 401 or 403 returns `'refused'`, because the route
+ * needs the operator's key and the caller must exit non-zero without it.
+ * Custody-commitment seeding's outcome is never affected by a capacity-pledge
+ * failure — this MUST run after `seedCustodyCommitments`, never gate it.
  *
  * Idempotent by construction: the POST handler
  * (`capacity_pledge_author::author_capacity_pledge`) recognizes an
  * already-live exact pledge (`is_exact_live_pledge`) and returns it instead
  * of minting a duplicate, so re-running this seeder is safe.
  */
-export async function seedCapacityPledge(client: CommitmentClient): Promise<void> {
+export async function seedCapacityPledge(client: CommitmentClient): Promise<'refused' | undefined> {
   console.log('[seed-commitments] Seeding matthew-household commons capacity pledge...');
 
   let ratiosResponse: Response;
@@ -950,6 +945,13 @@ export async function seedCapacityPledge(client: CommitmentClient): Promise<void
   }
 
   const text = await response.text();
+  if (response.status === 401 || response.status === 403) {
+    console.error(
+      `[seed-commitments] capacity pledge: POST returned HTTP ${response.status} — this route needs the ` +
+        `doorway operator's key; set DOORWAY_API_KEY. Body: ${text.slice(0, 300)}`,
+    );
+    return 'refused';
+  }
   console.warn(
     `[seed-commitments] capacity pledge: POST returned HTTP ${response.status} — continuing (custody seeding outcome is unaffected). Body: ${text.slice(0, 300)}`,
   );
@@ -1045,10 +1047,11 @@ if (isMain) {
   const result = await seedCustodyCommitments(client, pairs, {
     clientForPair: providerCommitmentClientResolver(),
   });
-  await seedCapacityPledge(client);
+  const pledge = await seedCapacityPledge(client);
 
   // Partial-vs-total contract (Jenkinsfile's runProbedSeeder): 0=clean,
-  // 2=partial (some pairs unresolvable on this mesh), 1=total (handled above
+  // 2=partial (some pairs unresolvable on this mesh, or the capacity pledge
+  // refused), 1=total (handled above
   // by the per-pair process.exit(1) on a real HTTP/shape failure).
   if (result.skipped > 0 && result.created + result.alreadyExists > 0) {
     console.error(
@@ -1061,6 +1064,12 @@ if (isMain) {
       `=== Results: 0 created, 0 already-exists, ${result.skipped} skipped (${result.total} total) — total failure ===`,
     );
     process.exit(1);
+  }
+  if (pledge === 'refused') {
+    console.error(
+      `=== Results: ${result.created} created, ${result.alreadyExists} already-exists, 0 skipped (${result.total} total), capacity pledge refused — partial ===`,
+    );
+    process.exit(2);
   }
   console.log(
     `=== Results: ${result.created} created, ${result.alreadyExists} already-exists, 0 skipped (${result.total} total) ===`,

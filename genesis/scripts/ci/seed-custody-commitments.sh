@@ -9,6 +9,7 @@
 #   $1 = doorway host base URL (e.g. https://doorway-alpha.elohim.host)
 #   $2 = content blob hash
 #   $3 = content blob size in bytes
+# Credential (NOT in argv): DOORWAY_API_KEY, the doorway operator's key, comes via withEnv.
 set -euo pipefail
 
 DOORWAY_HOST="$1"

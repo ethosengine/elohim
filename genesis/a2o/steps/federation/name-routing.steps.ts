@@ -543,6 +543,9 @@ export async function localOnlyGet(url: string): Promise<RawResponse> {
   return rawGet(url, { 'x-federation-hop': '1' });
 }
 
+/** Doorway routes that need the operator's key. */
+const OPERATOR_KEY_ROUTE = /^\/(admin\/|api\/v1\/commitments)/;
+
 async function adminCallOnce(
   method: 'POST' | 'PATCH',
   url: string,
@@ -550,10 +553,10 @@ async function adminCallOnce(
 ): Promise<{ status: number; text: string }> {
   const response = await fetch(url, {
     method,
-    // The doorway's operator actuators (/admin/*) resolve the admin KEY from X-API-Key
+    // The doorway's operator routes resolve the admin KEY from X-API-Key
     // (auth/http_permission.rs); a Bearer slot is read as a JWT only. Other routes keep Bearer.
     headers: {
-      ...(new URL(url).pathname.startsWith('/admin/')
+      ...(OPERATOR_KEY_ROUTE.test(new URL(url).pathname)
         ? { 'X-API-Key': ADMIN_KEY }
         : { Authorization: `Bearer ${ADMIN_KEY}` }),
       'Content-Type': 'application/json',

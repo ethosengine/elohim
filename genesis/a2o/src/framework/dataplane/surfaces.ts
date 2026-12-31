@@ -762,12 +762,16 @@ const SCHEMA_VERSION_HEADER = { 'x-schema-version': '1' } as const;
  */
 export async function postRaw(
   url: string,
-  jsonBody?: unknown
+  jsonBody?: unknown,
+  extraHeaders: Record<string, string> = {}
 ): Promise<{ status: number; text: string }> {
   const hasBody = jsonBody !== undefined;
   const { statusCode, body } = await request(url, {
     method: 'POST',
-    headers: hasBody ? { 'content-type': 'application/json', ...SCHEMA_VERSION_HEADER } : {},
+    headers: {
+      ...(hasBody ? { 'content-type': 'application/json', ...SCHEMA_VERSION_HEADER } : {}),
+      ...extraHeaders,
+    },
     body: hasBody ? JSON.stringify(jsonBody) : undefined,
     bodyTimeout: 15_000,
     headersTimeout: 15_000,

@@ -44,6 +44,8 @@ const SEEDER_DIR = resolve(REPO_ROOT, 'genesis/seeder');
 // The SAME ports file hc-start.sh writes (its HC_PORTS_FILE) — the only source
 // for the conductor's dynamically-assigned admin port. Never hardcode it.
 const HC_PORTS_FILE = resolve(REPO_ROOT, 'elohim/holochain/local-dev/.hc_ports');
+// The operator key hc-start.sh generates for this workspace's doorway (its ADMIN_KEY_FILE).
+const ADMIN_KEY_FILE = resolve(REPO_ROOT, 'elohim/holochain/local-dev/doorway/api-key-admin');
 
 // hc-start.sh seeds 200 items by default (its SEED_LIMIT); mirror it.
 const DEFAULT_SEED_LIMIT = 200;
@@ -216,6 +218,9 @@ async function runSeed(args: CliArgs): Promise<void> {
           // Direct storage URL for blob sync — seed.ts never derives it from
           // DOORWAY_URL (doorway proxies /db/* itself).
           STORAGE_URL: args.storageUrl,
+          ...(process.env['DOORWAY_API_KEY'] || !existsSync(ADMIN_KEY_FILE)
+            ? {}
+            : { DOORWAY_API_KEY: readFileSync(ADMIN_KEY_FILE, 'utf8').trim() }),
           ...(adminPort === undefined
             ? {}
             : { HOLOCHAIN_ADMIN_URL: `ws://localhost:${adminPort}` }),
