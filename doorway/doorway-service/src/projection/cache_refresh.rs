@@ -1205,8 +1205,10 @@ mod tests {
         // `expect(1)` on the content read is verified when `server` drops.
     }
 
-    /// The same bound through the spawned worker: a burst spread over time
-    /// costs at most two reads (one drain in flight, one after).
+    /// The same bound through the spawned worker: a burst costs one read per
+    /// debounce window it spans, plus one drain in flight and one after. On a
+    /// loaded machine the burst itself can outlast a window, so the bound uses
+    /// the time it really took.
     #[tokio::test]
     async fn the_worker_coalesces_a_burst_to_a_bounded_number_of_reads() {
         let server = MockServer::start().await;
@@ -1216,20 +1218,22 @@ mod tests {
             .respond_with(
                 ResponseTemplate::new(200).set_body_json(content("hot", "hot", "commons")),
             )
-            .expect(1..=2)
             .mount(&server)
             .await;
         no_edges(&server, "hot").await;
 
+        let debounce = Duration::from_millis(50);
         let r = Arc::new(
             CacheRefresher::new(Arc::clone(&store), server.uri())
-                .with_timing(Duration::from_millis(50), Duration::from_secs(3600)),
+                .with_timing(debounce, Duration::from_secs(3600)),
         );
         r.spawn(None);
+        let started = std::time::Instant::now();
         for _ in 0..20 {
             r.on_storage_event("content.updated", r#"{"id":"hot"}"#);
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        let burst = started.elapsed();
         for _ in 0..100 {
             if store.get(CONTENT, "hot").await.is_some() && r.pending_len() == 0 {
                 break;
@@ -1238,6 +1242,17 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(store.get(CONTENT, "hot").await.is_some());
+
+        let requests = server.received_requests().await.expect("recording is on");
+        let reads = requests
+            .iter()
+            .filter(|request| request.url.path() == "/db/content/hot")
+            .count();
+        let limit = (burst.as_millis() / debounce.as_millis()) as usize + 2;
+        assert!(
+            (1..=limit).contains(&reads),
+            "20 events over {burst:?} cost {reads} reads; the limit is {limit}"
+        );
     }
 
     /// Last event wins: update then delete evicts; delete then update re-reads.
