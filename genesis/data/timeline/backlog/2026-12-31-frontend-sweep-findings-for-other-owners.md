@@ -231,6 +231,22 @@ release `uhCkk-VIBHoP…` applied, and alpha served it. The script matches the r
   otherwise it is `pending`. The test's refused row needs a `resolvedHead`.
 - Done when: a test gives the script an older release's refusal, then `applied`, and it exits 0.
 
+### Row 32 — Opening one lesson a few times in a minute gets a page with no styles
+
+The doorway refuses a source (429) past 600 counted requests in 60 seconds (`edge_guard_config`,
+`doorway/doorway-service/src/server/membrane.rs`). Its note says a page makes 3 to 5. Measured on alpha on
+2026-12-31, one signed-out opening of `/lamad/path/foundations-christian-technology/step/32` made 159: 116 for the
+Evolution of Trust game's own files, 27 content reads, 4 fonts, 4 app files, 8 others. About four openings in a minute
+reach the limit. The page then arrives without its stylesheet or scripts, so it looks broken and no button works.
+The only refusals in three days of `doorway_membrane_verdict_total` were in two hours when this sweep was loading pages.
+
+- `is_static_asset` expects `main.<hash>.js`; the build writes `main-<hash>.js`, `styles-<hash>.css` and
+  `polyfills-<hash>.js`, so they count. `/lamad/media/` fonts and `/apps/<id>/` files count too.
+- Lamad asks for the seven related items twice, once for the list and once for the small map.
+- Not checked: whether visitors behind one ingress share a count. `client_ip_from_xff` falls back to the peer address
+  when `X-Forwarded-For` holds a single address.
+- Done when: ten openings of that lesson in a minute from one address are all answered, and a flood is still refused.
+
 ## Closes when
 
 Each row is fixed, moved to its owner's own backlog, or declined, with the outcome written in the row.

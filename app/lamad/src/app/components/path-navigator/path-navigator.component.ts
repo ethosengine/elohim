@@ -134,6 +134,7 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
 
   sidebarOpen = !this.isNarrow();
   explorationOpen = !this.isNarrow();
+  private wasNarrow = this.isNarrow();
 
   isFocusedView = false;
   /** Changing this makes the lesson measure itself again. */
@@ -635,6 +636,14 @@ export class PathNavigatorComponent implements OnInit, OnDestroy {
   private moveFocus(testId: string): void {
     this.cdr.detectChanges();
     this.host.nativeElement.querySelector<HTMLElement>(`[data-testid="${testId}"]`)?.focus();
+  }
+
+  /** The rails turn into drawers as the window narrows; left open, both would cover the lesson. */
+  @HostListener('window:resize')
+  onResize(): void {
+    const narrow = this.isNarrow();
+    if (narrow && !this.wasNarrow) this.sidebarOpen = this.explorationOpen = false;
+    this.wasNarrow = narrow;
   }
 
   @HostListener('document:keydown.escape')
