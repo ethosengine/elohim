@@ -147,27 +147,30 @@ impl GuardStore for EdgeGuardStore {
 // ─── XFF / source key ─────────────────────────────────────────────────────────
 
 /// Extract the client IP from `X-Forwarded-For` given the number of trusted
-/// proxy hops.  The rightmost `trusted_proxy_hops` entries are set by the
-/// infrastructure (ingress/load-balancer); the one to the LEFT of those is the
-/// true client IP.
+/// proxy hops.  Each trusted proxy writes, as the last entry, the address that
+/// connected to IT; the nearest proxy is therefore `peer_addr` and is never in the
+/// header. So the entry the outermost trusted proxy wrote, the client, is
+/// `trusted_proxy_hops` from the right, and anything left of it came from the client.
 ///
-/// Falls back to `peer_addr` when the header is absent or too short.
+/// Falls back to `peer_addr` when no proxy is trusted, or the header is absent or too short.
 pub fn client_ip_from_xff(
     xff: Option<&str>,
     peer_addr: &SocketAddr,
     trusted_proxy_hops: usize,
 ) -> String {
+    if trusted_proxy_hops == 0 {
+        return peer_addr.ip().to_string();
+    }
     let header = match xff {
         Some(h) if !h.is_empty() => h,
         _ => return peer_addr.ip().to_string(),
     };
     let parts: Vec<&str> = header.split(',').map(str::trim).collect();
-    if parts.len() <= trusted_proxy_hops {
+    if parts.len() < trusted_proxy_hops {
         // Header too short — fall back to peer addr (conservative).
         return peer_addr.ip().to_string();
     }
-    let idx = parts.len() - trusted_proxy_hops - 1;
-    parts[idx].to_string()
+    parts[parts.len() - trusted_proxy_hops].to_string()
 }
 
 /// Build the rate-limit source key.  Authenticated requests use the human_id
@@ -391,33 +394,54 @@ mod tests {
     }
 
     #[test]
-    fn xff_single_ingress_extracts_leftmost_of_rightmost() {
-        // "1.2.3.4, 10.10.0.1" — ingress is rightmost; client is 1.2.3.4.
+    fn two_visitors_behind_one_ingress_are_two_sources() {
+        // An ingress that replaces the header writes only the address that connected to it.
+        let ingress = peer([10, 0, 0, 1]);
         assert_eq!(
-            client_ip_from_xff(Some("1.2.3.4, 10.10.0.1"), &peer([10, 0, 0, 1]), 1),
-            "1.2.3.4"
+            client_ip_from_xff(Some("203.0.113.5"), &ingress, 1),
+            "203.0.113.5"
+        );
+        assert_eq!(
+            client_ip_from_xff(Some("198.51.100.9"), &ingress, 1),
+            "198.51.100.9"
+        );
+    }
+
+    #[test]
+    fn an_entry_the_visitor_sent_is_not_believed() {
+        // An ingress that appends keeps what the visitor sent, to the left of its own entry.
+        assert_eq!(
+            client_ip_from_xff(Some("1.2.3.4, 203.0.113.5"), &peer([10, 0, 0, 1]), 1),
+            "203.0.113.5"
+        );
+    }
+
+    #[test]
+    fn two_proxies_give_the_address_the_outer_one_saw() {
+        // Outer proxy 172.16.0.1 saw 203.0.113.5; the ingress saw 172.16.0.1.
+        assert_eq!(
+            client_ip_from_xff(
+                Some("1.2.3.4, 203.0.113.5, 172.16.0.1"),
+                &peer([10, 0, 0, 1]),
+                2
+            ),
+            "203.0.113.5"
+        );
+    }
+
+    #[test]
+    fn the_header_is_ignored_when_no_proxy_is_trusted() {
+        assert_eq!(
+            client_ip_from_xff(Some("1.2.3.4"), &peer([203, 0, 113, 5]), 0),
+            "203.0.113.5"
         );
     }
 
     #[test]
     fn xff_too_short_falls_back_to_peer() {
-        // Header has 1 entry but trusted_hops=1 → too short.
         assert_eq!(
-            client_ip_from_xff(Some("10.10.0.1"), &peer([10, 0, 0, 1]), 1),
+            client_ip_from_xff(Some("172.16.0.1"), &peer([10, 0, 0, 1]), 2),
             "10.0.0.1"
-        );
-    }
-
-    #[test]
-    fn xff_two_hops_extracts_correct_position() {
-        // "1.2.3.4, 172.16.0.1, 10.0.0.1" — 2 trusted hops → client is 1.2.3.4.
-        assert_eq!(
-            client_ip_from_xff(
-                Some("1.2.3.4, 172.16.0.1, 10.0.0.1"),
-                &peer([10, 0, 0, 1]),
-                2
-            ),
-            "1.2.3.4"
         );
     }
 
