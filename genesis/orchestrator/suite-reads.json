@@ -206,6 +206,7 @@
       {"file": "../../scripts/ci/build-compute-worker.test.mjs", "reads": ["genesis/agentic/compute/Dockerfile.source", "scripts/ci/build-compute-worker.sh"]},
       {"file": "../../scripts/ci/publish-compute-worker.test.mjs", "reads": ["scripts/ci/publish-compute-worker.sh"]},
       {"file": "../../scripts/ci/registry-map.test.mjs", "reads": ["scripts/ci/registry-map.mjs"]},
+      {"file": "../../scripts/ci/registry-npm-mirror.test.mjs", "reads": ["scripts/ci/registry-npm-mirror.mjs"]},
       {"file": "../../scripts/ci/registry-has.test.mjs", "reads": ["Jenkinsfile", "scripts/ci/cargo-publish-epr.sh", "scripts/ci/registry-has.sh", "sophia.Jenkinsfile"]},
       {"file": "../../scripts/ci/capture-compute-worker-grant.test.mjs", "reads": ["elohim/holochain/Jenkinsfile", "scripts/ci/capture-compute-worker-grant.sh"]},
       {"file": "../scripts/ci/runner-preflight.test.mjs", "tree": "its jq and curl children run with a repo cwd and a cleared environment on some branches (E11 skeptic)"},
