@@ -1,206 +1,7 @@
 {
- "poll_index": 236,
+ "poll_index": 237,
  "windows": {
   "alpha": [
-   {
-    "upstreams": [
-     {
-      "endpoint": "http://elohim-matthew-alpha.elohim-alpha.svc.cluster.local:8090",
-      "circuit": "closed",
-      "errorStreak": 0,
-      "recentFailures": 0,
-      "lastGood": null,
-      "skipped": false
-     }
-    ],
-    "admission": {
-     "maxInflight": 256,
-     "available": 256,
-     "shedTotal": 0
-    },
-    "projector": {
-     "lagSeconds": null,
-     "caughtUp": true,
-     "divergentAnchor": 105
-    },
-    "render": {
-     "total": 7,
-     "rendered": 6,
-     "renderedEmpty": 0,
-     "stalled": 1,
-     "timedOut": 0,
-     "errored": 0,
-     "avgWallMs": 306,
-     "maxWallMs": 1628,
-     "degenerateRate": 0.14285714285714285
-    },
-    "p2p_status": {
-     "peerId": "12D3KooWPF5cZVENSwj6bu1pPqmwL4EDWNC24dTK1B11Gspe857H",
-     "listenAddresses": [
-      "/ip4/127.0.0.1/tcp/9876",
-      "/ip4/10.1.19.144/tcp/9876"
-     ],
-     "connectedPeers": 6,
-     "bootstrapNodes": [
-      "/dns4/elohim-adam-alpha-0.elohim-adam-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
-      "/dns4/elohim-jessica-alpha-0.elohim-jessica-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
-      "/dns4/elohim-james-alpha-0.elohim-james-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
-      "/dns4/elohim-gertrude-alpha-0.elohim-gertrude-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
-      "/dns4/elohim-susan-alpha-0.elohim-susan-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
-      "/dns4/elohim-eve-alpha-0.elohim-eve-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876"
-     ],
-     "syncDocuments": 625,
-     "natStatus": "unknown",
-     "relayReservations": 0,
-     "announceAddresses": [],
-     "relayMode": "server",
-     "replication": {
-      "pending": 0,
-      "completed": 4,
-      "failed": 0,
-      "caughtUp": true
-     },
-     "drain": {
-      "total": 3671,
-      "published": 3671,
-      "pending": 0
-     },
-     "pull": {
-      "total": 77,
-      "fetched": 77,
-      "pending": 0,
-      "failed": 0,
-      "caughtUp": true,
-      "state": "caughtUp"
-     },
-     "projectionReconcile": {
-      "pending": 0,
-      "completed": 0,
-      "failed": 2,
-      "caughtUp": true,
-      "peersAsked": 5,
-      "divergentAnchor": 105,
-      "healedTotal": 2024,
-      "sweeps": 105,
-      "exhausted": 0,
-      "converged": false
-     },
-     "syncPaused": false,
-     "syncMode": "sync",
-     "networkClass": "unknown",
-     "syncReasons": [],
-     "dedupUniqueLen": 1024,
-     "dedupTotalSeen": 12559,
-     "reconcilePassesTotal": 276,
-     "kicksFiredTotal": 0,
-     "placementGapsEmittedTotal": 136,
-     "provideLoop": {
-      "selfCidSource": "derived-libp2p-peer-id",
-      "active": true,
-      "reanchorPending": 0,
-      "reanchorCompleted": 0,
-      "reanchorFailed": 0,
-      "reanchorCaughtUp": true,
-      "reanchorDeadRemaining": 0,
-      "stuckSweeps": 0,
-      "deadRemainingStuck": false,
-      "reanchorSkippedReach": 0,
-      "reanchorSkippedContentType": 0,
-      "reanchorAdopted": 0,
-      "reanchorHeld": 0,
-      "reanchorHeldBackoff": 0,
-      "reanchorHeldUnbacked": 0,
-      "reanchorHeldUnanswered": 0,
-      "deadSettledByDeclaration": 0,
-      "reanchorAwaitingChannel": 0,
-      "reanchorSweepsAbandoned": 0
-     },
-     "irohNodeId": "333004af5fb7be06a4fcf74c42e9f84b08cc4a0c2697269cb2c93474afc4c873",
-     "transportPaths": [
-      {
-       "peer": "12D3KooWBRnycXytNn8VMiB7aATMHkUrAicz7rSm7kunsp4zgBtf",
-       "transport": "libp2p",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 355.6603161,
-       "successRate": 1.0,
-       "lastSampleAgeS": 14775,
-       "saturationHint": false,
-       "attempts": 2
-      },
-      {
-       "peer": "12D3KooWJuoYrTo6VFLRWBdL8GUjcMh6DHizhHSu26ia8gMTxv3H",
-       "transport": "libp2p",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 102.99907599999999,
-       "successRate": 1.0,
-       "lastSampleAgeS": 17895,
-       "saturationHint": false,
-       "attempts": 1
-      },
-      {
-       "peer": "12D3KooWQMrAD2Z3ETizmmgCjvDkNNpxyg66QQX2LXbABzEL3xZY",
-       "transport": "iroh",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 1.5454290000000002,
-       "successRate": 1.0,
-       "lastSampleAgeS": 14775,
-       "saturationHint": false,
-       "attempts": 1
-      },
-      {
-       "peer": "12D3KooWQMrAD2Z3ETizmmgCjvDkNNpxyg66QQX2LXbABzEL3xZY",
-       "transport": "libp2p",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 4.6810599999999996,
-       "successRate": 1.0,
-       "lastSampleAgeS": 24315,
-       "saturationHint": false,
-       "attempts": 1
-      },
-      {
-       "peer": "12D3KooWRsMEjr4n3fjcRcM8E51eU5YfaiEHZoKcMZxjxdTVvqct",
-       "transport": "iroh",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 10.265244999999998,
-       "successRate": 1.0,
-       "lastSampleAgeS": 24320,
-       "saturationHint": false,
-       "attempts": 1
-      }
-     ],
-     "irohPeers": [
-      {
-       "nodeId": "14cc423161865fc69f8d672b8ae4758039fcaf3e9ab6973c735095b541a7387a",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      },
-      {
-       "nodeId": "5ff8614a8d63721e6b6e4014c201a780099ea29e6eacb404f8b3aa9ff238d193",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      },
-      {
-       "nodeId": "97809fbcd9750a7884ccea359d9b87c672036aff2e35d392e82b57f3ce711dbe",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      },
-      {
-       "nodeId": "ae3cafe573d72bce04d70a1a3a4d85025bf90e0bf8249d93e414b50c8d438d17",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      },
-      {
-       "nodeId": "d31e2206caa2d001d82c22d561504243940c5ba1e5033711daa9ff5fe4649a92",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      },
-      {
-       "nodeId": "fc62f20074cdfb4f4a353dc9d1e21a0f84d183939e624d646c980df7eef434f2",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
-      }
-     ]
-    }
-   },
    {
     "upstreams": [
      {
@@ -1681,19 +1482,9 @@
       }
      ]
     }
-   }
-  ],
-  "alpha-b": [
+   },
    {
     "upstreams": [
-     {
-      "endpoint": "http://elohim-adam-alpha.elohim-alpha.svc.cluster.local:8090",
-      "circuit": "closed",
-      "errorStreak": 0,
-      "recentFailures": 0,
-      "lastGood": null,
-      "skipped": false
-     },
      {
       "endpoint": "http://elohim-matthew-alpha.elohim-alpha.svc.cluster.local:8090",
       "circuit": "closed",
@@ -1711,24 +1502,24 @@
     "projector": {
      "lagSeconds": null,
      "caughtUp": true,
-     "divergentAnchor": 151
+     "divergentAnchor": 118
     },
     "render": {
-     "total": 0,
-     "rendered": 0,
+     "total": 54,
+     "rendered": 54,
      "renderedEmpty": 0,
      "stalled": 0,
      "timedOut": 0,
      "errored": 0,
-     "avgWallMs": 0,
-     "maxWallMs": 0,
+     "avgWallMs": 104,
+     "maxWallMs": 437,
      "degenerateRate": 0.0
     },
     "p2p_status": {
-     "peerId": "12D3KooWPF5cZVENSwj6bu1pPqmwL4EDWNC24dTK1B11Gspe857H",
+     "peerId": "12D3KooWA477wLZqpW78SvDZi2eEuXLTGRQDgijCsTapJU5xTDf1",
      "listenAddresses": [
       "/ip4/127.0.0.1/tcp/9876",
-      "/ip4/10.1.19.144/tcp/9876"
+      "/ip4/10.1.19.180/tcp/9876"
      ],
      "connectedPeers": 6,
      "bootstrapNodes": [
@@ -1739,25 +1530,25 @@
       "/dns4/elohim-susan-alpha-0.elohim-susan-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
       "/dns4/elohim-eve-alpha-0.elohim-eve-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876"
      ],
-     "syncDocuments": 625,
-     "natStatus": "unknown",
+     "syncDocuments": 657,
+     "natStatus": "public",
      "relayReservations": 0,
      "announceAddresses": [],
      "relayMode": "server",
      "replication": {
       "pending": 0,
-      "completed": 4,
+      "completed": 11,
       "failed": 0,
       "caughtUp": true
      },
      "drain": {
-      "total": 3671,
-      "published": 3671,
+      "total": 3773,
+      "published": 3773,
       "pending": 0
      },
      "pull": {
-      "total": 77,
-      "fetched": 77,
+      "total": 525,
+      "fetched": 525,
       "pending": 0,
       "failed": 0,
       "caughtUp": true,
@@ -1766,31 +1557,31 @@
      "projectionReconcile": {
       "pending": 0,
       "completed": 0,
-      "failed": 2,
+      "failed": 0,
       "caughtUp": true,
-      "peersAsked": 5,
-      "divergentAnchor": 105,
-      "healedTotal": 2024,
-      "sweeps": 105,
+      "peersAsked": 6,
+      "divergentAnchor": 118,
+      "healedTotal": 844,
+      "sweeps": 355,
       "exhausted": 0,
-      "converged": false
+      "converged": true
      },
      "syncPaused": false,
      "syncMode": "sync",
      "networkClass": "unknown",
      "syncReasons": [],
      "dedupUniqueLen": 1024,
-     "dedupTotalSeen": 12559,
-     "reconcilePassesTotal": 276,
+     "dedupTotalSeen": 42524,
+     "reconcilePassesTotal": 910,
      "kicksFiredTotal": 0,
-     "placementGapsEmittedTotal": 136,
+     "placementGapsEmittedTotal": 240,
      "provideLoop": {
       "selfCidSource": "derived-libp2p-peer-id",
       "active": true,
-      "reanchorPending": 0,
+      "reanchorPending": 108,
       "reanchorCompleted": 0,
       "reanchorFailed": 0,
-      "reanchorCaughtUp": true,
+      "reanchorCaughtUp": false,
       "reanchorDeadRemaining": 0,
       "stuckSweeps": 0,
       "deadRemainingStuck": false,
@@ -1803,94 +1594,175 @@
       "reanchorHeldUnanswered": 0,
       "deadSettledByDeclaration": 0,
       "reanchorAwaitingChannel": 0,
+      "reanchorDeadHeldNotAuthor": 0,
+      "reanchorDeadHeldForIssuer": 0,
       "reanchorSweepsAbandoned": 0
      },
-     "irohNodeId": "333004af5fb7be06a4fcf74c42e9f84b08cc4a0c2697269cb2c93474afc4c873",
+     "irohNodeId": "fb69186e59758708e722dd4f233d3695e0d219ac09cf89bb64cfd661964d00bb",
      "transportPaths": [
       {
-       "peer": "12D3KooWBRnycXytNn8VMiB7aATMHkUrAicz7rSm7kunsp4zgBtf",
-       "transport": "libp2p",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 355.6603161,
-       "successRate": 1.0,
-       "lastSampleAgeS": 14775,
-       "saturationHint": false,
-       "attempts": 2
-      },
-      {
-       "peer": "12D3KooWJuoYrTo6VFLRWBdL8GUjcMh6DHizhHSu26ia8gMTxv3H",
-       "transport": "libp2p",
-       "opClass": "bulk",
-       "state": "sampled",
-       "rttEwmaMs": 102.99907599999999,
-       "successRate": 1.0,
-       "lastSampleAgeS": 17895,
-       "saturationHint": false,
-       "attempts": 1
-      },
-      {
-       "peer": "12D3KooWQMrAD2Z3ETizmmgCjvDkNNpxyg66QQX2LXbABzEL3xZY",
+       "peer": "12D3KooWCgQU4zmJ6kekiQ2KKSxzJ46rm2VbBEvsko3KVhRMq6vs",
        "transport": "iroh",
        "opClass": "bulk",
        "state": "sampled",
-       "rttEwmaMs": 1.5454290000000002,
+       "rttEwmaMs": 13.58912168496086,
        "successRate": 1.0,
-       "lastSampleAgeS": 14776,
+       "lastSampleAgeS": 429,
        "saturationHint": false,
-       "attempts": 1
+       "attempts": 228
       },
       {
-       "peer": "12D3KooWQMrAD2Z3ETizmmgCjvDkNNpxyg66QQX2LXbABzEL3xZY",
+       "peer": "12D3KooWCgQU4zmJ6kekiQ2KKSxzJ46rm2VbBEvsko3KVhRMq6vs",
        "transport": "libp2p",
        "opClass": "bulk",
        "state": "sampled",
-       "rttEwmaMs": 4.6810599999999996,
+       "rttEwmaMs": 119.27151671500334,
        "successRate": 1.0,
-       "lastSampleAgeS": 24316,
+       "lastSampleAgeS": 909,
        "saturationHint": false,
-       "attempts": 1
+       "attempts": 63
       },
       {
-       "peer": "12D3KooWRsMEjr4n3fjcRcM8E51eU5YfaiEHZoKcMZxjxdTVvqct",
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
        "transport": "iroh",
        "opClass": "bulk",
        "state": "sampled",
-       "rttEwmaMs": 10.265244999999998,
+       "rttEwmaMs": 16.14251267607061,
        "successRate": 1.0,
-       "lastSampleAgeS": 24321,
+       "lastSampleAgeS": 549,
        "saturationHint": false,
-       "attempts": 1
+       "attempts": 230
+      },
+      {
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 53.13780236598966,
+       "successRate": 1.0,
+       "lastSampleAgeS": 2289,
+       "saturationHint": false,
+       "attempts": 64
+      },
+      {
+       "peer": "12D3KooWFW4vDBv3jCCk2AP5J2CmvUCsXdV5bxpfPUFva1qjbwAj",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 14.90174777845317,
+       "successRate": 1.0,
+       "lastSampleAgeS": 484,
+       "saturationHint": false,
+       "attempts": 238
+      },
+      {
+       "peer": "12D3KooWFW4vDBv3jCCk2AP5J2CmvUCsXdV5bxpfPUFva1qjbwAj",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 53.19974185679877,
+       "successRate": 1.0,
+       "lastSampleAgeS": 909,
+       "saturationHint": false,
+       "attempts": 56
+      },
+      {
+       "peer": "12D3KooWNdb7Px7EqKhUHRw4hKUXqSXEPfBjErmegH682P4Nfw1v",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 14.954006917562136,
+       "successRate": 1.0,
+       "lastSampleAgeS": 609,
+       "saturationHint": false,
+       "attempts": 232
+      },
+      {
+       "peer": "12D3KooWNdb7Px7EqKhUHRw4hKUXqSXEPfBjErmegH682P4Nfw1v",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 56.61536219683902,
+       "successRate": 1.0,
+       "lastSampleAgeS": 2289,
+       "saturationHint": false,
+       "attempts": 58
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 2.5115949850250496,
+       "successRate": 1.0,
+       "lastSampleAgeS": 369,
+       "saturationHint": false,
+       "attempts": 235
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 10.108947867025702,
+       "successRate": 1.0,
+       "lastSampleAgeS": 909,
+       "saturationHint": false,
+       "attempts": 59
+      },
+      {
+       "peer": "12D3KooWSsehPd72EsMJTprEXdR8y8p6douxx9VdyrXUMuTzJKAL",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 2.969780650571141,
+       "successRate": 1.0,
+       "lastSampleAgeS": 664,
+       "saturationHint": false,
+       "attempts": 237
+      },
+      {
+       "peer": "12D3KooWSsehPd72EsMJTprEXdR8y8p6douxx9VdyrXUMuTzJKAL",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 22.36988542966639,
+       "successRate": 1.0,
+       "lastSampleAgeS": 909,
+       "saturationHint": false,
+       "attempts": 54
       }
      ],
      "irohPeers": [
       {
-       "nodeId": "14cc423161865fc69f8d672b8ae4758039fcaf3e9ab6973c735095b541a7387a",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "1796c1ccacc44103a9c620e534f578beb2ae4076216e26b96b35041aef0db2de",
+       "userAgent": null
       },
       {
-       "nodeId": "5ff8614a8d63721e6b6e4014c201a780099ea29e6eacb404f8b3aa9ff238d193",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "2fb2aef486beb13bdcd1a74b525c77722f7b82b07f3cc65b454f5348fc2f816b",
+       "userAgent": "elohim-storage/0.1.0+def914d"
       },
       {
-       "nodeId": "97809fbcd9750a7884ccea359d9b87c672036aff2e35d392e82b57f3ce711dbe",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "6f3d68e860d8051a5256b88bcbf7f0a51c5539980938d0c5178f741270bb190c",
+       "userAgent": "elohim-storage/0.1.0+def914d"
       },
       {
-       "nodeId": "ae3cafe573d72bce04d70a1a3a4d85025bf90e0bf8249d93e414b50c8d438d17",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "ae3004f1faf1dcf5dc176bfbb9db5774f79482afffe9d5a276cc84fca828ee52",
+       "userAgent": null
       },
       {
-       "nodeId": "d31e2206caa2d001d82c22d561504243940c5ba1e5033711daa9ff5fe4649a92",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "cf69211ee3c8a03bae815f7e5f3b4f87abfe2acfb8e84c4fbf4727cb772dbb97",
+       "userAgent": "elohim-storage/0.1.0+def914d"
       },
       {
-       "nodeId": "fc62f20074cdfb4f4a353dc9d1e21a0f84d183939e624d646c980df7eef434f2",
-       "userAgent": "elohim-storage/0.1.0+04ef84c"
+       "nodeId": "eb67a3a56cb93b753da2696afd4536f9c9c3ba7c4700458c5e8e4541d9593461",
+       "userAgent": "elohim-storage/0.1.0+def914d"
       }
      ]
     }
-   },
+   }
+  ],
+  "alpha-b": [
    {
     "upstreams": [
      {
@@ -3110,6 +2982,361 @@
       {
        "nodeId": "fc62f20074cdfb4f4a353dc9d1e21a0f84d183939e624d646c980df7eef434f2",
        "userAgent": "elohim-storage/0.1.0+04ef84c"
+      }
+     ]
+    }
+   },
+   {
+    "upstreams": [
+     {
+      "endpoint": "http://elohim-adam-alpha.elohim-alpha.svc.cluster.local:8090",
+      "circuit": "closed",
+      "errorStreak": 0,
+      "recentFailures": 0,
+      "lastGood": null,
+      "skipped": false
+     }
+    ],
+    "admission": {
+     "maxInflight": 256,
+     "available": 256,
+     "shedTotal": 0
+    },
+    "projector": {
+     "lagSeconds": null,
+     "caughtUp": true,
+     "divergentAnchor": 129
+    },
+    "render": {
+     "total": 50,
+     "rendered": 50,
+     "renderedEmpty": 0,
+     "stalled": 0,
+     "timedOut": 0,
+     "errored": 0,
+     "avgWallMs": 391,
+     "maxWallMs": 1780,
+     "degenerateRate": 0.0
+    },
+    "p2p_status": {
+     "peerId": "12D3KooWCgQU4zmJ6kekiQ2KKSxzJ46rm2VbBEvsko3KVhRMq6vs",
+     "listenAddresses": [
+      "/ip4/127.0.0.1/tcp/9876",
+      "/ip4/10.1.79.12/tcp/9876"
+     ],
+     "connectedPeers": 6,
+     "bootstrapNodes": [
+      "/dns4/elohim-matthew-alpha-0.elohim-matthew-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
+      "/dns4/elohim-jessica-alpha-0.elohim-jessica-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
+      "/dns4/elohim-james-alpha-0.elohim-james-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
+      "/dns4/elohim-gertrude-alpha-0.elohim-gertrude-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
+      "/dns4/elohim-susan-alpha-0.elohim-susan-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876",
+      "/dns4/elohim-eve-alpha-0.elohim-eve-alpha-headless.elohim-alpha.svc.cluster.local/tcp/9876"
+     ],
+     "syncDocuments": 657,
+     "natStatus": "public",
+     "relayReservations": 0,
+     "announceAddresses": [],
+     "relayMode": "server",
+     "replication": {
+      "pending": 0,
+      "completed": 11,
+      "failed": 1,
+      "caughtUp": true
+     },
+     "drain": {
+      "total": 3773,
+      "published": 3773,
+      "pending": 0
+     },
+     "pull": {
+      "total": 491,
+      "fetched": 491,
+      "pending": 0,
+      "failed": 0,
+      "caughtUp": true,
+      "state": "caughtUp"
+     },
+     "projectionReconcile": {
+      "pending": 0,
+      "completed": 1,
+      "failed": 0,
+      "caughtUp": true,
+      "peersAsked": 6,
+      "divergentAnchor": 129,
+      "healedTotal": 1488,
+      "sweeps": 355,
+      "exhausted": 0,
+      "converged": true
+     },
+     "syncPaused": false,
+     "syncMode": "sync",
+     "networkClass": "unknown",
+     "syncReasons": [],
+     "dedupUniqueLen": 1024,
+     "dedupTotalSeen": 42524,
+     "reconcilePassesTotal": 909,
+     "kicksFiredTotal": 0,
+     "placementGapsEmittedTotal": 0,
+     "provideLoop": {
+      "selfCidSource": "derived-libp2p-peer-id",
+      "active": true,
+      "reanchorPending": 548,
+      "reanchorCompleted": 0,
+      "reanchorFailed": 0,
+      "reanchorCaughtUp": false,
+      "reanchorDeadRemaining": 0,
+      "stuckSweeps": 0,
+      "deadRemainingStuck": false,
+      "reanchorSkippedReach": 0,
+      "reanchorSkippedContentType": 0,
+      "reanchorAdopted": 0,
+      "reanchorHeld": 0,
+      "reanchorHeldBackoff": 0,
+      "reanchorHeldUnbacked": 0,
+      "reanchorHeldUnanswered": 0,
+      "deadSettledByDeclaration": 0,
+      "reanchorAwaitingChannel": 0,
+      "reanchorDeadHeldNotAuthor": 0,
+      "reanchorDeadHeldForIssuer": 0,
+      "reanchorSweepsAbandoned": 0
+     },
+     "irohNodeId": "cf69211ee3c8a03bae815f7e5f3b4f87abfe2acfb8e84c4fbf4727cb772dbb97",
+     "transportPaths": [
+      {
+       "peer": "12D3KooWA477wLZqpW78SvDZi2eEuXLTGRQDgijCsTapJU5xTDf1",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 19.75074055590705,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7238,
+       "saturationHint": false,
+       "attempts": 87
+      },
+      {
+       "peer": "12D3KooWA477wLZqpW78SvDZi2eEuXLTGRQDgijCsTapJU5xTDf1",
+       "transport": "iroh",
+       "opClass": "small",
+       "state": "sampled",
+       "rttEwmaMs": 112.78164759999999,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 2
+      },
+      {
+       "peer": "12D3KooWA477wLZqpW78SvDZi2eEuXLTGRQDgijCsTapJU5xTDf1",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 190.48790781584162,
+       "successRate": 1.0,
+       "lastSampleAgeS": 6657,
+       "saturationHint": false,
+       "attempts": 28
+      },
+      {
+       "peer": "12D3KooWA477wLZqpW78SvDZi2eEuXLTGRQDgijCsTapJU5xTDf1",
+       "transport": "libp2p",
+       "opClass": "small",
+       "state": "sampled",
+       "rttEwmaMs": 15.7951993884,
+       "successRate": 1.0,
+       "lastSampleAgeS": 6724,
+       "saturationHint": false,
+       "attempts": 5
+      },
+      {
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 17.58305727628138,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7002,
+       "saturationHint": false,
+       "attempts": 83
+      },
+      {
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
+       "transport": "iroh",
+       "opClass": "small",
+       "state": "sampled",
+       "rttEwmaMs": 8.848838412458699,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 8
+      },
+      {
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 519.0908766123405,
+       "successRate": 1.0,
+       "lastSampleAgeS": 9878,
+       "saturationHint": false,
+       "attempts": 24
+      },
+      {
+       "peer": "12D3KooWDyGgs4zpzYdnMXiJ7gPsZKp1bBWXqzg2cTd6an7d3Akt",
+       "transport": "libp2p",
+       "opClass": "small",
+       "state": "degraded",
+       "rttEwmaMs": null,
+       "successRate": 0.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 6
+      },
+      {
+       "peer": "12D3KooWFW4vDBv3jCCk2AP5J2CmvUCsXdV5bxpfPUFva1qjbwAj",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 16.14248801747177,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7183,
+       "saturationHint": false,
+       "attempts": 80
+      },
+      {
+       "peer": "12D3KooWFW4vDBv3jCCk2AP5J2CmvUCsXdV5bxpfPUFva1qjbwAj",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 2075.2446534792075,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10721,
+       "saturationHint": false,
+       "attempts": 33
+      },
+      {
+       "peer": "12D3KooWNdb7Px7EqKhUHRw4hKUXqSXEPfBjErmegH682P4Nfw1v",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 14.040395236395604,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7123,
+       "saturationHint": false,
+       "attempts": 78
+      },
+      {
+       "peer": "12D3KooWNdb7Px7EqKhUHRw4hKUXqSXEPfBjErmegH682P4Nfw1v",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 37.067228147724755,
+       "successRate": 1.0,
+       "lastSampleAgeS": 9998,
+       "saturationHint": false,
+       "attempts": 33
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 16.417064027950282,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7058,
+       "saturationHint": false,
+       "attempts": 81
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "iroh",
+       "opClass": "small",
+       "state": "sampled",
+       "rttEwmaMs": 16.261707471712796,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 8
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 88.81099229945094,
+       "successRate": 1.0,
+       "lastSampleAgeS": 26848,
+       "saturationHint": false,
+       "attempts": 29
+      },
+      {
+       "peer": "12D3KooWRqao1UGEAePiooygKW8ALKY5ZgCarjTDUzty1g998pq2",
+       "transport": "libp2p",
+       "opClass": "small",
+       "state": "degraded",
+       "rttEwmaMs": null,
+       "successRate": 0.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 6
+      },
+      {
+       "peer": "12D3KooWSsehPd72EsMJTprEXdR8y8p6douxx9VdyrXUMuTzJKAL",
+       "transport": "iroh",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 70.40095400687693,
+       "successRate": 1.0,
+       "lastSampleAgeS": 7302,
+       "saturationHint": false,
+       "attempts": 92
+      },
+      {
+       "peer": "12D3KooWSsehPd72EsMJTprEXdR8y8p6douxx9VdyrXUMuTzJKAL",
+       "transport": "iroh",
+       "opClass": "small",
+       "state": "sampled",
+       "rttEwmaMs": 142.09859925777,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10120,
+       "saturationHint": false,
+       "attempts": 7
+      },
+      {
+       "peer": "12D3KooWSsehPd72EsMJTprEXdR8y8p6douxx9VdyrXUMuTzJKAL",
+       "transport": "libp2p",
+       "opClass": "bulk",
+       "state": "sampled",
+       "rttEwmaMs": 1979.3082489830767,
+       "successRate": 1.0,
+       "lastSampleAgeS": 10071,
+       "saturationHint": false,
+       "attempts": 19
+      }
+     ],
+     "irohPeers": [
+      {
+       "nodeId": "1796c1ccacc44103a9c620e534f578beb2ae4076216e26b96b35041aef0db2de",
+       "userAgent": "elohim-storage/0.1.0+def914d"
+      },
+      {
+       "nodeId": "2fb2aef486beb13bdcd1a74b525c77722f7b82b07f3cc65b454f5348fc2f816b",
+       "userAgent": "elohim-storage/0.1.0+def914d"
+      },
+      {
+       "nodeId": "6f3d68e860d8051a5256b88bcbf7f0a51c5539980938d0c5178f741270bb190c",
+       "userAgent": "elohim-storage/0.1.0+def914d"
+      },
+      {
+       "nodeId": "ae3004f1faf1dcf5dc176bfbb9db5774f79482afffe9d5a276cc84fca828ee52",
+       "userAgent": "elohim-storage/0.1.0+def914d"
+      },
+      {
+       "nodeId": "eb67a3a56cb93b753da2696afd4536f9c9c3ba7c4700458c5e8e4541d9593461",
+       "userAgent": "elohim-storage/0.1.0+def914d"
+      },
+      {
+       "nodeId": "fb69186e59758708e722dd4f233d3695e0d219ac09cf89bb64cfd661964d00bb",
+       "userAgent": "elohim-storage/0.1.0+def914d"
       }
      ]
     }
