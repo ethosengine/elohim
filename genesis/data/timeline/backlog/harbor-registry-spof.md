@@ -226,6 +226,36 @@ one dependency; only 8 and 10 help while Harbor is down. Cures 2 and 4 are done 
 10. **Give Harbor a second source and an early warning.** *Cluster operator's decision*; these are
    items 1 and 2 of "Shape of the fix".
    Done when: the acceptance below is met.
+11. **Keep the npm packages we install.** `scripts/ci/registry-npm-mirror.mjs` serves every tarball
+   that `pnpm-lock.yaml` pins from the device's own store, then from another device's mirror, and only
+   then from npmjs. No build uses it yet. Tried on one laptop on 2026-12-30 with npmjs unreachable:
+   `pnpm fetch` into an empty store restored the 2,455 packages this platform needs in 20 s from the
+   store, and in 18 s through a second mirror on the same laptop whose only source was the first.
+   Without the mirror the same command failed. The store holds 1.3 GB for all platforms.
+   It serves only what the lockfile pins, so packages are added and updated without it.
+   Still open, in order:
+   - *pnpm itself.* Corepack downloads it before any install, and that is the one npmjs failure we have
+     recorded (App #1591). Pin its hash in `packageManager`, as Sophia does, and serve it too; or do
+     step 7.
+   - *Two devices.* The mirror listens on the device itself only. How a second device reaches it is
+     not settled; a tunnel is enough for a trial.
+   - *A build that uses it.* Done when: an App build with an empty store passes its install with
+     npmjs blocked.
+   - *Cargo.* The same shape fits: `Cargo.lock` pins a sha256 for each crate, and cargo keeps the
+     original files, so a device can start from what it has. Cargo also reads an index, which this
+     does not serve.
+
+   What it is, by the P2P design gate: a stored tarball is **Ephemeral (C)**, rebuilt from npmjs or a
+   peer, with no DHT entry, no head and no table. Its address is the lockfile's sha512, the one hash
+   the repository already declares. It is a cache on one person's devices, so it earns no credit,
+   promises no copy, and is not a commons pool; offering it to others needs a grant and a look at each
+   licence. Worst holder: someone who can reach a mirror can ask which packages it holds, and a peer
+   that is asked learns which ones we install. It is input to station
+   `blob-durability/Package-recovery`, not its completion: that needs a clean worker, scoped grants
+   and each registry switched off in turn. It is not in the signed store, because `epr artifact put`
+   takes only our own built programs and its record would say that we computed the file; an honest
+   "fetched and checked" record needs Rust. One event for each package would also fill about 9% of a
+   device's channel list.
 
 ## Acceptance
 
