@@ -386,7 +386,8 @@ async fn fetch_units(
             .get(&units[index])
             .is_some_and(|hosts| hosts.iter().any(|p| params.connected.contains(p)))
     });
-    let mut busy = false;
+    let deferred = super::transport_paths::BusyHolders::default();
+
     let mut scheduled_units = 0usize;
     let mut source_peers: HashSet<String> = HashSet::new();
     let pool = db.pool().cloned();
@@ -405,7 +406,8 @@ async fn fetch_units(
     } else {
         manifest.shards().map(|(_, s)| u64::from(s.len)).collect()
     };
-    let make_race = |index: usize, shard_cid: ByteCid, candidates: Vec<String>| {
+    let make_race = |index: usize, shard_cid: ByteCid, mut candidates: Vec<String>| {
+        let deferred = deferred.clone();
         let size = sizes[index];
         let pool = pool.as_ref();
         async move {
@@ -425,6 +427,11 @@ async fn fetch_units(
             }
             // Reserve for the same reachable holders that will be dispatched.
             // A disconnected label cannot occupy a second reply's worth of bytes.
+            {
+                let mut excluded = deferred.lock().unwrap_or_else(|e| e.into_inner());
+                expand_aliases(&mut excluded);
+                candidates.retain(|label| !excluded.contains(label));
+            }
             let targets = Targets::resolve(&candidates, |p| connected.contains(p));
             let fanout = per_shard_parallelism.min(targets.len());
             if targets.len() == 0 {
@@ -439,13 +446,14 @@ async fn fetch_units(
                 params.per_peer_timeout,
                 MAX_PER_SHARD_TIMEOUT,
             );
-            let per_peer_timeout = crate::p2p::transport_paths::global().plan_delivery(
+            let mut per_peer_timeout = crate::p2p::transport_paths::global().plan_delivery(
                 &candidates,
                 size,
                 floor,
                 MAX_PER_SHARD_TIMEOUT,
                 admission.explore(),
             );
+            per_peer_timeout.busy = Some(deferred);
             // Q11 atomic timing budget: ONE shard's race, not the surrounding
             // swarm fan-out.
             let queue_ms = queued.elapsed().as_millis() as u64;
@@ -530,11 +538,9 @@ async fn fetch_units(
                 }
             }
             FetchOutcome::Busy => {
-                // Extra parity requests would put more work on the same
-                // saturated holder. Leave the gap for the next draw.
-                busy = true;
+                // Release one spare. Queued races recheck the draw's exclusions.
+
                 crate::metrics::inc_blob_swarm_shard_fetched("busy");
-                continue;
             }
             // A unit is never itself a composite — a Manifest reply here means a
             // misbehaving or confused peer; treat as a miss.
@@ -586,6 +592,10 @@ async fn fetch_units(
         );
     }
 
+    let busy = !deferred
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_empty();
     SwarmFetchOutcome {
         bytes,
         shards_fetched,
@@ -861,6 +871,33 @@ pub fn enrich_candidates(
         .collect()
 }
 
+fn expand_aliases(_excluded: &mut HashSet<String>) {
+    #[cfg(feature = "p2p-iroh")]
+    if !_excluded.is_empty() {
+        if let Some(leg) = crate::p2p_iroh::iroh_fetch_leg() {
+            include_aliases(_excluded, &leg.book().snapshot(None));
+        }
+    }
+}
+
+#[cfg(feature = "p2p-iroh")]
+fn include_aliases(excluded: &mut HashSet<String>, book: &[crate::p2p_iroh::IrohPeerEntry]) {
+    for entry in book {
+        let labels = [
+            Some(entry.addr.id.to_string()),
+            entry.agent_cid.clone(),
+            entry.libp2p_peer_id.clone(),
+        ];
+        if labels
+            .iter()
+            .flatten()
+            .any(|label| excluded.contains(label))
+        {
+            excluded.extend(labels.into_iter().flatten());
+        }
+    }
+}
+
 enum Targets {
     Libp2p(Vec<String>),
     #[cfg(feature = "p2p-iroh")]
@@ -1056,6 +1093,76 @@ mod tests {
         }
         assert!(races.ready.is_empty());
         assert_eq!(races.missing, 1);
+    }
+
+    #[tokio::test]
+    async fn busy_holder_is_skipped_for_parity_on_another_peer() {
+        let (manifest, shards) = rs_4_7(b"first stripe");
+        let store = BlobStore::new_memory();
+        for bytes in &shards[0][..3] {
+            store.store(bytes).await.unwrap();
+        }
+        let pool = crate::test_util::test_pool();
+        let mut conn = pool.get().unwrap();
+        crate::db::shard_manifests::record_generated_manifest(
+            &mut conn, "busy", "lamad", &manifest,
+        )
+        .unwrap();
+        let busy = libp2p::PeerId::random();
+        let spare = libp2p::PeerId::random();
+        let units = &manifest.stripes[0].shards;
+        for (index, peer) in [(3, busy), (4, busy), (5, spare)] {
+            crate::db::peer_blob_inventory::record_fetch_success(
+                &mut conn,
+                &peer.to_string(),
+                &units[index].cid.to_string(),
+                "2026-12-31T00:00:00Z",
+            )
+            .unwrap();
+        }
+        let (tx, mut rx) = mpsc::channel(2);
+        let expected = [(busy, units[3].cid), (spare, units[5].cid)];
+        let responder = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            while let Some(crate::p2p::P2PCommand::FetchBlob {
+                peer_id,
+                cid,
+                reply,
+            }) = rx.recv().await
+            {
+                requests.push((peer_id, cid));
+                let answer = if peer_id == busy {
+                    Err(crate::shard_service::BUSY.into())
+                } else {
+                    Ok(crate::p2p::blob_fetch::BlobFetchReply::Bytes(
+                        shards[0][5].clone(),
+                    ))
+                };
+                assert!(reply.send(answer).is_ok());
+            }
+            requests
+        });
+        let result = race_fetch_with_swarm(
+            &manifest.blob_cid,
+            vec![busy.to_string()],
+            &mut conn,
+            "2020-01-01T00:00:00Z",
+            &SwarmFetchParams {
+                cmd_tx: &tx,
+                connected: &HashSet::from([busy.to_string(), spare.to_string()]),
+                per_shard_parallelism: 1,
+                total_inflight: 1,
+                per_peer_timeout: Duration::from_secs(2),
+                self_cid: "reader",
+                blob_store: &store,
+            },
+        )
+        .await;
+        drop(tx);
+        assert_eq!(responder.await.unwrap(), expected);
+        assert!(
+            matches!(result, SwarmRaceOutcome::Reconstructible { bytes, .. } if bytes == b"first stripe")
+        );
     }
 
     #[tokio::test]
@@ -1338,6 +1445,25 @@ mod tests {
                 user_agent: None,
                 announced_at_ms: 1,
             }
+        }
+
+        #[test]
+        fn busy_excludes_all_known_labels_only_for_this_holder() {
+            let key = SecretKey::generate();
+            let book = [
+                entry(&key, Some("agent"), Some("peer")),
+                entry(&SecretKey::generate(), Some("other"), None),
+            ];
+            let mut excluded = HashSet::from(["peer".to_owned()]);
+            include_aliases(&mut excluded, &book);
+            assert_eq!(
+                excluded,
+                HashSet::from([
+                    "agent".to_owned(),
+                    "peer".to_owned(),
+                    key.public().to_string()
+                ])
+            );
         }
 
         /// Book HAS the peer (by libp2p PeerId) → the candidate carries a

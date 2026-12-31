@@ -362,15 +362,42 @@ const DELIVERY_FRESH: Duration = Duration::from_secs(300);
 
 /// A slow leg may need more time without extending every other dial.
 pub(super) struct DeliveryWindow {
+    // A unit plan shares backpressure only with siblings in this draw.
+    pub(super) busy: Option<BusyHolders>,
+    #[cfg(feature = "p2p-iroh")]
+    measured_unit: bool,
     floor: Duration,
     extensions: HashMap<(String, Transport), Duration>,
     batch_rates: HashMap<String, (bool, std::cmp::Reverse<Option<u64>>)>,
 }
 
+pub(super) type BusyHolders = std::sync::Arc<Mutex<std::collections::HashSet<String>>>;
+
 impl DeliveryWindow {
+    pub(super) fn defer(&self, peer: &str) {
+        if let Some(busy) = &self.busy {
+            busy.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(peer.to_owned());
+        }
+    }
+
+    #[cfg(feature = "p2p-iroh")]
+    pub(super) fn path_timeout(&self, peer: &str, path: Transport, last: bool) -> Duration {
+        let stall = self.for_path(peer, path);
+        if last && !self.measured_unit {
+            stall.max(Duration::from_secs(60))
+        } else {
+            stall
+        }
+    }
+
     pub(super) fn fixed(floor: Duration) -> Self {
         Self {
             floor,
+            busy: None,
+            #[cfg(feature = "p2p-iroh")]
+            measured_unit: false,
             extensions: HashMap::new(),
             batch_rates: HashMap::new(),
         }
@@ -442,6 +469,10 @@ impl PathObservations {
     ) -> DeliveryWindow {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut window = DeliveryWindow::fixed(floor);
+        #[cfg(feature = "p2p-iroh")]
+        {
+            window.measured_unit = true;
+        }
         let rank = !explore && selection_enabled();
         for peer in candidates {
             for transport in [Transport::Iroh, Transport::Libp2p] {

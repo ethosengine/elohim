@@ -126,21 +126,36 @@ pub(super) async fn race_holders(
             return FetchOutcome::NoCandidates;
         };
         let alternate = eligible.iter().copied().find(|t| *t != first);
-        try_paths(first, alternate, |transport| {
+        try_paths(first, alternate, |transport, last| {
             let peer_id = &peer_id;
             let iroh_addr = &iroh_addr;
             async move {
-                match transport {
+                let stall = window.path_timeout(peer_id, transport, last);
+                let outcome = match transport {
                     Transport::Libp2p => {
-                        race_planned(cid, vec![peer_id.clone()], cmd_tx, 1, &budget, window).await
+                        let path_budget = FetchBudget {
+                            stall_deadline: stall,
+                            ..budget
+                        };
+                        race_planned(
+                            cid,
+                            vec![peer_id.clone()],
+                            cmd_tx,
+                            1,
+                            &path_budget,
+                            &DeliveryWindow::fixed(stall),
+                        )
+                        .await
                     }
                     Transport::Iroh => {
                         let addr = iroh_addr.as_ref().expect("eligible iroh route");
-                        let stall = window.for_path(peer_id, transport);
-                        fetch_iroh(leg, *cid, peer_id, addr.clone(), stall, alternate.is_some())
-                            .await
+                        fetch_iroh(leg, *cid, peer_id, addr.clone(), stall).await
                     }
+                };
+                if matches!(outcome, FetchOutcome::Busy) {
+                    window.defer(peer_id);
                 }
+                outcome
             }
         })
         .await
@@ -152,10 +167,10 @@ pub(super) async fn race_holders(
 
 async fn try_paths<F, Fut>(first: Transport, alternate: Option<Transport>, fetch: F) -> FetchOutcome
 where
-    F: Fn(Transport) -> Fut,
+    F: Fn(Transport, bool) -> Fut,
     Fut: std::future::Future<Output = FetchOutcome>,
 {
-    let outcome = fetch(first).await;
+    let outcome = fetch(first, alternate.is_none()).await;
     // Busy describes shared device capacity, not a path failure. Let
     // another holder serve, or defer to the caller's next recovery round.
     if let Some(other) = alternate {
@@ -164,7 +179,7 @@ where
             FetchOutcome::Miss | FetchOutcome::NoCandidates | FetchOutcome::BudgetExhausted
         ) {
             global().note_fallback(other, OpClass::Bulk);
-            return fetch(other).await;
+            return fetch(other, true).await;
         }
     }
     outcome
@@ -202,19 +217,11 @@ async fn fetch_iroh(
     peer_id: &str,
     addr: iroh::EndpointAddr,
     per_peer_timeout: Duration,
-    dual: bool,
 ) -> FetchOutcome {
-    // Preserve the relay allowance for iroh-only paths. With a fallback,
-    // give a stalled path its own delivery window before switching.
-    let iroh_timeout = if dual {
-        per_peer_timeout
-    } else {
-        per_peer_timeout.max(Duration::from_secs(60))
-    };
     let started = Instant::now();
     let result = {
         let _attempt = PathAttempt::start(wire, peer_id, "iroh");
-        tokio::time::timeout(iroh_timeout, leg.fetch(addr.clone(), &wire)).await
+        tokio::time::timeout(per_peer_timeout, leg.fetch(addr.clone(), &wire)).await
     };
     match result {
         Ok(Err(IrohBlobFetchError::Transport(msg))) if msg == crate::shard_service::BUSY => {
@@ -388,6 +395,53 @@ mod tests {
         )
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn final_whole_path_can_deliver_after_five_seconds_in_either_order() {
+        let window = DeliveryWindow::fixed(Duration::from_secs(5));
+        for (first, second) in [
+            (Transport::Iroh, Transport::Libp2p),
+            (Transport::Libp2p, Transport::Iroh),
+        ] {
+            let start = tokio::time::Instant::now();
+            let result = try_paths(first, Some(second), |path, last| {
+                let stall = window.path_timeout("holder", path, last);
+                async move {
+                    let reply = async {
+                        if path == first {
+                            std::future::pending::<()>().await;
+                        }
+                        tokio::time::sleep(Duration::from_secs(6)).await;
+                        FetchOutcome::Hit {
+                            bytes: vec![7],
+                            source_peer: "holder".into(),
+                        }
+                    };
+                    tokio::time::timeout(stall, reply)
+                        .await
+                        .unwrap_or(FetchOutcome::Miss)
+                }
+            })
+            .await;
+            assert!(matches!(result, FetchOutcome::Hit { .. }));
+            assert_eq!(start.elapsed(), Duration::from_secs(11));
+            assert_eq!(
+                window.path_timeout("holder", second, true),
+                Duration::from_secs(60)
+            );
+            let unit = global().plan_delivery(
+                &[],
+                4096,
+                Duration::from_secs(7),
+                Duration::from_secs(90),
+                false,
+            );
+            assert_eq!(
+                unit.path_timeout("holder", second, true),
+                Duration::from_secs(7)
+            );
+        }
+    }
+
     #[test]
     fn aliases_take_one_slot_and_retain_both_routes() {
         let addr = endpoint();
@@ -417,7 +471,7 @@ mod tests {
         ] {
             let calls = RefCell::new(Vec::new());
             let ready = tokio::sync::Notify::new();
-            let mut delayed = std::pin::pin!(try_paths(first, Some(other), |path| {
+            let mut delayed = std::pin::pin!(try_paths(first, Some(other), |path, _| {
                 calls.borrow_mut().push(path);
                 let ready = &ready;
                 async move {
@@ -436,7 +490,7 @@ mod tests {
             ready.notify_one();
             assert!(matches!(delayed.await, FetchOutcome::Hit { .. }));
             assert_eq!(*calls.borrow(), [first, other]);
-            let busy = try_paths(first, Some(other), |path| async move {
+            let busy = try_paths(first, Some(other), |path, _| async move {
                 assert_eq!(path, first);
                 FetchOutcome::Busy
             })
@@ -454,7 +508,7 @@ mod tests {
         let stall = Duration::from_millis(25);
         let first = Transport::Libp2p;
         let rx = RefCell::new(rx);
-        let fetch = try_paths(first, Some(Transport::Iroh), |path| {
+        let fetch = try_paths(first, Some(Transport::Iroh), |path, _| {
             let peer = peer.clone();
             let tx = &tx;
             let rx = &rx;

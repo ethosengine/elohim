@@ -346,6 +346,7 @@ async fn race_batches(
                     false,
                     true,
                 );
+                window.defer(&peer);
                 exhausted = FetchOutcome::Busy;
                 continue;
             }
