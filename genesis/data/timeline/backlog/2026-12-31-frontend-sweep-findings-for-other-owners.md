@@ -217,6 +217,20 @@ pages now take their fonts and icons from the design library, and the app's buil
 The root `Jenkinsfile` still runs the step, and the orchestrator's suite tests it. When the script goes, its
 test, its four packages, its licence file and those two callers go with it.
 
+### Row 31 — An app build goes red on the refusal of the build before it
+
+App build 1830 (58831b1a89, 2026-12-31) ended `app_bundle_cannot_boot`, naming `google-fonts.css?v=2`. That page
+does not name the file; build 1829's did. `scripts/ci/verify-app-adoption.sh` asked matthew right after publishing
+and read the refusal still standing for 1829's release. Minutes later matthew, adam and jessica all reported 1830's
+release `uhCkk-VIBHoP…` applied, and alpha served it. The script matches the release id for `applied` but not for
+`refused`. The refusal itself names no release, but its row does: `resolvedHead.cid` is the head that check judged
+(`elohim/elohim-storage/src/services/release_adoption/state.rs`).
+
+- Cost: any build that follows a refused one can go red, and the seeding that waits on it is skipped.
+- Fix: in `classify`, count `app_bundle_cannot_boot` only when `row.resolvedHead.cid` is the release being verified;
+  otherwise it is `pending`. The test's refused row needs a `resolvedHead`.
+- Done when: a test gives the script an older release's refusal, then `applied`, and it exits 0.
+
 ## Closes when
 
 Each row is fixed, moved to its owner's own backlog, or declined, with the outcome written in the row.
