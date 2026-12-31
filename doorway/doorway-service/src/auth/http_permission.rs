@@ -113,12 +113,15 @@ fn resolve_http_permission<B>(
     PermissionLevel::Public
 }
 
-/// Is this method+path one of the operator actuators that mutate hosting,
-/// graduation, federation or route/bundle state and therefore need Admin?
+/// Is this method+path an operator act that needs Admin: one that mutates
+/// hosting, graduation, federation or route/bundle state, or one that lists the
+/// doorway's accounts?
 ///
 /// An EXACT mirror of the dispatch arms in `server/http.rs` (same prefixes, same
 /// methods), so a path the router would not dispatch to an actuator is never
-/// gated here, and every GET stays public peer telemetry.
+/// gated here. A GET that describes the peer stays public telemetry. A GET that
+/// describes PEOPLE does not: the three listings below answer with sign-in
+/// names, human ids and agent keys, and their handlers do not see the request.
 pub(crate) fn is_operator_actuator(method: &hyper::Method, path: &str) -> bool {
     use hyper::Method;
     match (method, path) {
@@ -131,11 +134,67 @@ pub(crate) fn is_operator_actuator(method: &hyper::Method, path: &str) -> bool {
         // Rebuilds provisioning records and agent mappings from the conductors.
         // Its handler checks the admin credential too; this keeps it behind the
         // one gate every other mutating actuator passes.
-        | (&Method::POST, "/admin/provisioning/recover") => true,
+        | (&Method::POST, "/admin/provisioning/recover")
+        // Listings of people, not telemetry.
+        | (&Method::GET, "/admin/hosted-users")
+        | (&Method::GET, "/admin/graduation/pending")
+        | (&Method::GET, "/admin/graduation/completed") => true,
         (&Method::DELETE, p) => p.starts_with("/admin/hosted-users/"),
         (&Method::POST, p) => p.starts_with("/admin/graduation/force/"),
         _ => false,
     }
+}
+
+/// Is this a write the doorway carries to the steward's peer that only the
+/// doorway's operator makes: promises, collaborations, pins, feedback records,
+/// bulk import and identity healing? These need Admin.
+///
+/// Matched on the raw path, exactly as the router and storage match it.
+/// `/api/v1/commitments` has no trailing boundary because storage's own
+/// dispatch has none; `collective` has one, so `/api/v1/collectives`, which
+/// people use, stays out.
+///
+/// The edge's part only: what a peer signs is that peer's own decision.
+pub(crate) fn is_steward_signing_write(method: &hyper::Method, path: &str) -> bool {
+    use hyper::Method;
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return false;
+    }
+    let at_or_under = |root: &str| {
+        path.strip_prefix(root)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    path.starts_with("/api/v1/commitments")
+        || path.starts_with("/import/")
+        || at_or_under("/api/v1/feedback")
+        || at_or_under("/api/v1/collective")
+        || at_or_under("/api/v1/collab")
+        || at_or_under("/api/v1/pins")
+        || at_or_under("/api/v1/identity/heal")
+}
+
+/// Is this the deploy pipeline's canonical-head declaration? It takes the seed
+/// authority, as the blob upload before it does, not Admin: one pipeline
+/// deploys to several doorways whose operator keys differ.
+pub(crate) fn is_canonical_head_write(method: &hyper::Method, path: &str) -> bool {
+    !matches!(
+        *method,
+        hyper::Method::GET | hyper::Method::HEAD | hyper::Method::OPTIONS
+    ) && path.starts_with("/db/content/")
+        && path.trim_end_matches('/').ends_with("/canonical-head")
+}
+
+/// Would a URL parser read this path differently from the router?
+///
+/// The router matches the raw path; the upstream client re-parses it, and a URL
+/// parser turns `\` into `/` and resolves `.` and `..` segments, also written
+/// with `%2e`. A path holding one of those has two readings, so it is refused.
+pub(crate) fn path_is_ambiguous(path: &str) -> bool {
+    path.contains('\\')
+        || path.split('/').any(|segment| {
+            let dots = segment.to_ascii_lowercase().replace("%2e", ".");
+            dots == "." || dots == ".."
+        })
 }
 
 /// Require Admin authority on a request: a Bearer Admin JWT or the configured
@@ -368,7 +427,10 @@ mod tests {
         );
     }
 
-    const ACTUATORS: [(&str, &str); 9] = [
+    const ACTUATORS: [(&str, &str); 12] = [
+        ("GET", "/admin/hosted-users"),
+        ("GET", "/admin/graduation/pending"),
+        ("GET", "/admin/graduation/completed"),
         ("POST", "/admin/hosted-users"),
         ("DELETE", "/admin/hosted-users/uhCAkagent"),
         ("POST", "/admin/graduation/force/uhCAkagent"),
@@ -385,15 +447,13 @@ mod tests {
     }
 
     #[test]
-    fn actuator_predicate_names_exactly_the_nine_and_no_reads() {
+    fn actuator_predicate_names_the_mutations_and_the_account_listings_only() {
         for (m, p) in ACTUATORS {
             let method = hyper::Method::from_bytes(m.as_bytes()).unwrap();
             assert!(is_operator_actuator(&method, p), "{m} {p} must be gated");
         }
         for (m, p) in [
-            ("GET", "/admin/hosted-users"),
             ("GET", "/admin/federation/peers"),
-            ("GET", "/admin/graduation/pending"),
             ("GET", "/admin/capabilities"),
             ("GET", "/admin/ws"),
             ("POST", "/admin/conductors/assign"),
@@ -407,6 +467,93 @@ mod tests {
                 !is_operator_actuator(&method, p),
                 "{m} {p} must not be gated here"
             );
+        }
+    }
+
+    #[test]
+    fn steward_signing_writes_are_named_and_what_people_use_is_not() {
+        let m = |s: &str| hyper::Method::from_bytes(s.as_bytes()).unwrap();
+        for (method, path) in [
+            ("POST", "/api/v1/commitments"),
+            ("POST", "/api/v1/commitments/"),
+            ("POST", "/api/v1/commitments//capacity"),
+            ("POST", "/api/v1/commitmentsX"),
+            ("POST", "/api/v1/commitments/capacity"),
+            ("PATCH", "/api/v1/commitments/c-1"),
+            ("PURGE", "/api/v1/commitments/c-1"),
+            ("POST", "/api/v1/commitments/c-1/refresh"),
+            ("POST", "/import/content"),
+            ("POST", "/api/v1/feedback/operations"),
+            ("POST", "/api/v1/feedback/generations/rebuild"),
+            ("POST", "/api/v1/collective"),
+            ("POST", "/api/v1/collab/agreement"),
+            ("POST", "/api/v1/collab/agreement/cid/attest"),
+            ("POST", "/api/v1/collab/cid/withdraw"),
+            ("POST", "/api/v1/pins"),
+            ("DELETE", "/api/v1/pins/p-1"),
+            ("POST", "/api/v1/identity/heal"),
+        ] {
+            assert!(
+                is_steward_signing_write(&m(method), path),
+                "{method} {path}"
+            );
+        }
+        for (method, path) in [
+            ("GET", "/api/v1/commitments"),
+            ("GET", "/api/v1/commitments/capacity/ratios"),
+            ("HEAD", "/api/v1/commitments/c-1"),
+            ("OPTIONS", "/api/v1/commitments"),
+            ("GET", "/api/v1/pins"),
+            ("POST", "/api/v1/collectives"),
+            ("POST", "/api/v1/challenge"),
+            ("POST", "/api/v1/identity/register"),
+            ("PUT", "/api/v1/identity/me"),
+            ("PATCH", "/db/content/x"),
+            ("POST", "/db/content"),
+        ] {
+            assert!(
+                !is_steward_signing_write(&m(method), path),
+                "{method} {path}"
+            );
+        }
+        assert!(is_canonical_head_write(
+            &m("POST"),
+            "/db/content/x/canonical-head"
+        ));
+        assert!(is_canonical_head_write(
+            &m("POST"),
+            "/db/content/x/canonical-head/"
+        ));
+        assert!(!is_canonical_head_write(
+            &m("GET"),
+            "/db/content/x/canonical-head"
+        ));
+        assert!(!is_canonical_head_write(&m("POST"), "/db/content/x/head"));
+    }
+
+    #[test]
+    fn a_path_with_two_readings_is_ambiguous() {
+        for path in [
+            "/a/../b",
+            "/a/./b",
+            "/a/%2e%2E/b",
+            "/a/.%2e",
+            "/a/%2E/b",
+            "/..",
+            "/a\\b",
+        ] {
+            assert!(path_is_ambiguous(path), "{path}");
+        }
+        for path in [
+            "/",
+            "/.well-known/jwks.json",
+            "/a..b/c",
+            "/a/...",
+            "/db/content/x%2Fy",
+            "/a//b",
+            "/main.abc123.js",
+        ] {
+            assert!(!path_is_ambiguous(path), "{path}");
         }
     }
 

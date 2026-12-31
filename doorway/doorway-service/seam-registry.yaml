@@ -6263,3 +6263,64 @@ decisionPoints:
       Tested against a fake whose create_human is idempotent like the zome's, pinned by a test
       that reads the zome source. No sweettest asserts the idempotency directly, and
       handle_register is not driven end to end. Not yet confirmed by a live run.
+
+  - name: is_steward_signing_write
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/auth/http_permission.rs
+      modulePath: auth::http_permission::is_steward_signing_write
+      line: 158
+    summary: >
+      Names the writes only the doorway's operator makes through it (promises, collaborations,
+      pins, feedback records, bulk import, identity healing). handle_request asks it beside
+      is_operator_actuator, before any body is read, and requires Admin when it is true.
+      Its sibling is_canonical_head_write names the deploy pipeline's head declaration, which
+      takes require_seed_authority instead (that row's evidence, no outcome of its own).
+    concernIds:
+      - id: C0
+        status: answered
+        justification: Doorway-local admission of a request on the web2 projection plane; no entity or authority is created here.
+      - id: C4
+        status: answered
+        justification: No valid credential is 401 and a credential below Admin is 403; neither reaches the peer.
+      - id: C10
+        status: partial
+        justification: The path list is written by hand and matches the raw path as the router does; a new operator route must be added to it.
+      - id: C12
+        status: partial
+        justification: Authority is this doorway's own operator credential. It is coarse, one level for every route named.
+    contractTests:
+      - path: doorway/doorway-service/src/auth/http_permission.rs
+        testName: steward_signing_writes_are_named_and_what_people_use_is_not
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: steward_signing_writes_reach_storage_only_for_the_operator
+        kind: unit
+    gapNote: >
+      Driven through the real dispatch against a recording stand-in for storage, not a live peer.
+      No test walks the peer's route manifest to find a route the list omits.
+
+  - name: path_is_ambiguous
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/auth/http_permission.rs
+      modulePath: auth::http_permission::path_is_ambiguous
+      line: 192
+    summary: >
+      Whether the router and a URL parser would read a request path differently (a backslash, or
+      a dot segment in plain or percent-encoded form). handle_request answers 400 when true, for
+      every method, before any guard or arm matches the path.
+    concernIds:
+      - id: C0
+        status: answered
+        justification: Doorway-local check on the shape of one request; no state is read or written.
+      - id: C4
+        status: answered
+        justification: A refused path is a 400 that says why, distinct from a 404 for a path no arm serves.
+    contractTests:
+      - path: doorway/doorway-service/src/auth/http_permission.rs
+        testName: a_path_with_two_readings_is_ambiguous
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: a_path_with_two_readings_never_reaches_storage
+        kind: unit

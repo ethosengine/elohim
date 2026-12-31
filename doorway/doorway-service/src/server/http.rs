@@ -8269,6 +8269,14 @@ async fn handle_request(
     // received — the tile measures inbound load, not successful responses.
     state.request_counters.increment(request_category(&path));
 
+    // Every guard and arm below matches the raw path, and the upstream client
+    // re-parses it. A path those two would read differently goes no further.
+    if crate::auth::path_is_ambiguous(&path) {
+        return Ok(to_boxed(bad_request_response(
+            "The path must not contain dot segments or backslashes",
+        )));
+    }
+
     // ── Wisdom-as-system-auth gate ─────────────────────────────────────────────
     // Fires before any routing for state-changing methods on gate-mapped paths.
     // In DevContext (Phase 1) the gate always allows — this is transparent to
@@ -8366,6 +8374,7 @@ async fn handle_request(
         .headers()
         .get("x-observation-id")
         .and_then(|v| v.to_str().ok())
+        .filter(|id| is_observation_id(id))
         .map(|s| s.to_string());
 
     // Snapshot storage URL before state is moved into match arms.
@@ -8696,11 +8705,20 @@ async fn handle_request(
     // Hosting, graduation, federation and refresh mutations: one gate, decided by
     // the declared permission ladder (Admin JWT or admin X-API-Key), never by
     // `dev_mode`. Runs before any body is read.
-    if crate::auth::is_operator_actuator(&method, &path) {
+    if crate::auth::is_operator_actuator(&method, &path)
+        || crate::auth::is_steward_signing_write(&method, &path)
+    {
         if let Err(denied) =
             crate::auth::require_admin_permission(&state, &req, peer_is_loopback(&addr))
         {
             return Ok(to_boxed(denied));
+        }
+    }
+    if crate::auth::is_canonical_head_write(&method, &path) {
+        if let Err(denied) =
+            routes::seed::require_seed_authority(&state, &req, peer_is_loopback(&addr))
+        {
+            return Ok(to_boxed(*denied));
         }
     }
 
@@ -10543,6 +10561,15 @@ fn service_unavailable_response(message: &str) -> Response<Full<Bytes>> {
         .header("Content-Type", "application/json")
         .body(Full::new(Bytes::from(body.to_string())))
         .unwrap()
+}
+
+/// An observation id goes into the URL of a storage write the doorway makes
+/// itself, so only an id-shaped value is used; anything else is dropped.
+fn is_observation_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Bad request response
@@ -12944,6 +12971,7 @@ mod root_projection_shadow_regression_tests {
     use super::*;
     use crate::config::Args;
     use clap::Parser;
+    use doorway_client::HttpMethod;
 
     /// A root ("/") commons projection with SPA fallback on — the exact shape
     /// every household doorway holds once `just mesh prologue` stages the
@@ -13146,6 +13174,172 @@ mod root_projection_shadow_regression_tests {
                     "{m} {p} {what} was refused by the guard: {s}"
                 );
             }
+        }
+    }
+
+    /// A storage that records every request and answers 200 `{}`.
+    async fn recording_storage() -> (SocketAddr, Arc<std::sync::Mutex<Vec<(Method, String)>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen: Arc<std::sync::Mutex<Vec<(Method, String)>>> = Arc::default();
+        let recorded = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let seen = Arc::clone(&recorded);
+                tokio::spawn(async move {
+                    let service = service_fn(move |req: Request<Incoming>| {
+                        seen.lock()
+                            .unwrap()
+                            .push((req.method().clone(), req.uri().path().to_string()));
+                        async {
+                            Ok::<_, std::convert::Infallible>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("Content-Type", "application/json")
+                                    .body(Full::new(Bytes::from("{}")))
+                                    .unwrap(),
+                            )
+                        }
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        (addr, seen)
+    }
+
+    /// A doorway past pre-coordination (so the loopback test peer is an
+    /// ordinary caller) in front of `storage`, with `routes` declared by it.
+    async fn doorway_over_storage(
+        storage: SocketAddr,
+        routes: &[(HttpMethod, &str)],
+    ) -> SocketAddr {
+        use crate::services::route_registry::{CompiledRoute, RouteSource, RouteTarget};
+        let endpoint = format!("http://{storage}");
+        let mut args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0"]);
+        args.storage_url = Some(endpoint.clone());
+        args.api_key_admin = Some("test-admin-key".to_string());
+        args.api_key_authenticated = Some("test-member-key".to_string());
+        let mut state = AppState::new(args);
+        state.network_stage = seam_contracts::freshness::NetworkStage::Coordinated;
+        state
+            .route_registry
+            .compiled_routes
+            .write()
+            .await
+            .extend(routes.iter().map(|(method, path)| CompiledRoute {
+                method: *method,
+                path: path.to_string(),
+                source: RouteSource::StewardPeer {
+                    storage_url: endpoint.clone(),
+                },
+                target: RouteTarget::StorageProxy {
+                    endpoint: endpoint.clone(),
+                },
+                auth_required: true,
+                cache_ttl_secs: 0,
+                rate_limit_rpm: 0,
+                render_spec: None,
+            }));
+        spawn_test_doorway(Arc::new(state)).await
+    }
+
+    #[tokio::test]
+    async fn steward_signing_writes_reach_storage_only_for_the_operator() {
+        let (storage, seen) = recording_storage().await;
+        let addr = doorway_over_storage(
+            storage,
+            &[
+                (HttpMethod::Post, "/api/v1/commitments"),
+                (HttpMethod::Get, "/api/v1/commitments"),
+                (HttpMethod::Patch, "/api/v1/commitments/:id"),
+                (HttpMethod::Post, "/api/v1/feedback/operations"),
+                (HttpMethod::Post, "/api/v1/collective"),
+                (HttpMethod::Post, "/api/v1/collab/agreement"),
+                (HttpMethod::Delete, "/api/v1/pins/:id"),
+                (HttpMethod::Post, "/db/content/:id/canonical-head"),
+            ],
+        )
+        .await;
+        for (m, p) in [
+            ("POST", "/api/v1/commitments"),
+            ("PATCH", "/api/v1/commitments/c-1"),
+            ("POST", "/api/v1/feedback/operations"),
+            ("POST", "/api/v1/collective"),
+            ("POST", "/api/v1/collab/agreement"),
+            ("DELETE", "/api/v1/pins/p-1"),
+            ("POST", "/api/v1/identity/heal"),
+            ("POST", "/db/content/x/canonical-head"),
+        ] {
+            seen.lock().unwrap().clear();
+            assert_eq!(send_actuator(addr, m, p, None).await, 401, "{m} {p} anon");
+            let member = Some(("x-api-key", "test-member-key".to_string()));
+            assert_eq!(send_actuator(addr, m, p, member).await, 403, "{m} {p}");
+            assert!(
+                seen.lock().unwrap().is_empty(),
+                "{m} {p}: a refused write must not reach storage"
+            );
+            let admin = Some(("x-api-key", "test-admin-key".to_string()));
+            let status = send_actuator(addr, m, p, admin).await;
+            let writes = seen
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(method, path)| method.as_str() == m && path == p)
+                .count();
+            assert_eq!((status, writes), (200, 1), "{m} {p} operator");
+        }
+        // No storage URL is involved in the import arm's refusal.
+        assert_eq!(
+            send_actuator(addr, "POST", "/import/content", None).await,
+            401
+        );
+        // Reading commitments stays open.
+        assert_eq!(
+            send_actuator(addr, "GET", "/api/v1/commitments", None).await,
+            200
+        );
+    }
+
+    /// Raw sockets: an HTTP client would normalize the path before sending it.
+    #[tokio::test]
+    async fn a_path_with_two_readings_never_reaches_storage() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (storage, seen) = recording_storage().await;
+        let addr = doorway_over_storage(storage, &[(HttpMethod::Post, "/api/v1/x/:a/:b")]).await;
+        for path in [
+            "/api/v1/x/../commitments",
+            "/api/v1/x/%2e%2E/commitments",
+            "/api/v1/identity/../commitments",
+            "/api/v1/collectives/../commitments",
+        ] {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let request = format!(
+                "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = Vec::new();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                stream.read_to_end(&mut answer),
+            )
+            .await
+            .expect("answered within 5s")
+            .unwrap();
+            let answer = String::from_utf8_lossy(&answer);
+            assert!(answer.starts_with("HTTP/1.1 400"), "{path}: {answer}");
+        }
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock());
+    }
+
+    #[test]
+    fn an_observation_id_is_id_shaped() {
+        assert!(is_observation_id("0b9d1c0e-6a55-4f0e-9c1e-2f1f0a7f3c11"));
+        assert!(is_observation_id("run_12"));
+        for bad in ["", "a/b", "../x", "a?b", "a#b", "a b", &"x".repeat(65)] {
+            assert!(!is_observation_id(bad), "{bad:?}");
         }
     }
 
