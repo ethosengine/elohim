@@ -354,6 +354,83 @@ describe('IdentityService', () => {
   });
 
   // ==========================================================================
+  // A sign-in the app already holds
+  // ==========================================================================
+
+  describe('with a valid sign-in', () => {
+    const signedIn = {
+      isAuthenticated: true,
+      token: 'jwt',
+      humanId: 'human-456',
+      agentPubKey: 'agent-pub-key-123',
+      identifier: 'adam@alpha.elohim.host',
+    };
+
+    beforeEach(() => {
+      // The everyday case for a person hosted elsewhere: Holochain never connects.
+      mockHolochainClient = buildMockHolochainClient(false);
+      mockSessionHumanService = buildMockSessionHumanService(createMockSessionHuman());
+      mockAuthService = buildMockAuthService(signedIn);
+      mockAuthService.identifier.mockReturnValue(signedIn.identifier);
+    });
+
+    it('knows the person from the first moment, and keeps knowing them', async () => {
+      setupTestBed();
+
+      expect(service.mode()).toBe('hosted');
+      expect(service.displayName()).toBe('adam@alpha.elohim.host');
+
+      TestBed.tick();
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(service.mode()).toBe('hosted');
+      expect(service.canAccessGatedContent()).toBe(true);
+    });
+
+    it('knows a person whose sign-in names no agent yet', () => {
+      mockAuthService = buildMockAuthService({ ...signedIn, agentPubKey: null, humanId: null });
+      mockAuthService.identifier.mockReturnValue(signedIn.identifier);
+      setupTestBed();
+      TestBed.tick();
+
+      expect(service.canAccessGatedContent()).toBe(true);
+      expect(service.displayName()).toBe('adam@alpha.elohim.host');
+    });
+
+    it('loads their profile without waiting for Holochain', async () => {
+      (mockIdentityApi.getMyHuman as ReturnType<typeof vi.fn>).mockResolvedValue(
+        createMockHumanSessionResult()
+      );
+      setupTestBed();
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(service.displayName()).toBe('Holochain User');
+      // The page's own address is no evidence of a conductor on this device.
+      expect(service.mode()).toBe('hosted');
+    });
+
+    it('says so when the profile could not be loaded', async () => {
+      (mockIdentityApi.getMyHuman as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('502'));
+      setupTestBed();
+      await new Promise(resolve => setTimeout(resolve));
+
+      expect(service.error()).toContain('could not load your profile');
+      expect(service.isLoading()).toBe(false);
+      expect(service.mode()).toBe('hosted');
+    });
+
+    it('stops treating the person as signed in when the sign-in ends', () => {
+      setupTestBed();
+      TestBed.tick();
+      mockAuthService._authSignal.set(createMockAuthState());
+      TestBed.tick();
+
+      expect(service.canAccessGatedContent()).toBe(false);
+      expect(service.mode()).toBe('session');
+    });
+  });
+
+  // ==========================================================================
   // logout
   // ==========================================================================
 

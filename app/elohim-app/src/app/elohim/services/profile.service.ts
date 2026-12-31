@@ -235,7 +235,7 @@ export class ProfileService {
         description: `Earned through completing learning path`,
         earnedAt: new Date().toISOString(), // Would come from attestation metadata
         level: 'apply' as const, // Bloom's Taxonomy: demonstrates practical application
-        icon: '🏅',
+        icon: 'recognition',
       }))
     );
   }

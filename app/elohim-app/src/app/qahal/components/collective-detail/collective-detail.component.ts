@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 
 import { forkJoin } from 'rxjs';
@@ -34,6 +34,7 @@ export type DetailTab = 'members' | 'proposals' | 'discussions';
 @Component({
   selector: 'app-collective-detail',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FaceCardComponent, FeedbackMechanismGatewayComponent],
   template: `
     <div class="detail">
@@ -45,7 +46,8 @@ export type DetailTab = 'members' | 'proposals' | 'discussions';
           aria-label="Back to directory"
           (click)="navigateBack()"
         >
-          &larr; Directory
+          <elohim-icon name="arrow_back"></elohim-icon>
+          Directory
         </button>
         @if (collective()) {
           <h1>{{ collective()!.name }}</h1>
@@ -200,7 +202,7 @@ export type DetailTab = 'members' | 'proposals' | 'discussions';
 
       .badge.voting {
         background: var(--primary, #6366f1);
-        color: #fff;
+        color: var(--el-on-action);
       }
 
       .tabs {

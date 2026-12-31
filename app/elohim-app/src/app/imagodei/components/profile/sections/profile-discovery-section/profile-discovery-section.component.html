@@ -11,7 +11,9 @@
           [attr.aria-label]="getFrameworkName(result) + ': ' + result.displayString"
           data-testid="discovery-card"
         >
-          <div class="discovery-icon">{{ getCategoryIcon(result) }}</div>
+          <div class="discovery-icon">
+            <elohim-icon [attr.name]="getCategoryIcon(result)"></elohim-icon>
+          </div>
           <div class="discovery-content">
             <span class="discovery-framework">{{ getFrameworkName(result) }}</span>
             <span class="discovery-result">{{ result.displayString }}</span>
@@ -25,7 +27,7 @@
             {{ result.shortDisplay }}
           </span>
           @if (hasLink(result)) {
-            <span class="material-icons discovery-link-icon">open_in_new</span>
+            <span class="material-icons discovery-link-icon" aria-hidden="true">open_in_new</span>
           }
         </button>
       }

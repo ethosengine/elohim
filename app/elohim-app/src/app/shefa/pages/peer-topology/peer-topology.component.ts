@@ -6,6 +6,7 @@ import {
   OnInit,
   inject,
   signal,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import { PeerHouseholdCardComponent } from '@app/elohim/components/peer-household-card/peer-household-card.component';
@@ -15,6 +16,7 @@ import { PeerTopologyService } from '../../services/peer-topology.service';
 @Component({
   selector: 'app-shefa-peer-topology',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, PeerHouseholdCardComponent],
   template: `
     <section class="peer-topology" data-testid="peer-topology-page">
@@ -68,8 +70,8 @@ import { PeerTopologyService } from '../../services/peer-topology.service';
 
         @if (v.resilienceCliffs.length > 0) {
           <div class="cliff" data-testid="peer-topology-cliff">
-            ⚠ resilience cliff: {{ v.resilienceCliffs.length }} household(s) hold sole-replica
-            content
+            <elohim-icon name="warning"></elohim-icon>
+            resilience cliff: {{ v.resilienceCliffs.length }} household(s) hold sole-replica content
           </div>
         }
 

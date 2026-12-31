@@ -466,6 +466,196 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/elohim-card-grid.ts",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "shapeCardGrid",
+          "return": {
+            "type": {
+              "text": "CardGridShape"
+            }
+          },
+          "parameters": [
+            {
+              "name": "count",
+              "type": {
+                "text": "number"
+              }
+            },
+            {
+              "name": "fits",
+              "type": {
+                "text": "number"
+              }
+            }
+          ],
+          "description": "Choose how many columns to use for `count` cards when `fits` columns fit.\nA last row holding a single card is never chosen; otherwise prefer few empty\nplaces, and give up columns only when that fills the rows better."
+        },
+        {
+          "kind": "class",
+          "description": "<elohim-card-grid> — cards in even rows. The column count follows the width\nthe grid is given and the number of cards, so the last row never holds one\ncard on its own.\n\nPut the cards directly inside: links, articles or framework components. With\n`surface`, plain children are drawn as cards (corner, shadow, padding); leave\nit off when each child already draws its own card.\n\nFor a list of like things add `role=\"list\"` to the element and\n`role=\"listitem\"` to each child. Not on a child that is itself a link: the\nrole would replace \"link\", so wrap the link or leave both roles off.",
+          "name": "ElohimCardGrid",
+          "cssProperties": [
+            {
+              "description": "Narrowest a card may be before a column is dropped (default: 16rem)",
+              "name": "--elohim-card-grid-min"
+            },
+            {
+              "description": "Space between cards (default: 1.5rem)",
+              "name": "--elohim-card-grid-gap"
+            },
+            {
+              "description": "Card background when `surface` is set (default: Canvas)",
+              "name": "--elohim-card-bg"
+            },
+            {
+              "description": "Card text color when `surface` is set (default: CanvasText)",
+              "name": "--elohim-card-fg"
+            },
+            {
+              "description": "Card border when `surface` is set (default: 1px solid a quarter-strength text color)",
+              "name": "--elohim-card-border"
+            },
+            {
+              "description": "Card corner radius when `surface` is set (default: 8px)",
+              "name": "--elohim-card-radius"
+            },
+            {
+              "description": "Card shadow when `surface` is set (default: none)",
+              "name": "--elohim-card-shadow"
+            },
+            {
+              "description": "Shadow of a linked card under the pointer (default: the card shadow)",
+              "name": "--elohim-card-hover-shadow"
+            },
+            {
+              "description": "Card padding when `surface` is set (default: 1.5rem)",
+              "name": "--elohim-card-padding"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The grid box",
+              "name": "grid"
+            }
+          ],
+          "slots": [
+            {
+              "description": "The cards, as direct children",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "surface",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Draw each direct child as a card",
+              "attribute": "surface",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "resizeObserver",
+              "type": {
+                "text": "ResizeObserver | undefined"
+              },
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "arrange",
+              "privacy": "private",
+              "readonly": true
+            }
+          ],
+          "attributes": [
+            {
+              "name": "surface",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Draw each direct child as a card",
+              "fieldName": "surface"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "elohim-card-grid",
+          "customElement": true,
+          "capabilityContract": {
+            "a11y": "unknown",
+            "i18n": "unknown",
+            "uaPrefs": "unknown",
+            "maxLens": "simple",
+            "themes": [
+              "light",
+              "dark"
+            ],
+            "contrast": [
+              "normal",
+              "high"
+            ],
+            "locales": [
+              "en",
+              "es",
+              "he"
+            ],
+            "maxStimulus": "still",
+            "textuality": [
+              "textual",
+              "symbolic"
+            ],
+            "standings": {
+              "required": [
+                "pilot | steward | elohim-support"
+              ]
+            },
+            "contentCertainty": "not-observed",
+            "states": {
+              "empty": "n/a",
+              "loading": "n/a",
+              "error": "n/a",
+              "stale": "n/a",
+              "contested": "n/a",
+              "offline": "n/a",
+              "unauthorized": "n/a"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "shapeCardGrid",
+          "declaration": {
+            "name": "shapeCardGrid",
+            "module": "src/elohim-card-grid.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimCardGrid",
+          "declaration": {
+            "name": "ElohimCardGrid",
+            "module": "src/elohim-card-grid.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/elohim-compute-tile.ts",
       "declarations": [
         {
@@ -1502,7 +1692,7 @@
           ],
           "cssParts": [
             {
-              "description": "The brand mark span",
+              "description": "The brand link home",
               "name": "brand"
             },
             {
@@ -1510,7 +1700,7 @@
               "name": "user"
             },
             {
-              "description": "The authenticated user's humanId (present only when signed in)",
+              "description": "Link to the signed-in person's profile (present only when signed in)",
               "name": "user-name"
             },
             {
@@ -3477,7 +3667,7 @@
               "name": "--elohim-feedback-position-active-fg"
             },
             {
-              "description": "Scale color for the 0 position (also -25/-50/-75/-100); drives resting border accent, selected bg, and distribution segments",
+              "description": "Scale color for the 0 position (also -25/-50/-75/-100); drives resting border accent, selected bg, and distribution segments. Unbound, the steps are shades of the text color",
               "name": "--elohim-feedback-scale-0"
             },
             {
@@ -3487,6 +3677,18 @@
             {
               "description": "Intensity slider accent color",
               "name": "--elohim-feedback-accent"
+            },
+            {
+              "description": "Reasoning field background",
+              "name": "--elohim-feedback-input-bg"
+            },
+            {
+              "description": "Reasoning field text color",
+              "name": "--elohim-feedback-input-fg"
+            },
+            {
+              "description": "\"Add reasoning\" text color",
+              "name": "--elohim-feedback-link-fg"
             }
           ],
           "cssParts": [
@@ -3715,46 +3917,6 @@
               },
               "privacy": "private",
               "readonly": true
-            },
-            {
-              "kind": "method",
-              "name": "readableOn",
-              "privacy": "private",
-              "static": true,
-              "return": {
-                "type": {
-                  "text": "string"
-                }
-              },
-              "parameters": [
-                {
-                  "name": "hex",
-                  "type": {
-                    "text": "string"
-                  }
-                }
-              ],
-              "description": "Luminance-picked readable fg for a SELECTED position's fixed scale hex.\n`CanvasText` was theme-blind here: dark-scheme white on the lighter scale\nhexes (e.g. usefulness blue #3498db) computed 3.15:1. The scale colors\nare element-owned semantics (not theme tokens), so the readable pair is\nderived, not bound. White passes 4.5:1 below L≈0.1833; black above."
-            },
-            {
-              "kind": "method",
-              "name": "slotKey",
-              "privacy": "private",
-              "static": true,
-              "return": {
-                "type": {
-                  "text": "string"
-                }
-              },
-              "parameters": [
-                {
-                  "name": "index",
-                  "type": {
-                    "text": "number"
-                  }
-                }
-              ],
-              "description": "Stable theming slot for a normalized position index (0 → \"0\", 0.25 → \"25\",\n… 1 → \"100\") — keys the per-slot `--elohim-feedback-scale-*` override\nsurface independently of context-specific labels."
             },
             {
               "kind": "method",
@@ -4363,6 +4525,138 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/elohim-icon.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "<elohim-icon> - one drawing from the shared icon face.\n\n`name` is a concept (`household`, `commitment`, `learning`; see ICON_CONCEPTS) or a drawing\n(`search`, `close`; see ICON_GLYPHS). It takes the colour and size of the text around it.\n\nIt is decorative unless `label` is set: beside visible words it adds nothing for a screen\nreader, so say nothing. Set `label` only when the icon stands alone and is not already inside a\ncontrol that has a name.\n\nThe name itself is never shown. Until the face has loaded, or when the name is unknown, the\nelement is an empty box of the same size, so nothing moves and nobody reads \"cloud_sync\".",
+          "name": "ElohimIcon",
+          "cssProperties": [
+            {
+              "description": "Side of the square box (default: 1.25em, so it follows the text)",
+              "name": "--elohim-icon-size"
+            },
+            {
+              "description": "Icon colour (default: currentColor)",
+              "name": "--elohim-icon-color"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The drawn icon",
+              "name": "glyph"
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "name",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Concept or drawing name",
+              "attribute": "name"
+            },
+            {
+              "kind": "field",
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "What the icon means, when no words beside it say so",
+              "attribute": "label"
+            },
+            {
+              "kind": "field",
+              "name": "faceReady",
+              "type": {
+                "text": "boolean"
+              },
+              "privacy": "private",
+              "default": "false"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "name",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Concept or drawing name",
+              "fieldName": "name"
+            },
+            {
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "What the icon means, when no words beside it say so",
+              "fieldName": "label"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "elohim-icon",
+          "customElement": true,
+          "capabilityContract": {
+            "a11y": "unknown",
+            "i18n": "unknown",
+            "uaPrefs": "unknown",
+            "maxLens": "simple",
+            "themes": [
+              "light",
+              "dark"
+            ],
+            "contrast": [
+              "normal",
+              "high"
+            ],
+            "locales": [
+              "en",
+              "es",
+              "he"
+            ],
+            "maxStimulus": "still",
+            "textuality": [
+              "symbolic"
+            ],
+            "standings": {
+              "required": [
+                "pilot | steward | elohim-support"
+              ]
+            },
+            "contentCertainty": "not-observed",
+            "states": {
+              "empty": "designed",
+              "loading": "designed",
+              "error": "designed",
+              "stale": "n/a",
+              "contested": "n/a",
+              "offline": "designed",
+              "unauthorized": "n/a"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ElohimIcon",
+          "declaration": {
+            "name": "ElohimIcon",
+            "module": "src/elohim-icon.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/elohim-lang-picker.ts",
       "declarations": [
         {
@@ -4669,13 +4963,256 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/elohim-navigator-page-info.ts",
+      "declarations": [
+        {
+          "kind": "function",
+          "name": "hasPageInfoChip",
+          "return": {
+            "type": {
+              "text": "boolean"
+            }
+          },
+          "description": "Has the runtime put a page-info chip on this page, or said that it will?"
+        },
+        {
+          "kind": "function",
+          "name": "placePageInfoChip",
+          "return": {
+            "type": {
+              "text": "void"
+            }
+          },
+          "parameters": [
+            {
+              "name": "box",
+              "type": {
+                "text": "HTMLElement | null"
+              }
+            },
+            {
+              "name": "compact",
+              "type": {
+                "text": "boolean"
+              }
+            }
+          ],
+          "description": "Move the chip into `box`, or let go of it when there is no box."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "hasPageInfoChip",
+          "declaration": {
+            "name": "hasPageInfoChip",
+            "module": "src/elohim-navigator-page-info.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "placePageInfoChip",
+          "declaration": {
+            "name": "placePageInfoChip",
+            "module": "src/elohim-navigator-page-info.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/elohim-navigator-places.ts",
+      "declarations": [
+        {
+          "kind": "variable",
+          "name": "ELOHIM_PLACES",
+          "type": {
+            "text": "readonly ElohimContextAppConfig[]"
+          },
+          "default": "[ { id: 'lamad', name: 'Lamad', icon: 'learning', route: '/lamad', tagline: 'Learning', available: true, }, { id: 'community', name: 'Community', icon: 'community', route: '/community', tagline: 'People and governance', available: true, }, { id: 'shefa', name: 'Shefa', icon: 'stewardship', route: '/shefa', tagline: 'Shared resources', available: true, }, { id: 'avodah', name: 'Avodah', icon: 'work', route: '/avodah', tagline: 'Work together', available: true, }, { id: 'map', name: 'Map', icon: 'map', route: '/map', tagline: 'Places near you', available: true, }, ]",
+          "description": "Every place that is open to everyone. A place has one name: here, in its title, on its page."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_DOORWAY_PLACE",
+          "type": {
+            "text": "ElohimContextAppConfig"
+          },
+          "default": "{ id: 'doorway', name: 'Doorway', icon: 'door_front', route: '/doorway', tagline: 'Host for others', available: true, }",
+          "description": "For a person who runs a doorway."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_DEBUG_PLACE",
+          "type": {
+            "text": "ElohimContextAppConfig"
+          },
+          "default": "{ id: 'debug', name: 'Diagnostics', icon: 'monitor_heart', route: '/debug', tagline: 'How this node is running', available: true, }",
+          "description": "For a person who has asked to see how their node is running."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_ACCOUNT_PLACE",
+          "type": {
+            "text": "ElohimContextAppConfig"
+          },
+          "default": "{ id: 'account', name: 'Account', icon: 'account_circle', route: '/account', tagline: 'Security and sign-in', available: true, }",
+          "description": "The two pages about the person themselves. The identity menu leads there."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_YOU_PLACE",
+          "type": {
+            "text": "ElohimContextAppConfig"
+          },
+          "default": "{ id: 'you', name: 'You', icon: 'person', route: '/identity/profile', tagline: 'Your profile', available: true, }"
+        },
+        {
+          "kind": "function",
+          "name": "placesFrom",
+          "return": {
+            "type": {
+              "text": "ElohimContextAppConfig[]"
+            }
+          },
+          "parameters": [
+            {
+              "name": "here",
+              "type": {
+                "text": "string"
+              }
+            },
+            {
+              "name": "also",
+              "default": "[]",
+              "type": {
+                "text": "readonly ElohimContextApp[]"
+              }
+            }
+          ],
+          "description": "The places to list for a person who is in `here`: the open ones, the ones\nthey have (`also`), and always the one they are in, so that the list can\nmark where they are."
+        },
+        {
+          "kind": "variable",
+          "name": "ELOHIM_IDENTITY_ROUTES",
+          "default": "{ profile: '/identity/profile', account: '/account', learning: '/lamad/human', login: '/identity/login', register: '/identity/register', } as const satisfies ElohimIdentityRoutes",
+          "description": "Where the identity menu leads, the same from every place."
+        },
+        {
+          "kind": "function",
+          "name": "personName",
+          "return": {
+            "type": {
+              "text": "string"
+            }
+          },
+          "parameters": [
+            {
+              "name": "displayName",
+              "optional": true,
+              "type": {
+                "text": "string | null"
+              }
+            },
+            {
+              "name": "identifier",
+              "optional": true,
+              "type": {
+                "text": "string | null"
+              }
+            }
+          ],
+          "description": "The name to call a signed-in person: their display name, else the readable\npart of what they sign in with, else nothing (the header then shows a person\nicon). A placeholder or an internal id is never returned."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ELOHIM_PLACES",
+          "declaration": {
+            "name": "ELOHIM_PLACES",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_DOORWAY_PLACE",
+          "declaration": {
+            "name": "ELOHIM_DOORWAY_PLACE",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_DEBUG_PLACE",
+          "declaration": {
+            "name": "ELOHIM_DEBUG_PLACE",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_ACCOUNT_PLACE",
+          "declaration": {
+            "name": "ELOHIM_ACCOUNT_PLACE",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_YOU_PLACE",
+          "declaration": {
+            "name": "ELOHIM_YOU_PLACE",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "placesFrom",
+          "declaration": {
+            "name": "placesFrom",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_IDENTITY_ROUTES",
+          "declaration": {
+            "name": "ELOHIM_IDENTITY_ROUTES",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "personName",
+          "declaration": {
+            "name": "personName",
+            "module": "src/elohim-navigator-places.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/elohim-navigator.ts",
       "declarations": [
         {
           "kind": "class",
-          "description": "<elohim-navigator> — unified cross-pillar navigation primitive.\n\nImplements the \"Google Account\" navigation pattern:\n- Identity layer (profile bubble) with profile tray\n- Context app switcher (pillar tray)\n- Optional search bar\n- Banner notices\n- Theme toggle (visitor inline via `elohim-theme-toggle`; tray row for all users)\n- Language selector row in the profile tray\n\nAll routing is done by emitting events or calling callbacks. The element\nholds no router state itself — callers handle navigation.\n\nMigrated from ElohimNavigatorComponent (app/elohim-app/elohim).",
+          "description": "<elohim-navigator> — the one top bar, the same in every place.\n\nIn reading order: the home mark, the place switcher (the place's name and\nits chevron are one control), an optional search, a status slot for when something needs saying, a box kept\nfree for the runtime's page-info chip, and one identity control. Theme,\nlanguage, account and sign-out live in the identity menu. Signed out there\nis one \"Sign in\" and the same menu under a person icon.\n\nAll routing is done by emitting events or calling callbacks. The element\nholds no router state itself — callers handle navigation. Every destination\nis a real link: a host that handles `navigate` calls `preventDefault()` on\nthe event, and otherwise the browser follows the link.",
           "name": "ElohimNavigator",
           "cssProperties": [
+            {
+              "description": "Height of the bar, its border included (default 3.5rem)",
+              "name": "--elohim-nav-block-size"
+            },
+            {
+              "description": "Room between the bar's ends and what it holds (default: 0.5rem to 1rem, with the width)",
+              "name": "--elohim-nav-inset"
+            },
+            {
+              "description": "Stacking order of the bar (default 100)",
+              "name": "--elohim-nav-z"
+            },
             {
               "description": "Navigator background",
               "name": "--elohim-nav-bg"
@@ -4683,6 +5220,10 @@
             {
               "description": "Navigator foreground",
               "name": "--elohim-nav-fg"
+            },
+            {
+              "description": "Second-rank words in the menus and the search hint (default: the foreground around them; the hint, a lighter one)",
+              "name": "--elohim-nav-muted-fg"
             },
             {
               "description": "Navigator border",
@@ -4697,7 +5238,7 @@
               "name": "--elohim-nav-bubble-fg"
             },
             {
-              "description": "Dropdown tray background",
+              "description": "Dropdown tray background (keep it opaque)",
               "name": "--elohim-nav-tray-bg"
             },
             {
@@ -4759,11 +5300,15 @@
           ],
           "cssParts": [
             {
-              "description": "The root navigation bar",
+              "description": "The bar",
               "name": "nav"
             },
             {
-              "description": "The left identity section",
+              "description": "The home mark link",
+              "name": "home"
+            },
+            {
+              "description": "The left section: home mark and place switcher",
               "name": "identity-section"
             },
             {
@@ -4775,20 +5320,28 @@
               "name": "actions-section"
             },
             {
-              "description": "The profile bubble button",
+              "description": "The one sign-in link (signed out)",
+              "name": "sign-in"
+            },
+            {
+              "description": "The identity button",
               "name": "profile-bubble"
             },
             {
-              "description": "The app-switcher button",
+              "description": "The place switcher button",
               "name": "context-switcher-btn"
             },
             {
-              "description": "The profile dropdown tray",
+              "description": "The identity menu",
               "name": "profile-tray"
             },
             {
-              "description": "The context-switcher dropdown tray",
+              "description": "The places menu",
               "name": "context-tray"
+            },
+            {
+              "description": "The box kept free for the runtime's page-info chip",
+              "name": "page-info-slot"
             },
             {
               "description": "The search input element",
@@ -4799,6 +5352,20 @@
               "name": "banner"
             }
           ],
+          "slots": [
+            {
+              "description": "Shown before the identity control, for when something needs saying",
+              "name": "status"
+            },
+            {
+              "description": "Host content at the foot of the identity menu (rendered only while it is open)",
+              "name": "identity"
+            },
+            {
+              "description": "Page content below the bar",
+              "name": ""
+            }
+          ],
           "members": [
             {
               "kind": "field",
@@ -4807,9 +5374,19 @@
                 "text": "ElohimContextApp"
               },
               "default": "'lamad'",
-              "description": "Active context app",
+              "description": "The place this page belongs to",
               "attribute": "context",
               "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "contextLabel",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Name to show when the page belongs to none of the listed places",
+              "attribute": "context-label"
             },
             {
               "kind": "field",
@@ -4817,7 +5394,7 @@
               "type": {
                 "text": "boolean"
               },
-              "default": "true",
+              "default": "false",
               "description": "Show the search bar",
               "attribute": "show-search"
             },
@@ -4837,7 +5414,7 @@
               "type": {
                 "text": "string"
               },
-              "default": "'Traveler'",
+              "default": "''",
               "description": "Authenticated user display name",
               "attribute": "display-name"
             },
@@ -4883,7 +5460,7 @@
               "kind": "field",
               "name": "identityRoutes",
               "type": {
-                "text": "{ profile?: string; login?: string; register?: string }"
+                "text": "ElohimIdentityRoutes"
               },
               "default": "{}",
               "description": "Host-supplied identity surface routes; absent entries render no tray item."
@@ -4935,12 +5512,22 @@
             },
             {
               "kind": "field",
+              "name": "skipTo",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar.",
+              "attribute": "skip-to"
+            },
+            {
+              "kind": "field",
               "name": "showPreferences",
               "type": {
                 "text": "boolean"
               },
               "default": "true",
-              "description": "Render the theme/language rows in the profile tray (restore of the pre-Lit-migration toggle; on by default).",
+              "description": "Render the theme and language rows in the identity menu (on by default).",
               "attribute": "show-preferences"
             },
             {
@@ -4977,7 +5564,16 @@
             },
             {
               "kind": "field",
-              "name": "showProfileTray",
+              "name": "_open",
+              "type": {
+                "text": "NavigatorMenu | null"
+              },
+              "privacy": "private",
+              "default": "null"
+            },
+            {
+              "kind": "field",
+              "name": "_searching",
               "type": {
                 "text": "boolean"
               },
@@ -4986,7 +5582,7 @@
             },
             {
               "kind": "field",
-              "name": "showContextSwitcher",
+              "name": "_keepsPageInfo",
               "type": {
                 "text": "boolean"
               },
@@ -5001,6 +5597,209 @@
               },
               "privacy": "private",
               "default": "''"
+            },
+            {
+              "kind": "field",
+              "name": "_focusOnOpen",
+              "type": {
+                "text": "'current' | 'last' | null"
+              },
+              "privacy": "private",
+              "default": "null",
+              "description": "Where to put the keyboard once the menu that just opened has rendered."
+            },
+            {
+              "kind": "field",
+              "name": "_resize",
+              "type": {
+                "text": "ResizeObserver | undefined"
+              },
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "_bodyWatch",
+              "type": {
+                "text": "MutationObserver | undefined"
+              },
+              "privacy": "private"
+            },
+            {
+              "kind": "method",
+              "name": "closeMenus",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "description": "Close whichever menu is open, leaving the keyboard where it is."
+            },
+            {
+              "kind": "method",
+              "name": "_watchPageInfo",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "_observeSize",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "_placeChip",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
+            },
+            {
+              "kind": "field",
+              "name": "_closeOnOutsidePress",
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "method",
+              "name": "_setOpen",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "menu",
+                  "type": {
+                    "text": "NavigatorMenu | null"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_announce",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "type",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "open",
+                  "type": {
+                    "text": "boolean"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_toggleMenu",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "menu",
+                  "type": {
+                    "text": "NavigatorMenu"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_menuItems",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "HTMLElement[]"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "_onTriggerKeydown",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "KeyboardEvent"
+                  }
+                },
+                {
+                  "name": "menu",
+                  "type": {
+                    "text": "NavigatorMenu"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_onMenuKeydown",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "KeyboardEvent"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_onMenuFocusOut",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "FocusEvent"
+                  }
+                }
+              ],
+              "description": "Tabbing out of a menu closes it."
             },
             {
               "kind": "method",
@@ -5024,18 +5823,79 @@
             },
             {
               "kind": "method",
-              "name": "_renderIdentifierRow",
-              "privacy": "private"
+              "name": "_themeLabel",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string"
+                }
+              }
             },
             {
               "kind": "method",
-              "name": "_renderProfileTrayContent",
-              "privacy": "private"
+              "name": "_icon",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "name",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "extra",
+                  "default": "''"
+                }
+              ]
             },
             {
               "kind": "method",
-              "name": "_renderPreferenceTrayRows",
-              "privacy": "private"
+              "name": "_menuLink",
+              "privacy": "private",
+              "parameters": [
+                {
+                  "name": "testid",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "label",
+                  "type": {
+                    "text": "string"
+                  }
+                },
+                {
+                  "name": "route",
+                  "type": {
+                    "text": "string | undefined"
+                  }
+                }
+              ],
+              "description": "A destination in a menu. A link, so it can be opened in a new tab."
+            },
+            {
+              "kind": "method",
+              "name": "_renderPlace",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "app",
+                  "type": {
+                    "text": "ElohimContextAppConfig"
+                  }
+                }
+              ]
             },
             {
               "kind": "method",
@@ -5052,7 +5912,61 @@
             },
             {
               "kind": "method",
-              "name": "navigate",
+              "name": "_renderPerson",
+              "privacy": "private",
+              "parameters": [
+                {
+                  "name": "name",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_renderIdentityMenu",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "name",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_renderPreferenceTrayRows",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult"
+                }
+              }
+            },
+            {
+              "kind": "method",
+              "name": "_renderSearch",
+              "privacy": "private",
+              "parameters": [
+                {
+                  "name": "place",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_setSearching",
               "privacy": "private",
               "return": {
                 "type": {
@@ -5060,6 +5974,73 @@
                 }
               },
               "parameters": [
+                {
+                  "name": "on",
+                  "type": {
+                    "text": "boolean"
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "_renderSignIn",
+              "privacy": "private"
+            },
+            {
+              "kind": "method",
+              "name": "_withReturn",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "string"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "route",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "A sign-in or sign-up address, carrying the page the person is on so they come back to it."
+            },
+            {
+              "kind": "method",
+              "name": "_refreshReturn",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "Event"
+                  }
+                }
+              ],
+              "description": "The page can change under the bar without a render, so read it at the moment of use."
+            },
+            {
+              "kind": "method",
+              "name": "_follow",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "type": {
+                    "text": "MouseEvent"
+                  }
+                },
                 {
                   "name": "route",
                   "type": {
@@ -5070,27 +6051,7 @@
             },
             {
               "kind": "method",
-              "name": "toggleProfileTray",
-              "privacy": "private",
-              "return": {
-                "type": {
-                  "text": "void"
-                }
-              }
-            },
-            {
-              "kind": "method",
-              "name": "toggleContextSwitcher",
-              "privacy": "private",
-              "return": {
-                "type": {
-                  "text": "void"
-                }
-              }
-            },
-            {
-              "kind": "method",
-              "name": "switchContext",
+              "name": "_skip",
               "privacy": "private",
               "return": {
                 "type": {
@@ -5099,9 +6060,9 @@
               },
               "parameters": [
                 {
-                  "name": "app",
+                  "name": "e",
                   "type": {
-                    "text": "ElohimContextAppConfig"
+                    "text": "Event"
                   }
                 }
               ]
@@ -5114,7 +6075,16 @@
                 "type": {
                   "text": "void"
                 }
-              }
+              },
+              "parameters": [
+                {
+                  "name": "e",
+                  "optional": true,
+                  "type": {
+                    "text": "Event"
+                  }
+                }
+              ]
             },
             {
               "kind": "method",
@@ -5174,25 +6144,17 @@
           ],
           "events": [
             {
+              "name": "type",
+              "type": {
+                "text": "CustomEvent"
+              }
+            },
+            {
               "name": "navigate",
               "type": {
                 "text": "CustomEvent"
               },
-              "description": "{ detail: { route: string } }"
-            },
-            {
-              "name": "profile-tray-toggle",
-              "type": {
-                "text": "CustomEvent"
-              },
-              "description": "{ detail: { open: boolean } }"
-            },
-            {
-              "name": "context-switcher-toggle",
-              "type": {
-                "text": "CustomEvent"
-              },
-              "description": "{ detail: { open: boolean } }"
+              "description": "{ detail: { route: string } }, cancelable: call preventDefault() to route it yourself"
             },
             {
               "name": "search",
@@ -5214,6 +6176,14 @@
                 "text": "CustomEvent"
               },
               "description": "{ detail: { id: string } }"
+            },
+            {
+              "description": "{ detail: { open: boolean } }",
+              "name": "profile-tray-toggle"
+            },
+            {
+              "description": "{ detail: { open: boolean } }",
+              "name": "context-switcher-toggle"
             }
           ],
           "attributes": [
@@ -5221,7 +6191,7 @@
               "type": {
                 "text": "boolean"
               },
-              "description": "Render the theme/language rows in the profile tray (restore of the pre-Lit-migration toggle; on by default).",
+              "description": "Render the theme and language rows in the identity menu (on by default).",
               "name": "show-preferences",
               "default": "true",
               "fieldName": "showPreferences"
@@ -5232,15 +6202,24 @@
                 "text": "ElohimContextApp"
               },
               "default": "'lamad'",
-              "description": "Active context app",
+              "description": "The place this page belongs to",
               "fieldName": "context"
+            },
+            {
+              "name": "context-label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Name to show when the page belongs to none of the listed places",
+              "fieldName": "contextLabel"
             },
             {
               "name": "show-search",
               "type": {
                 "text": "boolean"
               },
-              "default": "true",
+              "default": "false",
               "description": "Show the search bar",
               "fieldName": "showSearch"
             },
@@ -5258,7 +6237,7 @@
               "type": {
                 "text": "string"
               },
-              "default": "'Traveler'",
+              "default": "''",
               "description": "Authenticated user display name",
               "fieldName": "displayName"
             },
@@ -5279,6 +6258,15 @@
               "default": "'anonymous'",
               "description": "Identity mode ('hosted' | 'steward' | 'anonymous')",
               "fieldName": "identityMode"
+            },
+            {
+              "name": "skip-to",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Id of the page's main region. When set, a skip link is the first thing in the bar.",
+              "fieldName": "skipTo"
             }
           ],
           "mixins": [
@@ -5336,6 +6324,30 @@
       "exports": [
         {
           "kind": "js",
+          "name": "ElohimContextApp",
+          "declaration": {
+            "name": "ElohimContextApp",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimContextAppConfig",
+          "declaration": {
+            "name": "ElohimContextAppConfig",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimIdentityRoutes",
+          "declaration": {
+            "name": "ElohimIdentityRoutes",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
           "name": "ElohimNavigator",
           "declaration": {
             "name": "ElohimNavigator",
@@ -5350,7 +6362,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "<elohim-page-chrome> — the bundle's root wrapper. Provides a slotted\nomnibar contract: bundles that have their own toolbar place it in\nslot=\"omnibar\"; bundles that don't get <elohim-default-omnibar>\nautomatically.",
+          "description": "<elohim-page-chrome> — the bundle's root wrapper. Provides a slotted\nomnibar contract: bundles that have their own toolbar place it in\nslot=\"omnibar\"; bundles that don't get <elohim-default-omnibar>\nautomatically. A bundle whose app renders its bar deep inside its own tree\n(where it cannot be slotted) says so with `own-bar`: then no default bar is\nadded, and the app's own <main> is the page's one main landmark.",
           "name": "ElohimPageChrome",
           "cssProperties": [
             {
@@ -5381,6 +6393,15 @@
           "members": [
             {
               "kind": "field",
+              "name": "ownBar",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "attribute": "own-bar"
+            },
+            {
+              "kind": "field",
               "name": "hasSlottedOmnibar",
               "type": {
                 "text": "boolean"
@@ -5408,6 +6429,17 @@
                   }
                 }
               ]
+            }
+          ],
+          "attributes": [
+            {
+              "type": {
+                "text": "boolean"
+              },
+              "description": "The app inside brings its own top bar and main landmark",
+              "name": "own-bar",
+              "default": "false",
+              "fieldName": "ownBar"
             }
           ],
           "superclass": {
@@ -5464,6 +6496,173 @@
           "declaration": {
             "name": "ElohimPageChrome",
             "module": "src/elohim-page-chrome.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/elohim-page-header.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "<elohim-page-header> — the top of a page, or of a section within it: its\nname, one plain line saying what it is for, and what you can do here.\n\nEverything is slotted, so the heading is a real `<h1>` or `<h2>` in the\ndocument and links keep working with the host's router. The element owns\nonly the arrangement: actions sit beside the heading when there is room and\nbelow it when there is not.",
+          "name": "ElohimPageHeader",
+          "cssProperties": [
+            {
+              "description": "Heading color (default: inherit)",
+              "name": "--elohim-page-header-fg"
+            },
+            {
+              "description": "Purpose and back link color (default: inherit)",
+              "name": "--elohim-page-header-purpose-fg"
+            },
+            {
+              "description": "Heading font family (default: inherit)",
+              "name": "--elohim-page-header-font"
+            },
+            {
+              "description": "Page heading size (default: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem))",
+              "name": "--elohim-page-header-size"
+            },
+            {
+              "description": "Section heading size (default: 1.375rem)",
+              "name": "--elohim-page-header-section-size"
+            },
+            {
+              "description": "Space below the header (default: 2rem; a section uses half)",
+              "name": "--elohim-page-header-space"
+            },
+            {
+              "description": "Action background (default: ButtonFace)",
+              "name": "--elohim-page-header-action-bg"
+            },
+            {
+              "description": "Action text color (default: ButtonText)",
+              "name": "--elohim-page-header-action-fg"
+            },
+            {
+              "description": "Action border (default: 1px solid currentColor)",
+              "name": "--elohim-page-header-action-border"
+            },
+            {
+              "description": "Action corner radius (default: 4px)",
+              "name": "--elohim-page-header-action-radius"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The arrangement box",
+              "name": "header"
+            },
+            {
+              "description": "Back link, heading and purpose",
+              "name": "text"
+            },
+            {
+              "description": "The row of actions",
+              "name": "actions"
+            }
+          ],
+          "slots": [
+            {
+              "description": "One link to the page above this one",
+              "name": "back"
+            },
+            {
+              "description": "The heading element: `<h1 slot=\"heading\">` for a page, `<h2 slot=\"heading\">` for a section",
+              "name": "heading"
+            },
+            {
+              "description": "One plain sentence saying what this is for",
+              "name": "purpose"
+            },
+            {
+              "description": "Links or buttons, most important first; plain `<a>` and `<button>` are styled for you",
+              "name": "actions"
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "variant",
+              "type": {
+                "text": "PageHeaderVariant"
+              },
+              "default": "'page'",
+              "description": "page (default) for the one h1; section for an h2 within the page",
+              "attribute": "variant",
+              "reflects": true
+            }
+          ],
+          "attributes": [
+            {
+              "name": "variant",
+              "type": {
+                "text": "PageHeaderVariant"
+              },
+              "default": "'page'",
+              "description": "page (default) for the one h1; section for an h2 within the page",
+              "fieldName": "variant"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "elohim-page-header",
+          "customElement": true,
+          "capabilityContract": {
+            "a11y": "unknown",
+            "i18n": "unknown",
+            "uaPrefs": "unknown",
+            "maxLens": "simple",
+            "themes": [
+              "light",
+              "dark"
+            ],
+            "contrast": [
+              "normal",
+              "high"
+            ],
+            "locales": [
+              "en",
+              "es",
+              "he"
+            ],
+            "maxStimulus": "still",
+            "textuality": [
+              "textual"
+            ],
+            "standings": {
+              "required": [
+                "pilot | steward | elohim-support"
+              ]
+            },
+            "contentCertainty": "not-observed",
+            "states": {
+              "empty": "n/a",
+              "loading": "n/a",
+              "error": "n/a",
+              "stale": "n/a",
+              "contested": "n/a",
+              "offline": "n/a",
+              "unauthorized": "n/a"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ElohimPageHeader",
+          "declaration": {
+            "name": "ElohimPageHeader",
+            "module": "src/elohim-page-header.ts"
           }
         }
       ]
@@ -5540,7 +6739,7 @@
               "name": "button"
             },
             {
-              "description": "The reaction icon span",
+              "description": "The reaction's <elohim-icon>",
               "name": "icon"
             },
             {
@@ -6991,6 +8190,518 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/elohim-state-panel.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "<elohim-state-panel> — what a page or a section shows when it has no content\nto show, and why. One element, five states a person can tell apart: still\nloading, nothing here, could not load, not open to you, not built yet.\n\nWords belong to the page and stay in the light DOM, so they are readable\nbefore the element upgrades (server render), selectable and testable. Leave\na slot out and the element supplies plain default words for the state.\n\nWhen the same place moves from one state to another, keep ONE panel and\nchange `state`: the live region then announces the change.",
+          "name": "ElohimStatePanel",
+          "cssProperties": [
+            {
+              "description": "Panel background (default: transparent)",
+              "name": "--elohim-state-bg"
+            },
+            {
+              "description": "Heading and text color (default: inherit)",
+              "name": "--elohim-state-fg"
+            },
+            {
+              "description": "Body sentence color (default: inherit)",
+              "name": "--elohim-state-body-fg"
+            },
+            {
+              "description": "Panel border (default: 0 solid transparent)",
+              "name": "--elohim-state-border"
+            },
+            {
+              "description": "Panel corner radius (default: 8px)",
+              "name": "--elohim-state-radius"
+            },
+            {
+              "description": "Panel shadow (default: none)",
+              "name": "--elohim-state-shadow"
+            },
+            {
+              "description": "Panel padding (default: 3rem 1.5rem)",
+              "name": "--elohim-state-padding"
+            },
+            {
+              "description": "Padding when compact (default: 1rem)",
+              "name": "--elohim-state-compact-padding"
+            },
+            {
+              "description": "Heading font family (default: inherit)",
+              "name": "--elohim-state-heading-font"
+            },
+            {
+              "description": "Color of the stars in the mark (default: currentColor)",
+              "name": "--elohim-state-node"
+            },
+            {
+              "description": "Color of the lines in the mark (default: currentColor)",
+              "name": "--elohim-state-line"
+            },
+            {
+              "description": "Action background (default: ButtonFace)",
+              "name": "--elohim-state-action-bg"
+            },
+            {
+              "description": "Action text color (default: ButtonText)",
+              "name": "--elohim-state-action-fg"
+            },
+            {
+              "description": "Action border (default: 1px solid currentColor)",
+              "name": "--elohim-state-action-border"
+            },
+            {
+              "description": "Action corner radius (default: 4px)",
+              "name": "--elohim-state-action-radius"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The outer box; receives focus when the retry button disappears",
+              "name": "panel"
+            },
+            {
+              "description": "The decorative constellation mark",
+              "name": "mark"
+            },
+            {
+              "description": "The live region holding heading and body",
+              "name": "message"
+            },
+            {
+              "description": "The heading wrapper",
+              "name": "heading"
+            },
+            {
+              "description": "The body wrapper",
+              "name": "body"
+            },
+            {
+              "description": "The row of next steps",
+              "name": "actions"
+            },
+            {
+              "description": "The built-in \"Try again\" button",
+              "name": "retry"
+            }
+          ],
+          "slots": [
+            {
+              "description": "What happened, as a real heading of the right level (`<h2 slot=\"heading\">`) or a `<p>`",
+              "name": "heading"
+            },
+            {
+              "description": "One or two plain sentences: why, and what to do next",
+              "name": ""
+            },
+            {
+              "description": "Links or buttons for the next step; plain `<a>` and `<button>` are styled for you",
+              "name": "action"
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "state",
+              "type": {
+                "text": "StatePanelState"
+              },
+              "default": "'loading'",
+              "description": "loading | empty | could-not-load | not-permitted | not-built (default: loading). An unknown value reads as could-not-load, never as empty.",
+              "attribute": "state",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "compact",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "For a section or card inside a page: aligned to the start, small mark, less space",
+              "attribute": "compact",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "noRetry",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "(attr `no-retry`) Hide the built-in \"Try again\" button of could-not-load",
+              "attribute": "no-retry",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "moveFocusAfterUpdate",
+              "type": {
+                "text": "boolean"
+              },
+              "privacy": "private",
+              "default": "false"
+            },
+            {
+              "kind": "method",
+              "name": "hasContent",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "boolean"
+                }
+              },
+              "parameters": [
+                {
+                  "name": "slot",
+                  "type": {
+                    "text": "string"
+                  }
+                }
+              ],
+              "description": "The host's own words for a slot; whitespace between tags does not count."
+            },
+            {
+              "kind": "field",
+              "name": "known",
+              "type": {
+                "text": "StatePanelState"
+              },
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "handleSlotChange",
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "handleRetry",
+              "privacy": "private",
+              "readonly": true
+            }
+          ],
+          "events": [
+            {
+              "description": "The person asked to try again (could-not-load only). Bubbles; no detail. The host reloads and sets state=\"loading\".",
+              "name": "retry"
+            }
+          ],
+          "attributes": [
+            {
+              "name": "state",
+              "type": {
+                "text": "StatePanelState"
+              },
+              "default": "'loading'",
+              "description": "loading | empty | could-not-load | not-permitted | not-built (default: loading). An unknown value reads as could-not-load, never as empty.",
+              "fieldName": "state"
+            },
+            {
+              "name": "compact",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "For a section or card inside a page: aligned to the start, small mark, less space",
+              "fieldName": "compact"
+            },
+            {
+              "name": "no-retry",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "(attr `no-retry`) Hide the built-in \"Try again\" button of could-not-load",
+              "fieldName": "noRetry"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "elohim-state-panel",
+          "customElement": true,
+          "capabilityContract": {
+            "a11y": "unknown",
+            "i18n": "unknown",
+            "uaPrefs": "unknown",
+            "maxLens": "simple",
+            "themes": [
+              "light",
+              "dark"
+            ],
+            "contrast": [
+              "normal",
+              "high"
+            ],
+            "locales": [
+              "en"
+            ],
+            "maxStimulus": "still",
+            "textuality": [
+              "textual",
+              "symbolic"
+            ],
+            "standings": {
+              "required": [
+                "pilot | steward | elohim-support"
+              ]
+            },
+            "contentCertainty": "not-observed",
+            "states": {
+              "empty": "designed",
+              "loading": "designed",
+              "error": "designed",
+              "stale": "n/a",
+              "contested": "n/a",
+              "offline": "designed",
+              "unauthorized": "designed"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ElohimStatePanel",
+          "declaration": {
+            "name": "ElohimStatePanel",
+            "module": "src/elohim-state-panel.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
+      "path": "src/elohim-subnav.ts",
+      "declarations": [
+        {
+          "kind": "class",
+          "description": "<elohim-subnav> — the one row (or side column) of places within a pillar or\na page, below the top bar.\n\nThe links are the host's own `<a>` elements in the light DOM, so its router\nkeeps working. Mark where the person is with `aria-current=\"page\"`; the\nelement draws that and keeps it in view. A row that does not fit scrolls\nsideways and fades at the edge where there is more. A column becomes a row\non a narrow screen (48rem and below).\n\nWith `tabs`, the children are `<button role=\"tab\" aria-selected>` that switch\nviews within one page; arrow, Home and End keys then move between them.",
+          "name": "ElohimSubnav",
+          "cssProperties": [
+            {
+              "description": "Link color (default: inherit)",
+              "name": "--elohim-subnav-fg"
+            },
+            {
+              "description": "Color of the current link and its bar (default: inherit)",
+              "name": "--elohim-subnav-current-fg"
+            },
+            {
+              "description": "Background of the current link (default: transparent)",
+              "name": "--elohim-subnav-current-bg"
+            },
+            {
+              "description": "Background under the pointer (default: a tenth-strength text color)",
+              "name": "--elohim-subnav-hover-bg"
+            },
+            {
+              "description": "Group label color (default: inherit)",
+              "name": "--elohim-subnav-label-fg"
+            },
+            {
+              "description": "Room before the first and after the last link of a row (default: 0)",
+              "name": "--elohim-subnav-inset"
+            },
+            {
+              "description": "Link corner radius (default: 4px)",
+              "name": "--elohim-subnav-radius"
+            },
+            {
+              "description": "Focus outline color shared by the structure elements (default: Highlight)",
+              "name": "--elohim-focus-ring"
+            }
+          ],
+          "cssParts": [
+            {
+              "description": "The scrolling navigation (or tablist) box",
+              "name": "nav"
+            }
+          ],
+          "slots": [
+            {
+              "description": "`<a>` links (or `role=\"tab\"` buttons). In a column, any other element is a group label.",
+              "name": ""
+            }
+          ],
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Name read out for this navigation, e.g. \"Community\". Required.",
+              "attribute": "label"
+            },
+            {
+              "kind": "field",
+              "name": "orientation",
+              "type": {
+                "text": "SubnavOrientation"
+              },
+              "default": "'horizontal'",
+              "description": "horizontal (default) or vertical",
+              "attribute": "orientation",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "tabs",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Children are tabs switching views, not links to other pages",
+              "attribute": "tabs",
+              "reflects": true
+            },
+            {
+              "kind": "field",
+              "name": "row",
+              "type": {
+                "text": "HTMLElement | null"
+              },
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "resizeObserver",
+              "type": {
+                "text": "ResizeObserver | undefined"
+              },
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "currentObserver",
+              "type": {
+                "text": "MutationObserver | undefined"
+              },
+              "privacy": "private"
+            },
+            {
+              "kind": "field",
+              "name": "revealCurrent",
+              "privacy": "private",
+              "readonly": true,
+              "description": "Scrolls the row only, never the page."
+            },
+            {
+              "kind": "field",
+              "name": "markOverflow",
+              "privacy": "private",
+              "readonly": true
+            },
+            {
+              "kind": "field",
+              "name": "handleKeydown",
+              "privacy": "private",
+              "readonly": true
+            }
+          ],
+          "attributes": [
+            {
+              "name": "label",
+              "type": {
+                "text": "string"
+              },
+              "default": "''",
+              "description": "Name read out for this navigation, e.g. \"Community\". Required.",
+              "fieldName": "label"
+            },
+            {
+              "name": "orientation",
+              "type": {
+                "text": "SubnavOrientation"
+              },
+              "default": "'horizontal'",
+              "description": "horizontal (default) or vertical",
+              "fieldName": "orientation"
+            },
+            {
+              "name": "tabs",
+              "type": {
+                "text": "boolean"
+              },
+              "default": "false",
+              "description": "Children are tabs switching views, not links to other pages",
+              "fieldName": "tabs"
+            }
+          ],
+          "superclass": {
+            "name": "LitElement",
+            "package": "lit"
+          },
+          "tagName": "elohim-subnav",
+          "customElement": true,
+          "capabilityContract": {
+            "a11y": "unknown",
+            "i18n": "unknown",
+            "uaPrefs": "unknown",
+            "maxLens": "simple",
+            "themes": [
+              "light",
+              "dark"
+            ],
+            "contrast": [
+              "normal",
+              "high"
+            ],
+            "locales": [
+              "en",
+              "es",
+              "he"
+            ],
+            "maxStimulus": "still",
+            "textuality": [
+              "textual",
+              "symbolic"
+            ],
+            "standings": {
+              "required": [
+                "pilot | steward | elohim-support"
+              ]
+            },
+            "contentCertainty": "not-observed",
+            "states": {
+              "empty": "n/a",
+              "loading": "n/a",
+              "error": "n/a",
+              "stale": "n/a",
+              "contested": "n/a",
+              "offline": "n/a",
+              "unauthorized": "n/a"
+            }
+          }
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ElohimSubnav",
+          "declaration": {
+            "name": "ElohimSubnav",
+            "module": "src/elohim-subnav.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/elohim-theme-toggle.ts",
       "declarations": [
         {
@@ -7029,7 +8740,7 @@
               "name": "icon"
             },
             {
-              "description": "the \"A\" badge shown in device (auto) mode",
+              "description": "the \"Auto\" badge shown while the theme follows the device",
               "name": "auto-indicator"
             }
           ],
@@ -7146,6 +8857,153 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/icons/icon-names.ts",
+      "declarations": [
+        {
+          "kind": "variable",
+          "name": "ICON_CONCEPTS",
+          "type": {
+            "text": "{\n  /** A dwelling with a chimney, not a person's head. */\n  household: 'cottage',\n  /** Houses side by side. */\n  neighbour: 'holiday_village',\n  /** An open hand, giving. */\n  provision: 'volunteer_activism',\n  /** Hands asking. */\n  request: 'folded_hands',\n  /** Two hands clasped. */\n  commitment: 'handshake',\n  /** An open book. */\n  learning: 'menu_book',\n  /** A way through, with a start and an end. */\n  path: 'route',\n  /** A crescent moon. */\n  rest: 'bedtime',\n  /** A shared table. */\n  commons: 'table_restaurant',\n  /** A seedling (the face files it under this odd name). */\n  stewardship: 'psychiatry',\n  /** Scales, weighed together. */\n  governance: 'balance',\n  /** People gathered round what they care for. */\n  community: 'diversity_4',\n  /** One person. */\n  person: 'person',\n  /** A heart. */\n  care: 'favorite',\n  /** Something learned or done, attested by others. */\n  recognition: 'workspace_premium',\n  /** Checked and held. */\n  trust: 'verified_user',\n  /** Something given each way. */\n  exchange: 'swap_horiz',\n  /** Tools in use. */\n  work: 'handyman',\n  /** Where something is. */\n  place: 'location_on',\n  /** The whole world, open to all. */\n  everyone: 'language',\n  /** Something said, to be answered. */\n  conversation: 'chat',\n  /** Linked ideas, drawn like the constellation mark. */\n  knowledge: 'graph_3',\n  /** Amounts side by side (the face files these bars under this odd name). */\n  amounts: 'leaderboard',\n  /** A suggestion or an idea. */\n  insight: 'lightbulb',\n  /** Held back from others. */\n  private: 'lock',\n}"
+          },
+          "default": "{ /** A dwelling with a chimney, not a person's head. */ household: 'cottage', /** Houses side by side. */ neighbour: 'holiday_village', /** An open hand, giving. */ provision: 'volunteer_activism', /** Hands asking. */ request: 'folded_hands', /** Two hands clasped. */ commitment: 'handshake', /** An open book. */ learning: 'menu_book', /** A way through, with a start and an end. */ path: 'route', /** A crescent moon. */ rest: 'bedtime', /** A shared table. */ commons: 'table_restaurant', /** A seedling (the face files it under this odd name). */ stewardship: 'psychiatry', /** Scales, weighed together. */ governance: 'balance', /** People gathered round what they care for. */ community: 'diversity_4', /** One person. */ person: 'person', /** A heart. */ care: 'favorite', /** Something learned or done, attested by others. */ recognition: 'workspace_premium', /** Checked and held. */ trust: 'verified_user', /** Something given each way. */ exchange: 'swap_horiz', /** Tools in use. */ work: 'handyman', /** Where something is. */ place: 'location_on', /** The whole world, open to all. */ everyone: 'language', /** Something said, to be answered. */ conversation: 'chat', /** Linked ideas, drawn like the constellation mark. */ knowledge: 'graph_3', /** Amounts side by side (the face files these bars under this odd name). */ amounts: 'leaderboard', /** A suggestion or an idea. */ insight: 'lightbulb', /** Held back from others. */ private: 'lock', }",
+          "description": "The icon vocabulary: one name per concept, everywhere it appears.\n\nICON_GLYPHS is every drawing the shipped face carries (Material Symbols Rounded, weight 400,\noutlined: 2px strokes at 24px, rounded corners). ICON_CONCEPTS names the ideas of the design\nspec (app/graphos/elohim-protocol-design-spec.md section 8) and the drawing that stands for\neach. Prefer a concept to a drawing: `<elohim-icon name=\"household\">`, so that changing the\ndrawing changes it on every page.\n\nThe face is outlined, but a few Material drawings are solid whatever its fill (`public`, `groups`,\n`forum`, `bar_chart`). They are left out: use `everyone`, `community`, `conversation`, `amounts`.\n\nTo add a drawing: add its Material Symbols name to ICON_GLYPHS, then run\n`node icons/build-icon-font.mjs` in this package. `app/scripts/lint-icons.mjs` compares this\nfile with the font itself and refuses a name that either bundle uses and the font lacks."
+        },
+        {
+          "kind": "variable",
+          "name": "ICON_GLYPHS",
+          "type": {
+            "text": "[\n  'accessibility',\n  'accessible',\n  'accessible_forward',\n  'account_balance',\n  'account_circle',\n  'account_tree',\n  'add',\n  'add_circle',\n  'admin_panel_settings',\n  'agriculture',\n  'analytics',\n  'apps',\n  'archive',\n  'arrow_back',\n  'arrow_downward',\n  'arrow_drop_down',\n  'arrow_drop_up',\n  'arrow_forward',\n  'arrow_left',\n  'arrow_outward',\n  'arrow_right',\n  'arrow_upward',\n  'article',\n  'assessment',\n  'assignment',\n  'attach_file',\n  'auto_awesome',\n  'auto_stories',\n  'autorenew',\n  'back_hand',\n  'backup',\n  'badge',\n  'bakery_dining',\n  'balance',\n  'bedtime',\n  'block',\n  'bolt',\n  'bookmark',\n  'bug_report',\n  'build',\n  'business_center',\n  'cable',\n  'calculate',\n  'calendar_month',\n  'calendar_today',\n  'call',\n  'campaign',\n  'cancel',\n  'candle',\n  'casino',\n  'cell_tower',\n  'chat',\n  'chat_bubble',\n  'check',\n  'check_circle',\n  'checklist',\n  'chevron_left',\n  'chevron_right',\n  'child_care',\n  'circle',\n  'circle_circle',\n  'close',\n  'close_fullscreen',\n  'cloud',\n  'cloud_done',\n  'cloud_off',\n  'cloud_sync',\n  'code',\n  'comment',\n  'communities',\n  'computer',\n  'construction',\n  'content_copy',\n  'contract',\n  'corporate_fare',\n  'cottage',\n  'dangerous',\n  'dark_mode',\n  'dashboard',\n  'database',\n  'delete',\n  'deployed_code',\n  'description',\n  'desktop_windows',\n  'developer_board',\n  'device_hub',\n  'devices',\n  'diamond',\n  'directions_run',\n  'diversity_1',\n  'diversity_4',\n  'dns',\n  'do_not_disturb_on',\n  'domain',\n  'done',\n  'done_all',\n  'door_front',\n  'download',\n  'draft',\n  'drag_indicator',\n  'draw',\n  'eco',\n  'edit',\n  'edit_note',\n  'email',\n  'emergency_home',\n  'emoji_events',\n  'energy',\n  'error',\n  'error_outline',\n  'event',\n  'exercise',\n  'expand_less',\n  'expand_more',\n  'explore',\n  'extension',\n  'face',\n  'favorite',\n  'filter_list',\n  'flag',\n  'folded_hands',\n  'folder',\n  'folder_open',\n  'fork_right',\n  'format_bold',\n  'format_italic',\n  'format_list_bulleted',\n  'format_list_numbered',\n  'format_quote',\n  'front_hand',\n  'fullscreen',\n  'gavel',\n  'gpp_bad',\n  'graph_1',\n  'graph_3',\n  'grass',\n  'grid_view',\n  'group',\n  'hand_package',\n  'handshake',\n  'handyman',\n  'hard_drive',\n  'headphones',\n  'help',\n  'history',\n  'history_edu',\n  'history_toggle_off',\n  'holiday_village',\n  'home',\n  'hourglass_empty',\n  'hourglass_top',\n  'how_to_reg',\n  'how_to_vote',\n  'hub',\n  'image',\n  'inbox',\n  'info',\n  'inventory_2',\n  'keep',\n  'keep_off',\n  'key',\n  'keyboard',\n  'keyboard_arrow_down',\n  'keyboard_arrow_up',\n  'keyboard_double_arrow_left',\n  'keyboard_double_arrow_right',\n  'label',\n  'lan',\n  'landscape',\n  'language',\n  'laptop',\n  'laptop_mac',\n  'laptop_windows',\n  'leaderboard',\n  'library_books',\n  'light',\n  'light_mode',\n  'lightbulb',\n  'lightbulb_2',\n  'link',\n  'link_off',\n  'list',\n  'local_activity',\n  'local_fire_department',\n  'local_library',\n  'local_shipping',\n  'location_on',\n  'lock',\n  'lock_open',\n  'login',\n  'logout',\n  'looks_3',\n  'looks_one',\n  'looks_two',\n  'mail',\n  'manage_accounts',\n  'map',\n  'memory',\n  'menu',\n  'menu_book',\n  'monitor_heart',\n  'monitoring',\n  'more_horiz',\n  'more_vert',\n  'movie',\n  'music_note',\n  'my_location',\n  'nest_eco_leaf',\n  'neurology',\n  'new_releases',\n  'newspaper',\n  'night_shelter',\n  'notifications',\n  'open_in_full',\n  'open_in_new',\n  'package_2',\n  'palette',\n  'pan_tool',\n  'pause_circle',\n  'payments',\n  'pending',\n  'people',\n  'person',\n  'person_outline',\n  'phone',\n  'phone_android',\n  'phone_iphone',\n  'photo_camera',\n  'play_arrow',\n  'play_circle',\n  'potted_plant',\n  'power',\n  'print',\n  'psychiatry',\n  'psychology',\n  'psychology_alt',\n  'question_mark',\n  'quiz',\n  'radio_button_checked',\n  'radio_button_partial',\n  'radio_button_unchecked',\n  'rate_review',\n  'real_estate_agent',\n  'receipt_long',\n  'record_voice_over',\n  'refresh',\n  'relax',\n  'remove',\n  'remove_circle',\n  'replay',\n  'report',\n  'restore',\n  'rocket_launch',\n  'route',\n  'router',\n  'save',\n  'savings',\n  'schedule',\n  'school',\n  'science',\n  'search',\n  'self_improvement',\n  'sentiment_satisfied',\n  'sentiment_stressed',\n  'sentiment_worried',\n  'settings',\n  'share',\n  'shield',\n  'show_chart',\n  'sick',\n  'signpost',\n  'skip_next',\n  'smart_toy',\n  'smartphone',\n  'sort',\n  'soup_kitchen',\n  'sports_esports',\n  'sports_score',\n  'star',\n  'stars',\n  'stethoscope',\n  'stop',\n  'storage',\n  'swap_horiz',\n  'sync',\n  'sync_alt',\n  'table_chart',\n  'table_restaurant',\n  'tablet',\n  'tag',\n  'task_alt',\n  'theater_comedy',\n  'thumb_down',\n  'thumb_up',\n  'thumbs_up_down',\n  'timeline',\n  'timer',\n  'title',\n  'toll',\n  'translate',\n  'trending_up',\n  'tune',\n  'undo',\n  'upload',\n  'verified',\n  'verified_user',\n  'view_kanban',\n  'view_list',\n  'view_module',\n  'visibility',\n  'visibility_off',\n  'volunteer_activism',\n  'vpn_key',\n  'warning',\n  'water',\n  'water_drop',\n  'waving_hand',\n  'wb_sunny',\n  'wb_twilight',\n  'web',\n  'wifi',\n  'wifi_off',\n  'work',\n  'workspace_premium',\n  'zoom_in',\n  'zoom_out',\n]"
+          },
+          "default": "[ 'accessibility', 'accessible', 'accessible_forward', 'account_balance', 'account_circle', 'account_tree', 'add', 'add_circle', 'admin_panel_settings', 'agriculture', 'analytics', 'apps', 'archive', 'arrow_back', 'arrow_downward', 'arrow_drop_down', 'arrow_drop_up', 'arrow_forward', 'arrow_left', 'arrow_outward', 'arrow_right', 'arrow_upward', 'article', 'assessment', 'assignment', 'attach_file', 'auto_awesome', 'auto_stories', 'autorenew', 'back_hand', 'backup', 'badge', 'bakery_dining', 'balance', 'bedtime', 'block', 'bolt', 'bookmark', 'bug_report', 'build', 'business_center', 'cable', 'calculate', 'calendar_month', 'calendar_today', 'call', 'campaign', 'cancel', 'candle', 'casino', 'cell_tower', 'chat', 'chat_bubble', 'check', 'check_circle', 'checklist', 'chevron_left', 'chevron_right', 'child_care', 'circle', 'circle_circle', 'close', 'close_fullscreen', 'cloud', 'cloud_done', 'cloud_off', 'cloud_sync', 'code', 'comment', 'communities', 'computer', 'construction', 'content_copy', 'contract', 'corporate_fare', 'cottage', 'dangerous', 'dark_mode', 'dashboard', 'database', 'delete', 'deployed_code', 'description', 'desktop_windows', 'developer_board', 'device_hub', 'devices', 'diamond', 'directions_run', 'diversity_1', 'diversity_4', 'dns', 'do_not_disturb_on', 'domain', 'done', 'done_all', 'door_front', 'download', 'draft', 'drag_indicator', 'draw', 'eco', 'edit', 'edit_note', 'email', 'emergency_home', 'emoji_events', 'energy', 'error', 'error_outline', 'event', 'exercise', 'expand_less', 'expand_more', 'explore', 'extension', 'face', 'favorite', 'filter_list', 'flag', 'folded_hands', 'folder', 'folder_open', 'fork_right', 'format_bold', 'format_italic', 'format_list_bulleted', 'format_list_numbered', 'format_quote', 'front_hand', 'fullscreen', 'gavel', 'gpp_bad', 'graph_1', 'graph_3', 'grass', 'grid_view', 'group', 'hand_package', 'handshake', 'handyman', 'hard_drive', 'headphones', 'help', 'history', 'history_edu', 'history_toggle_off', 'holiday_village', 'home', 'hourglass_empty', 'hourglass_top', 'how_to_reg', 'how_to_vote', 'hub', 'image', 'inbox', 'info', 'inventory_2', 'keep', 'keep_off', 'key', 'keyboard', 'keyboard_arrow_down', 'keyboard_arrow_up', 'keyboard_double_arrow_left', 'keyboard_double_arrow_right', 'label', 'lan', 'landscape', 'language', 'laptop', 'laptop_mac', 'laptop_windows', 'leaderboard', 'library_books', 'light', 'light_mode', 'lightbulb', 'lightbulb_2', 'link', 'link_off', 'list', 'local_activity', 'local_fire_department', 'local_library', 'local_shipping', 'location_on', 'lock', 'lock_open', 'login', 'logout', 'looks_3', 'looks_one', 'looks_two', 'mail', 'manage_accounts', 'map', 'memory', 'menu', 'menu_book', 'monitor_heart', 'monitoring', 'more_horiz', 'more_vert', 'movie', 'music_note', 'my_location', 'nest_eco_leaf', 'neurology', 'new_releases', 'newspaper', 'night_shelter', 'notifications', 'open_in_full', 'open_in_new', 'package_2', 'palette', 'pan_tool', 'pause_circle', 'payments', 'pending', 'people', 'person', 'person_outline', 'phone', 'phone_android', 'phone_iphone', 'photo_camera', 'play_arrow', 'play_circle', 'potted_plant', 'power', 'print', 'psychiatry', 'psychology', 'psychology_alt', 'question_mark', 'quiz', 'radio_button_checked', 'radio_button_partial', 'radio_button_unchecked', 'rate_review', 'real_estate_agent', 'receipt_long', 'record_voice_over', 'refresh', 'relax', 'remove', 'remove_circle', 'replay', 'report', 'restore', 'rocket_launch', 'route', 'router', 'save', 'savings', 'schedule', 'school', 'science', 'search', 'self_improvement', 'sentiment_satisfied', 'sentiment_stressed', 'sentiment_worried', 'settings', 'share', 'shield', 'show_chart', 'sick', 'signpost', 'skip_next', 'smart_toy', 'smartphone', 'sort', 'soup_kitchen', 'sports_esports', 'sports_score', 'star', 'stars', 'stethoscope', 'stop', 'storage', 'swap_horiz', 'sync', 'sync_alt', 'table_chart', 'table_restaurant', 'tablet', 'tag', 'task_alt', 'theater_comedy', 'thumb_down', 'thumb_up', 'thumbs_up_down', 'timeline', 'timer', 'title', 'toll', 'translate', 'trending_up', 'tune', 'undo', 'upload', 'verified', 'verified_user', 'view_kanban', 'view_list', 'view_module', 'visibility', 'visibility_off', 'volunteer_activism', 'vpn_key', 'warning', 'water', 'water_drop', 'waving_hand', 'wb_sunny', 'wb_twilight', 'web', 'wifi', 'wifi_off', 'work', 'workspace_premium', 'zoom_in', 'zoom_out', ]"
+        },
+        {
+          "kind": "function",
+          "name": "iconGlyph",
+          "return": {
+            "type": {
+              "text": "IconGlyph | undefined"
+            }
+          },
+          "parameters": [
+            {
+              "name": "name",
+              "type": {
+                "text": "string | null | undefined"
+              }
+            }
+          ],
+          "description": "The drawing for a name, or undefined when the face has none (so nothing is drawn, not the word)."
+        },
+        {
+          "kind": "function",
+          "name": "isIconName",
+          "return": {
+            "type": {
+              "text": "name is IconName"
+            }
+          },
+          "parameters": [
+            {
+              "name": "name",
+              "type": {
+                "text": "string | null | undefined"
+              }
+            }
+          ],
+          "description": "Whether a value from outside the code (authored content, a peer) names an icon the face has."
+        },
+        {
+          "kind": "variable",
+          "name": "REACH_ICONS",
+          "default": "{ private: 'private', self: 'private', intimate: 'care', close: 'care', trusted: 'trust', familiar: 'group', invited: 'group', local: 'household', neighborhood: 'neighbour', community: 'community', municipal: 'domain', bioregional: 'eco', regional: 'map', network: 'hub', commons: 'everyone', public: 'everyone', constitutional: 'governance', } as const satisfies Record<string, IconName>",
+          "description": "Who a thing can be seen by, drawn the same way on every surface. Covers the reach levels of the\nprotocol schema and the shorter tiers the gate and the journal offer."
+        },
+        {
+          "kind": "function",
+          "name": "reachIcon",
+          "return": {
+            "type": {
+              "text": "IconName | undefined"
+            }
+          },
+          "parameters": [
+            {
+              "name": "reach",
+              "type": {
+                "text": "string | null | undefined"
+              }
+            }
+          ],
+          "description": "The icon for a reach level; undefined for one this map does not know."
+        },
+        {
+          "kind": "variable",
+          "name": "REACTION_ICONS",
+          "default": "{ moved: 'care', grateful: 'folded_hands', inspired: 'auto_awesome', /** The sun coming up. */ hopeful: 'wb_twilight', grieving: 'candle', challenged: 'psychology_alt', concerned: 'sentiment_worried', uncomfortable: 'sentiment_stressed', } as const satisfies Record<string, IconName>",
+          "description": "What a person can feel about something, for every bar that offers reactions."
+        }
+      ],
+      "exports": [
+        {
+          "kind": "js",
+          "name": "ICON_CONCEPTS",
+          "declaration": {
+            "name": "ICON_CONCEPTS",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ICON_GLYPHS",
+          "declaration": {
+            "name": "ICON_GLYPHS",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "iconGlyph",
+          "declaration": {
+            "name": "iconGlyph",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "isIconName",
+          "declaration": {
+            "name": "isIconName",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "REACH_ICONS",
+          "declaration": {
+            "name": "REACH_ICONS",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "reachIcon",
+          "declaration": {
+            "name": "reachIcon",
+            "module": "src/icons/icon-names.ts"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "REACTION_ICONS",
+          "declaration": {
+            "name": "REACTION_ICONS",
+            "module": "src/icons/icon-names.ts"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/index.ts",
       "declarations": [],
       "exports": [
@@ -7235,6 +9093,38 @@
           "declaration": {
             "name": "ComputeTileState",
             "module": "./elohim-compute-tile.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimIcon",
+          "declaration": {
+            "name": "ElohimIcon",
+            "module": "./elohim-icon.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "IconConcept",
+          "declaration": {
+            "name": "IconConcept",
+            "module": "./icons/icon-names.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "IconGlyph",
+          "declaration": {
+            "name": "IconGlyph",
+            "module": "./icons/icon-names.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "IconName",
+          "declaration": {
+            "name": "IconName",
+            "module": "./icons/icon-names.js"
           }
         },
         {
@@ -7647,6 +9537,78 @@
         },
         {
           "kind": "js",
+          "name": "ELOHIM_ACCOUNT_PLACE",
+          "declaration": {
+            "name": "ELOHIM_ACCOUNT_PLACE",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_DEBUG_PLACE",
+          "declaration": {
+            "name": "ELOHIM_DEBUG_PLACE",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_DOORWAY_PLACE",
+          "declaration": {
+            "name": "ELOHIM_DOORWAY_PLACE",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_IDENTITY_ROUTES",
+          "declaration": {
+            "name": "ELOHIM_IDENTITY_ROUTES",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_PLACES",
+          "declaration": {
+            "name": "ELOHIM_PLACES",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ELOHIM_YOU_PLACE",
+          "declaration": {
+            "name": "ELOHIM_YOU_PLACE",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "placesFrom",
+          "declaration": {
+            "name": "placesFrom",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "personName",
+          "declaration": {
+            "name": "personName",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimIdentityRoutes",
+          "declaration": {
+            "name": "ElohimIdentityRoutes",
+            "module": "./elohim-navigator-places.js"
+          }
+        },
+        {
+          "kind": "js",
           "name": "ElohimContentAnalytics",
           "declaration": {
             "name": "ElohimContentAnalytics",
@@ -8051,6 +10013,78 @@
           "declaration": {
             "name": "RoutingRow",
             "module": "./elohim-seam-map.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimStatePanel",
+          "declaration": {
+            "name": "ElohimStatePanel",
+            "module": "./elohim-state-panel.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "StatePanelState",
+          "declaration": {
+            "name": "StatePanelState",
+            "module": "./elohim-state-panel.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimPageHeader",
+          "declaration": {
+            "name": "ElohimPageHeader",
+            "module": "./elohim-page-header.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "PageHeaderVariant",
+          "declaration": {
+            "name": "PageHeaderVariant",
+            "module": "./elohim-page-header.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimCardGrid",
+          "declaration": {
+            "name": "ElohimCardGrid",
+            "module": "./elohim-card-grid.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "shapeCardGrid",
+          "declaration": {
+            "name": "shapeCardGrid",
+            "module": "./elohim-card-grid.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "CardGridShape",
+          "declaration": {
+            "name": "CardGridShape",
+            "module": "./elohim-card-grid.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "ElohimSubnav",
+          "declaration": {
+            "name": "ElohimSubnav",
+            "module": "./elohim-subnav.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "SubnavOrientation",
+          "declaration": {
+            "name": "SubnavOrientation",
+            "module": "./elohim-subnav.js"
           }
         }
       ]
@@ -8852,6 +10886,14 @@
         },
         {
           "kind": "custom-element-definition",
+          "name": "elohim-icon",
+          "declaration": {
+            "name": "ElohimIcon",
+            "module": "/src/elohim-icon.js"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
           "name": "elohim-skeleton",
           "declaration": {
             "name": "ElohimSkeleton",
@@ -9000,6 +11042,38 @@
           "declaration": {
             "name": "ElohimResiliencyBadge",
             "module": "/src/elohim-resiliency-badge.js"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "elohim-state-panel",
+          "declaration": {
+            "name": "ElohimStatePanel",
+            "module": "/src/elohim-state-panel.js"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "elohim-page-header",
+          "declaration": {
+            "name": "ElohimPageHeader",
+            "module": "/src/elohim-page-header.js"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "elohim-card-grid",
+          "declaration": {
+            "name": "ElohimCardGrid",
+            "module": "/src/elohim-card-grid.js"
+          }
+        },
+        {
+          "kind": "custom-element-definition",
+          "name": "elohim-subnav",
+          "declaration": {
+            "name": "ElohimSubnav",
+            "module": "/src/elohim-subnav.js"
           }
         }
       ]

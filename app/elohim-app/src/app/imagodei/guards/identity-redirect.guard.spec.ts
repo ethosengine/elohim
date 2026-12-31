@@ -8,12 +8,15 @@ import { TestBed } from '@angular/core/testing';
 import { Router, ActivatedRouteSnapshot, RouterStateSnapshot, UrlTree } from '@angular/router';
 
 import { identityDefaultRedirectGuard } from './identity-redirect.guard';
+import { isNetworkMode } from '../models/identity.model';
+import { AuthService } from '../services/auth.service';
 import { IdentityService } from '../services/identity.service';
 import { vi, Mock } from 'vitest';
 
 describe('identityDefaultRedirectGuard', () => {
   let mockRouter: any;
   let mockIdentityService: any;
+  let mockAuthService: any;
   let mockRoute: ActivatedRouteSnapshot;
   let mockState: RouterStateSnapshot;
 
@@ -25,10 +28,15 @@ describe('identityDefaultRedirectGuard', () => {
     mockIdentityService = {
       isAuthenticated: vi.fn(),
       mode: vi.fn(),
+      isKnownWithoutSignIn: () =>
+        isNetworkMode(mockIdentityService.mode()) && mockIdentityService.isAuthenticated(),
     };
+
+    mockAuthService = { stillSignedIn: vi.fn().mockReturnValue(false) };
 
     TestBed.configureTestingModule({
       providers: [
+        { provide: AuthService, useValue: mockAuthService },
         { provide: Router, useValue: mockRouter },
         { provide: IdentityService, useValue: mockIdentityService },
       ],
@@ -65,6 +73,16 @@ describe('identityDefaultRedirectGuard', () => {
     );
 
     expect(result).toBe(profileTree);
+    expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/identity/profile']);
+  });
+
+  it('sends a person with a valid sign-in to their profile before the network has answered', () => {
+    (mockIdentityService.mode as Mock).mockReturnValue('session');
+    mockIdentityService.isAuthenticated.mockReturnValue(false);
+    mockAuthService.stillSignedIn.mockReturnValue(true);
+
+    TestBed.runInInjectionContext(() => identityDefaultRedirectGuard(mockRoute, mockState));
+
     expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/identity/profile']);
   });
 

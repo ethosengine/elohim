@@ -418,8 +418,8 @@ describe('AuthService', () => {
 
   describe('refreshToken', () => {
     // Refresh walking is delegated to @elohim/identity's DoorwaySessionClient
-    // (POST /auth/refresh with the stored bearer); the provider stays as a
-    // capability gate only. Restore spies so per-test fetch mocks don't leak.
+    // (POST /auth/refresh with the stored bearer), with or without a registered
+    // provider. Restore spies so per-test fetch mocks don't leak.
     afterEach(() => {
       vi.restoreAllMocks();
     });
@@ -440,18 +440,6 @@ describe('AuthService', () => {
       if (!result.success) {
         expect(result.error).toContain('No active session');
         expect(result.code).toBe('TOKEN_EXPIRED');
-      }
-    });
-
-    it('should return error when provider does not support refresh', async () => {
-      await loginFirst(createMockProvider('password', { refreshToken: undefined }));
-
-      const result = await service.refreshToken();
-
-      expect(result.success).toBe(false);
-      if (!result.success) {
-        expect(result.error).toContain('not supported');
-        expect(result.code).toBe('NOT_ENABLED');
       }
     });
 
@@ -476,7 +464,7 @@ describe('AuthService', () => {
 
       expect(result.success).toBe(true);
       expect(service.token()).toBe('refreshed-token-789');
-      // Walking is the client's job — the provider is only a capability gate
+      // Walking is the client's job, never the provider's
       expect(provider.refreshToken).not.toHaveBeenCalled();
 
       // Wire contract: POST /auth/refresh with the stored bearer token
@@ -521,6 +509,140 @@ describe('AuthService', () => {
         expect(result.error).toBe('Refresh token expired');
         expect(result.code).toBe('NETWORK_ERROR');
       }
+    });
+  });
+
+  // ==========================================================================
+  // The end of a sign-in
+  // ==========================================================================
+
+  describe('when a sign-in runs out', () => {
+    const HOUR = 3600_000;
+    let doorway: Mock;
+
+    const signIn = (token = 'adams-token') =>
+      service.setAuthFromResult({
+        success: true,
+        token,
+        humanId: 'human-adam',
+        agentPubKey: 'key-adam',
+        expiresAt: Date.now() + HOUR,
+        identifier: 'adam@localhost',
+      });
+    const refuses = { ok: false, status: 401, text: async () => '{"error":"Invalid token"}' };
+    const renews = (token: string) => ({
+      ok: true,
+      json: async () => ({
+        token,
+        humanId: 'human-adam',
+        agentPubKey: 'key-adam',
+        identifier: 'adam@localhost',
+        expiresAt: Math.floor((Date.now() + HOUR) / 1000),
+      }),
+    });
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      doorway = vi.fn().mockResolvedValue(refuses);
+      vi.spyOn(globalThis, 'fetch').mockImplementation(doorway);
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it('stays signed in for as long as the doorway renews it', async () => {
+      doorway.mockImplementation(async () => renews(`renewed-at-${Date.now()}`));
+      signIn();
+
+      await vi.advanceTimersByTimeAsync(5 * HOUR);
+
+      expect(service.isAuthenticated()).toBe(true);
+      expect(service.token()).toMatch(/^renewed-at-/);
+    });
+
+    it('asks again when the doorway did not answer', async () => {
+      doorway.mockRejectedValueOnce(new TypeError('offline')).mockImplementation(async () => {
+        return renews('renewed');
+      });
+      signIn();
+
+      await vi.advanceTimersByTimeAsync(HOUR);
+
+      expect(service.token()).toBe('renewed');
+    });
+
+    it('ends by itself when the doorway did not renew it', async () => {
+      signIn();
+
+      await vi.advanceTimersByTimeAsync(HOUR);
+
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.token()).toBeNull();
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBeUndefined();
+    });
+
+    it('is over on waking, though no timer ran while the device slept', () => {
+      signIn();
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+
+      expect(service.stillSignedIn()).toBe(false);
+      expect(service.isAuthenticated()).toBe(false);
+    });
+
+    it('takes up the newer sign-in another tab has stored', () => {
+      signIn();
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      localStorageMock[AUTH_TOKEN_KEY] = 'from-another-tab';
+      localStorageMock[AUTH_EXPIRY_KEY] = String(Date.now() + HOUR);
+
+      expect(service.stillSignedIn()).toBe(true);
+      expect(service.token()).toBe('from-another-tab');
+    });
+
+    it('ends when a server refuses it and the doorway will not renew it', async () => {
+      signIn();
+
+      await service.signInRefused('adams-token');
+
+      expect(service.stillSignedIn()).toBe(false);
+      expect(service.restoreSession()).toBe(false);
+    });
+
+    it('survives one server that does not know it, when the doorway renews it', async () => {
+      doorway.mockResolvedValue(renews('renewed'));
+      signIn();
+
+      await service.signInRefused('adams-token');
+      // A page that keeps being refused must not make the doorway renew for ever.
+      await service.signInRefused('renewed');
+
+      expect(service.token()).toBe('renewed');
+      expect(doorway).toHaveBeenCalledTimes(1);
+    });
+
+    it('ignores a late refusal of a sign-in that is no longer the current one', async () => {
+      signIn('current');
+
+      await service.signInRefused('an-older-one');
+
+      expect(service.token()).toBe('current');
+      expect(doorway).not.toHaveBeenCalled();
+    });
+
+    it('does not sign a person back in who signed out while it was being renewed', async () => {
+      signIn();
+      let answer!: (value: unknown) => void;
+      doorway.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+      const renewal = service.refreshToken();
+
+      await service.logout();
+      answer(renews('too-late'));
+      await renewal;
+
+      expect(service.isAuthenticated()).toBe(false);
+      expect(localStorageMock[AUTH_TOKEN_KEY]).toBeUndefined();
     });
   });
 

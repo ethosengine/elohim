@@ -1,4 +1,4 @@
-<main class="view-shell" data-testid="declared-view" [class.dense]="dense()">
+<div class="view-shell" data-testid="declared-view" [class.dense]="dense()">
   <header>
     <div>
       <p class="eyebrow">AVODAH / PRIVATE LOCAL VIEW</p>
@@ -350,8 +350,14 @@
           this cohort.
         </p>
         <p class="legend">
-          <span class="authored">● Authored remaining</span>
-          <span class="accepted">● Verified acceptance remaining</span>
+          <span class="authored">
+            <elohim-icon name="circle"></elohim-icon>
+            Authored remaining
+          </span>
+          <span class="accepted">
+            <elohim-icon name="circle"></elohim-icon>
+            Verified acceptance remaining
+          </span>
           · Vertical ranges include unknown evidence. Recorded observations only.
         </p>
         <svg
@@ -491,4 +497,4 @@
   } @else if (!view.busy()) {
     <p>No usable observation. Open the private launcher link to capture this view.</p>
   }
-</main>
+</div>

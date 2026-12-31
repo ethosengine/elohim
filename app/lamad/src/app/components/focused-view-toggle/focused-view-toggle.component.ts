@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, Input, Output, EventEmitter, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
@@ -11,6 +11,7 @@ import { Component, Input, Output, EventEmitter } from '@angular/core';
 @Component({
   selector: 'app-focused-view-toggle',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <button
@@ -22,7 +23,9 @@ import { Component, Input, Output, EventEmitter } from '@angular/core';
       type="button"
       data-testid="focused-view-toggle"
     >
-      <span class="icon">{{ isActive ? '⤢' : '⤡' }}</span>
+      <span class="icon">
+        <elohim-icon [attr.name]="isActive ? 'close_fullscreen' : 'open_in_full'"></elohim-icon>
+      </span>
       <span class="label">{{ isActive ? 'Exit' : 'Focus' }}</span>
     </button>
   `,
@@ -33,22 +36,22 @@ import { Component, Input, Output, EventEmitter } from '@angular/core';
         align-items: center;
         gap: 0.5rem;
         padding: 0.5rem 1rem;
-        background: var(--lamad-surface, rgba(255, 255, 255, 0.95));
-        border: 1px solid var(--lamad-border, rgba(148, 163, 184, 0.2));
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 8px;
-        color: var(--lamad-text-secondary, #334155);
+        color: var(--el-text);
         font-size: 0.875rem;
         font-weight: 500;
         cursor: pointer;
         transition: all 0.2s ease;
         backdrop-filter: blur(8px);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        box-shadow: var(--el-shadow-soft);
       }
 
       .focused-view-btn:hover {
-        background: var(--lamad-bg-secondary, #f8fafc);
-        border-color: var(--lamad-accent-primary, #6366f1);
-        color: var(--lamad-accent-primary, #6366f1);
+        background: var(--el-surface-hover);
+        border-color: var(--el-action);
+        color: var(--el-action);
         transform: scale(1.02);
       }
 
@@ -57,15 +60,15 @@ import { Component, Input, Output, EventEmitter } from '@angular/core';
       }
 
       .focused-view-btn.active {
-        background: var(--lamad-accent-primary, #6366f1);
-        border-color: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        background: var(--el-action);
+        border-color: var(--el-action);
+        color: var(--el-on-action);
       }
 
       .focused-view-btn.active:hover {
-        background: var(--lamad-accent-secondary, #8b5cf6);
-        border-color: var(--lamad-accent-secondary, #8b5cf6);
-        color: white;
+        background: var(--el-action-hover);
+        border-color: var(--el-action-hover);
+        color: var(--el-on-action);
       }
 
       .icon {
@@ -75,8 +78,6 @@ import { Component, Input, Output, EventEmitter } from '@angular/core';
 
       .label {
         font-size: 0.8rem;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
       }
 
       /* Show on tablet and desktop (>= 768px) */

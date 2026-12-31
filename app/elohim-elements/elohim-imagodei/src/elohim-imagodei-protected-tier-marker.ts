@@ -58,11 +58,6 @@ export class ElohimImagodeiProtectedTierMarker extends CapabilityAwareElement(Li
       white-space: nowrap;
     }
 
-    .shield {
-      font-size: 0.875rem;
-      line-height: 1;
-    }
-
     .unknown {
       background: var(--elohim-color-surface-2, #eee);
       color: var(--elohim-color-fg-2, #555);
@@ -89,7 +84,7 @@ export class ElohimImagodeiProtectedTierMarker extends CapabilityAwareElement(Li
       >
         ${this.isKnown
           ? html`
-              <span class="shield" aria-hidden="true">🛡</span>
+              <elohim-icon name="shield"></elohim-icon>
             `
           : ''}
         ${this.label}

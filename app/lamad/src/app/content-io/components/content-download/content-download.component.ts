@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, Input, inject } from '@angular/core';
+import { Component, Input, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 46.7% (2026-02-24)
 
@@ -19,6 +19,7 @@ import { ContentIOService } from '../../services/content-io.service';
 @Component({
   selector: 'app-content-download',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <button
@@ -29,7 +30,9 @@ import { ContentIOService } from '../../services/content-io.service';
       [title]="'Download as ' + formatLabel"
       data-testid="content-download"
     >
-      <span class="icon">{{ downloading ? '⏳' : '⬇️' }}</span>
+      <span class="icon">
+        <elohim-icon [attr.name]="downloading ? 'hourglass_top' : 'download'"></elohim-icon>
+      </span>
       <span class="label">{{ formatLabel }}</span>
     </button>
   `,

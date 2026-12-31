@@ -16,7 +16,15 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal, computed, input } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  inject,
+  signal,
+  computed,
+  input,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 
@@ -37,6 +45,7 @@ import {
 @Component({
   selector: 'app-community-intervention',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule, RouterModule],
   templateUrl: './community-intervention.component.html',
   styleUrls: ['./community-intervention.component.css'],

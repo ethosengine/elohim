@@ -13,7 +13,7 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, inject, signal, computed, output } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, inject, signal, computed, output } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterModule } from '@angular/router';
 
@@ -42,6 +42,7 @@ interface IdentifierEntry {
   selector: 'app-create-presence',
   standalone: true,
   imports: [CommonModule, FormsModule, RouterModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './create-presence.component.html',
   styleUrls: ['./create-presence.component.css'],
 })

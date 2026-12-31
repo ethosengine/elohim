@@ -2,8 +2,8 @@
  * Identity Default Redirect Guard
  *
  * Auth-aware redirect for the /identity root path.
- * - Authenticated (network mode) -> /identity/profile
- * - Not authenticated -> /identity/login (federated identifier input)
+ * - Signed in -> /identity/profile
+ * - Signed out -> /identity/login (federated identifier input)
  *
  * This guard always returns a UrlTree (never activates the route).
  */
@@ -13,18 +13,18 @@ import { Router, type CanActivateFn, type UrlTree } from '@angular/router';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { isNetworkMode } from '../models/identity.model';
+import { AuthService } from '../services/auth.service';
 import { IdentityService } from '../services/identity.service';
+
+import { isSignedIn } from './signed-in';
 
 /**
  * Guard that redirects /identity to the appropriate page based on auth state.
  */
 export const identityDefaultRedirectGuard: CanActivateFn = (): UrlTree => {
-  const identityService = inject(IdentityService);
   const router = inject(Router);
 
-  const mode = identityService.mode();
-  if (isNetworkMode(mode) && identityService.isAuthenticated()) {
+  if (isSignedIn(inject(AuthService), inject(IdentityService))) {
     return router.createUrlTree(['/identity/profile']);
   }
 

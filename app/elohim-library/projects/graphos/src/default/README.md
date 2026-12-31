@@ -41,7 +41,20 @@ For example: `'Default/Core/elohim-button'`, `'Default/Shefa/elohim-shefa-balanc
    graphos sheet's `--viewports` bands. Set per-story via
    `globals: { viewport: { value: 'phone' } }`.
 
-**Never bind Elohim brand tokens (`--el-*`) in a default story.** That's Library B (`designed/`) territory.
+**Never bind Elohim brand tokens (`--el-*`) in a default story.** That's Library B (`designed/`) territory. `.storybook/preview.ts` takes the brand stylesheet off for every title that does not start with `Designed/`, so what you see here is the element alone.
+
+## Elements for page states and page structure
+
+Reach for these before writing the same thing into a page:
+
+| Element | For |
+|---|---|
+| `elohim-state-panel` | Loading, nothing here yet, could not load, not open to you, not built yet |
+| `elohim-page-header` | One heading, one line of purpose, and what you can do here |
+| `elohim-subnav` | The one row or side column of places below the top bar, or tabs |
+| `elohim-card-grid` | Cards in even rows, never one left over on its own |
+
+Their rules inside `::slotted()` are marked `!important` where an app's page reset would otherwise outrank them. `structure-under-app-rules.spec.ts` in `elohim-core` holds that.
 
 ## Reference template
 

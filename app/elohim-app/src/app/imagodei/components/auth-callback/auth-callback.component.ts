@@ -11,7 +11,7 @@
  *   - Calling AuthService.setAuthFromResult on success
  *   - Carrying a visitor session onto the freshly authenticated profile
  *   - Navigating to the stored return URL (or /lamad) after success
- *   - Logging errors surfaced by the element
+ *   - Saying in plain words why someone is not signed in, with a way to try again
  *
  * The visitor→hosted upgrade lands HERE, not at a registration form: the human
  * created their account at the doorway's own portal, so the only thing left is
@@ -38,7 +38,7 @@ import 'elohim-imagodei/register';
 
 import { EprNavService } from '@app/elohim/services/epr-nav.service';
 
-import { type AuthResult } from '../../models/auth.model';
+import { type AuthFailure, type AuthResult } from '../../models/auth.model';
 import { AuthService } from '../../services/auth.service';
 import { OAuthAuthProvider } from '../../services/providers/oauth-auth.provider';
 import { SessionMigrationService } from '../../services/session-migration.service';
@@ -49,17 +49,93 @@ import { SessionMigrationService } from '../../services/session-migration.servic
   imports: [CommonModule, RouterModule],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
-    <elohim-imagodei-oauth-callback
-      #cb
-      [attr.code]="code()"
-      [attr.state]="state()"
-      [attr.provider-label]="providerLabel()"
-      (success)="onSuccess($event)"
-      (error)="onError($event)"
-    >
-      <a slot="recovery-cta" routerLink="/identity/recovery">Recover account</a>
-    </elohim-imagodei-oauth-callback>
+    @if (problem(); as text) {
+      <main id="main-content" tabindex="-1">
+        <h1>Sign-in was not finished</h1>
+        <p role="alert">{{ text }}</p>
+        <p class="actions">
+          <a class="primary" routerLink="/identity/login" [queryParams]="retryParams()">
+            Try again
+          </a>
+          <a routerLink="/">Go to the home page</a>
+        </p>
+      </main>
+    } @else {
+      <main id="main-content" tabindex="-1">
+        <h1>Signing you in</h1>
+        <elohim-imagodei-oauth-callback
+          #cb
+          [attr.code]="code()"
+          [attr.state]="state()"
+          [attr.provider-label]="providerLabel()"
+          (success)="onSuccess($event)"
+          (error)="onError($event)"
+        ></elohim-imagodei-oauth-callback>
+      </main>
+    }
   `,
+  styles: [
+    `
+      main {
+        display: grid;
+        gap: var(--el-space-md);
+        max-inline-size: 448px;
+        margin-inline: auto;
+        padding: clamp(4rem, 12vh, 8rem) var(--el-space-md) var(--el-space-lg);
+      }
+
+      main:focus {
+        outline: none;
+      }
+
+      h1,
+      p {
+        margin: 0;
+      }
+
+      h1 {
+        font-family: var(--el-font-display);
+        font-size: 2rem;
+        font-weight: 500;
+        line-height: 1.15;
+      }
+
+      p {
+        line-height: 1.6;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--el-space-sm) var(--el-space-md);
+      }
+
+      a {
+        color: var(--el-link);
+      }
+
+      .primary {
+        display: inline-flex;
+        align-items: center;
+        min-block-size: 2.75rem;
+        padding-inline: var(--el-space-md);
+        border-radius: var(--el-radius-md);
+        background: var(--el-action);
+        color: var(--el-on-action);
+        text-decoration: none;
+      }
+
+      .primary:hover {
+        background: var(--el-action-hover);
+      }
+
+      a:focus-visible {
+        outline: 2px solid var(--el-focus-ring);
+        outline-offset: 2px;
+      }
+    `,
+  ],
 })
 export class AuthCallbackComponent implements OnInit, AfterViewInit {
   private readonly route = inject(ActivatedRoute);
@@ -72,8 +148,17 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
   readonly state = signal('');
   readonly providerLabel = signal('');
 
+  /** Why the person is not signed in, in their words, or null while there is no problem. */
+  readonly problem = signal<string | null>(null);
+
+  /** Takes the person back to sign-in with their destination intact. */
+  readonly retryParams = signal<Record<string, string>>({});
+
   /** The account the doorway issued, used to spot a defaulted display name. */
   private readonly identifier = signal('');
+
+  /** Why the exchange failed, for choosing the words. */
+  private failure: AuthFailure['code'];
 
   @ViewChild('cb') cbRef?: ElementRef<HTMLElement>;
 
@@ -82,6 +167,14 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
     this.code.set(qp.get('code') ?? '');
     this.state.set(qp.get('state') ?? '');
     this.providerLabel.set(qp.get('provider') ?? '');
+
+    // Without both there is nothing to exchange: they cancelled at the doorway,
+    // or opened this address by itself. The element would wait for ever.
+    if (qp.get('error')) {
+      this.fail('You came back from your doorway without signing in. Nothing was changed.');
+    } else if (!this.code() || !this.state()) {
+      this.fail('This page finishes a sign-in, and there is none under way.');
+    }
   }
 
   ngAfterViewInit(): void {
@@ -99,6 +192,7 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
         // Clear URL params before surfacing the error through the element's
         // error state (the element catches the rejection).
         this.oauth.clearCallbackParams();
+        this.failure = result.code;
         throw new Error(result.error);
       }
 
@@ -133,5 +227,16 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
     const detail = (e as CustomEvent<{ reason: string; recoverable: boolean }>).detail;
 
     console.error('OAuth callback error:', detail.reason);
+    this.fail(
+      this.failure === 'NETWORK_ERROR'
+        ? 'We could not reach your doorway to finish signing you in. Check your connection, then try again.'
+        : 'Your doorway did not accept this sign-in. It may have taken too long, or the page was opened twice. Try again to start a fresh one.'
+    );
+  }
+
+  private fail(text: string): void {
+    const returnUrl = this.oauth.peekReturnUrl();
+    this.retryParams.set(returnUrl ? { returnUrl } : {});
+    this.problem.set(text);
   }
 }

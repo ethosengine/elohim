@@ -1,14 +1,15 @@
-import { Component, ChangeDetectionStrategy, input, computed, output } from '@angular/core';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  input,
+  computed,
+  output,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
+
+import { reachIcon } from 'elohim-core/icons';
 
 import type { RoutingSuggestion } from '../../models/journal-routing.model';
-
-const REACH_ICONS: Record<string, string> = {
-  private: '\u{1F512}',
-  close: '\u{1F464}',
-  community: '\u{1F465}',
-  network: '\u{1F310}',
-  constitutional: '\u2696\uFE0F',
-};
 
 const REACH_LABELS: Record<string, string> = {
   private: 'Private',
@@ -21,6 +22,7 @@ const REACH_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-journal-routed',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="routed-container">
@@ -29,13 +31,16 @@ const REACH_LABELS: Record<string, string> = {
       <ul class="routed-list">
         @for (card of postedCards(); track card.id) {
           <li class="routed-card">
-            <span class="routed-check" aria-hidden="true">&#10003;</span>
+            <span class="routed-check" aria-hidden="true">
+              <elohim-icon name="check"></elohim-icon>
+            </span>
             <div class="routed-card-body">
               <span class="routed-title">{{ card.title }}</span>
               <span class="routed-summary">{{ card.summary }}</span>
             </div>
             <span class="routed-reach" data-testid="routed-reach">
-              {{ reachIcon(card.reach) }} {{ reachLabel(card.reach) }}
+              <elohim-icon [attr.name]="reachIcon(card.reach)"></elohim-icon>
+              {{ reachLabel(card.reach) }}
             </span>
           </li>
         }
@@ -132,7 +137,7 @@ const REACH_LABELS: Record<string, string> = {
         border: none;
         border-radius: 6px;
         background: var(--primary, #4285f4);
-        color: #fff;
+        color: var(--el-on-action);
         font-size: 0.9375rem;
         font-weight: 500;
         cursor: pointer;
@@ -150,9 +155,7 @@ export class JournalRoutedComponent {
 
   readonly postedCards = computed(() => this.suggestions().filter(s => s.status === 'posted'));
 
-  reachIcon(reach: string): string {
-    return REACH_ICONS[reach] ?? '';
-  }
+  readonly reachIcon = reachIcon;
 
   reachLabel(reach: string): string {
     return REACH_LABELS[reach] ?? reach;

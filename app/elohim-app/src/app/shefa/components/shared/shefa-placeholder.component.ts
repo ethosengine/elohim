@@ -13,7 +13,7 @@ export interface PlaceholderData {
   template: `
     <div class="placeholder-container">
       <div class="placeholder-card">
-        <span class="material-icons placeholder-icon">construction</span>
+        <span class="material-icons placeholder-icon" aria-hidden="true">construction</span>
         <h2 class="placeholder-title">{{ data.title }}</h2>
         <p class="placeholder-description">{{ data.description }}</p>
         @if (data.features.length > 0) {

@@ -1,5 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
@@ -9,10 +15,14 @@ import { eprToUniversalHref } from '@elohim/service';
 
 import { SearchProvenance, SearchResult } from '../../models/search.model';
 import { SearchService } from '../../services/search.service';
+import { getContentTypeIcon } from '../../utils/content-icons';
+
+import type { IconName } from 'elohim-core/icons';
 
 @Component({
   selector: 'app-search',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterLink, FormsModule],
   template: `
     <div class="search-page">
@@ -35,12 +45,14 @@ import { SearchService } from '../../services/search.service';
         <h2>Results ({{ results.length }})</h2>
         <p class="search-provenance" *ngIf="provenance" data-testid="search-provenance">
           recipe {{ shortCid(provenance.recipeCid) }} · ranking
-          {{ provenance.rankingKnown ? 'known' : 'unknown' }} · fold {{ provenance.foldState }}
+          {{ provenance.rankingKnown ? 'known' : 'unknown' }} · fold
+          {{ provenance.foldState }}
         </p>
         <div class="results-list" *ngIf="results.length > 0">
           <ng-template #cardBody let-result="result">
             <div class="result-type">
-              {{ getNodeTypeIcon(result.contentType) }} {{ result.contentType }}
+              <elohim-icon [attr.name]="getNodeTypeIcon(result.contentType)"></elohim-icon>
+              {{ result.contentType }}
             </div>
             <h3>{{ result.title }}</h3>
             <p>{{ result.description }}</p>
@@ -233,20 +245,7 @@ export class SearchComponent implements OnInit {
     return eprToUniversalHref({ id: result.id, tier: 'head' });
   }
 
-  getNodeTypeIcon(type: string): string {
-    const icons: Record<string, string> = {
-      epic: '📖',
-      feature: '⚡',
-      scenario: '✓',
-      path: '🛤️',
-      concept: '💡',
-      video: '🎬',
-      assessment: '📝',
-      organization: '🏢',
-      'book-chapter': '📚',
-      tool: '🔧',
-      role: '👤',
-    };
-    return icons[type] || '📄';
+  getNodeTypeIcon(type: string): IconName {
+    return getContentTypeIcon(type);
   }
 }

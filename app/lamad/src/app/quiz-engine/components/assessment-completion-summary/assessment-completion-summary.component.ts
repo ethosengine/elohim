@@ -20,6 +20,7 @@ import {
   inject,
   signal,
   OnInit,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import {
@@ -34,6 +35,7 @@ import {
   type DiscoveryResult,
   type DiscoveryResultSummary,
   getCategoryIcon,
+  subscaleIcon,
 } from '../../models/discovery-assessment.model';
 import { DiscoveryAttestationService } from '../../services/discovery-attestation.service';
 import { RecommendationListComponent } from '../recommendation-list/recommendation-list.component';
@@ -62,6 +64,7 @@ export interface SubscaleBar {
 @Component({
   selector: 'app-assessment-completion-summary',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RecommendationListComponent],
   template: `
     <div class="completion-summary" [attr.data-mode]="mode()" data-testid="completion-summary">
@@ -72,8 +75,12 @@ export interface SubscaleBar {
         [class.failed]="mode() === 'mastery' && passed() === false"
         data-testid="completion-result-card"
       >
-        <div class="result-icon" data-testid="completion-icon">{{ icon() }}</div>
-        <h4 class="result-title" data-testid="completion-headline">{{ headline() }}</h4>
+        <div class="result-icon" data-testid="completion-icon">
+          <elohim-icon [attr.name]="icon()"></elohim-icon>
+        </div>
+        <h4 class="result-title" data-testid="completion-headline">
+          {{ headline() }}
+        </h4>
         <p class="result-description" data-testid="completion-description">
           {{ description() }}
         </p>
@@ -88,7 +95,9 @@ export interface SubscaleBar {
             [style.--badge-color]="badgeDisplay()!.color"
             data-testid="completion-hex-badge"
           >
-            <span class="hex-badge__icon">{{ badgeDisplay()!.icon }}</span>
+            <span class="hex-badge__icon">
+              <elohim-icon [attr.name]="badgeDisplay()!.icon"></elohim-icon>
+            </span>
             <span class="hex-badge__label">{{ badgeDisplay()!.label }}</span>
           </div>
         </div>
@@ -101,7 +110,9 @@ export interface SubscaleBar {
           @for (bar of subscaleBars(); track bar.key) {
             <div class="subscale-row" [attr.data-testid]="'subscale-' + bar.key">
               <span class="subscale-label">
-                <span class="subscale-icon">{{ bar.icon }}</span>
+                <span class="subscale-icon">
+                  <elohim-icon [attr.name]="bar.icon"></elohim-icon>
+                </span>
                 {{ bar.name }}
               </span>
               <div class="subscale-bar">
@@ -129,7 +140,11 @@ export interface SubscaleBar {
         @if (learnerProfile$ | async; as profile) {
           <div class="mastery-preview" data-testid="completion-mastery-preview">
             <div class="preview-item">
-              <span class="preview-icon material-icons" [style.color]="profile.learnerLevel.color">
+              <span
+                class="preview-icon material-icons"
+                [style.color]="profile.learnerLevel.color"
+                aria-hidden="true"
+              >
                 {{ profile.learnerLevel.icon }}
               </span>
               <div class="preview-content">
@@ -141,6 +156,7 @@ export interface SubscaleBar {
               <span
                 class="preview-icon material-icons streak-fire"
                 [class.streak-active]="profile.streak.todayActive"
+                aria-hidden="true"
               >
                 local_fire_department
               </span>
@@ -150,7 +166,7 @@ export interface SubscaleBar {
               </div>
             </div>
             <div class="preview-item">
-              <span class="preview-icon material-icons">emoji_events</span>
+              <span class="preview-icon material-icons" aria-hidden="true">emoji_events</span>
               <div class="preview-content">
                 <strong>{{ profile.totalMasteredNodes }} Mastered</strong>
                 <span class="preview-detail">{{ profile.nodesAboveGate }} above gate</span>
@@ -179,7 +195,7 @@ export interface SubscaleBar {
       @if (elohimMoment(); as moment) {
         <div class="elohim-insight" data-testid="elohim-insight">
           <div class="insight-header">
-            <span class="insight-icon">&#x2727;</span>
+            <span class="insight-icon"><elohim-icon name="auto_awesome"></elohim-icon></span>
             <span class="insight-label">Elohim Insight</span>
           </div>
           <p class="insight-message" data-testid="elohim-insight-message">
@@ -187,8 +203,12 @@ export interface SubscaleBar {
           </p>
           <details class="insight-reasoning" data-testid="elohim-insight-reasoning">
             <summary>Constitutional Reasoning</summary>
-            <p class="reasoning-principle">{{ moment.reasoning.primaryPrinciple }}</p>
-            <p class="reasoning-interpretation">{{ moment.reasoning.interpretation }}</p>
+            <p class="reasoning-principle">
+              {{ moment.reasoning.primaryPrinciple }}
+            </p>
+            <p class="reasoning-interpretation">
+              {{ moment.reasoning.interpretation }}
+            </p>
             @if (moment.cost) {
               <span class="reasoning-cost">
                 {{ moment.cost.tokensProcessed }} tokens | {{ moment.cost.timeMs }}ms
@@ -222,20 +242,20 @@ export interface SubscaleBar {
 
       /* Result Card */
       .result-card {
-        background: rgba(255, 255, 255, 0.95);
+        background: var(--el-surface);
         border-radius: 12px;
         padding: 2rem;
         margin-bottom: 1.5rem;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-        color: #1a1a1a;
+        box-shadow: var(--el-shadow-soft);
+        color: var(--el-text-strong);
       }
 
       .result-card.passed {
-        border: 2px solid #2e7d32;
+        border: 2px solid var(--el-success);
       }
 
       .result-card.failed {
-        border: 2px solid #f57c00;
+        border: 2px solid var(--el-caution);
       }
 
       .result-icon {
@@ -247,12 +267,12 @@ export interface SubscaleBar {
         font-size: 1.25rem;
         font-weight: 600;
         margin: 0 0 0.5rem;
-        color: #1a1a2e;
+        color: var(--el-text-strong);
       }
 
       .result-description {
         font-size: 0.9rem;
-        color: #555;
+        color: var(--el-text);
         margin: 0;
         line-height: 1.5;
       }
@@ -269,9 +289,7 @@ export interface SubscaleBar {
       .badge-label {
         font-size: 0.8rem;
         font-weight: 500;
-        color: #6c757d;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
+        color: var(--el-text);
       }
 
       .hex-badge {
@@ -279,10 +297,10 @@ export interface SubscaleBar {
         align-items: center;
         gap: 0.375rem;
         padding: 0.75rem 1.5rem;
-        background: color-mix(in srgb, var(--badge-color, #8b5cf6) 12%, rgba(255, 255, 255, 0.95));
-        border: 2px solid color-mix(in srgb, var(--badge-color, #8b5cf6) 35%, transparent);
+        background: color-mix(in srgb, var(--badge-color, var(--el-action)) 12%, var(--el-surface));
+        border: 2px solid color-mix(in srgb, var(--badge-color, var(--el-action)) 35%, transparent);
         clip-path: polygon(10% 0%, 90% 0%, 100% 50%, 90% 100%, 10% 100%, 0% 50%);
-        color: var(--badge-color, #8b5cf6);
+        color: var(--badge-color, var(--el-action));
         font-size: 1rem;
         font-weight: 700;
         letter-spacing: 0.05em;
@@ -295,7 +313,7 @@ export interface SubscaleBar {
       /* Subscale Breakdown */
       .subscale-breakdown {
         text-align: left;
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--el-surface-2);
         border-radius: 8px;
         padding: 1rem 1.25rem;
         margin-bottom: 1.5rem;
@@ -304,7 +322,7 @@ export interface SubscaleBar {
       .subscale-heading {
         font-size: 0.85rem;
         font-weight: 600;
-        color: #333;
+        color: var(--el-text-strong);
         margin: 0 0 0.75rem;
       }
 
@@ -326,7 +344,7 @@ export interface SubscaleBar {
         min-width: 110px;
         font-size: 0.8rem;
         font-weight: 500;
-        color: #333;
+        color: var(--el-text-strong);
         white-space: nowrap;
       }
 
@@ -337,7 +355,7 @@ export interface SubscaleBar {
       .subscale-bar {
         flex: 1;
         height: 8px;
-        background: #e0e0e0;
+        background: var(--el-surface-3);
         border-radius: 4px;
         overflow: hidden;
       }
@@ -353,7 +371,7 @@ export interface SubscaleBar {
         text-align: right;
         font-size: 0.75rem;
         font-weight: 600;
-        color: #555;
+        color: var(--el-text);
       }
 
       /* Score Display */
@@ -363,37 +381,35 @@ export interface SubscaleBar {
         align-items: center;
         margin-bottom: 1.5rem;
         padding: 1rem;
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--el-surface-2);
         border-radius: 8px;
       }
 
       .score-value {
         font-size: 2.5rem;
         font-weight: 700;
-        color: #1976d2;
+        color: var(--el-action);
       }
 
       .score-label {
         font-size: 0.8rem;
         font-weight: 500;
-        color: #888;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
+        color: var(--el-text-muted);
       }
 
       .score-detail {
         font-size: 0.85rem;
-        color: #555;
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
       /* Mastery Preview */
       .mastery-preview {
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--el-surface-2);
         border-radius: 8px;
         padding: 1rem;
         margin-bottom: 1.5rem;
-        color: #333;
+        color: var(--el-text-strong);
         text-align: left;
       }
 
@@ -405,7 +421,7 @@ export interface SubscaleBar {
       }
 
       .preview-item:not(:last-child) {
-        border-bottom: 1px solid #e0e0e0;
+        border-bottom: 1px solid var(--el-border);
       }
 
       .preview-icon {
@@ -420,20 +436,20 @@ export interface SubscaleBar {
 
       .preview-content strong {
         font-size: 0.9rem;
-        color: #1a1a2e;
+        color: var(--el-text-strong);
       }
 
       .preview-detail {
         font-size: 0.8rem;
-        color: #888;
+        color: var(--el-text-muted);
       }
 
       .streak-fire {
-        color: #bdbdbd;
+        color: var(--el-text-muted);
       }
 
       .streak-active {
-        color: #ff6d00 !important;
+        color: var(--el-caution) !important;
       }
 
       /* Navigation */
@@ -448,7 +464,7 @@ export interface SubscaleBar {
       .profile-link {
         background: none;
         border: none;
-        color: #1976d2;
+        color: var(--el-action);
         font-size: 0.9rem;
         font-weight: 500;
         cursor: pointer;
@@ -462,8 +478,8 @@ export interface SubscaleBar {
       /* Elohim Insight */
       .elohim-insight {
         text-align: left;
-        background: rgba(100, 181, 246, 0.08);
-        border: 1px solid rgba(100, 181, 246, 0.2);
+        background: var(--el-info-soft);
+        border: 1px solid var(--el-info-line);
         border-radius: 8px;
         padding: 1rem 1.25rem;
         margin-bottom: 1.5rem;
@@ -473,7 +489,7 @@ export interface SubscaleBar {
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        color: #888;
+        color: var(--el-text-muted);
         font-style: italic;
       }
 
@@ -486,39 +502,37 @@ export interface SubscaleBar {
 
       .insight-icon {
         font-size: 1rem;
-        color: #64b5f6;
+        color: var(--el-info);
       }
 
       .insight-label {
         font-size: 0.75rem;
         font-weight: 600;
-        color: #64b5f6;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
+        color: var(--el-info);
       }
 
       .insight-message {
         font-size: 0.9rem;
-        color: #ddd;
+        color: var(--el-text);
         margin: 0 0 0.75rem;
         line-height: 1.5;
       }
 
       .insight-reasoning {
         font-size: 0.8rem;
-        color: #999;
+        color: var(--el-text-muted);
       }
 
       .insight-reasoning summary {
         cursor: pointer;
         font-weight: 500;
-        color: #aaa;
+        color: var(--el-text-muted);
       }
 
       .reasoning-principle {
         font-weight: 500;
         margin: 0.375rem 0 0.25rem;
-        color: #bbb;
+        color: var(--el-text-muted);
       }
 
       .reasoning-interpretation {
@@ -527,21 +541,8 @@ export interface SubscaleBar {
 
       .reasoning-cost {
         font-size: 0.7rem;
-        color: #777;
-        font-family: monospace;
-      }
-
-      :host-context(body[data-theme='light']) .elohim-insight {
-        background: rgba(25, 118, 210, 0.06);
-        border-color: rgba(25, 118, 210, 0.15);
-      }
-
-      :host-context(body[data-theme='light']) .insight-message {
-        color: #333;
-      }
-
-      :host-context(body[data-theme='light']) .reasoning-principle {
-        color: #444;
+        color: var(--el-text);
+        font-family: var(--el-font-mono);
       }
 
       .btn {
@@ -564,72 +565,13 @@ export interface SubscaleBar {
       }
 
       .btn-primary {
-        background: #1976d2;
-        color: white;
+        background: var(--el-action);
+        color: var(--el-on-action);
         min-width: 160px;
       }
 
       .btn-primary:hover {
-        background: #1565c0;
-      }
-
-      /* Dark theme */
-      :host-context(body[data-theme='dark']) .result-card,
-      :host-context(body:not([data-theme])) .result-card {
-        background: rgba(30, 30, 35, 0.95);
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .result-title,
-      :host-context(body:not([data-theme])) .result-title {
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .result-description,
-      :host-context(body:not([data-theme])) .result-description {
-        color: #aaa;
-      }
-
-      :host-context(body[data-theme='dark']) .subscale-breakdown,
-      :host-context(body:not([data-theme])) .subscale-breakdown,
-      :host-context(body[data-theme='dark']) .score-display,
-      :host-context(body:not([data-theme])) .score-display,
-      :host-context(body[data-theme='dark']) .mastery-preview,
-      :host-context(body:not([data-theme])) .mastery-preview {
-        background: rgba(45, 45, 50, 0.95);
-        color: #ddd;
-      }
-
-      :host-context(body[data-theme='dark']) .subscale-heading,
-      :host-context(body:not([data-theme])) .subscale-heading,
-      :host-context(body[data-theme='dark']) .subscale-label,
-      :host-context(body:not([data-theme])) .subscale-label {
-        color: #ddd;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-content strong,
-      :host-context(body:not([data-theme])) .preview-content strong {
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .profile-link,
-      :host-context(body:not([data-theme])) .profile-link {
-        color: #64b5f6;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-item:not(:last-child),
-      :host-context(body:not([data-theme])) .preview-item:not(:last-child) {
-        border-bottom-color: #444;
-      }
-
-      :host-context(body[data-theme='dark']) .score-value,
-      :host-context(body:not([data-theme])) .score-value {
-        color: #64b5f6;
-      }
-
-      :host-context(body[data-theme='dark']) .hex-badge,
-      :host-context(body:not([data-theme])) .hex-badge {
-        background: color-mix(in srgb, var(--badge-color, #8b5cf6) 15%, rgba(30, 30, 35, 0.95));
+        background: var(--el-action-hover);
       }
     `,
   ],
@@ -708,13 +650,13 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
   /** Celebration icon */
   readonly icon = computed(() => {
     const m = this.mode();
-    if (m === 'mastery') return this.passed() ? '🎯' : '📚';
+    if (m === 'mastery') return this.passed() ? 'check_circle' : 'learning';
     if (m === 'discovery') {
       const inst = this.instrument();
       const cat = inst?.config.category ?? 'personality';
       return getCategoryIcon(cat);
     }
-    return '✨';
+    return 'check_circle';
   });
 
   /** Main headline */
@@ -768,7 +710,7 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
         return {
           key,
           name: def?.name ?? key,
-          icon: def?.icon ?? '📌',
+          icon: subscaleIcon(def?.icon),
           color: def?.color ?? '#888',
           score: value,
           percent: (value / total) * 100,
@@ -779,7 +721,7 @@ export class AssessmentCompletionSummaryComponent implements OnInit {
 
   /** Profile link label (mode-specific) */
   readonly profileLinkLabel = computed(() => {
-    return this.mode() === 'discovery' ? 'View on your profile →' : 'View your Dashboard →';
+    return this.mode() === 'discovery' ? 'View on your profile' : 'View your Dashboard';
   });
 
   // ─── State ───────────────────────────────────────────────────────────────────

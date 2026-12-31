@@ -7,14 +7,16 @@
       <div class="did-row">
         <code class="did-value" [title]="did()!">{{ truncateDid(did()!) }}</code>
         <button type="button" class="copy-btn" (click)="copyDid()" [attr.aria-label]="'Copy DID'">
-          <span class="material-icons">{{ didCopied ? 'check' : 'content_copy' }}</span>
+          <span class="material-icons" aria-hidden="true">
+            {{ didCopied ? 'check' : 'content_copy' }}
+          </span>
         </button>
       </div>
     }
   </div>
   @if (canEdit()) {
     <button type="button" class="edit-btn" (click)="editProfile.emit()" aria-label="Edit profile">
-      <span class="material-icons">edit</span>
+      <span class="material-icons" aria-hidden="true">edit</span>
     </button>
   }
 </div>

@@ -9,7 +9,7 @@
 
   <!-- Error State -->
   <div class="error" *ngIf="error">
-    <span class="icon">⚠️</span>
+    <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
     <span>{{ error }}</span>
   </div>
 
@@ -24,21 +24,21 @@
     <!-- Summary Stats -->
     <div class="summary-stats">
       <div class="stat-card">
-        <span class="stat-icon">📦</span>
+        <span class="stat-icon"><elohim-icon name="package_2"></elohim-icon></span>
         <div class="stat-content">
           <span class="stat-value">{{ distribution.totalContent.items | number }}</span>
           <span class="stat-label">Total Items</span>
         </div>
       </div>
       <div class="stat-card">
-        <span class="stat-icon">💾</span>
+        <span class="stat-icon"><elohim-icon name="hard_drive"></elohim-icon></span>
         <div class="stat-content">
           <span class="stat-value">{{ formatSize(distribution.totalContent.sizeGB) }}</span>
           <span class="stat-label">Total Size</span>
         </div>
       </div>
       <div class="stat-card">
-        <span class="stat-icon">🔄</span>
+        <span class="stat-icon"><elohim-icon name="content_copy"></elohim-icon></span>
         <div class="stat-content">
           <span class="stat-value">{{ distribution.totalContent.replicaCount | number }}</span>
           <span class="stat-label">Replicas</span>
@@ -51,7 +51,11 @@
       <div class="summary-content">
         <!-- Top content type -->
         <div class="top-type" *ngIf="largestContentType">
-          <span class="type-icon">{{ getContentTypeIcon(largestContentType.contentType) }}</span>
+          <span class="type-icon">
+            <elohim-icon
+              [attr.name]="getContentTypeIcon(largestContentType.contentType)"
+            ></elohim-icon>
+          </span>
           <div class="type-info">
             <span class="type-name">{{ largestContentType.displayLabel }}</span>
             <span class="type-details">
@@ -117,7 +121,9 @@
           (click)="selectContentType(ct)"
         >
           <div class="type-header">
-            <span class="type-icon">{{ getContentTypeIcon(ct.contentType) }}</span>
+            <span class="type-icon">
+              <elohim-icon [attr.name]="getContentTypeIcon(ct.contentType)"></elohim-icon>
+            </span>
             <span class="type-name">{{ ct.displayLabel }}</span>
             <span class="type-count">{{ ct.itemCount | number }} items</span>
           </div>
@@ -142,7 +148,7 @@
         </button>
 
         <div class="empty-state" *ngIf="distribution.byContentType.length === 0">
-          <span class="empty-icon">📭</span>
+          <span class="empty-icon"><elohim-icon name="inbox"></elohim-icon></span>
           <p>No content stored yet</p>
         </div>
       </div>
@@ -156,7 +162,9 @@
           [attr.aria-label]="rl.reachLabel"
         >
           <div class="reach-header">
-            <span class="reach-icon">{{ getReachIcon(rl.reachLevel) }}</span>
+            <span class="reach-icon">
+              <elohim-icon [attr.name]="getReachIcon(rl.reachLevel)"></elohim-icon>
+            </span>
             <div class="reach-info">
               <span class="reach-name">{{ rl.reachLabel }}</span>
               <span class="reach-level">Level {{ rl.reachLevel }}</span>
@@ -179,19 +187,28 @@
               {{ rl.currentReplicas | number: '1.1-1' }} / {{ rl.targetReplicas }} replicas
             </span>
             <span class="replica-status" [ngClass]="getReplicationClass(rl.replicationStatus)">
-              {{
-                rl.replicationStatus === 'met'
-                  ? '✓'
-                  : rl.replicationStatus === 'under'
-                    ? '⚠️'
-                    : '⬆️'
-              }}
+              <elohim-icon
+                [attr.name]="
+                  rl.replicationStatus === 'met'
+                    ? 'check'
+                    : rl.replicationStatus === 'under'
+                      ? 'warning'
+                      : 'arrow_upward'
+                "
+                [attr.label]="
+                  rl.replicationStatus === 'met'
+                    ? 'Enough copies'
+                    : rl.replicationStatus === 'under'
+                      ? 'Too few copies'
+                      : 'More copies than needed'
+                "
+              ></elohim-icon>
             </span>
           </div>
         </section>
 
         <div class="empty-state" *ngIf="distribution.byReachLevel.length === 0">
-          <span class="empty-icon">📭</span>
+          <span class="empty-icon"><elohim-icon name="inbox"></elohim-icon></span>
           <p>No content stored yet</p>
         </div>
       </div>
@@ -257,7 +274,7 @@
         </button>
 
         <div class="empty-state" *ngIf="distribution.byNode.length === 0">
-          <span class="empty-icon">🖥️</span>
+          <span class="empty-icon"><elohim-icon name="dns"></elohim-icon></span>
           <p>No nodes configured</p>
         </div>
       </div>

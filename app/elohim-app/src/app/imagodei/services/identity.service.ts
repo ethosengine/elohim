@@ -14,6 +14,7 @@
  * It does NOT replace these services - they remain available for direct use.
  */
 
+import { HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal, computed, effect, untracked } from '@angular/core';
 
 // @coverage: 59.4% (2026-02-24)
@@ -107,6 +108,17 @@ function toUpdatePayload(request: UpdateProfileRequest): UpdateHumanPayload {
 
 /** Error message for registration failures */
 const REGISTRATION_FAILED_MESSAGE = 'Registration failed. Please try again.';
+
+/** The person is signed in, but the page about them could not be fetched. */
+const PROFILE_FAILED_MESSAGE =
+  'We could not load your profile just now. You are still signed in. Try again in a moment.';
+
+/** An edit to the profile did not reach the server. */
+const PROFILE_UPDATE_FAILED_MESSAGE =
+  'Your changes were not saved. Check your connection and try again.';
+
+/** Shown when a sign-in names nobody. Never an id: nobody recognises themselves in one. */
+const UNNAMED_SIGNED_IN = 'You';
 
 // =============================================================================
 // DID Generation
@@ -215,6 +227,16 @@ export class IdentityService {
   /** Track if we've already tried checking Holochain identity (avoid retrying on error) */
   private hasCheckedHolochainIdentity = false;
 
+  /**
+   * Whose sign-in this identity currently stands on, or null when it stands on
+   * a visitor session or on the network alone. While it is set, losing the
+   * network changes nothing about who the person is.
+   */
+  private adoptedSignIn: string | null = null;
+
+  /** Numbers profile requests, so a late answer never overwrites a newer person. */
+  private profileRequest = 0;
+
   /** Gate for auth effect - prevents processing restored auth during init */
   private readonly initCompleted = signal(false);
 
@@ -285,48 +307,22 @@ export class IdentityService {
     // sign-in and registration happen at the doorway's own portal, and the
     // session that comes back is carried by AuthService/DoorwaySessionClient.
 
-    // Watch for Holochain connection changes
-    // Use untracked() to read identity mode without creating a dependency
-    // This prevents the effect from re-running when identity state changes
+    // Watch for Holochain connection changes. Only the connection is tracked:
+    // identity state written here must not run the effect again.
     effect(() => {
       const isConnected = this.holochainClient.isConnected();
-
-      // Read mode without tracking - only react to isConnected changes
-      const currentMode = untracked(() => this.identitySignal().mode);
-
-      if (isConnected && currentMode === 'session') {
-        // Holochain just connected - check if we have an identity there
-        void this.checkHolochainIdentity();
-      } else if (
-        isConnected &&
-        currentMode === 'hosted' &&
-        !untracked(() => this.identitySignal().profile)
-      ) {
-        // Holochain connected late - re-fetch profile from DHT
-        void this.retryHolochainProfileFetch();
-      } else if (!isConnected && isNetworkMode(currentMode)) {
-        // Holochain disconnected - fall back to session
-        this.fallbackToSession();
-      }
+      untracked(() => this.onConnectionChange(isConnected));
     });
 
-    // Watch for auth state changes (login/logout)
-    // Use untracked() to read identity mode without creating a dependency
-    // Gated by initCompleted to prevent processing restored auth during init
+    // Watch for sign-in and sign-out.
+    // Gated by initCompleted: initializeIdentity already adopts a restored sign-in.
     effect(() => {
       const auth = this.authService.auth();
-      const ready = this.initCompleted();
-
-      if (!ready) return; // Don't process restored auth during init
-
-      if (auth.isAuthenticated && auth.humanId && auth.agentPubKey) {
-        // Read mode without tracking - only react to auth changes
-        const currentMode = untracked(() => this.identitySignal().mode);
-        if (currentMode === 'session' || currentMode === 'anonymous') {
-          // Connect to Holochain as this authenticated user
-          void this.connectAsAuthenticatedUser(auth.humanId, auth.agentPubKey);
-        }
-      }
+      if (!this.initCompleted()) return;
+      untracked(() => {
+        if (auth.isAuthenticated) this.adoptSignIn();
+        else this.releaseSignIn();
+      });
     });
 
     // Initialize identity state (non-blocking)
@@ -386,17 +382,86 @@ export class IdentityService {
       });
     }
 
-    // If Holochain is connected, check for identity there
-    if (this.holochainClient.isConnected()) {
+    // AuthService restores a stored, unexpired sign-in before this runs. That is
+    // enough to know who this is; nothing here may wait on the network for it.
+    if (this.authService.auth().isAuthenticated) {
+      this.adoptSignIn();
+    } else if (this.holochainClient.isConnected()) {
       await this.checkHolochainIdentity();
     }
 
-    // A restored token's missing humanId/agentPubKey used to be re-fetched from
-    // /auth/me through the password provider. Session restore now rides
-    // AuthService -> DoorwaySessionClient, which carries the identity itself.
-
     // Signal that init is complete - auth effect can now process new logins
     this.initCompleted.set(true);
+  }
+
+  /**
+   * React to the Holochain connection coming or going.
+   */
+  private onConnectionChange(isConnected: boolean): void {
+    const mode = this.identitySignal().mode;
+
+    if (isConnected) {
+      if (mode === 'session') {
+        // Holochain just connected - check if we have an identity there
+        void this.checkHolochainIdentity();
+      } else if (mode === 'hosted') {
+        // The connection says where this person's keys live, and may bring a
+        // profile that was not there before.
+        void this.loadProfile();
+      }
+    } else if (this.adoptedSignIn !== null) {
+      // Still the same person, signed in; only the conductor went away.
+      this.updateState({ isLocalConductor: false, conductorUrl: null });
+    } else if (isNetworkMode(mode)) {
+      this.fallbackToSession();
+    }
+  }
+
+  /**
+   * Take up the sign-in AuthService holds: say who this is at once from what
+   * the sign-in carries, then fetch the rest.
+   */
+  private adoptSignIn(): void {
+    const { humanId, agentPubKey, identifier, token } = this.authService.auth();
+    const person = humanId ?? identifier ?? token ?? '';
+    if (this.adoptedSignIn === person) return;
+    // A steward already known by the key on their own device stays that person.
+    if (this.adoptedSignIn === null && isNetworkMode(this.identitySignal().mode)) return;
+
+    this.adoptedSignIn = person;
+    this.setMinimalAuthenticatedState(humanId, agentPubKey);
+    void this.loadProfile();
+  }
+
+  /**
+   * The sign-in this identity stood on has ended (signed out, or expired).
+   */
+  private releaseSignIn(): void {
+    if (this.adoptedSignIn === null) return;
+    this.adoptedSignIn = null;
+    this.profileRequest++;
+    this.fallbackToSession();
+  }
+
+  /**
+   * Fetch the signed-in person's profile. It is plain HTTP with their sign-in,
+   * so it does not depend on Holochain. A failure leaves them signed in and
+   * says so in `error`.
+   */
+  private async loadProfile(): Promise<void> {
+    const request = ++this.profileRequest;
+    this.updateState({ isLoading: true, error: null });
+
+    try {
+      const found = await this.identityApi.getMyHuman();
+      if (request !== this.profileRequest) return;
+      if (found) this.updateAuthenticatedIdentityState(found);
+      else this.updateState({ isLoading: false });
+    } catch (error) {
+      if (request !== this.profileRequest) return;
+      console.warn('[IdentityService] Profile could not be loaded:', error);
+      this.updateState({ isLoading: false, error: PROFILE_FAILED_MESSAGE });
+    }
   }
 
   /**
@@ -562,9 +627,13 @@ export class IdentityService {
   /**
    * Detect whether connected to local or remote conductor.
    * Uses appUrl to determine if running locally (localhost/127.0.0.1/[::1]).
+   * Only a live connection is evidence: the address alone is also set when
+   * nothing answered on it.
    * Future enhancement: Query conductor metadata for more reliable detection.
    */
   private detectConductorType(): { isLocal: boolean; url: string | null } {
+    if (!this.holochainClient.isConnected()) return { isLocal: false, url: null };
+
     const displayInfo = this.holochainClient.getDisplayInfo();
 
     // Use appUrl to determine if local or remote
@@ -721,10 +790,11 @@ export class IdentityService {
   // ==========================================================================
 
   /**
-   * Get current human profile from Holochain.
+   * Get the current human's profile. Null when there is none, and also when it
+   * could not be fetched; `error` then says so.
    */
   async getCurrentHuman(): Promise<HumanProfile | null> {
-    if (!this.holochainClient.isConnected()) {
+    if (!this.canReachProfile()) {
       return null;
     }
 
@@ -733,7 +803,7 @@ export class IdentityService {
 
       if (sessionResult) {
         const profile = mapToProfile(sessionResult.human);
-        this.updateState({ profile });
+        this.updateState({ profile, error: null });
         return profile;
       }
 
@@ -742,6 +812,7 @@ export class IdentityService {
       const message = error instanceof Error ? error.message : String(error);
       if (!message.includes('not found') && !message.includes("doesn't exist")) {
         console.warn('[IdentityService] Unexpected error fetching profile:', message);
+        this.updateState({ error: PROFILE_FAILED_MESSAGE });
       }
       return null;
     }
@@ -751,7 +822,7 @@ export class IdentityService {
    * Update the current human's profile.
    */
   async updateProfile(request: UpdateProfileRequest): Promise<HumanProfile> {
-    if (!this.holochainClient.isConnected()) {
+    if (!this.canReachProfile()) {
       throw new Error('Holochain not connected');
     }
 
@@ -775,10 +846,27 @@ export class IdentityService {
 
       return profile;
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Update failed';
+      const errorMessage =
+        err instanceof Error && !(err instanceof HttpErrorResponse)
+          ? err.message
+          : PROFILE_UPDATE_FAILED_MESSAGE;
       this.updateState({ isLoading: false, error: errorMessage });
       throw err;
     }
+  }
+
+  /**
+   * Whether the network knows this person by the key on their own device, with no
+   * doorway sign-in behind it. An identity taken up from a sign-in lasts exactly
+   * as long as that sign-in, so it never counts here.
+   */
+  isKnownWithoutSignIn(): boolean {
+    return this.adoptedSignIn === null && isNetworkMode(this.mode()) && this.isAuthenticated();
+  }
+
+  /** The profile is served to a sign-in, or by a connected conductor. */
+  private canReachProfile(): boolean {
+    return this.authService.auth().isAuthenticated || this.holochainClient.isConnected();
   }
 
   // ==========================================================================
@@ -793,6 +881,8 @@ export class IdentityService {
     await this.authService.logout();
 
     // Fall back to session identity
+    this.adoptedSignIn = null;
+    this.profileRequest++;
     this.fallbackToSession();
   }
 
@@ -829,89 +919,6 @@ export class IdentityService {
   }
 
   /**
-   * Connect to Holochain as an authenticated user (after login or session restore).
-   * This is called by the auth state effect when login succeeds — including
-   * the effect that fires when a persisted session is restored.
-   *
-   * @param humanId - The authenticated human ID
-   * @param agentPubKey - The agent public key
-   * @param isRestore - Whether this is a restored session (vs fresh login)
-   */
-  private async connectAsAuthenticatedUser(
-    humanId: string,
-    agentPubKey: string,
-    isRestore = false
-  ): Promise<void> {
-    // For hosted mode, the edge node holds the keys
-    // We need to verify the identity and load the profile
-
-    const isConnected = await this.ensureHolochainConnection(humanId, agentPubKey, isRestore);
-    if (!isConnected) {
-      return;
-    }
-
-    try {
-      const result = await this.fetchHolochainIdentity();
-
-      if (result.success && result.data) {
-        this.updateAuthenticatedIdentityState(result.data);
-      } else {
-        // Holochain connected but no profile found (DHT not synced yet or new agent)
-        // Show authenticated state with minimal info from the auth token
-        this.setMinimalAuthenticatedState(humanId, agentPubKey);
-      }
-    } catch (error) {
-      if (isRestore) {
-        // Restored session can't load profile - clear auth and fall back
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn('[IdentityService] Restored session failed to load profile:', message);
-        await this.authService.logout();
-        this.fallbackToSession();
-      } else {
-        // Fresh login - show minimal state (token is valid from doorway response)
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(
-          '[IdentityService] Failed to load full profile, using minimal state:',
-          message
-        );
-        this.setMinimalAuthenticatedState(humanId, agentPubKey);
-      }
-    }
-  }
-
-  /**
-   * Ensure Holochain is connected, waiting if necessary.
-   * On timeout: restored sessions clear auth and fallback; fresh logins set minimal state.
-   *
-   * @param humanId - The authenticated human ID
-   * @param agentPubKey - The agent public key
-   * @param isRestore - Whether this is a restored session (vs fresh login)
-   * @returns True if connected, false if fallback state was set
-   */
-  private async ensureHolochainConnection(
-    humanId: string,
-    agentPubKey: string,
-    isRestore = false
-  ): Promise<boolean> {
-    if (!this.holochainClient.isConnected()) {
-      // Wait up to 10 seconds for connection
-      const connected = await this.waitForHolochainConnection(10000);
-      if (!connected) {
-        if (isRestore) {
-          // Restored session can't reach Holochain - clear auth, fall back to session
-          await this.authService.logout();
-          this.fallbackToSession();
-        } else {
-          // Fresh login - show minimal state (token is valid from doorway response)
-          this.setMinimalAuthenticatedState(humanId, agentPubKey);
-        }
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /**
    * Update identity state with authenticated user profile from Holochain.
    */
   private updateAuthenticatedIdentityState(sessionResult: HumanSessionResult): void {
@@ -945,44 +952,19 @@ export class IdentityService {
   }
 
   /**
-   * Wait for Holochain connection with timeout.
-   *
-   * @param timeoutMs - Maximum time to wait in milliseconds
-   * @returns True if connected, false if timeout
+   * Show the person as signed in from what the sign-in itself carries. What only
+   * the server knows is cleared, so nothing of a previous person stays on screen.
    */
-  private async waitForHolochainConnection(timeoutMs: number): Promise<boolean> {
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      if (this.holochainClient.isConnected()) {
-        return true;
-      }
-      await new Promise(resolve => setTimeout(resolve, 500));
-    }
-    return false;
-  }
-
-  /**
-   * Set minimal authenticated state when Holochain is unavailable.
-   * This allows the UI to show logged-in state even without full profile.
-   *
-   * @param humanId - The authenticated human ID
-   * @param agentPubKey - The agent public key
-   */
-  private setMinimalAuthenticatedState(humanId: string, agentPubKey: string): void {
-    // Generate DID for hosted identity
-    const did = generateDID('hosted', humanId, agentPubKey, null);
-
-    // Use identifier (email) as display name, not humanId (UUID/pub key)
-    const identifier = this.authService.identifier();
-    const displayName = identifier ?? humanId;
-
+  private setMinimalAuthenticatedState(humanId: string | null, agentPubKey: string | null): void {
     this.updateState({
       mode: 'hosted',
       isAuthenticated: true,
       humanId,
       agentPubKey,
-      did,
-      displayName,
+      did: generateDID('hosted', humanId, agentPubKey, null),
+      displayName: this.authService.identifier() ?? UNNAMED_SIGNED_IN,
+      profile: null,
+      attestations: [],
       agencyStage: 'hosted',
       keyLocation: 'custodial',
       canExportKeys: true,
@@ -992,28 +974,6 @@ export class IdentityService {
       isLoading: false,
       error: null,
     });
-  }
-
-  /**
-   * Retry fetching the Holochain profile after late connection.
-   * Called when Holochain connects after setMinimalAuthenticatedState was used.
-   */
-  private async retryHolochainProfileFetch(): Promise<void> {
-    if (this.isCheckingIdentity) return;
-    this.isCheckingIdentity = true;
-    try {
-      const result = await this.fetchHolochainIdentity();
-      if (result.success && result.data) {
-        this.updateAuthenticatedIdentityState(result.data);
-      }
-    } catch (error) {
-      console.warn(
-        '[IdentityService] Retry profile fetch failed:',
-        error instanceof Error ? error.message : String(error)
-      );
-    } finally {
-      this.isCheckingIdentity = false;
-    }
   }
 
   // ==========================================================================

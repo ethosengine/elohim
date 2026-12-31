@@ -4,10 +4,7 @@
   width: 100%;
   padding: 16px 0;
   border-bottom: 2px solid;
-  font-family:
-    system-ui,
-    -apple-system,
-    sans-serif;
+  font-family: var(--el-font-ui);
   font-size: 14px;
   animation: slideDown 0.3s ease-out;
 }
@@ -26,27 +23,27 @@
 
 /* Status-specific styling */
 .availability-banner.connected {
-  background-color: #d4edda;
-  color: #155724;
-  border-bottom-color: #28a745;
+  background-color: var(--el-success-soft);
+  color: var(--el-success);
+  border-bottom-color: var(--el-success);
 }
 
 .availability-banner.connecting {
-  background-color: #fff3cd;
-  color: #856404;
-  border-bottom-color: #ffc107;
+  background-color: var(--el-caution-soft);
+  color: var(--el-caution);
+  border-bottom-color: var(--el-caution);
 }
 
 .availability-banner.error {
-  background-color: #f8d7da;
-  color: #721c24;
-  border-bottom-color: #dc3545;
+  background-color: var(--el-error-soft);
+  color: var(--el-error);
+  border-bottom-color: var(--el-error);
 }
 
 .availability-banner.offline {
-  background-color: #e7e7e7;
-  color: #383d41;
-  border-bottom-color: #6c757d;
+  background-color: var(--el-surface-3);
+  color: var(--el-text-strong);
+  border-bottom-color: var(--el-border);
 }
 
 /* Banner container */
@@ -139,30 +136,30 @@
 }
 
 .btn-retry {
-  background-color: #dc3545;
-  color: white;
+  background-color: var(--el-error);
+  color: var(--el-on-action);
 }
 
 .btn-retry:hover {
-  background-color: #c82333;
+  background-color: var(--el-error);
   transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgb(220 53 69 / 30%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .btn-sync {
-  background-color: #28a745;
-  color: white;
+  background-color: var(--el-success);
+  color: var(--el-on-action);
 }
 
 .btn-sync:hover:not(:disabled) {
-  background-color: #218838;
+  background-color: var(--el-success);
   transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgb(40 167 69 / 30%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .btn-sync:disabled {
-  background-color: #ccc;
-  color: #666;
+  background-color: var(--el-border-control);
+  color: var(--el-text);
   cursor: not-allowed;
   opacity: 60%;
 }
@@ -238,7 +235,7 @@
 
 .queue-info {
   padding: 8px 12px;
-  background-color: rgb(255 255 255 / 30%);
+  background-color: var(--el-surface-2);
   border-radius: 3px;
   font-size: 13px;
   margin: 6px 0;

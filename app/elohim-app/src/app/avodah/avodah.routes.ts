@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 
+import { pageTitle } from '@app/elohim/utils/page-title';
 import { identityGuard } from '@app/imagodei/guards/identity.guard';
 
 /**
@@ -24,13 +25,13 @@ export const AVODAH_ROUTES: Routes = [
         path: 'views/:viewId',
         loadComponent: async () =>
           import('./declared-views/declared-view.component').then(m => m.DeclaredViewComponent),
-        data: { title: 'Avodah — Declared local view' },
+        ...pageTitle('Avodah: Declared view'),
       },
       {
         path: '',
         loadComponent: async () =>
           import('./components/avodah-home/avodah-home.component').then(m => m.AvodahHomeComponent),
-        data: { title: 'Avodah — Work Management' },
+        ...pageTitle('Avodah'),
       },
       {
         path: 'projects',
@@ -38,7 +39,7 @@ export const AVODAH_ROUTES: Routes = [
           import('./components/project-list/project-list.component').then(
             m => m.ProjectListComponent
           ),
-        data: { title: 'Avodah — Projects' },
+        ...pageTitle('Avodah: Projects'),
       },
       {
         path: 'projects/:id/board',
@@ -47,7 +48,7 @@ export const AVODAH_ROUTES: Routes = [
           import('./components/project-board/project-board.component').then(
             m => m.ProjectBoardComponent
           ),
-        data: { title: 'Avodah — Board' },
+        ...pageTitle('Avodah: Board'),
       },
       {
         path: 'projects/:id/backlog',
@@ -56,7 +57,7 @@ export const AVODAH_ROUTES: Routes = [
           import('./components/project-backlog/project-backlog.component').then(
             m => m.ProjectBacklogComponent
           ),
-        data: { title: 'Avodah — Backlog' },
+        ...pageTitle('Avodah: Backlog'),
       },
       {
         path: 'projects/:id/stories/:storyId',
@@ -65,14 +66,14 @@ export const AVODAH_ROUTES: Routes = [
           import('./components/story-detail/story-detail.component').then(
             m => m.StoryDetailComponent
           ),
-        data: { title: 'Avodah — Story' },
+        ...pageTitle('Avodah: Story'),
       },
       {
         path: 'projects/:id/tasks',
         canActivate: [identityGuard],
         loadComponent: async () =>
           import('./components/task-list/task-list.component').then(m => m.TaskListComponent),
-        data: { title: 'Avodah — Tasks' },
+        ...pageTitle('Avodah: Tasks'),
       },
     ],
   },

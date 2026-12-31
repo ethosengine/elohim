@@ -9,7 +9,9 @@
   <!-- Level & XP Header -->
   <header class="dashboard-header">
     <div class="level-badge" [style.background-color]="profile.learnerLevel.color">
-      <span class="level-icon material-icons">{{ profile.learnerLevel.icon }}</span>
+      <span class="level-icon material-icons" aria-hidden="true">
+        {{ profile.learnerLevel.icon }}
+      </span>
       <span class="level-number">{{ profile.learnerLevel.level }}</span>
     </div>
     <div class="level-info">
@@ -37,7 +39,11 @@
     <!-- Streak Card -->
     <section class="card streak-card">
       <div class="card-header">
-        <span class="material-icons streak-icon" [class.streak-active]="profile.streak.todayActive">
+        <span
+          class="material-icons streak-icon"
+          [class.streak-active]="profile.streak.todayActive"
+          aria-hidden="true"
+        >
           local_fire_department
         </span>
         <h2>Streak</h2>
@@ -70,13 +76,15 @@
           class="mastery-bar-row"
           [class.gate-level]="level === 'apply'"
         >
-          <span class="mastery-bar-icon material-icons">{{ getMasteryIcon(level) }}</span>
+          <span class="mastery-bar-icon material-icons" aria-hidden="true">
+            {{ getMasteryIcon(level) }}
+          </span>
           <span class="mastery-bar-label">{{ getMasteryLabel(level) }}</span>
           <div class="mastery-bar-track">
             <div
               class="mastery-bar-fill"
               [style.width.%]="getBarWidth(level)"
-              [style.background-color]="getMasteryColor(level)"
+              [style.background-color]="masteryBarColors[level]"
             ></div>
           </div>
           <span class="mastery-bar-count">{{ profile.levelDistribution[level] }}</span>
@@ -124,7 +132,7 @@
             <span class="level-from" [style.background-color]="getMasteryColor(event.fromLevel)">
               {{ getMasteryLabel(event.fromLevel) }}
             </span>
-            <span class="material-icons arrow">arrow_forward</span>
+            <span class="material-icons arrow" aria-hidden="true">arrow_forward</span>
             <span class="level-to" [style.background-color]="getMasteryColor(event.toLevel)">
               {{ getMasteryLabel(event.toLevel) }}
             </span>
@@ -171,8 +179,6 @@
 <div *ngIf="!isLoading && !profile" class="dashboard-empty">
   <h1>My Learning</h1>
   <p>Start exploring to build your learning profile.</p>
-  <a routerLink="/" class="btn btn-primary" data-testid="dashboard-empty-explore">
-    Explore Paths
-  </a>
+  <a routerLink="/" class="btn btn-primary" data-testid="dashboard-empty-explore">Explore Paths</a>
   <a routerLink="/me/stream" class="btn btn-sm" data-testid="dashboard-my-stream">My stream</a>
 </div>

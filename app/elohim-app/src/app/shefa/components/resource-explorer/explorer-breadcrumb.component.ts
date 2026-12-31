@@ -12,7 +12,7 @@ import type { ExplorerBreadcrumb } from '@app/shefa/models';
           <button type="button" class="breadcrumb-link" (click)="navigate.emit(crumb.id)">
             {{ crumb.title }}
           </button>
-          <span class="material-icons breadcrumb-sep">chevron_right</span>
+          <span class="material-icons breadcrumb-sep" aria-hidden="true">chevron_right</span>
         } @else {
           <span class="breadcrumb-current">{{ crumb.title }}</span>
         }

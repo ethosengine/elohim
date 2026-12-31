@@ -10,8 +10,8 @@
   justify-content: space-between;
   align-items: center;
   padding: 0.75rem 1rem;
-  background: var(--lamad-bg-secondary, #f9fafb);
-  border: 1px solid var(--lamad-border, #e5e7eb);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 12px;
   margin-bottom: 2rem;
 }
@@ -31,21 +31,21 @@
   border-radius: 8px;
   font-size: 0.9375rem;
   font-weight: 500;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .view-tab:hover {
-  background: var(--lamad-surface-hover, #f3f4f6);
-  color: var(--lamad-text-primary, #111827);
+  background: var(--el-surface-hover);
+  color: var(--el-text-strong);
 }
 
 .view-tab.active {
-  background: var(--lamad-surface, #fff);
-  color: var(--lamad-accent-primary, #6366f1);
-  border-color: var(--lamad-border, #e5e7eb);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+  background: var(--el-surface);
+  color: var(--el-action);
+  border-color: var(--el-border);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .tab-icon {
@@ -67,14 +67,14 @@
   border-radius: 6px;
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .action-link:hover {
-  background: var(--lamad-surface-hover, #f3f4f6);
-  color: var(--lamad-accent-primary, #6366f1);
+  background: var(--el-surface-hover);
+  color: var(--el-action);
 }
 
 /* Loading State */
@@ -84,14 +84,14 @@
   align-items: center;
   justify-content: center;
   min-height: 400px;
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
 }
 
 .loading-spinner {
   width: 40px;
   height: 40px;
-  border: 3px solid var(--lamad-border);
-  border-top-color: var(--lamad-accent-primary);
+  border: 3px solid var(--el-border);
+  border-top-color: var(--el-action);
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
@@ -106,10 +106,10 @@
 .error-state {
   text-align: center;
   padding: 3rem;
-  background: rgb(239 68 68 / 10%);
-  border: 1px solid rgb(239 68 68 / 20%);
+  background: var(--el-error-soft);
+  border: 1px solid var(--el-error-line);
   border-radius: 8px;
-  color: #ef4444;
+  color: var(--el-error);
 }
 
 /* Hero Section */
@@ -132,7 +132,7 @@
 .hero-subtitle {
   /* Fluid typography: scales smoothly from 1rem to 1.25rem */
   font-size: clamp(1rem, 1.5vw + 0.5rem, 1.25rem);
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
   max-width: 600px;
   margin: 0 auto;
   line-height: 1.6;
@@ -144,46 +144,44 @@
 }
 
 .featured-card {
-  background: var(--lamad-bg-secondary, #f9fafb);
-  border: 1px solid var(--lamad-border, #e5e7eb);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 16px;
   padding: 2rem;
   position: relative;
 }
 
 .featured-card.active-journey {
-  background: rgb(99 102 241 / 3%); /* Very subtle tint */
-  border-color: var(--lamad-accent-primary, #6366f1);
+  background: var(--el-action-soft); /* Very subtle tint */
+  border-color: var(--el-action);
 }
 
 .featured-badge {
   position: absolute;
   top: -12px;
   left: 24px;
-  background: var(--lamad-accent-primary, #6366f1);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   font-size: 0.75rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   padding: 0.25rem 0.75rem;
   border-radius: 9999px;
 }
 
 .active-journey .featured-badge {
-  background: var(--lamad-success, #10b981);
+  background: var(--el-success);
 }
 
 .featured-title {
   font-size: 1.75rem;
   font-weight: 700;
   margin-bottom: 0.75rem;
-  color: var(--lamad-text-primary, #111827);
+  color: var(--el-text-strong);
 }
 
 .featured-description {
   font-size: 1.125rem;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
   line-height: 1.6;
   margin-bottom: 1.25rem;
 }
@@ -200,14 +198,14 @@
 .progress-bar {
   flex: 1;
   height: 8px;
-  background: var(--lamad-bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
   border-radius: 4px;
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: var(--lamad-accent-primary, #6366f1);
+  background: var(--el-action);
   border-radius: 4px;
   transition: width 0.3s ease;
 }
@@ -215,7 +213,7 @@
 .progress-text {
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
   white-space: nowrap;
 }
 
@@ -228,7 +226,7 @@
 
 .meta-item {
   font-size: 0.875rem;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 .meta-item.difficulty {
@@ -238,18 +236,18 @@
 }
 
 .meta-item.difficulty.beginner {
-  background: rgb(16 185 129 / 10%);
-  color: var(--lamad-success, #10b981);
+  background: var(--el-success-soft);
+  color: var(--el-success);
 }
 
 .meta-item.difficulty.intermediate {
-  background: rgb(245 158 11 / 10%);
-  color: var(--lamad-warning, #f59e0b);
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
 }
 
 .meta-item.difficulty.advanced {
-  background: rgb(239 68 68 / 10%);
-  color: #ef4444;
+  background: var(--el-error-soft);
+  color: var(--el-error);
 }
 
 .featured-actions {
@@ -274,22 +272,22 @@
 }
 
 .btn-primary {
-  background: var(--lamad-accent-primary, #6366f1);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
 }
 
 .btn-primary:hover {
-  background: var(--lamad-accent-secondary, #4f46e5);
+  background: var(--el-action-hover);
 }
 
 .btn-secondary {
-  background: var(--lamad-bg-primary, #fff);
-  color: var(--lamad-text-primary, #374151);
-  border: 1px solid var(--lamad-border, #e5e7eb);
+  background: var(--el-ground);
+  color: var(--el-text-strong);
+  border: 1px solid var(--el-border);
 }
 
 .btn-secondary:hover {
-  background: var(--lamad-bg-secondary, #f9fafb);
+  background: var(--el-surface-hover);
 }
 
 /* Paths Section */
@@ -308,20 +306,20 @@
   font-size: 1.5rem;
   font-weight: 600;
   margin: 0;
-  color: var(--lamad-text-primary);
+  color: var(--el-text-strong);
 }
 
 .path-count {
   font-size: 0.875rem;
   font-weight: 400;
-  color: var(--lamad-text-secondary, #6b7280);
+  color: var(--el-text);
   margin-left: 0.5rem;
 }
 
 .btn-text {
   background: transparent;
   border: none;
-  color: var(--lamad-accent-primary, #6366f1);
+  color: var(--el-action);
   font-size: 0.9375rem;
   font-weight: 500;
   cursor: pointer;
@@ -331,7 +329,7 @@
 }
 
 .btn-text:hover {
-  background: var(--lamad-surface-hover, #f3f4f6);
+  background: var(--el-surface-hover);
 }
 
 .paths-grid {
@@ -341,8 +339,8 @@
 }
 
 .path-card {
-  background: var(--lamad-surface);
-  border: 1px solid var(--lamad-border);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 12px;
   overflow: hidden;
   cursor: pointer;
@@ -352,16 +350,16 @@
 }
 
 .path-card:hover {
-  border-color: var(--lamad-accent-primary);
-  background: var(--lamad-surface-hover);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 5%);
+  border-color: var(--el-action);
+  background: var(--el-surface-hover);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .path-thumbnail {
   width: 100%;
   height: 160px;
   overflow: hidden;
-  background: var(--lamad-bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
 }
 
 .path-thumbnail img {
@@ -394,20 +392,20 @@
   font-size: 1.125rem;
   font-weight: 600;
   margin: 0;
-  color: var(--lamad-text-primary);
+  color: var(--el-text-strong);
 }
 
 .path-progress-text {
   font-size: 0.85rem;
   font-weight: 600;
-  color: var(--lamad-accent-primary, #6366f1);
+  color: var(--el-action);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .path-description {
   font-size: 0.875rem;
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
   line-height: 1.5;
   margin-bottom: 1rem;
   display: -webkit-box;
@@ -434,8 +432,8 @@
 .tag {
   font-size: 0.75rem;
   padding: 0.25rem 0.5rem;
-  background: var(--lamad-bg-tertiary);
-  color: var(--lamad-text-secondary);
+  background: var(--el-surface-3);
+  color: var(--el-text);
   border-radius: 4px;
 }
 
@@ -443,8 +441,8 @@
 .home-footer {
   text-align: center;
   padding: 2rem;
-  color: var(--lamad-text-muted);
-  border-top: 1px solid var(--lamad-border);
+  color: var(--el-text-muted);
+  border-top: 1px solid var(--el-border);
 }
 
 /* ============================================================================

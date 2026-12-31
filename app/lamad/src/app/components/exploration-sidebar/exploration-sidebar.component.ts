@@ -4,6 +4,7 @@ import {
   EventEmitter,
   Input,
   Output,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import { MiniGraphComponent } from '../mini-graph/mini-graph.component';
@@ -40,6 +41,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
 @Component({
   selector: 'app-exploration-sidebar',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [MiniGraphComponent, RelatedConceptsPanelComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -53,7 +55,9 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         aria-controls="exploration-panel"
         data-testid="exploration-panel-toggle"
       >
-        <span class="toggle-icon">{{ open ? '→' : '←' }}</span>
+        <span class="toggle-icon">
+          <elohim-icon [attr.name]="open ? 'chevron_right' : 'chevron_left'"></elohim-icon>
+        </span>
         <span class="toggle-label">{{ open ? 'Hide' : 'Explore' }}</span>
       </button>
     }
@@ -77,7 +81,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
             aria-label="Close exploration panel"
             data-testid="exploration-panel-close"
           >
-            ×
+            <elohim-icon name="close"></elohim-icon>
           </button>
         }
       </div>
@@ -115,7 +119,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
             (click)="exploreInGraph.emit()"
             data-testid="exploration-explore-graph"
           >
-            <span class="btn-icon">🔭</span>
+            <span class="btn-icon"><elohim-icon name="explore"></elohim-icon></span>
             Explore in Full Graph
           </button>
         </div>
@@ -144,10 +148,10 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         align-items: center;
         gap: 0.25rem;
         padding: 0.75rem 0.5rem;
-        background: var(--lamad-accent-primary, #4285f4);
-        color: white;
+        background: var(--el-action);
+        color: var(--el-on-action);
         border: none;
-        border-radius: var(--radius-md, 8px) 0 0 var(--radius-md, 8px);
+        border-radius: var(--el-radius-md) 0 0 var(--el-radius-md);
         cursor: pointer;
         z-index: 20;
         transition: all 0.2s ease;
@@ -170,8 +174,8 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
 
       /* Exploration panel */
       .exploration-panel {
-        background: var(--lamad-bg-secondary, #fff);
-        border-left: 1px solid var(--lamad-border, #e9ecef);
+        background: var(--el-surface);
+        border-left: 1px solid var(--el-border);
         display: flex;
         flex-direction: column;
         overflow: hidden;
@@ -206,14 +210,14 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         align-items: center;
         justify-content: space-between;
         padding: 1rem;
-        border-bottom: 1px solid var(--lamad-border, #e9ecef);
+        border-bottom: 1px solid var(--el-border);
       }
 
       .panel-title {
         margin: 0;
         font-size: 1rem;
         font-weight: 600;
-        color: var(--lamad-text-primary, #202124);
+        color: var(--el-text-strong);
       }
 
       .panel-close {
@@ -225,13 +229,13 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         background: none;
         border: none;
         font-size: 1.5rem;
-        color: var(--lamad-text-secondary, #5f6368);
+        color: var(--el-text);
         cursor: pointer;
-        border-radius: var(--radius-sm, 4px);
+        border-radius: var(--el-radius-sm);
       }
 
       .panel-close:hover {
-        background: var(--lamad-surface-hover, #f1f3f4);
+        background: var(--el-surface-hover);
       }
 
       .panel-content {
@@ -253,15 +257,13 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         margin: 0;
         font-size: 0.75rem;
         font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--lamad-text-tertiary, #80868b);
+        color: var(--el-text-muted);
       }
 
       .panel-actions {
         margin-top: auto;
         padding-top: 1rem;
-        border-top: 1px solid var(--border-color, #e9ecef);
+        border-top: 1px solid var(--el-border);
       }
 
       .btn-explore-graph {
@@ -271,19 +273,19 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
         justify-content: center;
         gap: 0.5rem;
         padding: 0.75rem 1rem;
-        background: var(--lamad-bg-tertiary, #f8f9fa);
-        border: 1px solid var(--lamad-border, #e9ecef);
-        border-radius: var(--radius-md, 8px);
-        color: var(--lamad-text-primary, #202124);
+        background: var(--el-surface-3);
+        border: 1px solid var(--el-border);
+        border-radius: var(--el-radius-md);
+        color: var(--el-text-strong);
         font-weight: 500;
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
       .btn-explore-graph:hover {
-        background: var(--lamad-accent-primary, #4285f4);
-        border-color: var(--lamad-accent-primary, #4285f4);
-        color: white;
+        background: var(--el-action-hover);
+        border-color: var(--el-action);
+        color: var(--el-on-action);
       }
 
       .btn-icon {
@@ -312,10 +314,10 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
            rather than an inner box — rides along at the viewport edge. */
         .exploration-panel.sticky {
           position: sticky;
-          top: 0;
+          top: var(--elohim-nav-block-size);
           align-self: flex-start;
           height: auto;
-          max-height: 100dvh;
+          max-height: calc(100dvh - var(--elohim-nav-block-size));
           min-height: 60vh;
         }
 
@@ -335,7 +337,7 @@ import { RelatedConceptsPanelComponent } from '../related-concepts-panel/related
           display: block;
           position: fixed;
           inset: 0;
-          background: rgba(0, 0, 0, 0.4); /* a11y-color-ok: fixed modal scrim backdrop, theme-agnostic */
+          background: var(--el-scrim); /* a11y-color-ok: modal scrim */
           z-index: 25;
           opacity: 0;
           animation: fadeIn 0.2s ease forwards;

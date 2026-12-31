@@ -1,5 +1,6 @@
 import { expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
+import { iconGlyph } from 'elohim-core/icons';
 import {
   clearMediaQueries,
   measureLuminanceChanges,
@@ -145,8 +146,7 @@ describe('<elohim-contributor-card>', () => {
     `);
     const badge = el.shadowRoot!.querySelector('[part="state-badge"]');
     expect(badge!.getAttribute('data-variant')).to.equal('unclaimed');
-    // Marker prefix must also be present (CSS ::before uses data-badge-marker attr)
-    expect(badge!.getAttribute('data-badge-marker')).to.not.be.empty;
+    expect(iconGlyph(badge!.querySelector('elohim-icon')?.name)).to.be.a('string');
   });
 
   it('renders recognition score and citation count', async () => {

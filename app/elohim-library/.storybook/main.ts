@@ -51,6 +51,9 @@ const config: StorybookConfig = {
     };
     const flat = (viteConfig.plugins ?? []).flat(Infinity);
     viteConfig.plugins = flat.filter((p) => !isAngularPlugin(p));
+    // The minifier lowers light-dark() into a form that can only be chosen at :root, and a
+    // designed story chooses its theme on its own frame. Stories read the CSS as it is written.
+    viteConfig.build = { ...viteConfig.build, cssMinify: false };
     return viteConfig;
   },
 };

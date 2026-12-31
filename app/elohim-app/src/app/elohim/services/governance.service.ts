@@ -2,9 +2,9 @@ import { Injectable, inject } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { catchError, map, shareReplay, tap } from 'rxjs/operators';
+import { map, shareReplay, tap } from 'rxjs/operators';
 
-import { Observable, of, combineLatest, from } from 'rxjs';
+import { Observable, combineLatest, defer, from, of } from 'rxjs';
 
 import {
   DataLoaderService,
@@ -16,10 +16,11 @@ import {
   GovernanceStateRecord,
 } from '@app/elohim/services/data-loader.service';
 
-import { SessionHumanService } from '@elohim/identity';
 import { GovernanceApiService } from '@elohim/service';
 
 import { generateId } from '../utils/id-generator';
+
+import { type SignedInPerson, SignedInPersonService } from './signed-in-person.service';
 
 import type {
   CreateProposalInputView,
@@ -112,8 +113,16 @@ export class GovernanceService {
   private precedentsCache$: Observable<PrecedentRecord[]> | null = null;
 
   private readonly dataLoader = inject(DataLoaderService);
-  private readonly sessionUser = inject(SessionHumanService);
+  private readonly signedIn = inject(SignedInPersonService);
   private readonly governanceApi = inject(GovernanceApiService);
+
+  /**
+   * Do something as the signed-in person. When nobody is signed in it fails with
+   * NotSignedInError and nothing is read or sent.
+   */
+  private asPerson<T>(act: (person: SignedInPerson) => Observable<T>): Observable<T> {
+    return defer(() => act(this.signedIn.require()));
+  }
 
   // =========================================================================
   // Governance Index & Overview
@@ -228,30 +237,35 @@ export class GovernanceService {
   }
 
   /**
-   * Get challenges filed by current user.
+   * Get challenges filed by the signed-in person. Fails with NotSignedInError when nobody is.
    */
   getMyChallenges(): Observable<ChallengeRecord[]> {
-    const agentId = this.sessionUser.getSessionId() ?? 'anonymous';
-    return this.getChallenges().pipe(
-      map(challenges => challenges.filter(c => c.challenger.agentId === agentId))
+    return this.asPerson(({ humanId }) =>
+      this.getChallenges().pipe(
+        map(challenges => challenges.filter(c => c.challenger.agentId === humanId))
+      )
     );
   }
 
   /**
    * Submit a new challenge (MVP: still localStorage, wired in Sprint 3).
+   * Fails with NotSignedInError when nobody is signed in.
    */
   submitChallenge(submission: ChallengeSubmission): Observable<ChallengeRecord> {
-    const agentId = this.sessionUser.getSessionId() ?? 'anonymous';
-    const session = this.sessionUser.getSession();
-    const userName = session?.displayName ?? 'Anonymous';
+    return this.asPerson(person => of(this.recordChallenge(submission, person)));
+  }
 
+  private recordChallenge(
+    submission: ChallengeSubmission,
+    person: SignedInPerson
+  ): ChallengeRecord {
     const challenge: ChallengeRecord = {
       id: `challenge-local-${Date.now()}`,
       entityType: submission.entityType,
       entityId: submission.entityId,
       challenger: {
-        agentId,
-        displayName: userName,
+        agentId: person.humanId,
+        displayName: person.displayName ?? 'A community member',
         standing: 'community-member',
       },
       grounds: submission.grounds,
@@ -264,7 +278,7 @@ export class GovernanceService {
     // Clear cache to pick up new challenge
     this.challengesCache$ = null;
 
-    return of(challenge);
+    return challenge;
   }
 
   // =========================================================================
@@ -294,25 +308,32 @@ export class GovernanceService {
   }
 
   /**
-   * Get proposals I've created.
+   * Get proposals the signed-in person created. Fails with NotSignedInError when nobody is.
    */
   getMyProposals(): Observable<ProposalRecord[]> {
-    const agentId = this.sessionUser.getSessionId() ?? 'anonymous';
-    return this.getProposals().pipe(
-      map(proposals => proposals.filter(p => p.proposer.agentId === agentId))
+    return this.asPerson(({ humanId }) =>
+      this.getProposals().pipe(
+        map(proposals => proposals.filter(p => p.proposer.agentId === humanId))
+      )
     );
   }
 
   /**
    * Submit a new proposal via governance API.
+   * Fails with NotSignedInError when nobody is signed in.
    */
   submitProposal(submission: ProposalSubmission): Observable<ProposalRecord> {
-    const presenceId = this.sessionUser.getSessionId() ?? 'anonymous';
+    return this.asPerson(person => this.createProposal(submission, person));
+  }
 
+  private createProposal(
+    submission: ProposalSubmission,
+    person: SignedInPerson
+  ): Observable<ProposalRecord> {
     const input: CreateProposalInputView = {
       id: generateId('proposal'),
       contentId: submission.relatedEntityId ?? '',
-      proposerPresenceId: presenceId,
+      proposerPresenceId: person.humanId,
       proposalType: submission.proposalType,
       title: submission.title,
       body: `${submission.description}\n\n**Rationale:** ${submission.rationale}`,
@@ -346,26 +367,26 @@ export class GovernanceService {
   }
 
   /**
-   * Vote on a proposal via governance API.
+   * Vote on a proposal via governance API. Emits true once the vote is recorded,
+   * and fails when it was not, so a lost vote is never mistaken for a cast one.
    */
   voteOnProposal(vote: Vote): Observable<boolean> {
-    const input: CastVoteInputView = {
-      humanId: this.sessionUser.getSessionId() ?? 'anonymous',
-      position: vote.position,
-      reason: vote.reasoning ?? null,
-    };
-
-    return from(this.governanceApi.castVote(vote.proposalId, input)).pipe(
-      map(() => true),
-      catchError(() => of(false))
-    );
+    return this.asPerson(({ humanId }) => {
+      const input: CastVoteInputView = {
+        humanId,
+        position: vote.position,
+        reason: vote.reasoning ?? null,
+      };
+      return from(this.governanceApi.castVote(vote.proposalId, input));
+    }).pipe(map(() => true));
   }
 
   /**
-   * Get my vote on a proposal.
+   * Get the signed-in person's vote on a proposal, or null when they have not voted
+   * or nobody is signed in. Fails when the votes could not be read.
    */
   getMyVote(proposalId: string): Observable<Vote | null> {
-    const humanId = this.sessionUser.getSessionId();
+    const humanId = this.signedIn.humanId();
     if (!humanId) return of(null);
 
     return from(this.governanceApi.getVotes(proposalId)).pipe(
@@ -377,8 +398,7 @@ export class GovernanceService {
           position: mine.position as Vote['position'],
           reasoning: mine.reason ?? undefined,
         };
-      }),
-      catchError(() => of(null))
+      })
     );
   }
 
@@ -443,19 +463,20 @@ export class GovernanceService {
   }
 
   /**
-   * Post a message to a discussion via governance API.
+   * Post a message to a discussion via governance API. Emits true once the message
+   * is recorded, and fails when it was not.
    */
   postMessage(message: DiscussionMessage): Observable<boolean> {
-    const input: PostMessageInputView = {
-      id: generateId('msg'),
-      authorPresenceId: this.sessionUser.getSessionId() ?? 'anonymous',
-      body: message.content,
-    };
-
-    return from(this.governanceApi.postMessage(message.discussionId, input)).pipe(
+    return this.asPerson(({ humanId }) => {
+      const input: PostMessageInputView = {
+        id: generateId('msg'),
+        authorPresenceId: humanId,
+        body: message.content,
+      };
+      return from(this.governanceApi.postMessage(message.discussionId, input));
+    }).pipe(
       map(() => true),
-      tap(() => this.clearCache()),
-      catchError(() => of(false))
+      tap(() => this.clearCache())
     );
   }
 

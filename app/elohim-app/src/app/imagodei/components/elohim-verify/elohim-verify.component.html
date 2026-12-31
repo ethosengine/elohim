@@ -2,16 +2,18 @@
   <!-- Error Banner -->
   @if (error()) {
     <div class="error-banner">
-      <span class="error-icon">warning</span>
+      <span class="error-icon"><elohim-icon name="warning"></elohim-icon></span>
       <span class="error-text">{{ error() }}</span>
-      <button type="button" class="error-close" (click)="clearError()">close</button>
+      <button type="button" class="error-close" aria-label="Dismiss message" (click)="clearError()">
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </div>
   }
 
   <!-- Intro Step -->
   @if (currentStep() === 'intro') {
     <div class="intro-section">
-      <div class="intro-icon">psychology</div>
+      <div class="intro-icon"><elohim-icon name="psychology"></elohim-icon></div>
       <h2>Elohim Knowledge Check</h2>
       <p class="intro-description">
         Verify your identity by answering questions about your profile. These questions are based on
@@ -19,15 +21,15 @@
       </p>
       <div class="intro-info">
         <div class="info-item">
-          <span class="info-icon">timer</span>
+          <span class="info-icon"><elohim-icon name="timer"></elohim-icon></span>
           <span>{{ timeLimitSeconds() / 60 }} minute time limit</span>
         </div>
         <div class="info-item">
-          <span class="info-icon">security</span>
+          <span class="info-icon"><elohim-icon name="shield"></elohim-icon></span>
           <span>70% accuracy required to pass</span>
         </div>
         <div class="info-item">
-          <span class="info-icon">verified</span>
+          <span class="info-icon"><elohim-icon name="verified"></elohim-icon></span>
           <span>Contributes up to 60% confidence</span>
         </div>
       </div>
@@ -56,7 +58,7 @@
           Question {{ currentQuestionIndex() + 1 }} of {{ questions().length }}
         </div>
         <div class="timer" [class.warning]="isTimeWarning()">
-          <span class="timer-icon">timer</span>
+          <span class="timer-icon"><elohim-icon name="timer"></elohim-icon></span>
           <span>{{ timeDisplay() }}</span>
         </div>
       </div>
@@ -85,7 +87,9 @@
       @if (currentQuestion(); as question) {
         <div class="question-card">
           <div class="question-category">
-            <span class="category-icon">{{ getCategoryIcon(question.category) }}</span>
+            <span class="category-icon">
+              <elohim-icon [attr.name]="getCategoryIcon(question.category)"></elohim-icon>
+            </span>
             <span>{{ getCategoryLabel(question.category) }}</span>
           </div>
           <h3 class="question-text">{{ question.question }}</h3>
@@ -156,9 +160,9 @@
     <div class="result-section">
       <div class="result-icon" [class.passed]="res.passed" [class.failed]="!res.passed">
         @if (res.passed) {
-          verified
+          <elohim-icon name="verified"></elohim-icon>
         } @else {
-          gpp_bad
+          <elohim-icon name="gpp_bad"></elohim-icon>
         }
       </div>
 
@@ -193,9 +197,9 @@
                 <span class="feedback-num">{{ i + 1 }}</span>
                 <span class="feedback-icon">
                   @if (fb.correct) {
-                    check_circle
+                    <elohim-icon name="check_circle" label="Correct"></elohim-icon>
                   } @else {
-                    cancel
+                    <elohim-icon name="cancel" label="Not correct"></elohim-icon>
                   }
                 </span>
                 <span class="feedback-message">{{ fb.message }}</span>

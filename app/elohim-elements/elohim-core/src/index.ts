@@ -19,6 +19,9 @@ export type {
   ComputeTileState,
 } from './elohim-compute-tile.js';
 
+export { ElohimIcon } from './elohim-icon.js';
+export type { IconConcept, IconGlyph, IconName } from './icons/icon-names.js';
+
 export { ElohimSkeleton } from './elohim-skeleton.js';
 export { ElohimMentionBase } from './elohim-mention-base.js';
 export { ElohimPageChrome } from './elohim-page-chrome.js';
@@ -94,6 +97,17 @@ export type {
   ElohimNavigatorSession,
   ElohimNavigatorBannerItem,
 } from './elohim-navigator.js';
+export {
+  ELOHIM_ACCOUNT_PLACE,
+  ELOHIM_DEBUG_PLACE,
+  ELOHIM_DOORWAY_PLACE,
+  ELOHIM_IDENTITY_ROUTES,
+  ELOHIM_PLACES,
+  ELOHIM_YOU_PLACE,
+  placesFrom,
+  personName,
+} from './elohim-navigator-places.js';
+export type { ElohimIdentityRoutes } from './elohim-navigator-places.js';
 
 export { ElohimContentAnalytics } from './elohim-content-analytics.js';
 export type {
@@ -169,3 +183,15 @@ export type {
   TrackBand,
   RoutingRow,
 } from './elohim-seam-map.js';
+
+export { ElohimStatePanel } from './elohim-state-panel.js';
+export type { StatePanelState } from './elohim-state-panel.js';
+
+export { ElohimPageHeader } from './elohim-page-header.js';
+export type { PageHeaderVariant } from './elohim-page-header.js';
+
+export { ElohimCardGrid, shapeCardGrid } from './elohim-card-grid.js';
+export type { CardGridShape } from './elohim-card-grid.js';
+
+export { ElohimSubnav } from './elohim-subnav.js';
+export type { SubnavOrientation } from './elohim-subnav.js';

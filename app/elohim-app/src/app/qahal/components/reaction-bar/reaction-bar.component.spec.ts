@@ -15,6 +15,8 @@ import {
   EMOTIONAL_REACTION_DESCRIPTIONS,
 } from '@app/lamad/models/feedback-profile.model';
 
+import { iconGlyph } from 'elohim-core/icons';
+
 import { ReactionBarComponent } from './reaction-bar.component';
 import { vi } from 'vitest';
 
@@ -123,15 +125,12 @@ describe('ReactionBarComponent', () => {
       });
     });
 
-    it('should have icons for all reaction types', () => {
-      expect((component as any).reactionIcons['moved']).toBe('💫');
-      expect((component as any).reactionIcons['grateful']).toBe('🙏');
-      expect((component as any).reactionIcons['inspired']).toBe('✨');
-      expect((component as any).reactionIcons['hopeful']).toBe('🌱');
-      expect((component as any).reactionIcons['grieving']).toBe('🕊️');
-      expect((component as any).reactionIcons['challenged']).toBe('🤔');
-      expect((component as any).reactionIcons['concerned']).toBe('⚠️');
-      expect((component as any).reactionIcons['uncomfortable']).toBe('😟');
+    it('draws a different icon for each reaction', () => {
+      const drawings = Object.values((component as any).reactionIcons).map(name =>
+        iconGlyph(name as string)
+      );
+      expect(drawings).not.toContain(undefined);
+      expect(new Set(drawings).size).toBe(8);
     });
   });
 
@@ -416,7 +415,7 @@ describe('ReactionBarComponent', () => {
     it('should return display for valid type', () => {
       const display = component.getReactionDisplay('moved');
       expect(display).toBeDefined();
-      expect(display?.icon).toBe('💫');
+      expect(display?.label).toBe('Moved');
     });
 
     it('should return undefined for invalid type', () => {

@@ -13,7 +13,15 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal, computed, input } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  inject,
+  signal,
+  computed,
+  input,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 
@@ -46,6 +54,7 @@ type PolicyTab = 'content' | 'time' | 'features' | 'monitoring';
 @Component({
   selector: 'app-policy-console',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule, RouterModule],
   templateUrl: './policy-console.component.html',
   styleUrls: ['./policy-console.component.css'],

@@ -1,6 +1,6 @@
 <div class="hosting-section">
   <span class="section-title">
-    <span class="material-icons section-title-icon">cloud</span>
+    <span class="material-icons section-title-icon" aria-hidden="true">cloud</span>
     Hosting Account
   </span>
 
@@ -96,7 +96,7 @@
   @if (accountUrl(); as url) {
     <a [href]="url" target="_blank" rel="noopener" class="account-link">
       Manage account on doorway
-      <span class="material-icons">open_in_new</span>
+      <span class="material-icons" aria-hidden="true">open_in_new</span>
     </a>
   }
 </div>

@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 
 import { StorageApiService } from '../../elohim/services/storage-api.service';
+import { RequestFailure } from '../../elohim/utils/request-failure';
 import { AvodahApiService } from './avodah-api.service';
 
 const MOCK_PROJECT_VIEW = {
@@ -60,6 +61,7 @@ const MOCK_STORY_VIEW = {
 describe('AvodahApiService', () => {
   let service: AvodahApiService;
   let storageSpy: {
+    getContent: ReturnType<typeof vi.fn>;
     getContents: ReturnType<typeof vi.fn>;
     updateContent: ReturnType<typeof vi.fn>;
     createContent: ReturnType<typeof vi.fn>;
@@ -71,6 +73,7 @@ describe('AvodahApiService', () => {
 
   beforeEach(() => {
     storageSpy = {
+      getContent: vi.fn(),
       getContents: vi.fn(),
       updateContent: vi.fn().mockReturnValue(of(MOCK_STORY_VIEW)),
       createContent: vi.fn().mockReturnValue(of(MOCK_PROJECT_VIEW)),
@@ -143,23 +146,32 @@ describe('AvodahApiService', () => {
 
   it('getAttachments fetches ATTACHED_TO relationships and resolves content', async () => {
     storageSpy.getRelationships.mockReturnValue(of([MOCK_RELATIONSHIP]));
-    storageSpy.getContents.mockReturnValue(
-      of([
-        {
-          ...MOCK_STORY_VIEW,
-          id: 'concept-abc',
-          contentType: 'concept',
-          title: 'Test Concept',
-        },
-      ])
+    storageSpy.getContent.mockReturnValue(
+      of({
+        ...MOCK_STORY_VIEW,
+        id: 'concept-abc',
+        contentType: 'concept',
+        title: 'Test Concept',
+      })
     );
     const attachments = await service.getAttachments('story-1');
+    expect(storageSpy.getContent).toHaveBeenCalledWith('concept-abc');
     expect(storageSpy.getRelationships).toHaveBeenCalledWith({
       sourceId: 'story-1',
       relationshipType: 'ATTACHED_TO',
     });
     expect(attachments).toHaveLength(1);
     expect(attachments[0].content.id).toBe('concept-abc');
+  });
+
+  it('getAttachments leaves out what is withheld and reports what failed', async () => {
+    storageSpy.getRelationships.mockReturnValue(of([MOCK_RELATIONSHIP]));
+
+    storageSpy.getContent.mockReturnValue(throwError(() => new RequestFailure('held', 403)));
+    expect(await service.getAttachments('story-1')).toEqual([]);
+
+    storageSpy.getContent.mockReturnValue(throwError(() => new RequestFailure('down', 503)));
+    await expect(service.getAttachments('story-1')).rejects.toThrow('down');
   });
 
   it('attachContent creates ATTACHED_TO relationship', async () => {

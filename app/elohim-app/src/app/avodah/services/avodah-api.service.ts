@@ -1,11 +1,14 @@
 import { inject, Injectable } from '@angular/core';
 
-import { firstValueFrom } from 'rxjs';
+import { catchError } from 'rxjs/operators';
+
+import { firstValueFrom, forkJoin, of, throwError } from 'rxjs';
 
 import { ContentNode, ContentRelationshipType } from '@app/lamad/models/content-node.model';
 
 import { UpdateContentPatch } from '../../elohim/interfaces';
 import { StorageApiService } from '../../elohim/services/storage-api.service';
+import { isSettledAnswer } from '../../elohim/utils/request-failure';
 import { WorkStoryStatus } from '../models/work-story.model';
 
 import type { ContentWithTagsView } from '@elohim/storage-client/generated';
@@ -87,6 +90,10 @@ export class AvodahApiService {
     return toContentNode(view);
   }
 
+  /**
+   * What is attached to a story. Each attachment is read by its own id. One that is
+   * gone or held from this person is left out; any other failure is the caller's.
+   */
   async getAttachments(
     storyId: string
   ): Promise<{ relationshipId: string; content: ContentNode }[]> {
@@ -98,12 +105,21 @@ export class AvodahApiService {
     );
     if (relationships.length === 0) return [];
 
-    const allContent = await firstValueFrom(this.storageApi.getContents({}));
-    const contentMap = new Map(allContent.map(v => [v.id, toContentNode(v)]));
-
-    return relationships
-      .filter(r => contentMap.has(r.targetId))
-      .map(r => ({ relationshipId: r.id, content: contentMap.get(r.targetId)! }));
+    const views = await firstValueFrom(
+      forkJoin(
+        relationships.map(r =>
+          this.storageApi
+            .getContent(r.targetId)
+            .pipe(
+              catchError(error => (isSettledAnswer(error) ? of(null) : throwError(() => error)))
+            )
+        )
+      )
+    );
+    return relationships.flatMap((r, index) => {
+      const view = views[index];
+      return view ? [{ relationshipId: r.id, content: toContentNode(view) }] : [];
+    });
   }
 
   async attachContent(storyId: string, contentId: string): Promise<void> {

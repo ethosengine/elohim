@@ -1,5 +1,7 @@
 import { Routes } from '@angular/router';
 
+import { pageTitle } from '@app/elohim/utils/page-title';
+
 /**
  * Doorway routing - Web hosting configuration for always-on nodes
  *
@@ -27,14 +29,12 @@ export const DOORWAY_ROUTES: Routes = [
           import('./components/doorway-dashboard/doorway-dashboard.component').then(
             m => m.DoorwayDashboardComponent
           ),
-        data: {
-          title: 'Doorway — Dashboard',
+        ...pageTitle('Doorway', {
           seo: {
-            title: 'Doorway Web Hosting',
             description:
               'Configure web hosting, SSL, and domain settings for your always-on Holochain nodes.',
           },
-        },
+        }),
       },
       {
         path: 'elohim',
@@ -42,9 +42,7 @@ export const DOORWAY_ROUTES: Routes = [
           import('../elohim/components/elohim-config/elohim-config.component').then(
             m => m.ElohimConfigComponent
           ),
-        data: {
-          title: 'Elohim Backend',
-        },
+        ...pageTitle('Doorway: Elohim'),
       },
       {
         path: 'config',
@@ -52,13 +50,11 @@ export const DOORWAY_ROUTES: Routes = [
           import('./components/doorway-dashboard/doorway-dashboard.component').then(
             m => m.DoorwayDashboardComponent
           ),
-        data: {
-          title: 'Doorway — Configuration',
+        ...pageTitle('Doorway: Configuration', {
           seo: {
-            title: 'Doorway Configuration',
             description: 'SSL certificates, custom domains, and reverse proxy settings.',
           },
-        },
+        }),
       },
     ],
   },

@@ -7,7 +7,7 @@
     [attr.aria-expanded]="expanded()"
   >
     <!-- Stage Icon -->
-    <span class="material-icons stage-icon">{{ stageInfo().icon }}</span>
+    <span class="material-icons stage-icon" aria-hidden="true">{{ stageInfo().icon }}</span>
 
     <!-- Stage Badge -->
     <span class="stage-badge" data-testid="agency-stage-badge" [ngClass]="getStageBadgeClass()">
@@ -21,7 +21,9 @@
     </span>
 
     <!-- Expand Arrow -->
-    <span class="material-icons expand-arrow" [class.expanded]="expanded()">expand_more</span>
+    <span class="material-icons expand-arrow" [class.expanded]="expanded()" aria-hidden="true">
+      expand_more
+    </span>
   </button>
 
   <!-- Tagline -->
@@ -60,7 +62,7 @@
             (click)="copyToClipboard(edgeNodeInfo().agentPubKey!, $event)"
             title="Copy"
           >
-            <span class="material-icons">content_copy</span>
+            <span class="material-icons" aria-hidden="true">content_copy</span>
           </button>
         </span>
       </div>
@@ -75,7 +77,7 @@
             (click)="copyToClipboard(edgeNodeInfo().dnaHash!, $event)"
             title="Copy"
           >
-            <span class="material-icons">content_copy</span>
+            <span class="material-icons" aria-hidden="true">content_copy</span>
           </button>
         </span>
       </div>
@@ -88,7 +90,7 @@
 
     <!-- Error State -->
     <div class="error-message" *ngIf="connectionStatus().state === 'error'">
-      <span class="material-icons">error_outline</span>
+      <span class="material-icons" aria-hidden="true">error_outline</span>
       {{ connectionStatus().description }}
     </div>
 
@@ -100,7 +102,7 @@
       (click)="onReconnect()"
       [disabled]="connectionStatus().state === 'connecting'"
     >
-      <span class="material-icons">refresh</span>
+      <span class="material-icons" aria-hidden="true">refresh</span>
       Connect to Network
     </button>
   </div>
@@ -109,12 +111,12 @@
   <div class="agency-actions">
     <button type="button" class="action-link" (click)="onViewDetails()">
       View Details
-      <span class="material-icons">arrow_forward</span>
+      <span class="material-icons" aria-hidden="true">arrow_forward</span>
     </button>
 
     <button type="button" class="action-upgrade" *ngIf="canUpgrade()" (click)="onUpgrade()">
       Upgrade
-      <span class="material-icons">arrow_upward</span>
+      <span class="material-icons" aria-hidden="true">arrow_upward</span>
     </button>
   </div>
 </div>

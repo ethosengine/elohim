@@ -12,19 +12,19 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.375rem 0.75rem;
-  border: 1px solid var(--border-color, #e0e0e0);
+  border: 1px solid var(--el-border);
   border-radius: 0.375rem;
-  background: var(--bg-surface, #fff);
+  background: var(--el-surface);
   cursor: pointer;
   transition: all 0.15s ease;
 }
 
 .indicator-button:hover {
-  background: var(--bg-hover, #f5f5f5);
+  background: var(--el-surface-hover);
 }
 
 .indicator-button:focus {
-  outline: 2px solid var(--focus-ring, #4f46e5);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 2px;
 }
 
@@ -50,29 +50,29 @@
 }
 
 .indicator-label {
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .expand-icon {
   font-size: 0.625rem;
-  color: var(--text-muted, #525252);
+  color: var(--el-text-muted);
 }
 
 /* Status colors */
 .status-healthy .indicator-dot {
-  color: var(--color-success, #22c55e);
+  color: var(--el-success);
 }
 
 .status-degraded .indicator-dot {
-  color: var(--color-warning, #eab308);
+  color: var(--el-caution);
 }
 
 .status-unhealthy .indicator-dot {
-  color: var(--color-error, #ef4444);
+  color: var(--el-error);
 }
 
 .status-unknown .indicator-dot {
-  color: var(--text-muted, #525252);
+  color: var(--el-text-muted);
 }
 
 /* Details panel */
@@ -83,10 +83,10 @@
   margin-top: 0.5rem;
   padding: 0.75rem;
   min-width: 280px;
-  background: var(--bg-surface, #fff);
-  border: 1px solid var(--border-color, #e0e0e0);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 0.5rem;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
   z-index: 1000;
 }
 
@@ -96,19 +96,19 @@
   justify-content: space-between;
   margin-bottom: 0.75rem;
   padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border-color, #e0e0e0);
+  border-bottom: 1px solid var(--el-border);
 }
 
 .details-header h4 {
   margin: 0;
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--text-primary, #111);
+  color: var(--el-text-strong);
 }
 
 .refresh-button {
   padding: 0.25rem 0.5rem;
-  border: 1px solid var(--border-color, #e0e0e0);
+  border: 1px solid var(--el-border);
   border-radius: 0.25rem;
   background: transparent;
   cursor: pointer;
@@ -116,7 +116,7 @@
 }
 
 .refresh-button:hover:not(:disabled) {
-  background: var(--bg-hover, #f5f5f5);
+  background: var(--el-surface-hover);
 }
 
 .refresh-button:disabled {
@@ -152,7 +152,7 @@
   gap: 0.5rem;
   padding: 0.5rem;
   border-radius: 0.25rem;
-  background: var(--bg-muted, #f9f9f9);
+  background: var(--el-surface-2);
 }
 
 .check-icon {
@@ -167,23 +167,23 @@
 }
 
 .check-item.status-healthy .check-icon {
-  background: var(--color-success-bg, #dcfce7);
-  color: var(--color-success, #22c55e);
+  background: var(--el-success-soft);
+  color: var(--el-success);
 }
 
 .check-item.status-degraded .check-icon {
-  background: var(--color-warning-bg, #fef9c3);
-  color: var(--color-warning, #ca8a04);
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
 }
 
 .check-item.status-unhealthy .check-icon {
-  background: var(--color-error-bg, #fee2e2);
-  color: var(--color-error, #ef4444);
+  background: var(--el-error-soft);
+  color: var(--el-error);
 }
 
 .check-item.status-unknown .check-icon {
-  background: var(--bg-muted, #e5e5e5);
-  color: var(--text-muted, #525252);
+  background: var(--el-surface-2);
+  color: var(--el-text-muted);
 }
 
 .check-info {
@@ -196,12 +196,12 @@
 
 .check-label {
   font-weight: 500;
-  color: var(--text-primary, #111);
+  color: var(--el-text-strong);
 }
 
 .check-message {
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -209,7 +209,7 @@
 
 .check-duration {
   font-size: 0.75rem;
-  color: var(--text-muted, #525252);
+  color: var(--el-text-muted);
   flex-shrink: 0;
 }
 
@@ -217,10 +217,10 @@
 .details-footer {
   margin-top: 0.75rem;
   padding-top: 0.5rem;
-  border-top: 1px solid var(--border-color, #e0e0e0);
+  border-top: 1px solid var(--el-border);
 }
 
 .last-checked {
   font-size: 0.75rem;
-  color: var(--text-muted, #525252);
+  color: var(--el-text-muted);
 }

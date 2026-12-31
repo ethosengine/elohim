@@ -1,4 +1,4 @@
-import { Component, computed, input, output } from '@angular/core';
+import { Component, computed, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
 
@@ -17,6 +17,7 @@ import { parseWorkStoryMeta, type WorkStoryMeta } from '../../models/work-story.
 @Component({
   selector: 'app-story-card',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <div
       class="story-card priority-{{ meta().priority }}"
@@ -43,14 +44,21 @@ import { parseWorkStoryMeta, type WorkStoryMeta } from '../../models/work-story.
       <!-- Protocol badges -->
       <div class="badges">
         @if (hasAttestationGates()) {
-          <span class="badge badge--attestation" data-testid="badge-attestation">🎓 attested</span>
+          <span class="badge badge--attestation" data-testid="badge-attestation">
+            <elohim-icon name="recognition"></elohim-icon>
+            attested
+          </span>
         }
         @if (isOnExchange()) {
-          <span class="badge badge--exchange" data-testid="badge-exchange">⚖ exchange</span>
+          <span class="badge badge--exchange" data-testid="badge-exchange">
+            <elohim-icon name="exchange"></elohim-icon>
+            exchange
+          </span>
         }
         @if (hasCadence()) {
           <span class="badge badge--cadence" data-testid="badge-cadence">
-            🔄 {{ meta().cadence?.interval }}
+            <elohim-icon name="autorenew"></elohim-icon>
+            {{ meta().cadence?.interval }}
           </span>
         }
       </div>

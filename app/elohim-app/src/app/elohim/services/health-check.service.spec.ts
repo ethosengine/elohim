@@ -216,7 +216,7 @@ describe('HealthCheckService', () => {
 
       // Quick status output depends on current state
       expect(quickStatus1).toBeTruthy();
-      expect(['●', '◐', '○', '?']).toContain(quickStatus1.icon);
+      expect(['check_circle', 'warning', 'error', 'pending']).toContain(quickStatus1.icon);
       expect(['green', 'yellow', 'red', 'gray']).toContain(quickStatus1.color);
     });
   });

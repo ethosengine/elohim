@@ -212,7 +212,7 @@ const OUTCOME_OPTIONS = [
       border: none;
       border-radius: 4px;
       background: var(--primary, #409eff);
-      color: #fff;
+      color: var(--el-on-action);
       font-size: 0.875rem;
       font-weight: 500;
       cursor: pointer;

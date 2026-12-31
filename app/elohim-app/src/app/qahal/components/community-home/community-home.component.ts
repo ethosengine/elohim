@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
 /**
@@ -17,11 +17,12 @@ import { RouterModule } from '@angular/router';
 @Component({
   selector: 'app-community-home',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   template: `
     <div class="community-home">
       <div class="hero">
-        <div class="icon">👥</div>
+        <div class="icon"><elohim-icon name="community"></elohim-icon></div>
         <h1>Community</h1>
         <p class="subtitle">Community & Governance</p>
       </div>
@@ -35,33 +36,39 @@ import { RouterModule } from '@angular/router';
 
       <div class="features">
         <div class="feature-card">
-          <div class="feature-icon">🤝</div>
+          <div class="feature-icon"><elohim-icon name="care"></elohim-icon></div>
           <h3>Graduated Intimacy</h3>
           <p>Consent-based relationships from recognition to intimate trust</p>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon">⚖️</div>
+          <div class="feature-icon"><elohim-icon name="governance"></elohim-icon></div>
           <h3>Governance</h3>
           <p>Loomio-style deliberation with Polis-inspired sensemaking</p>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon">🌍</div>
+          <div class="feature-icon"><elohim-icon name="place"></elohim-icon></div>
           <h3>Place-Based Community</h3>
           <p>Bioregional coordination with constitutional ecological limits</p>
         </div>
 
         <div class="feature-card">
-          <div class="feature-icon">💬</div>
+          <div class="feature-icon"><elohim-icon name="hub"></elohim-icon></div>
           <h3>Affinity Circles</h3>
           <p>Visual representation of your community connections</p>
         </div>
       </div>
 
       <div class="navigation">
-        <a [attr.href]="lamadHref" class="nav-link">📚 Explore Lamad (Content)</a>
-        <a routerLink="/shefa" class="nav-link secondary">✨ View Shefa (Economy)</a>
+        <a [attr.href]="lamadHref" class="nav-link">
+          <elohim-icon name="learning"></elohim-icon>
+          Explore Lamad (Content)
+        </a>
+        <a routerLink="/shefa" class="nav-link secondary">
+          <elohim-icon name="provision"></elohim-icon>
+          View Shefa (Economy)
+        </a>
       </div>
     </div>
   `,
@@ -165,7 +172,7 @@ import { RouterModule } from '@angular/router';
         display: inline-block;
         padding: 0.75rem 1.5rem;
         background: var(--primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
         text-decoration: none;
         border-radius: 8px;
         font-weight: 500;

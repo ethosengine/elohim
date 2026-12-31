@@ -15,6 +15,7 @@ import {
   claimsFromDeclaration,
   type BundleRouteContext,
 } from '@elohim/service';
+import { resolveDoorwayUrl } from '@elohim/service/angular/services/runtime-doorway';
 import { LAMAD_ROUTE_CLAIMS } from './generated/route-claims';
 import {
   AGENT_CONTEXT,
@@ -75,23 +76,6 @@ import { EconomicEventsApiService } from '@app/shefa/services/economic-events-ap
 import { ELOHIM_CLIENT as LOCAL_ELOHIM_CLIENT } from '@app/elohim/providers/elohim-client.provider';
 
 /**
- * Resolve the doorway URL at runtime.
- *
- * The lamad SPA is served as a projected /apps/{slug}/ bundle from doorway —
- * meaning window.location.origin IS the doorway. Using it keeps all API calls
- * co-origin with the serving instance (alpha or prod) without baking a hostname.
- *
- * In local dev (hostname === 'localhost') the Angular dev-server proxy forwards
- * /api, /db, /blob to doorway at the configured port — honour the environment URL.
- */
-function resolveDoorwayUrl(configured: string | undefined): string {
-  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost') {
-    return window.location.origin;
-  }
-  return configured ?? 'http://localhost:8888';
-}
-
-/**
  * Lamad bundle application config.
  *
  * B18d: Provides HTTP client and router (wired to LAMAD_ROUTES via app.routes.ts).
@@ -113,7 +97,7 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes),
     provideHttpClient(withXhr()),
     // ELOHIM_ENV — maps lamad-local environment to the @elohim/service token contract.
-    // doorwayUrl uses the same origin-aware resolution as the ElohimClient below.
+    // doorwayUrl uses the same origin-first resolution as the ElohimClient below.
     {
       provide: ELOHIM_ENV,
       useValue: {

@@ -1,18 +1,11 @@
-/* Lamad bundle styles (B18).
+/* Lamad bundle styles.
  *
- * Layer imports — order matters and each layer has ONE home:
+ * Layer imports. Each layer has ONE home, and this bundle defines no token of its own:
  *   base   : universal reset + a11y floor (without it the UA's default
  *            body{margin:8px} frames the whole viewport)
- *   tokens : --lamad-* palette, color-scheme, :root[data-theme] reactivity
- *            (the html-rooted theme authority — ThemeStore dual-writes
- *            documentElement + body)
- *   binding: chrome @cssprop -> palette mapping (interim home; migrates
- *            wholesale to graphos-tokens)
- * Never define or duplicate tokens here. Source of truth: operational
- * styling, no substrate state (omnibar spec §2; theme-authority spec §3.5).
+ *   tokens : the graphos token artifact, which elohim-app, Storybook and the element
+ *            contrast tests also load by this one entry. A .css import is plain CSS to Sass:
+ *            it goes to the top of the output, and the bundler follows it.
  */
 @use '../../elohim-elements/elohim-core/base';
-@use '../../elohim-elements/elohim-core/tokens';
-
-/* Binding layer — separate concern, separate file. */
-@use './chrome-binding';
+@import '../../elohim-library/projects/graphos/tokens/index.css';

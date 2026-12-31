@@ -23,6 +23,7 @@ describe('RegisterComponent (portal redirector)', () => {
   let mockOAuthProvider: {
     initiateRegistration: ReturnType<typeof vi.fn>;
     storeReturnUrl: ReturnType<typeof vi.fn>;
+    hasUnfinishedFlow: ReturnType<typeof vi.fn>;
   };
   let mockDoorwayRegistry: { selectedUrl: ReturnType<typeof signal<string | null>> };
   let mockActivatedRoute: { queryParams: ReturnType<typeof of> };
@@ -38,6 +39,7 @@ describe('RegisterComponent (portal redirector)', () => {
     mockOAuthProvider = {
       initiateRegistration: vi.fn(),
       storeReturnUrl: vi.fn(),
+      hasUnfinishedFlow: vi.fn().mockReturnValue(false),
     };
     mockDoorwayRegistry = { selectedUrl: signal<string | null>('https://alpha.elohim.host') };
     mockActivatedRoute = { queryParams: of({}) };
@@ -90,25 +92,39 @@ describe('RegisterComponent (portal redirector)', () => {
     );
   });
 
-  it('falls back to doorway discovery when no doorway has proved itself', () => {
+  it('asks which doorway first, still meaning to create an account and come back', () => {
     mockDoorwayRegistry.selectedUrl = signal<string | null>(null);
+    mockActivatedRoute.queryParams = of({ returnUrl: '/lamad/path/abc?chapter=1' });
 
     fixture = build();
 
     expect(mockOAuthProvider.initiateRegistration).not.toHaveBeenCalled();
     expect(router.navigate).toHaveBeenCalledWith(['/identity/login'], {
-      queryParams: { returnUrl: '/' },
+      queryParams: { create: 1, returnUrl: '/lamad/path/abc?chapter=1' },
+      replaceUrl: true,
     });
   });
 
-  it('says so, rather than failing silently, when the hand-off throws', () => {
+  it('does not push a person straight back to a doorway they just left', () => {
+    mockOAuthProvider.hasUnfinishedFlow.mockReturnValue(true);
+
+    fixture = build();
+
+    expect(mockOAuthProvider.initiateRegistration).not.toHaveBeenCalled();
+    expect(router.navigate).toHaveBeenCalled();
+  });
+
+  it('says so, with a next step, when the person cannot be sent to the doorway', () => {
     mockOAuthProvider.initiateRegistration.mockImplementation(() => {
       throw new Error('sessionStorage unavailable');
     });
 
     fixture = build();
+    const el = fixture.nativeElement as HTMLElement;
 
-    expect(fixture.componentInstance.message()).toContain('sessionStorage unavailable');
+    expect(el.textContent).toContain('could not send you');
+    expect(el.textContent).not.toContain('sessionStorage');
+    expect(el.querySelector('a[href^="/identity/login"]')).not.toBeNull();
   });
 
   it('renders no form, no password field, and no submit control', () => {

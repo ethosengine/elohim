@@ -8,6 +8,7 @@ import {
   inject,
   HostListener,
   Inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 
@@ -104,6 +105,7 @@ const NAV_FAILED_MSG = 'Navigation failed:';
 @Component({
   selector: 'app-path-navigator',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
     CommonModule,
     RouterModule,

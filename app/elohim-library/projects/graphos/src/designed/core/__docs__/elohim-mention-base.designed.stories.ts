@@ -1,23 +1,15 @@
 /**
  * Library B designed story — elohim-mention-base
  *
- * Binds the Elohim brand tokens to `<elohim-mention-base>` via story-decorator
- * overrides. The primitive itself is NEVER modified — binding happens above via
- * `--elohim-mention-*` CSS custom properties mapped to `--el-*` brand tokens.
+ * `<elohim-mention-base>` in the Elohim brand. The primitive itself is never modified.
  *
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — elohim-mention-base takes `epr`, `label`, and `pillar` attributes.
  *      No ts-rs view dependency (metadata is display-only at this layer).
  *   2. Manifest vocabulary — `pillar` values match the protocol pillar names:
  *      lamad, imagodei, qahal, shefa, elohim.
- *   3. Brand tokens — `--el-*` palette from design spec §14 declared inline.
- *
- * Binding canvas:
- *   --elohim-mention-bg           → --el-cream (light) / --el-night-alt (dark)
- *   --elohim-mention-fg           → --el-stone (light) / --el-starlight (dark)
- *   --elohim-mention-border       → --el-stone at 25% (light) / --el-starlight at 20% (dark)
- *   --elohim-mention-fallback-dot → --el-amber (warm indicator that resolution is pending)
- *   --elohim-mention-radius       → 999px (pill shape — per brand spec)
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Protocol vocabulary:
  *   EPR refs use the protocol's pillar namespaces: epr:lamad-*, epr:imagodei-*,
@@ -32,67 +24,16 @@ import { html } from 'lit';
 import 'elohim-core/register';
 
 // ---------------------------------------------------------------------------
-// Brand token declaration
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
-/** Light mode — warm earth chip on Linen */
-const MENTION_TOKENS_LIGHT = `
-  --elohim-mention-bg:           color-mix(in oklch, var(--el-stone) 8%, var(--el-cream));
-  --elohim-mention-fg:           var(--el-stone);
-  --elohim-mention-border:       color-mix(in oklch, var(--el-stone) 25%, transparent);
-  --elohim-mention-fallback-dot: var(--el-amber);
-  --elohim-mention-radius:       999px;
-`;
-
-/** Dark mode — constellation chip on Indigo Night */
-const MENTION_TOKENS_DARK = `
-  --elohim-mention-bg:           color-mix(in oklch, var(--el-starlight) 8%, var(--el-night-alt));
-  --elohim-mention-fg:           var(--el-starlight);
-  --elohim-mention-border:       color-mix(in oklch, var(--el-starlight) 20%, transparent);
-  --elohim-mention-fallback-dot: var(--el-amber);
-  --elohim-mention-radius:       999px;
-`;
-
-// ---------------------------------------------------------------------------
 // Decorator factories
 // ---------------------------------------------------------------------------
 
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
-        ${MENTION_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
       "
     >
@@ -104,11 +45,10 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
-        ${MENTION_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night-alt);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
       "
     >
@@ -170,7 +110,7 @@ export const LamadTeacher: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -204,7 +144,7 @@ export const ShefaHousehold: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -244,7 +184,7 @@ export const QahalElder: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -278,7 +218,7 @@ export const RecoveryWitness: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -312,7 +252,7 @@ export const UnresolvedEprOnly: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -398,11 +338,10 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${MENTION_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
         "
       >
@@ -416,7 +355,7 @@ export const Hebrew: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 1.75;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -454,7 +393,7 @@ export const InlineInProse: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 640px;
       "
     >

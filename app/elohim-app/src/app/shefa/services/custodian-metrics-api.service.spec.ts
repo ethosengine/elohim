@@ -182,9 +182,11 @@ describe('CustodianMetricsApiService', () => {
     expect(await promise).toEqual([stubAlert]);
   });
 
-  it('getRecommendations calls GET /api/v1/custodians/metrics/recommendations', async () => {
-    const promise = service.getRecommendations();
-    const req = httpMock.expectOne('/api/v1/custodians/metrics/recommendations');
+  it('getRecommendations asks about one custodian, and nothing when none is named', async () => {
+    expect(await service.getRecommendations()).toEqual([]);
+
+    const promise = service.getRecommendations('custodian-1');
+    const req = httpMock.expectOne('/api/v1/custodians/metrics/custodian-1/recommendations');
     expect(req.request.method).toBe('GET');
     req.flush([stubRecommendation]);
     expect(await promise).toEqual([stubRecommendation]);

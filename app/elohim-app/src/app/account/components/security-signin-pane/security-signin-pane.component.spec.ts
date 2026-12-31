@@ -165,7 +165,7 @@ describe('SecuritySigninPaneComponent', () => {
 
       const btn = (fixture.nativeElement as HTMLElement).querySelector(REDIRECT_TESTID);
       expect(btn).toBeTruthy();
-      expect(btn?.textContent?.trim()).toBe('Manage from your steward →');
+      expect(btn?.textContent?.trim()).toBe('Manage from your steward');
     });
 
     it('does NOT render the redirect button when isSteward is false', () => {

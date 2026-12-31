@@ -1,9 +1,8 @@
-import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { Observable, of, shareReplay, map, catchError } from 'rxjs';
+import { Observable, of } from 'rxjs';
 
 import { environment } from '../../environments/environment';
 
@@ -14,39 +13,19 @@ export interface AppConfig {
   readonly gitHash: string;
 }
 
-const DEFAULT_PROD_CONFIG: AppConfig = {
-  logLevel: 'error',
-  environment: 'production',
-  gitHash: environment.gitHash,
-} as const;
-
+/**
+ * The build's own settings. Each build compiles its `environment.<name>.ts`, so
+ * the answer is already in the page and nothing is requested for it.
+ */
 @Injectable({
   providedIn: 'root',
 })
 export class ConfigService {
-  private readonly http = inject(HttpClient);
-
-  readonly config$: Observable<AppConfig> = this.createConfigStream();
-
-  private createConfigStream(): Observable<AppConfig> {
-    if (!environment.production) {
-      return of(this.getDevConfig());
-    }
-
-    return this.http.get<Partial<AppConfig>>('/assets/config.json').pipe(
-      map(config => ({ ...DEFAULT_PROD_CONFIG, ...(config ?? {}) })),
-      catchError(() => of(DEFAULT_PROD_CONFIG)),
-      shareReplay(1)
-    );
-  }
-
-  private getDevConfig(): AppConfig {
-    return {
-      logLevel: environment.logLevel || 'debug',
-      environment: environment.environment || 'development',
-      gitHash: environment.gitHash,
-    };
-  }
+  readonly config$: Observable<AppConfig> = of({
+    logLevel: environment.logLevel || (environment.production ? 'error' : 'debug'),
+    environment: environment.environment || (environment.production ? 'production' : 'development'),
+    gitHash: environment.gitHash,
+  });
 
   getConfig(): Observable<AppConfig> {
     return this.config$;

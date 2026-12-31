@@ -15,7 +15,15 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  OnDestroy,
+  inject,
+  signal,
+  computed,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { RouterModule } from '@angular/router';
 
 // @coverage: 96.6% (2026-02-24)
@@ -44,6 +52,7 @@ interface RestrictionItem {
 @Component({
   selector: 'app-capabilities-dashboard',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './capabilities-dashboard.component.html',
   styleUrls: ['./capabilities-dashboard.component.css'],

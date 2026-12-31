@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
-import { AgentService } from '@app/elohim/services/agent.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
 import { environment } from '../../../../environments/environment';
 
@@ -23,7 +23,7 @@ describe('PeerTopologyComponent', () => {
       providers: [
         provideHttpClient(),
         provideHttpClientTesting(),
-        { provide: AgentService, useValue: { getCurrentAgentId: () => 'agent_M' } },
+        { provide: SignedInPersonService, useValue: { require: () => ({ humanId: 'agent_M' }) } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(PeerTopologyComponent);

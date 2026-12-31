@@ -13,7 +13,7 @@ import { vi, describe, it, expect, beforeEach } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { RouterModule } from '@angular/router';
 
-import { of } from 'rxjs';
+import { NEVER, of } from 'rxjs';
 
 import { EprRelationshipCardComponent } from './epr-relationship-card.component';
 import { EPR_RESOLUTION_PROVIDER } from '../../providers/epr-resolution.provider';
@@ -232,15 +232,16 @@ describe('EprRelationshipCardComponent', () => {
     expect(title).toContain('Survives 2 failure(s)');
   });
 
-  // ── Glyph regression guard ────────────────────────────────────────────────
+  // ── Resilience icon ───────────────────────────────────────────────────────
 
-  it('keeps ● glyph semantics for stewardCount >= 3', () => {
-    const el = query(fixture, 'epr-rel-card-resilience');
-    // Fixture stewardCount is 3 → solid glyph.
-    expect(el!.textContent).toContain('●');
+  const resilienceIcon = () =>
+    query(fixture, 'epr-rel-card-resilience')!.querySelector('elohim-icon')!.getAttribute('name');
+
+  it('shows well held when three or more steward it', () => {
+    expect(resilienceIcon()).toBe('radio_button_checked');
   });
 
-  it('renders ◐ glyph for 1 <= stewardCount < 3', async () => {
+  it('shows partly held when one or two steward it', async () => {
     mockResilience.getContentResilience.mockReturnValue(
       of({
         ...resilienceView,
@@ -250,11 +251,10 @@ describe('EprRelationshipCardComponent', () => {
 
     await apply({ type: 'PREREQUISITE', target: 'systems-thinking' });
 
-    const el = query(fixture, 'epr-rel-card-resilience');
-    expect(el!.textContent).toContain('◐');
+    expect(resilienceIcon()).toBe('radio_button_partial');
   });
 
-  it('renders ○ glyph for stewardCount === 0', async () => {
+  it('shows not held when nobody stewards it', async () => {
     mockResilience.getContentResilience.mockReturnValue(
       of({
         ...resilienceView,
@@ -264,8 +264,7 @@ describe('EprRelationshipCardComponent', () => {
 
     await apply({ type: 'PREREQUISITE', target: 'systems-thinking' });
 
-    const el = query(fixture, 'epr-rel-card-resilience');
-    expect(el!.textContent).toContain('○');
+    expect(resilienceIcon()).toBe('radio_button_unchecked');
   });
 
   // ── Routing ───────────────────────────────────────────────────────────────
@@ -295,14 +294,38 @@ describe('EprRelationshipCardComponent', () => {
 
   // ── Fallback ──────────────────────────────────────────────────────────────
 
-  it('falls back to target id when the head does not resolve', async () => {
-    mockResolution.resolveHead.mockResolvedValue({ state: 'missing' });
+  it.each([
+    ['missing', 'Not here yet'],
+    ['forbidden', 'Not shared with you'],
+    ['error', 'Could not load this one'],
+  ])('says so in words when the head is %s, and the link still works', async (state, words) => {
+    mockResolution.resolveHead.mockResolvedValue({ state });
     mockResilience.getContentResilience.mockReturnValue(of(null));
 
     await apply({ type: 'REFERENCES', target: 'unknown-content' });
 
-    const el = query(fixture, 'epr-rel-card-title');
-    expect(el).toBeTruthy();
-    expect(el!.textContent).toContain('unknown-content');
+    expect(query(fixture, 'epr-rel-card-title')!.textContent!.trim()).toBe(words);
+    expect(query(fixture, 'epr-relationship-card')!.getAttribute('href')).toBe(
+      '/epr/unknown-content'
+    );
+  });
+
+  // ── Arrival order ─────────────────────────────────────────────────────────
+
+  it('paints the title when the record arrives, without waiting for resilience', async () => {
+    mockResilience.getContentResilience.mockReturnValue(NEVER);
+
+    await apply({ type: 'PREREQUISITE', target: 'some-slug' });
+
+    expect(query(fixture, 'epr-rel-card-title')!.textContent!.trim()).toBe('Systems Thinking');
+  });
+
+  it('never shows the record id while the record is on its way', async () => {
+    mockResolution.resolveHead.mockReturnValue(new Promise(() => undefined));
+
+    await apply({ type: 'PREREQUISITE', target: 'some-slug' });
+
+    expect(fixture.nativeElement.textContent).not.toContain('some-slug');
+    expect(query(fixture, 'epr-rel-card-title')!.textContent).toContain('Loading');
   });
 });

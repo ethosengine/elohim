@@ -17,9 +17,9 @@
   flex-direction: column;
   gap: 1.5rem;
   padding: 1.5rem;
-  background: var(--surface-color, #fff);
+  background: var(--el-surface);
   border-radius: 12px;
-  border: 1px solid var(--border-color, #e0e0e0);
+  border: 1px solid var(--el-border);
 }
 
 .proposal-vote.compact {
@@ -44,42 +44,40 @@
   border-radius: 12px;
   font-size: 0.75rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .proposal-type-badge.constitutional {
-  background: rgb(156 39 176 / 15%);
-  color: #7b1fa2;
+  background: var(--el-rest-soft);
+  color: var(--el-rest);
 }
 
 .proposal-type-badge.policy {
-  background: rgb(33 150 243 / 15%);
-  color: #1976d2;
+  background: var(--el-info-soft);
+  color: var(--el-info);
 }
 
 .proposal-type-badge.operational {
-  background: rgb(76 175 80 / 15%);
-  color: #388e3c;
+  background: var(--el-success-soft);
+  color: var(--el-success);
 }
 
 .proposal-type-badge.resource {
-  background: rgb(255 152 0 / 15%);
-  color: #f57c00;
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
 }
 
 .proposal-title {
   margin: 0;
   font-size: 1.25rem;
   font-weight: 600;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
   line-height: 1.4;
 }
 
 .proposal-description {
   margin: 0;
   font-size: 0.9rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   line-height: 1.5;
 }
 
@@ -98,24 +96,24 @@
 }
 
 .sla-timer.on-track {
-  background: rgb(76 175 80 / 10%);
-  color: #2e7d32;
+  background: var(--el-success-soft);
+  color: var(--el-success);
 }
 
 .sla-timer.warning {
-  background: rgb(255 152 0 / 10%);
-  color: #e65100;
+  background: var(--el-caution-soft);
+  color: var(--el-caution);
 }
 
 .sla-timer.critical {
-  background: rgb(244 67 54 / 10%);
-  color: #c62828;
+  background: var(--el-error-soft);
+  color: var(--el-error);
   animation: pulse-critical 2s ease-in-out infinite;
 }
 
 .sla-timer.breached {
-  background: rgb(244 67 54 / 20%);
-  color: #000000; /* Black text for maximum contrast on light pink background */
+  background: var(--el-error);
+  color: var(--el-on-action); /* Black text for maximum contrast on light pink background */
 }
 
 @keyframes pulse-critical {
@@ -134,19 +132,19 @@
 }
 
 .sla-label {
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .sla-time {
   font-weight: 600;
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--el-font-mono);
 }
 
 .sla-status-badge {
   margin-left: auto;
   padding: 0.25rem 0.5rem;
-  background: #c62828;
-  color: white;
+  background: var(--el-error);
+  color: var(--el-on-action);
   border-radius: 4px;
   font-size: 0.75rem;
   font-weight: 600;
@@ -161,7 +159,7 @@
   align-items: center;
   gap: 2rem;
   padding: 1rem;
-  background: var(--surface-secondary, #f5f5f5);
+  background: var(--el-surface-2);
   border-radius: 12px;
 }
 
@@ -181,7 +179,7 @@
 
   --rotation: 0deg;
   --percentage: 0;
-  --color: #ccc;
+  --color: var(--el-border-control);
 
   background: conic-gradient(
     from var(--rotation),
@@ -205,26 +203,24 @@
   width: 70px;
   height: 70px;
   border-radius: 50%;
-  background: var(--surface-color, #fff);
+  background: var(--el-surface);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .vote-count {
   font-size: 1.5rem;
   font-weight: 700;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
   line-height: 1;
 }
 
 .vote-label {
   font-size: 0.7rem;
-  color: var(--text-secondary, #666);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--el-text);
 }
 
 .vote-legend {
@@ -239,12 +235,7 @@
   align-items: center;
   gap: 0.5rem;
   font-size: 0.875rem;
-  opacity: 50%;
   transition: opacity 0.2s ease;
-}
-
-.legend-item.has-votes {
-  opacity: 100%;
 }
 
 .legend-dot {
@@ -256,17 +247,17 @@
 
 .legend-label {
   flex: 1;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
 }
 
 .legend-count {
   font-weight: 600;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  color: var(--text-primary, #1a1a1a);
+  font-family: var(--el-font-mono);
+  color: var(--el-text-strong);
 }
 
 .legend-percent {
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   font-size: 0.8rem;
 }
 
@@ -277,13 +268,13 @@
 .no-votes {
   padding: 2rem;
   text-align: center;
-  background: var(--surface-secondary, #f5f5f5);
+  background: var(--el-surface-2);
   border-radius: 12px;
 }
 
 .no-votes p {
   margin: 0;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   font-size: 0.9rem;
 }
 
@@ -305,35 +296,35 @@
 }
 
 .quorum-label {
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .quorum-status {
   font-weight: 500;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .quorum-status.met {
-  color: #27ae60;
+  color: var(--el-success);
   font-weight: 600;
 }
 
 .quorum-bar {
   height: 8px;
-  background: var(--surface-secondary, #e0e0e0);
+  background: var(--el-surface-2);
   border-radius: 4px;
   overflow: hidden;
 }
 
 .quorum-fill {
   height: 100%;
-  background: linear-gradient(90deg, #3498db, #2980b9);
+  background: var(--el-info);
   border-radius: 4px;
   transition: width 0.5s ease-out;
 }
 
 .quorum-fill.complete {
-  background: linear-gradient(90deg, #27ae60, #219a52);
+  background: var(--el-success);
 }
 
 /* ===========================================================================
@@ -350,7 +341,7 @@
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
 }
 
 .position-buttons {
@@ -371,13 +362,13 @@
   align-items: center;
   gap: 0.25rem;
   padding: 1rem 0.5rem;
-  background: var(--surface-color, #fff);
-  border: 2px solid var(--border-color, #e0e0e0);
+  background: var(--el-surface);
+  border: 2px solid var(--el-border);
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.2s ease;
 
-  --position-color: #999;
+  --position-color: var(--el-border-control);
 }
 
 .position-btn:hover {
@@ -394,7 +385,7 @@
 .position-btn.selected {
   border-color: var(--position-color);
   background: color-mix(in srgb, var(--position-color) 10%, transparent);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--position-color) 30%, transparent);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .position-icon {
@@ -404,22 +395,20 @@
 .position-label {
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
 }
 
 .position-description {
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   text-align: center;
   line-height: 1.3;
 }
 
 .reasoning-required {
   font-size: 0.65rem;
-  color: #e74c3c;
+  color: var(--el-error);
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
   margin-top: 0.25rem;
 }
 
@@ -432,13 +421,13 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 1rem;
-  background: var(--surface-secondary, #f5f5f5);
+  background: var(--el-surface-2);
   border-radius: 8px;
 }
 
 .current-vote-label {
   font-size: 0.875rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .current-vote-badge {
@@ -449,7 +438,7 @@
   border-radius: 16px;
   font-size: 0.875rem;
   font-weight: 500;
-  color: white;
+  color: var(--el-on-action);
 }
 
 /* ===========================================================================
@@ -465,14 +454,14 @@
 .reasoning-label {
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--text-primary, #1a1a1a);
+  color: var(--el-text-strong);
   display: flex;
   align-items: center;
   gap: 0.25rem;
 }
 
 .reasoning-label .required {
-  color: #e74c3c;
+  color: var(--el-error);
   font-weight: 600;
 }
 
@@ -481,10 +470,10 @@
   padding: 0.75rem;
   font-family: inherit;
   font-size: 0.9rem;
-  border: 1px solid var(--border-color, #e0e0e0);
+  border: 1px solid var(--el-border-control);
   border-radius: 8px;
-  background: var(--surface-color, #fff);
-  color: var(--text-primary, #1a1a1a);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
   resize: vertical;
   transition:
     border-color 0.2s ease,
@@ -493,22 +482,22 @@
 
 .reasoning-textarea:focus {
   outline: none;
-  border-color: #3498db;
-  box-shadow: 0 0 0 3px rgb(52 152 219 / 15%);
+  border-color: var(--el-action);
+  box-shadow: 0 0 0 3px var(--el-action-line);
 }
 
 .reasoning-textarea.error {
-  border-color: #e74c3c;
+  border-color: var(--el-error);
 }
 
 .reasoning-textarea.error:focus {
-  box-shadow: 0 0 0 3px rgb(231 76 60 / 15%);
+  box-shadow: 0 0 0 3px var(--el-error-line);
 }
 
 .reasoning-hint {
   margin: 0;
   font-size: 0.8rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   line-height: 1.4;
   font-style: italic;
 }
@@ -516,9 +505,9 @@
 .char-count {
   margin: 0;
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   text-align: right;
-  font-family: 'SF Mono', 'Fira Code', monospace;
+  font-family: var(--el-font-mono);
 }
 
 /* ===========================================================================
@@ -537,8 +526,8 @@
   padding: 0.875rem 1.5rem;
   font-size: 1rem;
   font-weight: 600;
-  color: white;
-  background: linear-gradient(135deg, #3498db, #2980b9);
+  color: var(--el-on-action);
+  background: var(--el-action);
   border: none;
   border-radius: 8px;
   cursor: pointer;
@@ -546,9 +535,9 @@
 }
 
 .submit-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #2980b9, #1f6aa5);
+  background: var(--el-action-hover);
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgb(52 152 219 / 30%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .submit-btn:active:not(:disabled) {
@@ -563,39 +552,13 @@
 .changeable-note {
   margin: 0;
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   font-style: italic;
 }
 
 /* ===========================================================================
    Dark Mode Support
    =========================================================================== */
-
-@media (prefers-color-scheme: dark) {
-  .proposal-vote {
-    --surface-color: #1a1a1a;
-    --surface-secondary: #2a2a2a;
-    --border-color: #3a3a3a;
-    --text-primary: #f0f0f0;
-    --text-secondary: #999;
-  }
-
-  .proposal-type-badge.constitutional {
-    background: rgb(156 39 176 / 25%);
-  }
-
-  .proposal-type-badge.policy {
-    background: rgb(33 150 243 / 25%);
-  }
-
-  .proposal-type-badge.operational {
-    background: rgb(76 175 80 / 25%);
-  }
-
-  .proposal-type-badge.resource {
-    background: rgb(255 152 0 / 25%);
-  }
-}
 
 /* ===========================================================================
    Compact Mode Adjustments

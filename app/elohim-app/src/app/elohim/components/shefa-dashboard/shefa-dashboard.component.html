@@ -3,12 +3,16 @@
   <!-- Header -->
   <div class="dashboard-header">
     <div class="header-left">
-      <h1>📊 Shefa Dashboard</h1>
+      <h1>
+        <elohim-icon name="amounts"></elohim-icon>
+        Shefa Dashboard
+      </h1>
       <p>Network Health & Custodian Metrics</p>
     </div>
     <div class="header-right">
       <button type="button" class="btn-refresh" (click)="refreshData()" title="Refresh data">
-        🔄 Refresh
+        <elohim-icon name="refresh"></elohim-icon>
+        Refresh
       </button>
     </div>
   </div>
@@ -71,7 +75,8 @@
       class="tab-button"
       data-testid="tab-network-health"
     >
-      🌐 Network Health
+      <elohim-icon name="monitor_heart"></elohim-icon>
+      Network Health
     </button>
     <button
       type="button"
@@ -79,7 +84,8 @@
       (click)="setActiveTab('overview')"
       class="tab-button"
     >
-      📈 Overview
+      <elohim-icon name="show_chart"></elohim-icon>
+      Overview
     </button>
     <button
       type="button"
@@ -87,7 +93,8 @@
       (click)="setActiveTab('custodians')"
       class="tab-button"
     >
-      🔗 Custodians ({{ totalCustodians() }})
+      <elohim-icon name="link"></elohim-icon>
+      Custodians ({{ totalCustodians() }})
     </button>
     <button
       type="button"
@@ -95,7 +102,8 @@
       (click)="setActiveTab('alerts')"
       class="tab-button"
     >
-      ⚠️ Alerts ({{ alerts().length }})
+      <elohim-icon name="warning"></elohim-icon>
+      Alerts ({{ alerts().length }})
     </button>
     <button
       type="button"
@@ -103,7 +111,8 @@
       (click)="setActiveTab('performance')"
       class="tab-button"
     >
-      📊 Performance
+      <elohim-icon name="amounts"></elohim-icon>
+      Performance
     </button>
   </div>
 
@@ -118,7 +127,10 @@
     <div class="performers-grid">
       <!-- Top by Health -->
       <div class="card performers-card">
-        <h3>🏆 Most Reliable</h3>
+        <h3>
+          <elohim-icon name="recognition"></elohim-icon>
+          Most Reliable
+        </h3>
         <div class="performers-list">
           <div *ngFor="let c of topByHealth()" class="performer-item">
             <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
@@ -134,7 +146,10 @@
 
       <!-- Top by Speed -->
       <div class="card performers-card">
-        <h3>⚡ Fastest</h3>
+        <h3>
+          <elohim-icon name="bolt"></elohim-icon>
+          Fastest
+        </h3>
         <div class="performers-list">
           <div *ngFor="let c of topBySpeed()" class="performer-item">
             <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
@@ -148,7 +163,10 @@
 
       <!-- Top by Reputation -->
       <div class="card performers-card">
-        <h3>⭐ Best Reputation</h3>
+        <h3>
+          <elohim-icon name="star"></elohim-icon>
+          Best Reputation
+        </h3>
         <div class="performers-list">
           <div *ngFor="let c of topByReputation()" class="performer-item">
             <div class="performer-name">{{ c.custodianId.slice(0, 12) }}...</div>
@@ -165,13 +183,17 @@
 
     <!-- Recommendations -->
     <div class="card recommendations-card" *ngIf="recommendations().length > 0">
-      <h3>💡 Recommendations</h3>
+      <h3>
+        <elohim-icon name="insight"></elohim-icon>
+        Recommendations
+      </h3>
       <div class="recommendations-list">
         <div *ngFor="let rec of recommendations().slice(0, 5)" class="recommendation-item">
           <div class="rec-category">{{ rec.category }}</div>
           <div class="rec-opportunity">{{ rec.opportunity }}</div>
           <div *ngIf="rec.potentialRevenue" class="rec-revenue">
-            💰 Potential: ${{ rec.potentialRevenue | number: '1.0-0' }}/month
+            <elohim-icon name="toll"></elohim-icon>
+            Potential: ${{ rec.potentialRevenue | number: '1.0-0' }}/month
           </div>
         </div>
       </div>
@@ -250,7 +272,10 @@
   <!-- Alerts Tab -->
   <div *ngIf="activeTab() === 'alerts'" class="tab-content">
     <div *ngIf="alerts().length === 0" class="no-alerts">
-      <p>✅ No alerts - network is healthy!</p>
+      <p>
+        <elohim-icon name="check_circle"></elohim-icon>
+        No alerts - network is healthy!
+      </p>
     </div>
 
     <div *ngIf="alerts().length > 0" class="alerts-list">
@@ -260,7 +285,9 @@
         [attr.data-severity]="alert.severity"
       >
         <div class="alert-header">
-          <span class="alert-icon">{{ getAlertIcon(alert.severity) }}</span>
+          <span class="alert-icon">
+            <elohim-icon [attr.name]="getAlertIcon(alert.severity)"></elohim-icon>
+          </span>
           <span class="alert-severity" [attr.data-severity]="alert.severity">
             {{ alert.severity | uppercase }}
           </span>
@@ -269,7 +296,10 @@
         <div class="alert-body">
           <div class="alert-custodian">{{ alert.custodianId.slice(0, 16) }}...</div>
           <div class="alert-message">{{ alert.message }}</div>
-          <div *ngIf="alert.suggestion" class="alert-suggestion">💡 {{ alert.suggestion }}</div>
+          <div *ngIf="alert.suggestion" class="alert-suggestion">
+            <elohim-icon name="insight"></elohim-icon>
+            {{ alert.suggestion }}
+          </div>
         </div>
       </div>
     </div>

@@ -26,6 +26,7 @@ import {
   TemplateRef,
   OnInit,
   ChangeDetectionStrategy,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 38.8% (2026-02-24)
@@ -73,6 +74,7 @@ export interface AlertData {
 @Component({
   selector: 'app-alert-banner',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './alert-banner.component.html',
   // OnPush-unsafe: setTimeout auto-dismiss mutation — see backlog-onpush-eager-debt-inventory
@@ -237,13 +239,13 @@ export class AlertBannerComponent implements OnInit {
    */
   getDefaultIcon(severity: AlertSeverity): string {
     const icons: Record<AlertSeverity, string> = {
-      success: '✓',
-      info: 'ℹ',
-      warning: '⚠',
-      error: '✕',
-      critical: '🚨',
+      success: 'check_circle',
+      info: 'info',
+      warning: 'warning',
+      error: 'error',
+      critical: 'report',
     };
-    return icons[severity] || 'ℹ';
+    return icons[severity] || 'info';
   }
 
   /**

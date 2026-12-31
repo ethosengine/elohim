@@ -21,8 +21,8 @@
  *      the doorway's request projection hands the host), as Library A uses.
  *   2. Manifest vocabulary — the two acts `device.enroll` / `device.bind-root`
  *      and the refusal codes are the doorway's own vocabulary.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14), bound at
- *      the story-decorator level only.
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Every `--elohim-device-consent-*` name bound below is declared as an
  * `@cssprop` on the element; every `--elohim-portal-*` / `--elohim-trust-*`
@@ -48,32 +48,6 @@ import type {
 // Brand token declaration — graphos design spec §14
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', ui-monospace, monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft: 0 2px 8px rgba(107, 97, 87, 0.08);
-`;
-
 // Portal shell — the same frame in both themes; only colors change. Spacing is
 // fluid so one binding serves the desktop window and a 360px phone: 48px side
 // margins on desktop down to the spec's 24px mobile floor.
@@ -81,41 +55,24 @@ const PORTAL_FRAME = `
   --elohim-portal-max-inline-size: 544px;
   --elohim-portal-padding:         clamp(24px, 7vh, 64px) clamp(24px, 5vw, 48px);
   --elohim-portal-panel-padding:   clamp(16px, 4.5vw, 40px);
-  --elohim-portal-panel-radius:    var(--el-radius-lg);
-  --elohim-portal-grid-gap:        var(--el-space-md);
-  --elohim-portal-footer-size:     0.875rem;
 `;
 
 const PORTAL_LIGHT = `
   ${PORTAL_FRAME}
-  --elohim-portal-bg:       var(--el-cream);
-  --elohim-portal-fg:       var(--el-night);
-  --elohim-portal-panel-bg: var(--el-linen);
 `;
 
 const PORTAL_DARK = `
   ${PORTAL_FRAME}
-  --elohim-portal-bg:       var(--el-night);
-  --elohim-portal-fg:       var(--el-starlight);
-  --elohim-portal-panel-bg: #162019;
 `;
 
 const TRUST_LIGHT = `
   --elohim-trust-bg:             transparent;
-  --elohim-trust-fg:             var(--el-stone);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
 
 const TRUST_DARK = `
-  --elohim-trust-bg:             rgba(232, 228, 217, 0.06);
-  --elohim-trust-fg:             var(--el-starlight);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-starlight) 6%, transparent);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
@@ -124,42 +81,19 @@ const TRUST_DARK = `
 // is a quiet outline. The key block and the code sit on a Harvest Gold wash —
 // the golden-hour element of the screen — and are the only monospaced things.
 const CARD_FRAME = `
-  --elohim-device-consent-gap:           var(--el-space-md);
-  --elohim-device-consent-radius:        var(--el-radius-md);
-  --elohim-device-consent-code-font:     var(--el-font-mono);
   --elohim-device-consent-code-size:     2.25rem;
 `;
 
 const CARD_LIGHT = `
   ${CARD_FRAME}
   --elohim-device-consent-muted-opacity: 0.74;
-  --elohim-device-consent-key-bg:        #F3E9D4;
-  --elohim-device-consent-code-bg:       #F3E9D4;
-  --elohim-device-consent-act-row-bg:    var(--el-cream);
-  --elohim-device-consent-act-row-border: 1px solid rgba(107, 97, 87, 0.2);
-  --elohim-device-consent-toggle-accent: var(--el-green-deep);
-  --elohim-device-consent-note-border:   3px solid var(--el-amber);
-  --elohim-device-consent-approve-bg:    var(--el-green-deep);
-  --elohim-device-consent-approve-fg:    var(--el-linen);
   --elohim-device-consent-decline-bg:    transparent;
-  --elohim-device-consent-decline-fg:    var(--el-stone);
-  --elohim-device-consent-focus-ring:    2px solid var(--el-green-deep);
 `;
 
 const CARD_DARK = `
   ${CARD_FRAME}
   --elohim-device-consent-muted-opacity: 0.74;
-  --elohim-device-consent-key-bg:        rgba(212, 160, 62, 0.11);
-  --elohim-device-consent-code-bg:       rgba(212, 160, 62, 0.11);
-  --elohim-device-consent-act-row-bg:    rgba(232, 228, 217, 0.04);
-  --elohim-device-consent-act-row-border: 1px solid rgba(232, 228, 217, 0.16);
-  --elohim-device-consent-toggle-accent: var(--el-green-light);
-  --elohim-device-consent-note-border:   3px solid var(--el-amber);
-  --elohim-device-consent-approve-bg:    var(--el-green-light);
-  --elohim-device-consent-approve-fg:    var(--el-night);
   --elohim-device-consent-decline-bg:    transparent;
-  --elohim-device-consent-decline-fg:    var(--el-starlight);
-  --elohim-device-consent-focus-ring:    2px solid var(--el-amber);
 `;
 
 /**
@@ -192,7 +126,7 @@ const SCENE_CSS = html`
     }
 
     .el-device-scene--dark elohim-imagodei-portal-shell::part(primary-region) {
-      box-shadow: 0 0 0 1px rgba(232, 228, 217, 0.06);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--el-starlight) 6%, transparent);
     }
   </style>
 `;
@@ -202,14 +136,14 @@ function lightDecorator(story: () => unknown) {
     ${SCENE_CSS}
     <div
       class="el-device-scene el-device-scene--light"
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_LIGHT}
         ${TRUST_LIGHT}
         ${CARD_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
-        color: var(--el-night);
+        background: var(--el-ground);
+        color: var(--el-text-strong);
         min-block-size: 100vh;
       "
     >
@@ -223,15 +157,14 @@ function darkDecorator(story: () => unknown) {
     ${SCENE_CSS}
     <div
       class="el-device-scene el-device-scene--dark"
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${PORTAL_DARK}
         ${TRUST_DARK}
         ${CARD_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
-        color: var(--el-starlight);
-        color-scheme: dark;
+        background: var(--el-ground);
+        color: var(--el-text);
         min-block-size: 100vh;
       "
     >
@@ -247,14 +180,14 @@ function hebrewDecorator(story: () => unknown) {
       dir="rtl"
       lang="he"
       class="el-device-scene el-device-scene--light"
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_LIGHT}
         ${TRUST_LIGHT}
         ${CARD_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
-        color: var(--el-night);
+        background: var(--el-ground);
+        color: var(--el-text-strong);
         min-block-size: 100vh;
       "
     >
@@ -429,7 +362,7 @@ does not allow, and the closing message). Vineyard fills the one primary action.
 and the code sit on a Harvest Gold wash in JetBrains Mono — the only monospaced things. Dark
 is constellation: Starlight on Deep Sky, New Growth for the primary action, Harvest Gold rule.
 
-Library B — primitives untouched; tokens bound by decorator, typography through declared parts.
+Library B — primitive untouched; tokens from projects/graphos/tokens, typography through declared parts.
         `.trim(),
       },
     },

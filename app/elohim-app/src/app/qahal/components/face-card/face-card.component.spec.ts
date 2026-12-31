@@ -54,14 +54,14 @@ describe('FaceCardComponent', () => {
       expect(color2).toBeTruthy();
     });
 
-    it('should return a valid hex color', () => {
+    it('takes every avatar ground from the palette, so it follows the theme', () => {
       const color = FaceCardComponent.computeColor('Matthew Dowell');
-      expect(color).toMatch(/^#[0-9a-f]{6}$/);
+      expect(color).toMatch(/^var\(--el-[\w-]+\)$/);
     });
 
     it('should handle empty string', () => {
       const color = FaceCardComponent.computeColor('');
-      expect(color).toMatch(/^#[0-9a-f]{6}$/);
+      expect(color).toMatch(/^var\(--el-[\w-]+\)$/);
     });
   });
 
@@ -78,7 +78,7 @@ describe('FaceCardComponent', () => {
       });
 
       expect(component.initials).toBe('AS');
-      expect(component.avatarColor).toMatch(/^#[0-9a-f]{6}$/);
+      expect(component.avatarColor).toMatch(/^var\(--el-[\w-]+\)$/);
     });
 
     it('should not recompute when other inputs change', () => {

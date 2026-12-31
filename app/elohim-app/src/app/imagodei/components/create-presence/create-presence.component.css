@@ -9,7 +9,6 @@
   display: flex;
   justify-content: center;
   padding: 2rem 1rem;
-  min-height: 100vh;
   background: var(--surface-ground, #fafafa);
 }
 
@@ -62,7 +61,7 @@
   width: 20px;
   height: 20px;
   background: var(--error-color, #dc2626);
-  color: white;
+  color: var(--el-on-action);
   border-radius: 50%;
   font-size: 0.75rem;
   font-weight: 700;
@@ -157,7 +156,7 @@
 }
 
 .identifier-icon {
-  font-size: 1rem;
+  --elohim-icon-size: 1rem;
   color: var(--primary-color, #2563eb);
 }
 
@@ -324,7 +323,7 @@
 
 .btn-primary {
   background: var(--primary-color, #2563eb);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .btn-primary:hover:not(:disabled) {

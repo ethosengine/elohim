@@ -1,0 +1,11 @@
+/* graphos tokens: everything a bundle needs, in order.
+ *
+ * Load this file and no other: @import '<path>/graphos/tokens/index.css'; in CSS and in Sass
+ * alike (never @use, which would leave the imports below pointing at the wrong folder).
+ * Both apps, Storybook and the element contrast tests do, so a file added here reaches all four.
+ */
+@import './palette.css';
+@import './aliases.css';
+@import './binding.css';
+@import './elements-state.css';
+@import './type.css';

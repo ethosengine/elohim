@@ -11,7 +11,16 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, inject } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 // @coverage: 23.5% (2026-02-24)
 
@@ -23,6 +32,7 @@ import { ComputeNeedsAssessment, NodeRecommendation } from '../../models/shefa-d
 @Component({
   selector: 'app-compute-needs',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './compute-needs.component.html',
   styleUrls: ['./compute-needs.component.scss'],
@@ -117,13 +127,13 @@ export class ComputeNeedsComponent implements OnInit, OnDestroy {
    */
   getGapIcon(resource: string): string {
     const icons: Record<string, string> = {
-      cpu: '🖥️',
-      memory: '💾',
-      storage: '📦',
-      bandwidth: '📡',
-      redundancy: '🔄',
+      cpu: 'developer_board',
+      memory: 'memory',
+      storage: 'hard_drive',
+      bandwidth: 'cell_tower',
+      redundancy: 'content_copy',
     };
-    return icons[resource] || '⚙️';
+    return icons[resource] || 'settings';
   }
 
   /**
@@ -132,11 +142,11 @@ export class ComputeNeedsComponent implements OnInit, OnDestroy {
   getSeverityIcon(severity: string): string {
     switch (severity) {
       case 'critical':
-        return '🚨';
+        return 'report';
       case 'moderate':
-        return '⚠️';
+        return 'warning';
       default:
-        return 'ℹ️';
+        return 'info';
     }
   }
 
@@ -145,13 +155,13 @@ export class ComputeNeedsComponent implements OnInit, OnDestroy {
    */
   getNodeIcon(type: string): string {
     const icons: Record<string, string> = {
-      holoport: '🖥️',
-      'holoport-plus': '🖥️✨',
-      'holoport-nano': '📦',
-      'self-hosted': '🏠',
-      cloud: '☁️',
+      holoport: 'dns',
+      'holoport-plus': 'dns',
+      'holoport-nano': 'router',
+      'self-hosted': 'household',
+      cloud: 'cloud',
     };
-    return icons[type] || '🖥️';
+    return icons[type] || 'dns';
   }
 
   /**

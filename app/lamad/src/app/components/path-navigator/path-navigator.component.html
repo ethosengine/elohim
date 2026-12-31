@@ -18,12 +18,8 @@
   <!-- PATH TOOLING: Lesson rail (sticky on desktop, off-canvas below 1024px) -->
   <aside class="path-sidebar">
     <div class="sidebar-header">
-      <a
-        [routerLink]="['/path', pathId]"
-        class="back-link"
-        data-testid="path-nav-back-overview"
-      >
-        <span class="icon">←</span>
+      <a [routerLink]="['/path', pathId]" class="back-link" data-testid="path-nav-back-overview">
+        <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
         Back to Overview
       </a>
 
@@ -44,7 +40,8 @@
             <div class="lesson-progress-fill" [style.width.%]="getLessonProgressPercentage()"></div>
           </div>
           <span class="lesson-progress-text">
-            {{ lessonContext.currentConceptIndex + 1 }} / {{ lessonContext.concepts.length }}
+            {{ lessonContext.currentConceptIndex + 1 }} /
+            {{ lessonContext.concepts.length }}
           </span>
         </div>
       } @else {
@@ -73,14 +70,22 @@
               >
                 <span class="status-icon">
                   @if (concept.isCompleted) {
-                    <span class="checkmark">✓</span>
+                    <span class="checkmark">
+                      <elohim-icon name="check" label="Done"></elohim-icon>
+                    </span>
                   } @else if (concept.isCurrent) {
-                    <span class="current-indicator">▶</span>
+                    <span class="current-indicator">
+                      <elohim-icon name="chevron_right" label="You are here"></elohim-icon>
+                    </span>
                   } @else {
-                    <span class="circle">○</span>
+                    <span class="circle">
+                      <elohim-icon name="radio_button_unchecked"></elohim-icon>
+                    </span>
                   }
                 </span>
-                <span class="concept-icon">{{ concept.icon }}</span>
+                <span class="concept-icon">
+                  <elohim-icon [attr.name]="concept.icon"></elohim-icon>
+                </span>
                 <span class="concept-label">{{ concept.title }}</span>
               </button>
             </li>
@@ -97,7 +102,9 @@
       aria-label="Collapse sidebar"
       data-testid="path-nav-sidebar-collapse"
     >
-      <span class="collapse-icon">«</span>
+      <span class="collapse-icon">
+        <elohim-icon name="keyboard_double_arrow_left"></elohim-icon>
+      </span>
     </button>
   </aside>
 
@@ -109,7 +116,7 @@
     (click)="toggleSidebar()"
     aria-label="Expand sidebar"
   >
-    <span class="expand-icon">»</span>
+    <span class="expand-icon"><elohim-icon name="keyboard_double_arrow_right"></elohim-icon></span>
   </button>
 
   <!-- MAIN CONTENT AREA -->
@@ -150,11 +157,28 @@
           [attr.aria-expanded]="sidebarOpen"
           data-testid="path-nav-sidebar-toggle"
         >
-          <svg class="icon" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" focusable="false">
+          <svg
+            class="icon"
+            viewBox="0 0 20 20"
+            width="18"
+            height="18"
+            aria-hidden="true"
+            focusable="false"
+          >
             @if (sidebarOpen) {
-              <path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path
+                d="M5 5l10 10M15 5L5 15"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
             } @else {
-              <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path
+                d="M3 5h14M3 10h14M3 15h14"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
             }
           </svg>
         </button>
@@ -179,7 +203,7 @@
             aria-label="Open the explore panel"
             data-testid="path-nav-explore-reopen"
           >
-            <span class="icon">☍</span>
+            <span class="icon"><elohim-icon name="link"></elohim-icon></span>
             Explore
           </button>
           <app-focused-view-toggle
@@ -210,7 +234,7 @@
                   data-testid="path-nav-view-resource"
                 >
                   View Resource Details
-                  <span class="icon">&#8599;</span>
+                  <span class="icon"><elohim-icon name="open_in_new"></elohim-icon></span>
                 </a>
               </div>
               @if (showStepKicker()) {
@@ -257,7 +281,9 @@
               }
 
               <!-- Learning Objectives -->
-              @if (stepView.step.learningObjectives && stepView.step.learningObjectives.length > 0) {
+              @if (
+                stepView.step.learningObjectives && stepView.step.learningObjectives.length > 0
+              ) {
                 <div class="learning-objectives">
                   <h3>Goals</h3>
                   <ul>
@@ -293,7 +319,7 @@
                   (click)="goToPrevious()"
                   data-testid="path-nav-prev"
                 >
-                  <span class="icon">&#8592;</span>
+                  <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
                   Previous
                 </button>
 
@@ -308,11 +334,11 @@
                     <span class="bloom-content">
                       <span class="bloom-icon">
                         @if (currentBloomLevel === 'not_started') {
-                          ⭕
+                          <elohim-icon name="radio_button_unchecked"></elohim-icon>
                         } @else if (currentBloomLevel === 'create') {
-                          🌟
+                          <elohim-icon name="star"></elohim-icon>
                         } @else {
-                          🌱
+                          <elohim-icon name="stewardship"></elohim-icon>
                         }
                       </span>
                       <span class="bloom-text">
@@ -338,7 +364,7 @@
                   data-testid="path-nav-next"
                 >
                   Next
-                  <span class="icon">&#8594;</span>
+                  <span class="icon"><elohim-icon name="arrow_forward"></elohim-icon></span>
                 </button>
               </nav>
             </div>

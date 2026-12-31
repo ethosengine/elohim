@@ -13,7 +13,7 @@ import { Component, Input } from '@angular/core';
     <div class="stats-row">
       <div class="stat-card">
         <div class="stat-icon mastered-icon">
-          <span class="material-icons">stars</span>
+          <span class="material-icons" aria-hidden="true">stars</span>
         </div>
         <div class="stat-content">
           <div class="stat-value">{{ masteredNodes }}</div>
@@ -23,7 +23,7 @@ import { Component, Input } from '@angular/core';
 
       <div class="stat-card">
         <div class="stat-icon gate-icon">
-          <span class="material-icons">verified</span>
+          <span class="material-icons" aria-hidden="true">verified</span>
         </div>
         <div class="stat-content">
           <div class="stat-value">{{ aboveGate }}</div>
@@ -33,7 +33,7 @@ import { Component, Input } from '@angular/core';
 
       <div class="stat-card">
         <div class="stat-icon" [style.background-color]="freshnessColor">
-          <span class="material-icons">{{ freshnessIcon }}</span>
+          <span class="material-icons" aria-hidden="true">{{ freshnessIcon }}</span>
         </div>
         <div class="stat-content">
           <div class="stat-value">{{ freshnessHealthPercent }}%</div>
@@ -48,7 +48,7 @@ import { Component, Input } from '@angular/core';
 
       <div class="stat-card">
         <div class="stat-icon xp-icon">
-          <span class="material-icons">school</span>
+          <span class="material-icons" aria-hidden="true">school</span>
         </div>
         <div class="stat-content">
           <div class="stat-value">{{ totalXp.toLocaleString() }}</div>
@@ -72,8 +72,8 @@ import { Component, Input } from '@angular/core';
         align-items: flex-start;
         gap: 1rem;
         padding: 1.25rem;
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #e5e7eb);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 0.5rem;
       }
 
@@ -85,7 +85,7 @@ import { Component, Input } from '@angular/core';
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
+        color: var(--el-on-action);
       }
 
       .stat-icon .material-icons {
@@ -93,15 +93,15 @@ import { Component, Input } from '@angular/core';
       }
 
       .mastered-icon {
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: var(--el-action);
       }
 
       .gate-icon {
-        background: #4caf50;
+        background: var(--el-success);
       }
 
       .xp-icon {
-        background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+        background: var(--el-caution);
       }
 
       .stat-content {
@@ -112,20 +112,20 @@ import { Component, Input } from '@angular/core';
       .stat-value {
         font-size: 1.75rem;
         font-weight: 700;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
         line-height: 1.2;
       }
 
       .stat-label {
         font-size: 0.875rem;
         font-weight: 500;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
       .stat-subtitle {
         font-size: 0.75rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
@@ -137,15 +137,15 @@ import { Component, Input } from '@angular/core';
       }
 
       .fresh-count {
-        color: #4caf50;
+        color: var(--el-success);
       }
 
       .stale-count {
-        color: #ff9800;
+        color: var(--el-caution);
       }
 
       .critical-count {
-        color: #f44336;
+        color: var(--el-error);
       }
 
       @media (max-width: 768px) {
@@ -167,9 +167,9 @@ export class StatsRowComponent {
   @Input() xpEarnedThisWeek = 0;
 
   get freshnessColor(): string {
-    if (this.freshnessHealthPercent >= 70) return '#4caf50';
-    if (this.freshnessHealthPercent >= 40) return '#ff9800';
-    return '#f44336';
+    if (this.freshnessHealthPercent >= 70) return 'var(--el-success)';
+    if (this.freshnessHealthPercent >= 40) return 'var(--el-caution)';
+    return 'var(--el-error)';
   }
 
   get freshnessIcon(): string {

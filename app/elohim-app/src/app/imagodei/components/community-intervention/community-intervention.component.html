@@ -10,7 +10,7 @@
 
   <!-- Philosophy Notice -->
   <section class="philosophy-notice">
-    <div class="notice-icon">&#9432;</div>
+    <div class="notice-icon"><elohim-icon name="info"></elohim-icon></div>
     <div class="notice-content">
       <p>
         <strong>This is not mob rule.</strong>
@@ -33,17 +33,31 @@
   <!-- Messages -->
   @if (error()) {
     <div class="error-banner" role="alert">
-      <span class="icon">&#9888;</span>
+      <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
       <span class="message">{{ error() }}</span>
-      <button type="button" class="dismiss-btn" (click)="clearMessages()">&times;</button>
+      <button
+        type="button"
+        class="dismiss-btn"
+        aria-label="Dismiss message"
+        (click)="clearMessages()"
+      >
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </div>
   }
 
   @if (successMessage()) {
     <output class="success-banner">
-      <span class="icon">&#10003;</span>
+      <span class="icon"><elohim-icon name="check"></elohim-icon></span>
       <span class="message">{{ successMessage() }}</span>
-      <button type="button" class="dismiss-btn" (click)="clearMessages()">&times;</button>
+      <button
+        type="button"
+        class="dismiss-btn"
+        aria-label="Dismiss message"
+        (click)="clearMessages()"
+      >
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </output>
   }
 
@@ -273,7 +287,7 @@
 
         <!-- Warning -->
         <div class="warning-notice">
-          <span class="icon">&#9888;</span>
+          <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
           <p>
             <strong>Initiating an intervention is serious.</strong>
             False or malicious reports will be flagged and may result in intervention against the

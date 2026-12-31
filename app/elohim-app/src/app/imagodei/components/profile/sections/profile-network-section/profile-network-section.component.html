@@ -1,7 +1,7 @@
 <!-- Data Residency -->
 <div class="data-residency-section">
   <h3 class="subsection-title">
-    <span class="material-icons">storage</span>
+    <span class="material-icons" aria-hidden="true">storage</span>
     Where Your Data Lives
   </h3>
   <p class="section-description">
@@ -13,21 +13,27 @@
     @for (item of agencyState().dataResidency; track item.category) {
       <div class="residency-card">
         <div class="residency-header">
-          <span class="material-icons residency-icon">{{ item.icon }}</span>
+          <span class="material-icons residency-icon" aria-hidden="true">{{ item.icon }}</span>
           <div class="residency-info">
             <span class="residency-label">{{ item.label }}</span>
             <span class="residency-location">{{ item.locationLabel }}</span>
           </div>
-          <span class="material-icons location-icon">{{ getLocationIcon(item.location) }}</span>
+          <span class="material-icons location-icon" aria-hidden="true">
+            {{ getLocationIcon(item.location) }}
+          </span>
         </div>
         <p class="residency-description">{{ item.description }}</p>
         <div class="residency-meta">
           <span class="meta-item" [class.exportable]="item.exportable">
-            <span class="material-icons">{{ item.exportable ? 'download' : 'block' }}</span>
+            <span class="material-icons" aria-hidden="true">
+              {{ item.exportable ? 'download' : 'block' }}
+            </span>
             {{ item.exportable ? 'Exportable' : 'Not Exportable' }}
           </span>
           <span class="meta-item" [class.deletable]="item.deletable">
-            <span class="material-icons">{{ item.deletable ? 'delete' : 'lock' }}</span>
+            <span class="material-icons" aria-hidden="true">
+              {{ item.deletable ? 'delete' : 'lock' }}
+            </span>
             {{ item.deletable ? 'Deletable' : 'Permanent' }}
           </span>
           <span class="meta-item controller">Controlled by: {{ item.controlledBy }}</span>
@@ -41,7 +47,7 @@
 @if (isConnected()) {
   <div class="connection-section">
     <h3 class="subsection-title">
-      <span class="material-icons">cable</span>
+      <span class="material-icons" aria-hidden="true">cable</span>
       Connection Details
     </h3>
 
@@ -64,7 +70,7 @@
               (click)="copyToClipboard(edgeNodeInfo().agentPubKey!)"
               aria-label="Copy agent public key"
             >
-              <span class="material-icons">content_copy</span>
+              <span class="material-icons" aria-hidden="true">content_copy</span>
             </button>
           </div>
         </div>
@@ -83,7 +89,7 @@
               (click)="copyToClipboard(edgeNodeInfo().dnaHash!)"
               aria-label="Copy DNA hash"
             >
-              <span class="material-icons">content_copy</span>
+              <span class="material-icons" aria-hidden="true">content_copy</span>
             </button>
           </div>
         </div>
@@ -108,7 +114,7 @@
 
     <div class="connection-actions">
       <button type="button" class="btn btn-secondary" (click)="reconnect.emit()">
-        <span class="material-icons">refresh</span>
+        <span class="material-icons" aria-hidden="true">refresh</span>
         Reconnect
       </button>
     </div>
@@ -119,7 +125,7 @@
 @if (agencyState().keys.length > 0) {
   <div class="keys-section">
     <h3 class="subsection-title">
-      <span class="material-icons">vpn_key</span>
+      <span class="material-icons" aria-hidden="true">vpn_key</span>
       Your Keys
     </h3>
 
@@ -139,20 +145,20 @@
                 (click)="copyToClipboard(key.value)"
                 aria-label="Copy key"
               >
-                <span class="material-icons">content_copy</span>
+                <span class="material-icons" aria-hidden="true">content_copy</span>
               </button>
             }
           </div>
           <div class="key-actions">
             @if (key.canExport) {
               <span class="key-action exportable">
-                <span class="material-icons">download</span>
+                <span class="material-icons" aria-hidden="true">download</span>
                 Exportable
               </span>
             }
             @if (key.canRevoke) {
               <span class="key-action revokable">
-                <span class="material-icons">cancel</span>
+                <span class="material-icons" aria-hidden="true">cancel</span>
                 Revokable
               </span>
             }
@@ -167,11 +173,11 @@
 @if (!isConnected() && connectionStatus().state !== 'connecting') {
   <div class="not-connected-section">
     <div class="not-connected-card">
-      <span class="material-icons not-connected-icon">cloud_off</span>
+      <span class="material-icons not-connected-icon" aria-hidden="true">cloud_off</span>
       <h3>Not Connected to Network</h3>
       <p>{{ connectionStatus().description }}</p>
       <button type="button" class="btn btn-primary" (click)="reconnect.emit()">
-        <span class="material-icons">wifi</span>
+        <span class="material-icons" aria-hidden="true">wifi</span>
         Connect to Network
       </button>
     </div>

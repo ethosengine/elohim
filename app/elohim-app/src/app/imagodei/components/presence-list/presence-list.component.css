@@ -1,5 +1,4 @@
 .presence-list-container {
-  min-height: 100vh;
   padding: 2rem;
   background: var(--surface-ground, #f8f9fa);
 }
@@ -86,7 +85,7 @@
 .filter-btn.active {
   background: var(--primary-500, #3b82f6);
   border-color: var(--primary-500, #3b82f6);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .filter-count {
@@ -402,7 +401,7 @@
 
 .btn-primary {
   background: var(--primary-500, #3b82f6);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .btn-primary:not(:disabled):hover {

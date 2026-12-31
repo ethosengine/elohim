@@ -26,6 +26,7 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
@@ -92,6 +93,7 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
 @Component({
   selector: 'app-sophia-renderer',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
     CommonModule,
     RouterModule,
@@ -155,7 +157,9 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
             [class.incorrect]="lastRecognition && !lastRecognition.mastery?.demonstrated"
           >
             <span class="feedback-icon">
-              {{ lastRecognition?.mastery?.demonstrated ? '✓' : '✗' }}
+              <elohim-icon
+                [attr.name]="lastRecognition?.mastery?.demonstrated ? 'check' : 'close'"
+              ></elohim-icon>
             </span>
             <span class="feedback-text">
               {{ lastRecognition?.mastery?.demonstrated ? 'Correct!' : 'Not quite.' }}
@@ -186,7 +190,8 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
           <ng-container *ngIf="!modeConfig.showFeedback">
             <!-- Back link - subtle styling, shows when not on first question -->
             <a class="nav-link back-link" *ngIf="currentMomentIndex > 0" (click)="previousMoment()">
-              &larr; Back
+              <elohim-icon name="arrow_back"></elohim-icon>
+              Back
             </a>
 
             <!-- Continue button - submits and auto-advances -->
@@ -220,7 +225,7 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         margin: 0 0 0.5rem;
         font-size: 1.25rem;
         font-weight: 600;
-        color: var(--text-primary, #1a1a1a);
+        color: var(--el-text-strong);
       }
 
       .quiz-progress {
@@ -231,20 +236,20 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
 
       .progress-text {
         font-size: 0.875rem;
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
       }
 
       .progress-bar {
         flex: 1;
         height: 6px;
-        background: var(--bg-tertiary, #e0e0e0);
+        background: var(--el-surface-3);
         border-radius: 3px;
         overflow: hidden;
       }
 
       .progress-fill {
         height: 100%;
-        background: var(--primary-color, #1976d2);
+        background: var(--el-action);
         border-radius: 3px;
         transition: width 0.3s ease;
       }
@@ -267,13 +272,13 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
       }
 
       .feedback.correct {
-        background: var(--success-bg, #e8f5e9);
-        color: var(--success-color, #2e7d32);
+        background: var(--el-success-soft);
+        color: var(--el-success);
       }
 
       .feedback.incorrect {
-        background: var(--error-bg, #ffebee);
-        color: var(--error-color, #c62828);
+        background: var(--el-error-soft);
+        color: var(--el-error);
       }
 
       .feedback-icon {
@@ -291,7 +296,7 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         display: flex;
         gap: 0.75rem;
         padding-top: 1rem;
-        border-top: 1px solid var(--border-color, #e0e0e0);
+        border-top: 1px solid var(--el-border);
       }
 
       .btn {
@@ -312,25 +317,25 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
       }
 
       .btn-primary {
-        background: var(--primary-color, #1976d2);
-        color: white;
+        background: var(--el-action);
+        color: var(--el-on-action);
       }
 
       .btn-primary:hover:not(:disabled) {
-        background: var(--primary-dark, #1565c0);
+        background: var(--el-action-hover);
       }
 
       .btn-secondary {
-        background: var(--bg-secondary, #f5f5f5);
-        color: var(--text-primary, #1a1a1a);
+        background: var(--el-surface-2);
+        color: var(--el-text-strong);
       }
 
       .btn-secondary:hover:not(:disabled) {
-        background: var(--bg-tertiary, #e0e0e0);
+        background: var(--el-surface-3);
       }
 
       .nav-link.back-link {
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
         cursor: pointer;
         font-size: 0.9375rem;
         text-decoration: none;
@@ -338,10 +343,11 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         margin-right: 0.5rem;
         display: inline-flex;
         align-items: center;
+        gap: 0.5rem;
       }
 
       .nav-link.back-link:hover {
-        color: var(--text-primary, #1a1a1a);
+        color: var(--el-text-strong);
         text-decoration: underline;
       }
 
@@ -352,12 +358,12 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
       }
 
       .result-card {
-        background: rgba(255, 255, 255, 0.95);
+        background: var(--el-surface);
         border-radius: 12px;
         padding: 2rem;
         margin-bottom: 1.5rem;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
-        color: #1a1a1a;
+        box-shadow: var(--el-shadow-soft);
+        color: var(--el-text-strong);
       }
 
       .result-icon {
@@ -369,33 +375,33 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         font-size: 1.5rem;
         font-weight: 600;
         margin: 0 0 0.5rem;
-        color: #1a1a1a;
+        color: var(--el-text-strong);
       }
 
       .result-description {
         font-size: 0.9375rem;
-        color: #555;
+        color: var(--el-text);
         margin: 0;
       }
 
       .imagodei-preview {
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--el-surface-2);
         border-radius: 8px;
         padding: 1rem 1.25rem;
         margin-bottom: 1.5rem;
         text-align: left;
-        color: #333;
+        color: var(--el-text-strong);
       }
 
       .preview-text {
         margin: 0 0 0.5rem;
         font-size: 0.875rem;
-        color: #555;
+        color: var(--el-text);
         line-height: 1.5;
       }
 
       .profile-link {
-        color: #1976d2;
+        color: var(--el-action);
         font-size: 0.875rem;
         font-weight: 500;
         text-decoration: none;
@@ -411,11 +417,11 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
 
       /* Mastery Results */
       .result-card.passed {
-        border: 2px solid #2e7d32;
+        border: 2px solid var(--el-success);
       }
 
       .result-card.failed {
-        border: 2px solid #f57c00;
+        border: 2px solid var(--el-caution);
       }
 
       .score-display {
@@ -424,28 +430,28 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
         align-items: center;
         margin-top: 1rem;
         padding-top: 1rem;
-        border-top: 1px solid #e0e0e0;
+        border-top: 1px solid var(--el-border);
       }
 
       .score-value {
         font-size: 2.5rem;
         font-weight: 700;
-        color: #1976d2;
+        color: var(--el-action);
         line-height: 1;
       }
 
       .score-label {
         font-size: 0.875rem;
-        color: #555;
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
       .mastery-preview {
-        background: rgba(245, 245, 245, 0.95);
+        background: var(--el-surface-2);
         border-radius: 8px;
         padding: 1rem;
         margin-bottom: 1.5rem;
-        color: #333;
+        color: var(--el-text-strong);
       }
 
       .preview-item {
@@ -456,7 +462,7 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
       }
 
       .preview-item:not(:last-child) {
-        border-bottom: 1px solid #e0e0e0;
+        border-bottom: 1px solid var(--el-border);
       }
 
       .preview-icon {
@@ -471,91 +477,26 @@ const MODE_PRESETS: Record<AssessmentMode, ModeConfig> = {
 
       .preview-content strong {
         font-size: 0.875rem;
-        color: #1a1a1a;
+        color: var(--el-text-strong);
       }
 
       .coming-soon {
         font-size: 0.75rem;
-        color: #777;
+        color: var(--el-text);
         font-style: italic;
       }
 
       .preview-detail {
         font-size: 0.75rem;
-        color: #777;
+        color: var(--el-text);
       }
 
       .streak-fire {
-        color: #9ca3af;
+        color: var(--el-text-muted);
       }
 
       .streak-fire.streak-active {
-        color: #f97316;
-      }
-
-      /* Dark theme overrides */
-      :host-context(body[data-theme='dark']) .result-card,
-      :host-context(body:not([data-theme])) .result-card {
-        background: rgba(30, 30, 35, 0.95);
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .result-title,
-      :host-context(body:not([data-theme])) .result-title {
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .result-description,
-      :host-context(body:not([data-theme])) .result-description {
-        color: #aaa;
-      }
-
-      :host-context(body[data-theme='dark']) .imagodei-preview,
-      :host-context(body[data-theme='dark']) .mastery-preview,
-      :host-context(body:not([data-theme])) .imagodei-preview,
-      :host-context(body:not([data-theme])) .mastery-preview {
-        background: rgba(45, 45, 50, 0.95);
-        color: #ddd;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-text,
-      :host-context(body:not([data-theme])) .preview-text {
-        color: #aaa;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-content strong,
-      :host-context(body:not([data-theme])) .preview-content strong {
-        color: #f0f0f0;
-      }
-
-      :host-context(body[data-theme='dark']) .coming-soon,
-      :host-context(body:not([data-theme])) .coming-soon {
-        color: #888;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-detail,
-      :host-context(body:not([data-theme])) .preview-detail {
-        color: #999;
-      }
-
-      :host-context(body[data-theme='dark']) .score-label,
-      :host-context(body:not([data-theme])) .score-label {
-        color: #aaa;
-      }
-
-      :host-context(body[data-theme='dark']) .score-display,
-      :host-context(body:not([data-theme])) .score-display {
-        border-top-color: #444;
-      }
-
-      :host-context(body[data-theme='dark']) .preview-item:not(:last-child),
-      :host-context(body:not([data-theme])) .preview-item:not(:last-child) {
-        border-bottom-color: #444;
-      }
-
-      :host-context(body[data-theme='dark']) .profile-link,
-      :host-context(body:not([data-theme])) .profile-link {
-        color: #64b5f6;
+        color: var(--el-caution);
       }
     `,
   ],
@@ -683,7 +624,11 @@ export class SophiaRendererComponent
   }
 
   /** Primary type result derived from Psyche API interpretation (discovery mode) */
-  get resolvedPrimaryType(): { typeId: string; name: string; score: number } | null {
+  get resolvedPrimaryType(): {
+    typeId: string;
+    name: string;
+    score: number;
+  } | null {
     if (!this.psycheAPI || !this.aggregatedReflection) return null;
     const instId = this.resolvedInstrumentId;
     if (!instId) return null;

@@ -152,7 +152,7 @@ import type { SensemakingResultView, StatementView } from '@elohim/storage-clien
       border: none;
       border-radius: 0.375rem;
       background: var(--primary-color, #2196f3);
-      color: #fff;
+      color: var(--el-on-action);
       font-size: 0.875rem;
       font-weight: 500;
       cursor: pointer;

@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 import { DebugModeService } from '../services/debug-mode.service';
 
@@ -16,6 +16,7 @@ import { StabilityLensComponent } from './lenses/stability-lens.component';
 @Component({
   selector: 'app-debug-shell',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   // Lens components render dynamically via *ngComponentOutlet (registry below),
   // so they are NOT template-referenced and must not be in `imports` — only
   // CommonModule (for ngComponentOutlet/ngFor/ngIf) belongs here.
@@ -26,11 +27,11 @@ import { StabilityLensComponent } from './lenses/stability-lens.component';
 export class DebugShellComponent {
   // Registry — later tasks append Logging, Health, Flags here.
   readonly lenses: DebugLens[] = [
-    { id: 'connection', title: 'Connection', icon: '🔌', component: ConnectionLensComponent },
-    { id: 'stability', title: 'Stability', icon: '🩺', component: StabilityLensComponent },
-    { id: 'logging', title: 'Logging', icon: '📜', component: LoggingLensComponent },
-    { id: 'health', title: 'Health', icon: '💓', component: HealthLensComponent },
-    { id: 'flags', title: 'Flags', icon: '🚩', component: FlagsLensComponent },
+    { id: 'connection', title: 'Connection', icon: 'power', component: ConnectionLensComponent },
+    { id: 'stability', title: 'Stability', icon: 'stethoscope', component: StabilityLensComponent },
+    { id: 'logging', title: 'Logging', icon: 'receipt_long', component: LoggingLensComponent },
+    { id: 'health', title: 'Health', icon: 'monitor_heart', component: HealthLensComponent },
+    { id: 'flags', title: 'Flags', icon: 'flag', component: FlagsLensComponent },
   ];
   readonly activeId = signal(this.lenses[0].id);
   select(id: string): void {

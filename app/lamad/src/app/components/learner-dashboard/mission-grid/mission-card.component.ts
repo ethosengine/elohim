@@ -24,7 +24,7 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
             cy="50"
             r="40"
             fill="none"
-            stroke="var(--border-color, #e5e7eb)"
+            stroke="var(--el-surface-3)"
             stroke-width="8"
           />
           <circle
@@ -33,7 +33,7 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
             cy="50"
             r="40"
             fill="none"
-            stroke="#667eea"
+            stroke="var(--el-action)"
             stroke-width="8"
             [attr.stroke-dasharray]="circumference"
             [attr.stroke-dashoffset]="progressOffset"
@@ -51,8 +51,8 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
         display: flex;
         flex-direction: column;
         padding: 1.5rem;
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #e5e7eb);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 0.5rem;
         transition:
           box-shadow 0.2s ease,
@@ -60,7 +60,7 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
       }
 
       .mission-card:hover {
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+        box-shadow: var(--el-shadow-soft);
         transform: translateY(-2px);
       }
 
@@ -72,13 +72,13 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
         font-size: 1.125rem;
         font-weight: 600;
         margin: 0 0 0.25rem 0;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
         line-height: 1.4;
       }
 
       .mission-meta {
         font-size: 0.875rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .progress-ring-container {
@@ -94,7 +94,7 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
       }
 
       .progress-ring-bg {
-        opacity: 0.2;
+        opacity: 1;
       }
 
       .progress-ring-fill {
@@ -108,14 +108,14 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
         transform: translate(-50%, -50%);
         font-size: 1.5rem;
         font-weight: 700;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .continue-link {
         display: block;
         padding: 0.75rem 1rem;
-        background: #667eea;
-        color: white;
+        background: var(--el-action);
+        color: var(--el-on-action);
         text-align: center;
         text-decoration: none;
         border-radius: 0.375rem;
@@ -124,7 +124,7 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
       }
 
       .continue-link:hover {
-        background: #5568d3;
+        background: var(--el-action-hover);
       }
     `,
   ],

@@ -11,14 +11,14 @@
   align-items: center;
   justify-content: center;
   min-height: 300px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 .loading-spinner {
   width: 40px;
   height: 40px;
-  border: 3px solid var(--border-color, #e5e7eb);
-  border-top-color: var(--primary-color, #3b82f6);
+  border: 3px solid var(--el-border);
+  border-top-color: var(--el-action);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
   margin-bottom: 1rem;
@@ -36,7 +36,7 @@
   align-items: center;
   gap: 1.5rem;
   padding-bottom: 1.5rem;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  border-bottom: 1px solid var(--el-border);
   margin-bottom: 2rem;
 }
 
@@ -48,7 +48,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: white;
+  color: var(--el-on-action);
   flex-shrink: 0;
 }
 
@@ -68,13 +68,13 @@
 .level-info h1 {
   font-size: 1.5rem;
   font-weight: 800;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
   margin: 0 0 0.5rem;
 }
 
 .xp-bar-container {
   height: 8px;
-  background: var(--bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
   border-radius: 4px;
   overflow: hidden;
   margin-bottom: 0.25rem;
@@ -82,14 +82,14 @@
 
 .xp-bar {
   height: 100%;
-  background: var(--primary-color, #3b82f6);
+  background: var(--el-action);
   border-radius: 4px;
   transition: width 0.5s ease;
 }
 
 .xp-text {
   font-size: 0.875rem;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
   margin: 0;
 }
 
@@ -108,8 +108,8 @@
 
 /* Cards */
 .card {
-  background: var(--bg-secondary, #f9fafb);
-  border: 1px solid var(--border-color, #e5e7eb);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 1.25rem;
 }
@@ -117,7 +117,7 @@
 .card h2 {
   font-size: 1rem;
   font-weight: 600;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
   margin: 0 0 1rem;
 }
 
@@ -135,11 +135,11 @@
 
 .streak-icon {
   font-size: 24px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--el-text-muted);
 }
 
 .streak-icon.streak-active {
-  color: #f97316;
+  color: var(--el-accent-text);
 }
 
 .streak-stats {
@@ -158,17 +158,17 @@
 .big-number {
   font-size: 2rem;
   font-weight: 800;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
 }
 
 .streak-label {
   font-size: 0.875rem;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 .streak-best {
   font-size: 0.875rem;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--el-text-muted);
 }
 
 .activity-dots {
@@ -180,12 +180,14 @@
 .activity-dot {
   width: 10px;
   height: 10px;
+  border: 1px solid var(--el-border-strong);
   border-radius: 2px;
-  background: var(--bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
 }
 
 .activity-dot.active {
-  background: #4caf50;
+  border-color: var(--el-success);
+  background: var(--el-success);
 }
 
 /* Mastery Bars */
@@ -202,7 +204,7 @@
 }
 
 .mastery-bar-row.gate-level {
-  border-top: 1px dashed var(--border-color, #e5e7eb);
+  border-top: 1px dashed var(--el-border);
   padding-top: 0.5rem;
 }
 
@@ -210,19 +212,19 @@
   font-size: 16px;
   width: 20px;
   text-align: center;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 .mastery-bar-label {
   font-size: 0.75rem;
   width: 70px;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 .mastery-bar-track {
   flex: 1;
   height: 8px;
-  background: var(--bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -239,12 +241,12 @@
   font-weight: 600;
   width: 24px;
   text-align: right;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
 }
 
 .mastery-summary {
   font-size: 0.75rem;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--el-text-muted);
   margin: 0.75rem 0 0;
   text-align: center;
 }
@@ -263,7 +265,7 @@
   align-items: center;
   gap: 1rem;
   padding: 0.75rem 0;
-  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  border-bottom: 1px solid var(--el-border);
 }
 
 .path-entry:last-child {
@@ -278,7 +280,7 @@
 .path-title {
   display: block;
   font-weight: 500;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -286,20 +288,20 @@
 
 .path-steps {
   font-size: 0.75rem;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--el-text-muted);
 }
 
 .path-progress-track {
   width: 100px;
   height: 6px;
-  background: var(--bg-tertiary, #e5e7eb);
+  background: var(--el-surface-3);
   border-radius: 3px;
   overflow: hidden;
 }
 
 .path-progress-fill {
   height: 100%;
-  background: var(--primary-color, #3b82f6);
+  background: var(--el-action);
   border-radius: 3px;
 }
 
@@ -322,7 +324,7 @@
 }
 
 .levelup-entry.gate-crossing {
-  background: rgba(76, 175, 80, 0.08);
+  background: var(--el-success-soft);
   border-radius: 6px;
   padding: 0.5rem;
   margin: 0 -0.5rem;
@@ -341,26 +343,25 @@
   border-radius: 4px;
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
 }
 
 .levelup-badges .arrow {
   font-size: 14px;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--el-text-muted);
 }
 
 .levelup-points {
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--primary-color, #3b82f6);
+  color: var(--el-action);
 }
 
 .gate-badge {
-  font-size: 0.625rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  text-transform: uppercase;
-  color: #4caf50;
-  border: 1px solid #4caf50;
+  color: var(--el-success);
+  border: 1px solid var(--el-success);
   border-radius: 4px;
   padding: 1px 6px;
 }
@@ -381,12 +382,12 @@
 .stat-number {
   font-size: 1.5rem;
   font-weight: 800;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
 }
 
 .stat-label {
   font-size: 0.75rem;
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
 }
 
 /* Empty state */
@@ -396,7 +397,7 @@
 }
 
 .empty-state p {
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
   margin-bottom: 0.75rem;
 }
 
@@ -410,12 +411,12 @@
 .dashboard-empty h1 {
   font-size: 2rem;
   font-weight: 800;
-  color: var(--text-primary, #111827);
+  color: var(--el-text-strong);
   margin-bottom: 0.75rem;
 }
 
 .dashboard-empty p {
-  color: var(--text-secondary, #6b7280);
+  color: var(--el-text);
   margin-bottom: 1.5rem;
 }
 
@@ -430,13 +431,13 @@
 }
 
 .btn-primary {
-  background: var(--primary-color, #3b82f6);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
 }
 
 .btn-sm {
   padding: 0.25rem 0.75rem;
   font-size: 0.75rem;
-  background: var(--bg-tertiary, #e5e7eb);
-  color: var(--text-primary, #111827);
+  background: var(--el-surface-3);
+  color: var(--el-text-strong);
 }

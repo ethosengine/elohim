@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterLink, ActivatedRoute, Router } from '@angular/router';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -22,21 +22,35 @@ const DROP_TARGET_CLASS = 'drop-target';
 @Component({
   selector: 'app-project-board',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [RouterLink, StoryCardComponent],
   template: `
     <div class="board-shell">
       <nav class="board-sidebar">
         <div class="project-name">{{ project?.title ?? 'Project' }}</div>
         <ul>
-          <li class="active">▦ Board</li>
-          <li><a [routerLink]="['../backlog']" data-testid="nav-backlog">≡ Backlog</a></li>
-          <li><a [routerLink]="['../tasks']" data-testid="nav-tasks">↺ Tasks</a></li>
+          <li class="active">
+            <elohim-icon name="view_kanban"></elohim-icon>
+            Board
+          </li>
+          <li>
+            <a [routerLink]="['../backlog']" data-testid="nav-backlog">
+              <elohim-icon name="format_list_bulleted"></elohim-icon>
+              Backlog
+            </a>
+          </li>
+          <li>
+            <a [routerLink]="['../tasks']" data-testid="nav-tasks">
+              <elohim-icon name="autorenew"></elohim-icon>
+              Tasks
+            </a>
+          </li>
         </ul>
         <a routerLink="/avodah/projects" class="new-project" data-testid="nav-projects">
           + New Project
         </a>
       </nav>
-      <main class="board-main">
+      <div class="board-main">
         <div class="columns">
           @for (col of columns; track col.id) {
             <div class="column">
@@ -82,15 +96,19 @@ const DROP_TARGET_CLASS = 'drop-target';
             </div>
           }
         </div>
-      </main>
+      </div>
     </div>
   `,
   styles: [
     `
+      :host {
+        display: flex;
+        flex: 1;
+      }
       .board-shell {
         display: flex;
-        height: calc(100vh - 60px);
-        overflow: hidden;
+        flex: 1;
+        min-width: 0;
       }
       .board-sidebar {
         width: 200px;
@@ -122,7 +140,7 @@ const DROP_TARGET_CLASS = 'drop-target';
       }
       li.active {
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
       }
       li a {
         color: var(--lamad-text-secondary, #e2e8f0);

@@ -27,6 +27,7 @@
               }
             ],
             "styles": [
+              "node_modules/elohim-core/icons/elohim-icons.css",
               "src/styles.scss"
             ],
             "scripts": [],
@@ -74,7 +75,8 @@
           "options": {
             "host": "0.0.0.0",
             "port": 4300,
-            "allowedHosts": [".code.ethosengine.com"]
+            "allowedHosts": [".code.ethosengine.com"],
+            "proxyConfig": "proxy.conf.mjs"
           },
           "configurations": {
             "production": {

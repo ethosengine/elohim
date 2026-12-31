@@ -54,7 +54,7 @@ describe('<elohim-theme-toggle>', () => {
     `);
     getThemeStore().set('dark');
     await elementUpdated(el);
-    expect(el.shadowRoot!.querySelector('[part="icon"]')!.textContent).to.contain('🌙');
+    expect(el.shadowRoot!.querySelector('elohim-icon')!.name).to.equal('dark_mode');
   });
 
   it('dispatches theme-changed with the new theme', async () => {
@@ -102,7 +102,7 @@ import type { ElohimThemeToggle } from './elohim-theme-toggle.js';
 describe('<elohim-theme-toggle> — theme-contrast gate', () => {
   beforeEach(() => {
     localStorage.removeItem(THEME_STORAGE_KEY);
-    getThemeStore().set('device'); // device mode renders the "A" auto-indicator badge
+    getThemeStore().set('device'); // device mode renders the "Auto" badge
   });
 
   afterEach(() => {

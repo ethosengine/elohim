@@ -3,6 +3,7 @@ import { of } from 'rxjs';
 import { AgentService } from './agent.service';
 import { DataLoaderService } from './data-loader.service';
 import { SessionHumanService } from '../../imagodei/services/session-human.service';
+import { SignedInPersonService } from './signed-in-person.service';
 import type { AgentProgress } from '@elohim/service/angular/models/agent.model';
 import { vi, Mock } from 'vitest';
 
@@ -16,6 +17,8 @@ describe('AgentService', () => {
   let service: AgentService;
   let mockDataLoader: any;
   let mockSessionService: any;
+  let signedInHuman: string | null;
+  let signedIn: Pick<SignedInPersonService, 'humanId' | 'person' | 'isSignedIn'>;
 
   beforeEach(() => {
     mockDataLoader = {
@@ -54,11 +57,20 @@ describe('AgentService', () => {
         }),
     });
 
+    signedInHuman = null;
+    signedIn = {
+      humanId: () => signedInHuman,
+      person: () =>
+        signedInHuman ? { humanId: signedInHuman, agentPubKey: null, displayName: 'Adam' } : null,
+      isSignedIn: () => signedInHuman !== null,
+    } as typeof signedIn;
+
     TestBed.configureTestingModule({
       providers: [
         AgentService,
         { provide: DataLoaderService, useValue: mockDataLoader },
         { provide: SessionHumanService, useValue: mockSessionService },
+        { provide: SignedInPersonService, useValue: signedIn },
       ],
     });
 
@@ -89,6 +101,7 @@ describe('AgentService', () => {
           AgentService,
           { provide: DataLoaderService, useValue: mockDataLoader },
           { provide: SessionHumanService, useValue: null },
+          { provide: SignedInPersonService, useValue: signedIn },
         ],
       });
       const noSessionService = TestBed.inject(AgentService);
@@ -98,6 +111,32 @@ describe('AgentService', () => {
         expect(agent?.id).toContain('anon-');
         expect(agent?.displayName).toBe('Anonymous');
       });
+    });
+  });
+
+  describe('signed in', () => {
+    beforeEach(() => {
+      mockSessionService.getSessionId.mockReturnValue('session-tab-1');
+      signedInHuman = 'human-adam';
+    });
+
+    it('answers with the person, never the browser session', () => {
+      expect(service.getCurrentAgentId()).toBe('human-adam');
+      signedInHuman = null;
+      expect(service.getCurrentAgentId()).toBe('session-tab-1');
+    });
+
+    it('carries on from what this device recorded before they signed in', () => {
+      const before = { agentId: 'session-tab-1', pathId: 'p-1', attestationsEarned: [] };
+      mockDataLoader.getLocalProgress.mockImplementation((agentId: string) =>
+        agentId === 'session-tab-1' ? before : null
+      );
+      mockDataLoader.getAgentProgress.mockReturnValue(of(null));
+
+      let progress: AgentProgress | null = null;
+      service.getProgressForPath('p-1').subscribe(p => (progress = p));
+
+      expect(progress).toEqual({ ...before, agentId: 'human-adam' });
     });
   });
 
@@ -152,6 +191,7 @@ describe('AgentService', () => {
           AgentService,
           { provide: DataLoaderService, useValue: mockDataLoader },
           { provide: SessionHumanService, useValue: null },
+          { provide: SignedInPersonService, useValue: signedIn },
         ],
       });
       const noSessionService = TestBed.inject(AgentService);
@@ -173,6 +213,7 @@ describe('AgentService', () => {
           AgentService,
           { provide: DataLoaderService, useValue: mockDataLoader },
           { provide: SessionHumanService, useValue: null },
+          { provide: SignedInPersonService, useValue: signedIn },
         ],
       });
       const noSessionService = TestBed.inject(AgentService);
@@ -196,6 +237,7 @@ describe('AgentService', () => {
           AgentService,
           { provide: DataLoaderService, useValue: mockDataLoader },
           { provide: SessionHumanService, useValue: null },
+          { provide: SignedInPersonService, useValue: signedIn },
         ],
       });
       const noSessionService = TestBed.inject(AgentService);
@@ -222,6 +264,7 @@ describe('AgentService', () => {
           AgentService,
           { provide: DataLoaderService, useValue: mockDataLoader },
           { provide: SessionHumanService, useValue: null },
+          { provide: SignedInPersonService, useValue: signedIn },
         ],
       });
       const noSessionService = TestBed.inject(AgentService);

@@ -12,7 +12,16 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, inject } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 // @coverage: 25.0% (2026-02-24)
 
@@ -27,6 +36,7 @@ import {
 @Component({
   selector: 'app-custodian-view',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './custodian-view.component.html',
   styleUrls: ['./custodian-view.component.scss'],
@@ -126,14 +136,14 @@ export class CustodianViewComponent implements OnInit, OnDestroy {
    * Get icon for balance status
    */
   getBalanceIcon(): string {
-    if (!this.view) return '⚖️';
+    if (!this.view) return 'balance';
     switch (this.view.mutualAidBalance.status) {
       case 'giving-more':
-        return '💝';
+        return 'provision';
       case 'receiving-more':
-        return '🙏';
+        return 'request';
       default:
-        return '⚖️';
+        return 'balance';
     }
   }
 
@@ -150,12 +160,12 @@ export class CustodianViewComponent implements OnInit, OnDestroy {
    */
   getRelationshipIcon(type: string): string {
     const icons: Record<string, string> = {
-      family: '👨‍👩‍👧‍👦',
-      friend: '🤝',
-      community: '🏘️',
-      professional: '💼',
+      family: 'household',
+      friend: 'commitment',
+      community: 'neighbour',
+      professional: 'business_center',
     };
-    return icons[type] || '👤';
+    return icons[type] || 'person';
   }
 
   /**

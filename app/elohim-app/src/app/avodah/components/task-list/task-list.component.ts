@@ -1,5 +1,5 @@
 import { TitleCasePipe } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { Router, RouterLink, ActivatedRoute } from '@angular/router';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -10,21 +10,35 @@ import { AvodahApiService } from '../../services/avodah-api.service';
 @Component({
   selector: 'app-task-list',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [RouterLink, TitleCasePipe],
   template: `
     <div class="board-shell">
       <nav class="board-sidebar">
         <div class="project-name">{{ project?.title ?? 'Project' }}</div>
         <ul>
-          <li><a [routerLink]="['../board']" data-testid="nav-board">▦ Board</a></li>
-          <li><a [routerLink]="['../backlog']" data-testid="nav-backlog">≡ Backlog</a></li>
-          <li class="active">↺ Tasks</li>
+          <li>
+            <a [routerLink]="['../board']" data-testid="nav-board">
+              <elohim-icon name="view_kanban"></elohim-icon>
+              Board
+            </a>
+          </li>
+          <li>
+            <a [routerLink]="['../backlog']" data-testid="nav-backlog">
+              <elohim-icon name="format_list_bulleted"></elohim-icon>
+              Backlog
+            </a>
+          </li>
+          <li class="active">
+            <elohim-icon name="autorenew"></elohim-icon>
+            Tasks
+          </li>
         </ul>
         <a routerLink="/avodah/projects" class="new-project" data-testid="nav-projects">
           + New Project
         </a>
       </nav>
-      <main class="tasks-main">
+      <div class="tasks-main">
         @if (recurringStories.length === 0) {
           <div class="empty-state">
             <p>No recurring tasks for this project.</p>
@@ -35,7 +49,9 @@ import { AvodahApiService } from '../../services/avodah-api.service';
           @if (storiesInGroup(group).length > 0) {
             <section class="group-section">
               <h2 class="group-heading">
-                <span class="group-icon">{{ groupIcon(group) }}</span>
+                <span class="group-icon">
+                  <elohim-icon [attr.name]="groupIcon(group)"></elohim-icon>
+                </span>
                 {{ group | titlecase }}
                 <span class="group-count">{{ storiesInGroup(group).length }}</span>
               </h2>
@@ -54,7 +70,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
                       [attr.aria-label]="'Mark complete: ' + story.title"
                       data-testid="task-check"
                     >
-                      ○
+                      <elohim-icon name="radio_button_unchecked"></elohim-icon>
                     </button>
                     <span class="task-title">{{ story.title }}</span>
                     <span class="task-next">
@@ -62,12 +78,14 @@ import { AvodahApiService } from '../../services/avodah-api.service';
                     </span>
                     @if (hasExchange(story)) {
                       <span class="badge badge--exchange" data-testid="badge-exchange">
-                        ⚖ exchange
+                        <elohim-icon name="exchange"></elohim-icon>
+                        exchange
                       </span>
                     }
                     @if (hasAttestation(story)) {
                       <span class="badge badge--attestation" data-testid="badge-attestation">
-                        🎓 attested
+                        <elohim-icon name="recognition"></elohim-icon>
+                        attested
                       </span>
                     }
                   </li>
@@ -76,15 +94,19 @@ import { AvodahApiService } from '../../services/avodah-api.service';
             </section>
           }
         }
-      </main>
+      </div>
     </div>
   `,
   styles: [
     `
+      :host {
+        display: flex;
+        flex: 1;
+      }
       .board-shell {
         display: flex;
-        height: calc(100vh - 60px);
-        overflow: hidden;
+        flex: 1;
+        min-width: 0;
       }
       .board-sidebar {
         width: 200px;
@@ -116,7 +138,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
       }
       li.active {
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
       }
       li a {
         color: var(--lamad-text-secondary, #e2e8f0);
@@ -304,10 +326,10 @@ export class TaskListComponent implements OnInit {
 
   groupIcon(interval: CadenceInterval): string {
     const icons: Record<CadenceInterval, string> = {
-      daily: '☀',
-      weekly: '📅',
-      monthly: '🗓',
-      custom: '⚙',
+      daily: 'light_mode',
+      weekly: 'calendar_today',
+      monthly: 'calendar_month',
+      custom: 'settings',
     };
     return icons[interval];
   }

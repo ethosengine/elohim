@@ -10,15 +10,17 @@
  * the doorway's own origin.
  *
  * Steps:
- *   'resolve' — <elohim-imagodei-federated-resolver> collects user@host
+ *   'resolve' — which doorway? An address (user@host), or, for someone who has
+ *               no account yet (`?create=1`), a doorway that is taking people in
  *   'login'   — the hand-off notice while the browser leaves for the portal
+ *   'resume'  — they came back from the doorway without finishing
  *
  * When a doorway is ALREADY proven (a workspace origin, a configured
  * environment, a registry entry that answered for itself), there is nothing to
- * resolve and the redirect happens on init.
+ * resolve and the redirect happens on init. Someone who has just turned back
+ * from that doorway is asked instead of being sent out again.
  */
 
-import { CommonModule } from '@angular/common';
 import {
   AfterViewInit,
   Component,
@@ -26,15 +28,26 @@ import {
   ElementRef,
   OnInit,
   ViewChild,
+  computed,
   inject,
+  signal,
 } from '@angular/core';
-import { ActivatedRoute, Router, RouterModule } from '@angular/router';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, RouterModule } from '@angular/router';
+
+import { EprNavService } from '@app/elohim/services/epr-nav.service';
 
 import { AUTH_IDENTIFIER_KEY } from '../../models/auth.model';
-import { parseFederatedIdentifier, resolveGatewayToDoorwayUrl } from '../../models/doorway.model';
+import {
+  BOOTSTRAP_DOORWAYS,
+  parseFederatedIdentifier,
+  probeDoorway,
+  resolveGatewayToDoorwayUrl,
+} from '../../models/doorway.model';
 import { AuthService } from '../../services/auth.service';
 import { DoorwayRegistryService } from '../../services/doorway-registry.service';
 import { OAuthAuthProvider } from '../../services/providers/oauth-auth.provider';
+import { safeReturnUrl } from '../../services/return-address';
 
 // SIDE-EFFECT import: registers <elohim-imagodei-federated-resolver> and
 // <elohim-imagodei-portal-shell>. Without it this page renders the custom
@@ -45,50 +58,88 @@ import { OAuthAuthProvider } from '../../services/providers/oauth-auth.provider'
 // pulls in nothing.
 import 'elohim-imagodei/register';
 
-import type { AuthorityResolution } from 'elohim-imagodei';
+import type { AuthorityResolution, FederatedResolveOutcome } from 'elohim-imagodei';
 
-type Step = 'resolve' | 'login';
+type Step = 'resolve' | 'login' | 'resume';
+
+/** How long an unknown host may take to say whether it is a doorway. */
+const PROBE_TIMEOUT_MS = 8000;
+
+const HANDOFF_FAILED =
+  'We could not send you to your doorway. Check that this browser allows this site to store data, then try again.';
 
 @Component({
   selector: 'app-login',
   standalone: true,
-  imports: [CommonModule, RouterModule],
+  imports: [RouterModule],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './login.component.html',
   styleUrls: ['./login.component.css'],
+  host: { '(window:pageshow)': 'onPageShow($event)' },
 })
 export class LoginComponent implements OnInit, AfterViewInit {
   private readonly authService = inject(AuthService);
   private readonly oauthProvider = inject(OAuthAuthProvider);
   private readonly doorwayRegistry = inject(DoorwayRegistryService);
-  private readonly router = inject(Router);
+  private readonly nav = inject(EprNavService);
   private readonly route = inject(ActivatedRoute);
+  private readonly untilDestroyed = takeUntilDestroyed<Record<string, unknown>>();
 
   // Exposed to template for the remember-key attribute binding
   readonly authIdentifierKey = AUTH_IDENTIFIER_KEY;
 
-  /** Pre-fetched authority resolution from `/auth/me`. Null until the fetch completes. */
-  authority: AuthorityResolution | null = null;
+  /** Who runs the doorway this page was served from. Null until it has said so. */
+  readonly authority = signal<AuthorityResolution | null>(null);
 
-  step: Step = 'resolve';
-  identifier = '';
-  flywheelHint = false;
-  errorMessage = '';
+  readonly step = signal<Step>('resolve');
+  readonly identifier = signal('');
+  readonly errorMessage = signal('');
 
-  /** Return URL after successful login — read from query params */
-  private returnUrl = '/';
+  /** The person has no account yet and came to make one. */
+  readonly creating = signal(false);
 
-  @ViewChild('resolver') resolverRef?: ElementRef<HTMLElement>;
+  /** Where to go after sign-in, or null for the front page. */
+  readonly returnUrl = signal<string | null>(null);
+
+  readonly heading = computed(() => (this.creating() ? 'Create an account' : 'Sign in'));
+
+  /** Carries the destination along the links between the sign-in pages. */
+  readonly returnParams = computed(() => {
+    const returnUrl = this.returnUrl();
+    return returnUrl ? { returnUrl } : {};
+  });
+
+  /** The doorway this app is already set to use, as a person would name it. */
+  readonly provenDoorway = computed(() => {
+    const url = this.doorwayRegistry.selectedUrl();
+    return url ? { url, name: hostOf(url) } : null;
+  });
+
+  /** Doorways that are taking new people in. */
+  readonly openDoorways = BOOTSTRAP_DOORWAYS.filter(d => d.registrationOpen).map(d => ({
+    url: d.url,
+    name: d.gatewayDomain ?? hostOf(d.url),
+    operator: d.operator,
+  }));
+
+  private resolver?: ElementRef<HTMLElement>;
+
+  /** Wired whenever the field appears: it comes and goes with the step. */
+  @ViewChild('resolver') set resolverRef(ref: ElementRef<HTMLElement> | undefined) {
+    this.resolver = ref;
+    this.wireResolverCallback();
+  }
 
   ngOnInit(): void {
-    // Capture return URL from query params
-    this.route.queryParams.subscribe(params => {
-      this.returnUrl = (params['returnUrl'] as string) ?? '/';
+    this.route.queryParams.pipe(this.untilDestroyed).subscribe(params => {
+      this.returnUrl.set(safeReturnUrl(params['returnUrl']));
+      this.creating.set(!!params['create']);
     });
 
-    // Already authenticated → redirect immediately
-    if (this.authService.isAuthenticated()) {
-      void this.router.navigate([this.returnUrl]);
+    // Already authenticated: go where they were going. That page may live in
+    // the other bundle, which only this seam can reach.
+    if (this.authService.stillSignedIn()) {
+      this.nav.navigate(this.returnUrl() ?? '/');
       return;
     }
 
@@ -96,7 +147,7 @@ export class LoginComponent implements OnInit, AfterViewInit {
     try {
       // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside try/catch SSR fallback
       const stored = localStorage.getItem(AUTH_IDENTIFIER_KEY);
-      if (stored) this.identifier = stored;
+      if (stored) this.identifier.set(stored);
     } catch {
       // localStorage unavailable — degrade silently
     }
@@ -104,110 +155,55 @@ export class LoginComponent implements OnInit, AfterViewInit {
     // A doorway that has already PROVED itself (workspace origin, configured
     // environment, registry entry that answered for itself) leaves nothing to
     // resolve — send the human straight to its portal.
-    const provenDoorwayUrl = this.doorwayRegistry.selectedUrl();
-    if (provenDoorwayUrl) {
-      this.redirectToPortal(provenDoorwayUrl, this.identifier);
+    const proven = this.provenDoorway();
+    if (proven && !this.oauthProvider.hasUnfinishedFlow()) {
+      this.redirectToPortal(proven.url, this.identifier());
       return;
     }
+    if (proven) this.step.set('resume');
 
-    // Pre-fetch authority from doorway so the shell element receives it as a
-    // property rather than fetching itself. Failure is non-fatal — the shell
-    // renders with placeholder chrome and emits authority-needed. The `.catch`
-    // is attached synchronously (not via an `await` in an async wrapper) so a
-    // rejection is claimed before zone.js's unhandled-rejection check runs —
-    // an `await`'s thenable-job attaches too late and the rejection false-flags.
+    // Pre-fetch authority from doorway so the page can say whose it is.
+    // Failure is non-fatal — the shell renders without the name and emits
+    // authority-needed. The `.catch` is attached synchronously (not via an
+    // `await` in an async wrapper) so a rejection is claimed before zone.js's
+    // unhandled-rejection check runs — an `await`'s thenable-job attaches too
+    // late and the rejection false-flags.
     this._prefetchAuthority().catch((err: unknown) => {
       console.warn('[LoginComponent] Authority pre-fetch failed:', err);
     });
   }
 
+  /**
+   * Ask the doorway serving this page who it is, from its own anonymous
+   * discovery document (doorway-service/src/routes/auth_discovery.rs). The
+   * session endpoint is not asked: nobody reading a sign-in page has a session,
+   * so it can only refuse.
+   */
   private async _prefetchAuthority(): Promise<void> {
     // Skip in non-browser environments (Vitest/Node, SSR). Node's native
     // fetch cannot resolve relative URLs and jsdom's default `about:blank`
     // origin is `'null'` — both surface as ERR_INVALID_URL.
-    if (
-      typeof window === 'undefined' ||
-      // eslint-disable-next-line no-restricted-syntax, @typescript-eslint/prefer-optional-chain -- SSR-safe: short-circuited by the preceding typeof check; and each clause is a separate defensive check, so collapsing them to `?.` drops one
-      !window.location ||
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside typeof window guard (short-circuited by the preceding typeof check)
-      !window.location.origin ||
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside typeof window guard (short-circuited by the preceding typeof check)
-      window.location.origin === 'null' ||
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside typeof window guard (short-circuited by the preceding typeof check)
-      !window.location.protocol.startsWith('http')
-    ) {
-      return;
-    }
-    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside typeof window guard (early return above when window is undefined)
-    const origin = window.location.origin;
+    const origin = this.browserOrigin();
+    if (!origin?.startsWith('http')) return;
+    // Read before the await: this is fire-and-forget, so `window` can be gone
+    // by the time the answer arrives (a test's jsdom teardown, SSR).
+    const hostname = hostOf(origin);
 
-    try {
-      const resp = await fetch(`${origin}/auth/me`, { credentials: 'include' });
-      if (resp.ok) {
-        const data = (await resp.json()) as Record<string, unknown>;
-        const authorityData = (data['authority'] as Record<string, string> | undefined) ?? {};
-        const label = (authorityData['label'] as string | undefined) ?? '';
-        if (label) {
-          this.authority = {
-            trustMode:
-              (data['trustMode'] as AuthorityResolution['trustMode'] | undefined) ?? 'doorway-host',
-            authority: {
-              label,
-              id: authorityData['id'] as string | undefined,
-            },
-            flywheelHint: data['flywheelHint'] as boolean | undefined,
-            attestors: data['attestors'] as AuthorityResolution['attestors'] | undefined,
-          };
-          return;
-        }
-      }
-    } catch {
-      // Network error — fall through to the anonymous discovery document.
-    }
-
-    // /auth/me is 401 for EVERY anonymous visitor, which is everyone reading a
-    // SIGN-IN page — so the trust chip rendered "Hosted via" followed by
-    // nothing. The doorway publishes who it is anonymously at
-    // /.well-known/elohim-auth (doorway-service/src/routes/auth_discovery.rs);
-    // that is the honest answer to "whose porch am I standing on" before a
-    // session exists.
-    await this._prefetchAuthorityFromDiscovery(origin);
-  }
-
-  /**
-   * Anonymous fallback: name the doorway from its own discovery document.
-   * The document is origin-relative by construction, so the only identity it
-   * can assert is its own; if it omits `doorwayId` we fall back to the hostname
-   * the human already typed or clicked.
-   */
-  private async _prefetchAuthorityFromDiscovery(origin: string): Promise<void> {
-    // Guarded independently of the caller: this is a fire-and-forget prefetch
-    // (see ngOnInit), so it can still be mid-flight after an `await` when
-    // `window` disappears out from under it — a test's jsdom teardown, or SSR.
-    // The caller's earlier guard only proves `window` existed at call time.
-    if (typeof window === 'undefined') return;
-    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: guarded immediately above
-    const hostname = window.location.hostname;
     try {
       const resp = await fetch(`${origin}/.well-known/elohim-auth`);
       if (!resp.ok) return;
-      const doc = (await resp.json()) as Record<string, unknown>;
-      const doorwayId = (doc['doorwayId'] as string | undefined) ?? '';
-      const label = doorwayId || hostname;
+      const { doorwayId } = (await resp.json()) as { doorwayId?: string };
+      // Some doorways declare an internal name. Only an address means anything
+      // to a person, so otherwise use the one in their address bar.
+      const label = doorwayId?.includes('.') ? doorwayId : hostname;
       if (!label) return;
-      this.authority = {
-        trustMode: 'doorway-host',
-        authority: { label, id: doorwayId || undefined },
-      };
+      this.authority.set({ trustMode: 'doorway-host', authority: { label, id: doorwayId } });
     } catch {
       // Network error — leave authority null; shell will emit authority-needed.
     }
   }
 
   ngAfterViewInit(): void {
-    // Wire the resolver's async resolveIdentifier callback so the Lit element
-    // can validate a federated identifier against the doorway registry without
-    // knowing about Angular DI.
     this.wireResolverCallback();
   }
 
@@ -217,11 +213,9 @@ export class LoginComponent implements OnInit, AfterViewInit {
 
   onResolved(e: Event): void {
     const detail = (e as CustomEvent<{ identifier: string; doorwayUrl: string }>).detail;
-    this.identifier = detail.identifier;
-    this.errorMessage = '';
+    this.identifier.set(detail.identifier);
+    this.errorMessage.set('');
 
-    // Inform the doorway registry so the rest of the app knows which doorway
-    // was selected before we hand the human over to it.
     const parsed = parseFederatedIdentifier(detail.identifier);
     // `resolveGatewayToDoorwayUrl` is a LOOKUP now and returns null for a host
     // no doorway has declared — there is nothing to select in that case, and
@@ -231,22 +225,44 @@ export class LoginComponent implements OnInit, AfterViewInit {
       : null;
 
     if (!doorwayUrl) {
-      this.errorMessage = 'No doorway serves that identifier. Check the host after the @.';
+      this.errorMessage.set(notFoundReason(parsed?.gatewayDomain ?? 'that address'));
       return;
     }
 
-    // `selectProbedDoorwayUrl`, not `selectDoorwayByUrl`: the synchronous
-    // setter only accepts a doorway the app already trusts, so a host the
-    // resolver element legitimately probed would be refused by it. This
-    // path adopts a new doorway only after it answers for itself.
-    void this.doorwayRegistry.selectProbedDoorwayUrl(doorwayUrl, true);
-
-    this.redirectToPortal(doorwayUrl, detail.identifier);
+    this.leaveFor(doorwayUrl, detail.identifier);
   }
 
-  onResolveError(e: Event): void {
-    const detail = (e as CustomEvent<{ reason: string }>).detail;
-    this.errorMessage = `Could not resolve: ${detail.reason}`;
+  /**
+   * The field shows the reason beside what was typed and keeps it for another
+   * try; saying it a second time here would only add noise.
+   */
+  onResolveError(_e: Event): void {
+    this.errorMessage.set('');
+  }
+
+  /** Create the account at one of the doorways offered here. */
+  chooseDoorway(doorwayUrl: string): void {
+    this.leaveFor(doorwayUrl);
+  }
+
+  /** Go back to the doorway they turned away from. */
+  resumeHandoff(): void {
+    const proven = this.provenDoorway();
+    if (proven) this.redirectToPortal(proven.url, this.identifier());
+  }
+
+  useAnotherDoorway(): void {
+    this.step.set('resolve');
+  }
+
+  /**
+   * The browser's Back button can restore this page exactly as it was left, in
+   * the middle of saying goodbye. Give the person something to do.
+   */
+  onPageShow(event: PageTransitionEvent): void {
+    if (event.persisted && this.step() === 'login') {
+      this.step.set(this.provenDoorway() ? 'resume' : 'resolve');
+    }
   }
 
   // ==========================================================================
@@ -264,23 +280,38 @@ export class LoginComponent implements OnInit, AfterViewInit {
     const origin = this.browserOrigin();
     if (!origin) return; // SSR / non-browser render — nowhere to send anyone
 
+    const callback = `${origin}/auth/callback`;
+    const hint = identifier.trim() || undefined;
     try {
-      this.step = 'login';
-      this.oauthProvider.storeReturnUrl(this.returnUrl);
-      this.oauthProvider.initiateLogin(
-        doorwayUrl,
-        `${origin}/auth/callback`,
-        identifier.trim() || undefined
-      );
+      this.errorMessage.set('');
+      this.step.set('login');
+      this.oauthProvider.storeReturnUrl(this.returnUrl() ?? '/');
+      if (this.creating()) {
+        this.oauthProvider.initiateRegistration(doorwayUrl, callback, hint);
+      } else {
+        this.oauthProvider.initiateLogin(doorwayUrl, callback, hint);
+      }
     } catch (err) {
-      this.step = 'resolve';
-      this.errorMessage = err instanceof Error ? err.message : 'Sign-in could not be started';
+      console.warn('[LoginComponent] Hand-off to the doorway failed:', err);
+      this.step.set('resolve');
+      this.errorMessage.set(HANDOFF_FAILED);
     }
   }
 
   // ==========================================================================
   // Private helpers
   // ==========================================================================
+
+  /** Remember a doorway the person chose, then hand them over to it. */
+  private leaveFor(doorwayUrl: string, identifier = ''): void {
+    // `selectProbedDoorwayUrl`, not `selectDoorwayByUrl`: the synchronous
+    // setter only accepts a doorway the app already trusts, so a host the
+    // resolver element legitimately probed would be refused by it. This
+    // path adopts a new doorway only after it answers for itself.
+    void this.doorwayRegistry.selectProbedDoorwayUrl(doorwayUrl, true);
+
+    this.redirectToPortal(doorwayUrl, identifier);
+  }
 
   /** The page origin, or null when there is no browser (SSR, prerender). */
   private browserOrigin(): string | null {
@@ -291,28 +322,49 @@ export class LoginComponent implements OnInit, AfterViewInit {
   }
 
   /**
-   * Wire the Lit resolver element's `resolveIdentifier` imperative callback.
-   * This callback is called by the element when it needs to validate a
-   * federated identifier (user@host) and discover the doorway URL.
+   * Wire the Lit resolver element's `resolveIdentifier` imperative callback:
+   * it hands us what was typed and shows our answer beside the field.
    */
   private wireResolverCallback(): void {
-    if (!this.resolverRef) return;
+    if (!this.resolver) return;
+    const el = this.resolver.nativeElement as unknown as Record<string, unknown>;
+    el['resolveIdentifier'] = async (id: string) => this.findDoorway(id);
+  }
 
-    const el = this.resolverRef.nativeElement as unknown as Record<string, unknown>;
-    // The Lit element awaits this imperative callback, so the promise IS the
-    // contract; today's implementation happens to resolve synchronously.
-    // eslint-disable-next-line @typescript-eslint/require-await -- see above
-    el['resolveIdentifier'] = async (id: string) => {
-      try {
-        const parsed = parseFederatedIdentifier(id);
-        if (!parsed) {
-          return { ok: false, reason: 'invalid-identifier' };
-        }
-        const doorwayUrl = resolveGatewayToDoorwayUrl(parsed.gatewayDomain);
-        return { ok: true, doorwayUrl };
-      } catch (err) {
-        return { ok: false, reason: err instanceof Error ? err.message : 'resolve-failed' };
-      }
-    };
+  /**
+   * The doorway in a typed address: one the app knows, or a host that answers
+   * for itself as a doorway. Nothing is ever guessed from the name.
+   */
+  private async findDoorway(id: string): Promise<FederatedResolveOutcome> {
+    const parsed = parseFederatedIdentifier(id);
+    if (!parsed) {
+      return {
+        ok: false,
+        reason: 'Type your name and your doorway, like name@alpha.elohim.host.',
+      };
+    }
+
+    const known = resolveGatewayToDoorwayUrl(parsed.gatewayDomain);
+    if (known) return { ok: true, doorwayUrl: known };
+
+    const answered = await probeDoorway(parsed.gatewayDomain, async (input, init) =>
+      fetch(input, { ...init, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) })
+    );
+    return answered
+      ? { ok: true, doorwayUrl: answered }
+      : { ok: false, reason: notFoundReason(parsed.gatewayDomain) };
+  }
+}
+
+function notFoundReason(host: string): string {
+  return `We could not find a doorway at ${host}. Check the part after the @, or try again in a moment.`;
+}
+
+/** The host part of an address, or the address itself when it does not parse. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
   }
 }

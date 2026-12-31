@@ -119,7 +119,7 @@ export const CONTENT_TYPE_FOLDERS: { title: string; icon: string; types: Content
     types: ['concept', 'epic', 'article', 'reference', 'example'],
   },
   { title: 'Assessments', icon: 'quiz', types: ['assessment'] },
-  { title: 'Collectives', icon: 'groups', types: ['collective'] },
+  { title: 'Collectives', icon: 'community', types: ['collective'] },
   { title: 'Scenarios', icon: 'checklist', types: ['scenario'] },
   { title: 'People', icon: 'people', types: ['human', 'role'] },
   {
@@ -296,7 +296,7 @@ export class ResourceExplorerService implements LensProvider {
             parentId,
             childIds: [],
             itemCount: 0,
-            icon: entry.contentType === 'collective' ? 'groups' : 'description',
+            icon: entry.contentType === 'collective' ? 'community' : 'description',
             order: index,
           }));
       })

@@ -9,7 +9,7 @@
 
   <!-- Error State -->
   <div class="error" *ngIf="error">
-    <span class="icon">⚠️</span>
+    <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
     <span>{{ error }}</span>
   </div>
 
@@ -23,7 +23,7 @@
 
     <!-- Balance Summary -->
     <div class="balance-summary" [ngClass]="getBalanceClass()">
-      <div class="balance-icon">{{ getBalanceIcon() }}</div>
+      <div class="balance-icon"><elohim-icon [attr.name]="getBalanceIcon()"></elohim-icon></div>
       <div class="balance-content">
         <div class="balance-message">{{ view.mutualAidBalance.message }}</div>
         <div class="balance-stats">
@@ -74,7 +74,7 @@
           [class.active]="activeTab === 'helping'"
           (click)="setActiveTab('helping')"
         >
-          <span class="tab-icon">💝</span>
+          <span class="tab-icon"><elohim-icon name="provision"></elohim-icon></span>
           <span class="tab-label">People I Help</span>
           <span class="tab-count">{{ view.helpingCount }}</span>
         </button>
@@ -84,7 +84,7 @@
           [class.active]="activeTab === 'beingHelped'"
           (click)="setActiveTab('beingHelped')"
         >
-          <span class="tab-icon">🙏</span>
+          <span class="tab-icon"><elohim-icon name="request"></elohim-icon></span>
           <span class="tab-label">People Helping Me</span>
           <span class="tab-count">{{ view.beingHelpedByCount }}</span>
         </button>
@@ -104,7 +104,9 @@
         >
           <!-- Card Header -->
           <div class="card-header">
-            <span class="rel-icon">{{ getRelationshipIcon(rel.relationshipType) }}</span>
+            <span class="rel-icon">
+              <elohim-icon [attr.name]="getRelationshipIcon(rel.relationshipType)"></elohim-icon>
+            </span>
             <div class="rel-info">
               <span class="rel-name">{{ rel.displayName }}</span>
               <span class="rel-type">{{ rel.relationshipType | titlecase }}</span>
@@ -173,8 +175,12 @@
 
         <!-- Empty State -->
         <div class="empty-state" *ngIf="activeList.length === 0">
-          <span class="empty-icon" *ngIf="activeTab === 'helping'">💝</span>
-          <span class="empty-icon" *ngIf="activeTab === 'beingHelped'">🙏</span>
+          <span class="empty-icon" *ngIf="activeTab === 'helping'">
+            <elohim-icon name="provision"></elohim-icon>
+          </span>
+          <span class="empty-icon" *ngIf="activeTab === 'beingHelped'">
+            <elohim-icon name="request"></elohim-icon>
+          </span>
           <p *ngIf="activeTab === 'helping'">
             You're not helping anyone store their content yet. Consider inviting family or friends
             to join your network.

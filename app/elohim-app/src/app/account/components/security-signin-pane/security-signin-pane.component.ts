@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject } from '@angular/core';
+import { Component, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 import { AccountService } from '../../services/account.service';
 import { HandoffService } from '../../services/handoff.service';
@@ -16,6 +16,7 @@ const OAUTH_PASSTHROUGH_PARAMS = ['client_id', 'redirect_uri', 'response_type', 
 @Component({
   selector: 'app-security-signin-pane',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
     CommonModule,
     KeyListComponent,

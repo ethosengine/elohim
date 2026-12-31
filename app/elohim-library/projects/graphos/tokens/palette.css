@@ -1,0 +1,164 @@
+/* graphos tokens: palette
+ *
+ * The one palette. app/graphos/elohim-protocol-design-spec.md sections 4, 5, 10 and 14
+ * are its source; every other token name in the apps (aliases.css) and every element
+ * binding (binding.css) resolves to a value here.
+ *
+ * TWO THEMES, ONE DECLARATION. A semantic colour is light-dark(light, dark), so the light
+ * palette cannot drift between "the device asked for light" and "the person chose light".
+ * The browser picks the side from color-scheme, and the four rules at the top are the only
+ * place a theme is decided: dark by default, light when the device prefers it, and an
+ * explicit data-theme over both. ThemeStore and ThemeService write data-theme on <html>.
+ * Any element may carry it, so a story can show both themes side by side.
+ *
+ * HOW TO PICK A TOKEN
+ *   behind things      --el-ground (page), --el-surface (card), --el-surface-2 (a tint over
+ *                      either), --el-surface-3 (chips, tracks, wells), --el-surface-hover
+ *   words              --el-text-strong (headings), --el-text, --el-text-muted
+ *   to act             --el-action, --el-action-hover, --el-link, --el-action-soft (selected)
+ *   warmth             --el-accent paints shapes, --el-accent-text paints words
+ *   how things stand   --el-success, --el-caution, --el-error, --el-info, --el-rest;
+ *                      each has a -soft ground and a -line border
+ *   on any solid one   --el-on-action. Never white: in dark every solid is a light colour.
+ *
+ * palette-contrast in elohim-core holds every one of those pairs at WCAG AA in both themes.
+ */
+
+:root {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+  }
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root {
+  /* ── Named colours. The same in both themes. ─────────────────────────────── */
+  --el-green-deep: #2d5f3b; /* Vineyard */
+  --el-green-light: #7fb069; /* New Growth */
+  --el-amber: #d4a03e; /* Harvest Gold */
+  --el-clay: #b8664f; /* Terracotta */
+  --el-cream: #f5f0e8; /* Linen */
+  --el-linen: #faf6ee; /* Linen in sunlight: paper lying on the cloth */
+  --el-stone: #6b6157; /* Hearthstone */
+  --el-ink: #26302a; /* headline ink, green undertone */
+  --el-sky: #7bafcb; /* Morning */
+  --el-plum: #6e4b6b; /* Sabbath */
+  --el-starlight: #e8e4d9; /* Starlight */
+  --el-night: #0f1a12; /* Deep Sky */
+  --el-forest: #18241c; /* Deep Sky, one step nearer: a card at night */
+  --el-night-alt: #1a1a2e; /* Indigo Night, for illustration only */
+
+  /* ── Grounds ─────────────────────────────────────────────────────────────── */
+  --el-ground: light-dark(var(--el-cream), var(--el-night));
+  --el-surface: light-dark(var(--el-linen), var(--el-forest));
+  --el-surface-2: light-dark(rgb(107 97 87 / 8%), rgb(232 228 217 / 8%));
+  --el-surface-3: light-dark(#e8e4d9, #24312a);
+  --el-surface-hover: light-dark(#efe9de, #1f2c23);
+  --el-scrim: light-dark(rgb(15 26 18 / 45%), rgb(5 10 6 / 60%));
+
+  /* Lines are whispers. A control that is only its outline uses -control. */
+  --el-border: light-dark(rgb(107 97 87 / 18%), rgb(232 228 217 / 18%));
+  --el-border-strong: light-dark(rgb(107 97 87 / 40%), rgb(232 228 217 / 36%));
+  --el-border-control: light-dark(rgb(107 97 87 / 82%), rgb(232 228 217 / 50%));
+
+  /* ── Words ───────────────────────────────────────────────────────────────── */
+  --el-text: light-dark(var(--el-stone), var(--el-starlight));
+  --el-text-strong: light-dark(var(--el-ink), #f3efe6);
+  --el-text-muted: light-dark(var(--el-stone), rgb(232 228 217 / 72%));
+
+  /* ── To act ──────────────────────────────────────────────────────────────── */
+  --el-action: light-dark(var(--el-green-deep), var(--el-green-light));
+  --el-action-hover: light-dark(#234a2e, #9cc489);
+  --el-action-soft: light-dark(#e3e7da, #223120);
+  --el-action-line: light-dark(rgb(45 95 59 / 40%), rgb(127 176 105 / 45%));
+  --el-on-action: light-dark(var(--el-cream), var(--el-night));
+  --el-link: var(--el-action);
+  --el-link-hover: var(--el-action-hover);
+  --el-focus-ring: light-dark(var(--el-green-deep), var(--el-amber));
+
+  /* ── Golden hour ─────────────────────────────────────────────────────────── */
+  --el-accent: var(--el-amber); /* paints shapes; words on it use --el-on-accent */
+  --el-on-accent: var(--el-night);
+  --el-accent-text: light-dark(#7f5a14, var(--el-amber));
+  --el-accent-soft: light-dark(#f1e5cc, #332d17);
+
+  /* ── How things stand. Urgency is clay, never red. ───────────────────────── */
+  --el-success: light-dark(#3f6a2c, #94c17f);
+  --el-success-soft: light-dark(#e3ead4, #20301d);
+  --el-success-line: light-dark(rgb(63 106 44 / 40%), rgb(148 193 127 / 40%));
+  --el-caution: light-dark(#7a5410, var(--el-amber));
+  --el-caution-soft: light-dark(#f1e5cc, #332d17);
+  --el-caution-line: light-dark(rgb(122 84 16 / 40%), rgb(212 160 62 / 40%));
+  --el-error: light-dark(#8f4a36, #e09a83);
+  --el-error-soft: light-dark(#f2ded5, #35241d);
+  --el-error-line: light-dark(rgb(143 74 54 / 40%), rgb(224 154 131 / 40%));
+  --el-info: light-dark(#2f607a, var(--el-sky));
+  --el-info-soft: light-dark(#dee8ea, #1b2e34);
+  --el-info-line: light-dark(rgb(47 96 122 / 40%), rgb(123 175 203 / 40%));
+  --el-rest: light-dark(var(--el-plum), #c3a0bf);
+  --el-rest-soft: light-dark(#e9dfe4, #2c2630);
+  --el-rest-line: light-dark(rgb(110 75 107 / 40%), rgb(195 160 191 / 40%));
+
+  /* Terracotta as emphasis: eyebrows, handmade marks. */
+  --el-warm: light-dark(#8f4a36, #d98a72);
+
+  /* ── The open sky of the landing page: Morning over Linen, starlight at night. */
+  --el-sky-high: light-dark(#bcd6e0, #0a130d);
+  --el-sky-low: light-dark(#e4e8e2, #13201a);
+  --el-star: light-dark(transparent, rgb(232 228 217 / 85%));
+
+  /* ── Type ────────────────────────────────────────────────────────────────── */
+
+  /* The second name is the same face where a person has it installed. */
+  --el-font-display: 'Fraunces Variable', 'Fraunces', Georgia, serif;
+  --el-font-body: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, serif;
+  --el-font-ui: 'DM Sans Variable', 'DM Sans', system-ui, sans-serif;
+  --el-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+  --el-leading-body: 1.65;
+  --el-leading-heading: 1.2;
+
+  /* ── Space, in eights ────────────────────────────────────────────────────── */
+  --el-space-2xs: 4px;
+  --el-space-xs: 8px;
+  --el-space-sm: 16px;
+  --el-space-md: 24px;
+  --el-space-lg: 32px;
+  --el-space-xl: 48px;
+  --el-space-2xl: 64px;
+
+  /* ── Corners: 4 for inputs, 8 for cards, 16 for the sign-in panel, pill for chips */
+  --el-radius-sm: 4px;
+  --el-radius-md: 8px;
+  --el-radius-lg: 16px;
+  --el-radius-pill: 999px;
+
+  /* ── One warm shadow: soft for what rests, medium for what floats above ──── */
+  --el-shadow-soft: 0 2px 8px light-dark(rgb(107 97 87 / 8%), rgb(5 10 6 / 35%));
+  --el-shadow-medium: 0 4px 16px light-dark(rgb(107 97 87 / 16%), rgb(5 10 6 / 50%));
+
+  /* ── Motion ──────────────────────────────────────────────────────────────── */
+  --el-ease-default: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --el-ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --el-duration-fast: 150ms;
+  --el-duration-normal: 250ms;
+  --el-duration-slow: 400ms;
+  --el-duration-draw: 600ms;
+
+  /* ── Constellation ───────────────────────────────────────────────────────── */
+  --el-node-size-sm: 6px;
+  --el-node-size-md: 10px;
+  --el-node-size-lg: 16px;
+  --el-line-weight: 1.5px;
+  --el-line-opacity: 0.6;
+}

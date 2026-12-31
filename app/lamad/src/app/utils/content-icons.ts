@@ -1,11 +1,13 @@
 /**
  * Content Icon Utilities
  *
- * Maps content types and formats to visual icons for consistent display
- * across path overview, navigator, and other views.
+ * The one map from what a piece of content is to the icon that stands for it. Every view that
+ * shows a content type reads it from here, and draws it with <elohim-icon>.
  */
 
-import { ContentType, ContentFormat } from '../models/content-node.model';
+import type { ContentType, ContentFormat } from '../models/content-node.model';
+
+import type { IconName } from 'elohim-core/icons';
 
 // @coverage: 69.4% (2026-02-24)
 
@@ -13,131 +15,131 @@ import { ContentType, ContentFormat } from '../models/content-node.model';
  * Icon mappings for content types.
  * These represent the semantic category of content.
  */
-export const CONTENT_TYPE_ICONS: Record<ContentType, string> = {
+export const CONTENT_TYPE_ICONS: Record<ContentType, IconName> = {
   // Wire types — core (DNA-notarized)
-  epic: '📖',
-  concept: '💡',
-  lesson: '📝',
-  scenario: '✓',
-  assessment: '📝',
-  reflection: '🪞',
-  discussion: '💬',
-  exercise: '🏋️',
-  article: '📰',
+  epic: 'auto_stories',
+  concept: 'lightbulb',
+  lesson: 'learning',
+  scenario: 'checklist',
+  assessment: 'quiz',
+  reflection: 'self_improvement',
+  discussion: 'conversation',
+  exercise: 'exercise',
+  article: 'article',
   // Wire types — storageOnly (cross-domain references)
-  human: '🧑',
-  role: '👤',
-  collective: '🏛️',
+  human: 'person',
+  role: 'badge',
+  collective: 'community',
   // Wire types — extensible (community vocabulary)
-  example: '📌',
-  reference: '📑',
-  feature: '✓',
-  practice: '🏋️',
-  contributor: '🧑',
-  video: '🎬',
-  audio: '🎧',
-  book: '📚',
-  'book-chapter': '📚',
-  documentary: '🎬',
-  'bible-verse': '📜',
-  activity: '🏋️',
-  narrative: '📖',
-  'course-module': '🗂️',
-  module: '🗂️',
-  quiz: '📝',
-  podcast: '🎧',
-  simulation: '🎮',
-  'node-context': '🖥️',
-  'stewardship-context': '🤝',
-  'work-story': '📋',
-  'work-project': '🗂️',
-  'issue-report': '🐛',
-  application: '🖥️',
-  'experience-story': '📖',
-  'experience-moment': '📸',
+  example: 'keep',
+  reference: 'bookmark',
+  feature: 'checklist',
+  practice: 'exercise',
+  contributor: 'person',
+  video: 'movie',
+  audio: 'headphones',
+  book: 'learning',
+  'book-chapter': 'learning',
+  documentary: 'movie',
+  'bible-verse': 'contract',
+  activity: 'exercise',
+  narrative: 'auto_stories',
+  'course-module': 'folder',
+  module: 'folder',
+  quiz: 'quiz',
+  podcast: 'headphones',
+  simulation: 'science',
+  'node-context': 'desktop_windows',
+  'stewardship-context': 'stewardship',
+  'work-story': 'assignment',
+  'work-project': 'folder',
+  'issue-report': 'bug_report',
+  application: 'desktop_windows',
+  'experience-story': 'auto_stories',
+  'experience-moment': 'photo_camera',
   // Gate process declaration family (constitutional governance)
-  'gate-process-declaration': '⚖️',
-  'universal-band-declaration': '⚖️',
-  'gate-rules-declaration': '📜',
-  'aggregation-spec': '🧮',
-  'escalation-target-spec': '🚨',
+  'gate-process-declaration': 'governance',
+  'universal-band-declaration': 'governance',
+  'gate-rules-declaration': 'contract',
+  'aggregation-spec': 'calculate',
+  'escalation-target-spec': 'report',
   // App-layer extensions
-  community: '👥',
-  'discovery-assessment': '🔮',
-  instrument: '🧪',
-  tool: '🛠️',
-  path: '🛤️',
-  placeholder: '⚠️',
+  community: 'community',
+  'discovery-assessment': 'psychology',
+  instrument: 'science',
+  tool: 'handyman',
+  path: 'path',
+  placeholder: 'construction',
   // Element registry types (added with schema-enums update)
-  'element-registry': '🧩',
+  'element-registry': 'extension',
 };
 
 /**
  * Icon mappings for content formats.
  * These represent how content is rendered/consumed.
  */
-export const CONTENT_FORMAT_ICONS: Record<ContentFormat, string> = {
+export const CONTENT_FORMAT_ICONS: Record<ContentFormat, IconName> = {
   // Wire formats (from healing.rs)
-  markdown: '📄',
-  html: '📄',
-  plaintext: '📄',
-  text: '📄',
-  plain: '📄',
-  video: '🎬',
-  audio: '🎧',
-  interactive: '🎮',
-  external: '🔗',
-  gherkin: '✓',
-  perseus: '📝',
-  'perseus-json': '📝',
-  'perseus-quiz-json': '📝',
-  'video-embed': '🎬',
-  'audio-file': '🎧',
-  'html5-app': '🎮',
-  'human-json': '🧑',
-  'organization-json': '🏢',
-  json: '📋',
-  sophia: '📝',
-  'sophia-quiz-json': '📝',
+  markdown: 'description',
+  html: 'description',
+  plaintext: 'article',
+  text: 'description',
+  plain: 'description',
+  video: 'movie',
+  audio: 'headphones',
+  interactive: 'science',
+  external: 'open_in_new',
+  gherkin: 'checklist',
+  perseus: 'quiz',
+  'perseus-json': 'quiz',
+  'perseus-quiz-json': 'quiz',
+  'video-embed': 'movie',
+  'audio-file': 'headphones',
+  'html5-app': 'science',
+  'human-json': 'person',
+  'organization-json': 'community',
+  json: 'code',
+  sophia: 'quiz',
+  'sophia-quiz-json': 'quiz',
   // App-layer extensions
-  'video-file': '🎬',
-  'instrument-json': '🧪',
-  'external-link': '🔗',
-  epub: '📚',
-  'epr-composite': '🗺️',
-  'spa-bundle': '🖥️',
+  'video-file': 'movie',
+  'instrument-json': 'science',
+  'external-link': 'open_in_new',
+  epub: 'learning',
+  'epr-composite': 'map',
+  'spa-bundle': 'desktop_windows',
   // Element registry format (added with schema-enums update)
-  'element-registry-manifest': '🧩',
+  'element-registry-manifest': 'extension',
 };
 
 /**
  * Icon mappings for step types.
  * Used when content type is not available (metadata-only views).
  */
-const STEP_TYPE_ICONS: Record<string, string> = {
-  content: '📄',
-  read: '📖',
-  assessment: '📝',
-  quiz: '📝',
-  checkpoint: '🏁',
-  path: '🛤️',
-  external: '🔗',
-  video: '🎬',
-  simulation: '🎮',
+const STEP_TYPE_ICONS: Record<string, IconName> = {
+  content: 'description',
+  read: 'auto_stories',
+  assessment: 'quiz',
+  quiz: 'quiz',
+  checkpoint: 'sports_score',
+  path: 'path',
+  external: 'open_in_new',
+  video: 'movie',
+  simulation: 'science',
 };
 
 /**
  * Default icon when type is unknown.
  */
-const DEFAULT_ICON = '📄';
+const DEFAULT_ICON: IconName = 'description';
 
 /**
  * Get icon for a content type.
  *
  * @param contentType - The semantic type of content
- * @returns Emoji icon representing the content type
+ * @returns Icon name representing the content type
  */
-export function getContentTypeIcon(contentType: ContentType | string | undefined): string {
+export function getContentTypeIcon(contentType: ContentType | string | undefined): IconName {
   if (!contentType) return DEFAULT_ICON;
   return CONTENT_TYPE_ICONS[contentType as ContentType] ?? DEFAULT_ICON;
 }
@@ -146,9 +148,9 @@ export function getContentTypeIcon(contentType: ContentType | string | undefined
  * Get icon for a content format.
  *
  * @param contentFormat - How the content is rendered
- * @returns Emoji icon representing the format
+ * @returns Icon name representing the format
  */
-export function getContentFormatIcon(contentFormat: ContentFormat | string | undefined): string {
+export function getContentFormatIcon(contentFormat: ContentFormat | string | undefined): IconName {
   if (!contentFormat) return DEFAULT_ICON;
   return CONTENT_FORMAT_ICONS[contentFormat as ContentFormat] ?? DEFAULT_ICON;
 }
@@ -157,9 +159,9 @@ export function getContentFormatIcon(contentFormat: ContentFormat | string | und
  * Get icon for a step type.
  *
  * @param stepType - The type of step in a learning path
- * @returns Emoji icon representing the step type
+ * @returns Icon name representing the step type
  */
-export function getStepTypeIcon(stepType: string | undefined): string {
+export function getStepTypeIcon(stepType: string | undefined): IconName {
   if (!stepType) return DEFAULT_ICON;
   return STEP_TYPE_ICONS[stepType] ?? DEFAULT_ICON;
 }
@@ -174,12 +176,12 @@ export function getStepTypeIcon(stepType: string | undefined): string {
  *
  * @param contentType - The semantic type of content
  * @param contentFormat - How the content is rendered
- * @returns Emoji icon representing the content
+ * @returns Icon name representing the content
  */
 export function getContentIcon(
   contentType?: ContentType | string,
   contentFormat?: ContentFormat | string
-): string {
+): IconName {
   // Content type takes priority as it's more semantically meaningful
   if (contentType && contentType !== 'concept') {
     const typeIcon = CONTENT_TYPE_ICONS[contentType as ContentType];
@@ -250,13 +252,13 @@ export function inferContentTypeFromId(contentId: string): ContentType {
  * @param contentId - The content node ID
  * @param contentType - Optional actual content type (preferred if available)
  * @param contentFormat - Optional content format (used as fallback)
- * @returns Emoji icon representing the content
+ * @returns Icon name representing the content
  */
 export function getIconForContent(
   contentId: string,
   contentType?: ContentType | string,
   contentFormat?: ContentFormat | string
-): string {
+): IconName {
   // If we have actual type info, use it
   if (contentType) {
     return getContentIcon(contentType, contentFormat);

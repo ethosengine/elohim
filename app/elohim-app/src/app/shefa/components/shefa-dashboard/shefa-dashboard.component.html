@@ -43,11 +43,11 @@
       <!-- Header Actions -->
       <div class="header-actions">
         <button type="button" class="btn-icon" (click)="toggleConfigPanel()" title="Settings">
-          ⚙️
+          <elohim-icon name="settings"></elohim-icon>
         </button>
         <div class="export-menu-container">
           <button type="button" class="btn-icon" (click)="toggleExportMenu()" title="Export">
-            📥
+            <elohim-icon name="download"></elohim-icon>
           </button>
           <div class="export-menu" *ngIf="showExportMenu">
             <button
@@ -55,14 +55,16 @@
               class="menu-item"
               (click)="exportDashboard('json'); toggleExportMenu()"
             >
-              📄 Export as JSON
+              <elohim-icon name="description"></elohim-icon>
+              Export as JSON
             </button>
             <button
               type="button"
               class="menu-item"
               (click)="exportDashboard('csv'); toggleExportMenu()"
             >
-              📊 Export as CSV
+              <elohim-icon name="amounts"></elohim-icon>
+              Export as CSV
             </button>
           </div>
         </div>
@@ -137,11 +139,11 @@
   </header>
 
   <!-- Main Content -->
-  <main class="dashboard-content" *ngIf="!isLoading && dashboardState$ | async as state">
+  <div class="dashboard-content" *ngIf="!isLoading && dashboardState$ | async as state">
     <!-- Alert Banner -->
     <div class="alerts-banner" *ngIf="getCriticalAlerts().length > 0">
       <div class="alert-item critical" *ngFor="let alert of getCriticalAlerts()">
-        <span class="icon">⚠️</span>
+        <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
         <span class="message">{{ alert.message }}</span>
         <span class="action">{{ alert.recommendedAction }}</span>
       </div>
@@ -156,7 +158,8 @@
         [class.active]="selectedPanel === 'compute'"
         (click)="selectPanel('compute')"
       >
-        💻 Compute
+        <elohim-icon name="computer"></elohim-icon>
+        Compute
       </button>
       <button
         type="button"
@@ -165,7 +168,8 @@
         [class.active]="selectedPanel === 'protection'"
         (click)="selectPanel('protection')"
       >
-        🛡️ Protection
+        <elohim-icon name="shield"></elohim-icon>
+        Protection
       </button>
       <button
         type="button"
@@ -174,7 +178,8 @@
         [class.active]="selectedPanel === 'tokens'"
         (click)="selectPanel('tokens')"
       >
-        💰 Tokens
+        <elohim-icon name="toll"></elohim-icon>
+        Tokens
       </button>
       <button
         type="button"
@@ -183,7 +188,8 @@
         [class.active]="selectedPanel === 'events'"
         (click)="selectPanel('events')"
       >
-        📊 Events
+        <elohim-icon name="amounts"></elohim-icon>
+        Events
       </button>
       <button
         type="button"
@@ -192,7 +198,8 @@
         [class.active]="selectedPanel === 'limits'"
         (click)="selectPanel('limits')"
       >
-        ⚖️ Limits
+        <elohim-icon name="governance"></elohim-icon>
+        Limits
       </button>
     </nav>
 
@@ -207,7 +214,10 @@
         "
       >
         <div class="panel-header">
-          <h2>💻 Compute Metrics</h2>
+          <h2>
+            <elohim-icon name="computer"></elohim-icon>
+            Compute Metrics
+          </h2>
           <span class="panel-subtitle">Real-time node performance</span>
         </div>
 
@@ -326,7 +336,10 @@
         "
       >
         <div class="panel-header">
-          <h2>🛡️ Data Protection</h2>
+          <h2>
+            <elohim-icon name="shield"></elohim-icon>
+            Data Protection
+          </h2>
           <span class="panel-subtitle">Who's protecting your data?</span>
         </div>
 
@@ -403,13 +416,18 @@
                 </div>
                 <div class="custodian-info">
                   <span class="location" *ngIf="custodian.location">
-                    📍 {{ custodian.location.region }}, {{ custodian.location.country }}
+                    <elohim-icon name="place"></elohim-icon>
+                    {{ custodian.location.region }}, {{ custodian.location.country }}
                   </span>
                   <span class="storage">
-                    📦 {{ custodian.dataStored.totalGB }} GB ({{ custodian.dataStored.shardCount }}
+                    <elohim-icon name="package_2"></elohim-icon>
+                    {{ custodian.dataStored.totalGB }} GB ({{ custodian.dataStored.shardCount }}
                     shards)
                   </span>
-                  <span class="trust-level">⭐ Trust: {{ custodian.trustLevel }}/100</span>
+                  <span class="trust-level">
+                    <elohim-icon name="star"></elohim-icon>
+                    Trust: {{ custodian.trustLevel }}/100
+                  </span>
                 </div>
                 <div class="custodian-health">
                   <div class="health-bar">
@@ -434,7 +452,10 @@
         "
       >
         <div class="panel-header">
-          <h2>💰 Infrastructure Tokens</h2>
+          <h2>
+            <elohim-icon name="toll"></elohim-icon>
+            Infrastructure Tokens
+          </h2>
           <span class="panel-subtitle">How much compute are you earning?</span>
         </div>
 
@@ -505,7 +526,7 @@
             <div class="rates-list">
               <div class="rate-item" *ngFor="let rate of state.infrastructureTokens.exchangeRates">
                 <span class="from">{{ rate.from }}</span>
-                <span class="arrow">→</span>
+                <span class="arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
                 <span class="to">{{ rate.to }}</span>
                 <span class="rate-value">1 : {{ rate.rate | number: '1.2-2' }}</span>
                 <span class="source">({{ rate.source }})</span>
@@ -544,7 +565,10 @@
         "
       >
         <div class="panel-header">
-          <h2>📊 Recent Economic Events</h2>
+          <h2>
+            <elohim-icon name="amounts"></elohim-icon>
+            Recent Economic Events
+          </h2>
           <span class="panel-subtitle">Compute flows and transactions</span>
         </div>
 
@@ -581,7 +605,10 @@
         "
       >
         <div class="panel-header">
-          <h2>⚖️ Constitutional Limits</h2>
+          <h2>
+            <elohim-icon name="governance"></elohim-icon>
+            Constitutional Limits
+          </h2>
           <span class="panel-subtitle">Dignity floor & ceiling enforcement</span>
         </div>
 
@@ -747,5 +774,5 @@
         </div>
       </div>
     </div>
-  </main>
+  </div>
 </div>

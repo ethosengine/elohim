@@ -5,7 +5,7 @@
  * Reads the challenge ID from the route and displays challenge details.
  */
 
-import { Component, inject, signal, type OnInit } from '@angular/core';
+import { Component, inject, signal, type OnInit, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import { GovernanceApiService } from '@elohim/service';
@@ -15,6 +15,7 @@ import type { ChallengeView } from '@elohim/storage-client/generated';
 @Component({
   selector: 'app-challenge-detail',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [RouterLink],
   template: `
     <div class="challenge-detail">
@@ -27,7 +28,10 @@ import type { ChallengeView } from '@elohim/storage-client/generated';
         </div>
       } @else {
         <div class="detail-header">
-          <a routerLink=".." class="back-link">&larr; All challenges</a>
+          <a routerLink=".." class="back-link">
+            <elohim-icon name="arrow_back"></elohim-icon>
+            All challenges
+          </a>
           <h2 class="detail-title">Challenge: {{ challenge()!.groundsPrimary }}</h2>
           <span class="detail-status-badge">{{ challenge()!.state }}</span>
         </div>

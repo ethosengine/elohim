@@ -18,6 +18,9 @@ import { DoorwayRegistryService } from './doorway-registry.service';
 
 import type { HostingAccount } from '../models/hosting-account.model';
 
+const SIGNED_OUT = 'Sign in to see what your doorway keeps for you.';
+const NOT_LOADED = 'We could not reach your doorway just now. Try again in a moment.';
+
 @Injectable({ providedIn: 'root' })
 export class HostingAccountService {
   // ===========================================================================
@@ -48,12 +51,16 @@ export class HostingAccountService {
   // Operations
   // ===========================================================================
 
+  /**
+   * Read the account from the person's doorway. Null means it was not read, and
+   * `error` says why in words for the person.
+   */
   async loadAccount(): Promise<HostingAccount | null> {
     const doorwayUrl = this.doorwayRegistry.selectedUrl();
     const token = this.authService.token();
 
     if (!doorwayUrl || !token) {
-      this.errorSignal.set('Not authenticated or no doorway selected');
+      this.errorSignal.set(token ? NOT_LOADED : SIGNED_OUT);
       return null;
     }
 
@@ -72,8 +79,8 @@ export class HostingAccountService {
       this.accountSignal.set(account);
       return account;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to load hosting account';
-      this.errorSignal.set(message);
+      console.warn('[HostingAccountService] Account could not be loaded:', err);
+      this.errorSignal.set(this.authService.isAuthenticated() ? NOT_LOADED : SIGNED_OUT);
       return null;
     } finally {
       this.loadingSignal.set(false);

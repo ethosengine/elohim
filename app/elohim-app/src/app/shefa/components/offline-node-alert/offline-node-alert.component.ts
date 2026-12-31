@@ -217,9 +217,9 @@ export class OfflineNodeAlertComponent implements OnInit, OnDestroy {
    * Get alert icon based on node priority and severity
    */
   private getAlertIcon(isPrimaryNode: boolean, severity: AlertSeverity): string {
-    if (isPrimaryNode) return '🚨';
-    if (severity === 'critical') return '⚠️';
-    return '⚡';
+    if (isPrimaryNode) return 'report';
+    if (severity === 'critical') return 'warning';
+    return 'cloud_off';
   }
 
   /**

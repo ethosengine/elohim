@@ -11,6 +11,7 @@ import {
   signal,
   computed,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 88.6% (2026-02-24)
@@ -64,6 +65,7 @@ export interface MasteryQuizRequestEvent {
 @Component({
   selector: 'app-mastery-gate',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -78,9 +80,9 @@ export interface MasteryQuizRequestEvent {
       <header class="gate-header">
         <div class="gate-icon" [class.unlocked]="!isLocked()">
           @if (isLocked()) {
-            <span class="icon-locked">🔒</span>
+            <span class="icon-locked"><elohim-icon name="private"></elohim-icon></span>
           } @else {
-            <span class="icon-unlocked">🔓</span>
+            <span class="icon-unlocked"><elohim-icon name="lock_open"></elohim-icon></span>
           }
         </div>
         <div class="gate-title-area">
@@ -118,7 +120,7 @@ export interface MasteryQuizRequestEvent {
           <!-- Cooldown timer -->
           @if (inCooldown()) {
             <div class="cooldown-notice">
-              <span class="cooldown-icon">⏳</span>
+              <span class="cooldown-icon"><elohim-icon name="hourglass_top"></elohim-icon></span>
               <div class="cooldown-text">
                 <span class="cooldown-label">Next attempt available in</span>
                 <span class="cooldown-time">{{ cooldownRemaining() }}</span>
@@ -155,7 +157,7 @@ export interface MasteryQuizRequestEvent {
         } @else {
           <!-- Unlocked state -->
           <div class="unlocked-message">
-            <span class="success-icon">✓</span>
+            <span class="success-icon"><elohim-icon name="check"></elohim-icon></span>
             <p>You've mastered this section!</p>
             @if (bestScore() > 0) {
               <p class="final-score">Final Score: {{ formatPercent(bestScore()) }}</p>
@@ -174,7 +176,8 @@ export interface MasteryQuizRequestEvent {
       @if (isLocked() && !inCooldown()) {
         <footer class="gate-footer">
           <p class="gate-tip">
-            💡 Review the content in this section before attempting the mastery check.
+            <elohim-icon name="insight"></elohim-icon>
+            Review the content in this section before attempting the mastery check.
           </p>
         </footer>
       }
@@ -349,7 +352,7 @@ export interface MasteryQuizRequestEvent {
 
       .btn-start-quiz {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -366,7 +369,7 @@ export interface MasteryQuizRequestEvent {
 
       .btn-continue {
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -396,7 +399,7 @@ export interface MasteryQuizRequestEvent {
         margin-bottom: 0.75rem;
         font-size: 1.5rem;
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         border-radius: 50%;
       }
 

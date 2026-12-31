@@ -202,11 +202,11 @@ export interface ICustodianMetrics {
   getAlerts(): Promise<CustodianAlert[]>;
 
   /**
-   * Get recommendations for custodian operators.
+   * Get recommendations for one custodian. Empty when no custodian is named.
    *
    * @returns Optimization opportunities and suggestions
    */
-  getRecommendations(): Promise<CustodianRecommendation[]>;
+  getRecommendations(custodianId?: string): Promise<CustodianRecommendation[]>;
 
   /**
    * Clear the metrics cache.

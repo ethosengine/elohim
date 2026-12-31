@@ -1,6 +1,7 @@
 #!/bin/bash
 # Download bundled fonts for offline capability
-# Fetches Material Icons, Font Awesome 6.4.0, and Google Fonts (Noto Sans, Source Sans 3)
+# Fetches Google Fonts (Noto Sans, Source Sans 3). Icons are not fetched: their face is committed
+# in elohim-core (icons/elohim-icons.woff2) and both bundles take it from there.
 # Can be run from anywhere; finds paths relative to script location
 
 set -euo pipefail
@@ -9,7 +10,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(dirname "$SCRIPT_DIR")"   # app/elohim-app (script lives in app/elohim-app/scripts/)
 FONTS_DIR="$APP_DIR/src/assets/fonts"
 
-FA_VERSION="6.4.0"
 UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120"
 
 # One download path for every CDN fetch. Bounded (connect 15s, transfer 120s),
@@ -37,68 +37,6 @@ fetch_url() {
     return 1
   fi
   mv -f "$tmp" "$out"
-}
-
-# ── Material Icons ──────────────────────────────────────────────────
-fetch_material_icons() {
-  local dir="$FONTS_DIR/material-icons"
-  if [ -f "$dir/material-icons.woff2" ]; then
-    echo "Material Icons: already present"
-    return
-  fi
-  echo "Material Icons: downloading..."
-  mkdir -p "$dir"
-  fetch_url 'https://fonts.gstatic.com/s/materialicons/v145/flUhRq6tzZclQEJ-Vdg-IuiaDsNc.woff2' \
-    "$dir/material-icons.woff2"
-  cat > "$dir/material-icons.css" <<'CSS'
-@font-face {
-  font-family: 'Material Icons';
-  font-style: normal;
-  font-weight: 400;
-  src: url(material-icons.woff2) format('woff2');
-}
-.material-icons {
-  font-family: 'Material Icons';
-  font-weight: normal;
-  font-style: normal;
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-block;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  -webkit-font-feature-settings: 'liga';
-  -webkit-font-smoothing: antialiased;
-}
-CSS
-  echo "Material Icons: done"
-}
-
-# ── Font Awesome 6.4.0 ─────────────────────────────────────────────
-fetch_fontawesome() {
-  local css_dir="$FONTS_DIR/fontawesome"
-  local wf_dir="$FONTS_DIR/webfonts"
-  if [ -f "$wf_dir/fa-solid-900.woff2" ]; then
-    echo "Font Awesome: already present"
-    return
-  fi
-  echo "Font Awesome $FA_VERSION: downloading..."
-  mkdir -p "$css_dir" "$wf_dir"
-  fetch_url "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/$FA_VERSION/css/all.min.css" \
-    "$css_dir/all.min.css"
-  local fonts=(
-    fa-brands-400.woff2 fa-brands-400.ttf
-    fa-regular-400.woff2 fa-regular-400.ttf
-    fa-solid-900.woff2 fa-solid-900.ttf
-    fa-v4compatibility.woff2 fa-v4compatibility.ttf
-  )
-  for font in "${fonts[@]}"; do
-    fetch_url "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/$FA_VERSION/webfonts/$font" \
-      "$wf_dir/$font"
-  done
-  echo "Font Awesome $FA_VERSION: done"
 }
 
 # ── Google Fonts (Noto Sans + Source Sans 3, Latin/Latin-ext/Vietnamese) ─
@@ -154,7 +92,5 @@ fetch_google_fonts() {
 
 # ── Main ────────────────────────────────────────────────────────────
 echo "Fetching bundled fonts for offline capability..."
-fetch_material_icons
-fetch_fontawesome
 fetch_google_fonts
 echo "All fonts ready in $FONTS_DIR"

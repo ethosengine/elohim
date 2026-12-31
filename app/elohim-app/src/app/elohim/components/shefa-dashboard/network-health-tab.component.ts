@@ -14,7 +14,14 @@
 
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  OnDestroy,
+  inject,
+  signal,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 import { catchError, map, switchMap, takeUntil } from 'rxjs/operators';
 
@@ -67,6 +74,7 @@ interface CommitmentsListResponse {
 @Component({
   selector: 'app-network-health-tab',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './network-health-tab.component.html',
   styleUrl: './network-health-tab.component.scss',

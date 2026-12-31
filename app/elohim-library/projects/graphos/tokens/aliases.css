@@ -1,0 +1,305 @@
+/* graphos tokens: aliases
+ *
+ * The names the apps already say, each pointing at the palette. Nothing here holds a value
+ * of its own except lengths, so a page that says --lamad-text-muted, --surface-border or
+ * --primary-500 follows the theme without being edited.
+ *
+ * This file only shrinks. New work binds --el-* directly; when the last reader of a name is
+ * gone, delete its line. app/scripts/lint-dead-tokens.mjs refuses a name nobody declares.
+ */
+
+/* Layout seams: read by one component, set by the page that hosts it, with a fallback of
+ * their own where they are read. They are not tokens and have no value here.
+ *   @cssprop --app-frame-height - an embedded app's height, set by the EPR page
+ *   @cssprop --app-frame-aspect - its aspect ratio
+ *   @cssprop --app-frame-min-height - its least height
+ *   @cssprop --app-frame-max-height - its greatest height
+ *   @cssprop --app-frame-radius - its corner radius
+ *   @cssprop --markdown-toc-gutter - room a contents list may take beside the text
+ */
+
+:root {
+  /* Grounds: a card, a panel, a sheet. */
+  --surface: var(--el-surface);
+  --surface-1: var(--el-surface);
+  --surface-card: var(--el-surface);
+  --surface-color: var(--el-surface);
+  --surface-elevated: var(--el-surface);
+  --surface-overlay: var(--el-surface);
+  --surface-primary: var(--el-surface);
+  --surface-primary-dark: var(--el-surface);
+  --bg-surface: var(--el-surface);
+  --lamad-bg-secondary: var(--el-surface);
+  --lamad-surface: var(--el-surface);
+  --lamad-surface-primary: var(--el-surface);
+  --epr-card-bg: var(--el-surface);
+  --epr-popover-bg: var(--el-surface);
+
+  /* Grounds: the page, and a well cut into a card. */
+  --lamad-bg-primary: var(--el-ground);
+  --surface-ground: var(--el-ground);
+  --surface-section: var(--el-ground);
+
+  /* Grounds: a quieter patch on a card. */
+  --bg-muted: var(--el-surface-2);
+  --bg-secondary: var(--el-surface-2);
+  --surface-secondary: var(--el-surface-2);
+  --surface-secondary-dark: var(--el-surface-2);
+  --elohim-surface-2: var(--el-surface-2);
+  --badge-bg: var(--el-surface-3);
+  --bg-tertiary: var(--el-surface-3);
+  --capacity-free: var(--el-surface-3);
+  --capacity-track: var(--el-surface-3);
+  --color-surface-2: var(--el-surface-3);
+  --epr-tag-bg: var(--el-surface-3);
+  --lamad-bg-tertiary: var(--el-surface-3);
+  --surface-disabled: var(--el-surface-3);
+  --surface-tertiary: var(--el-surface-3);
+  --surface-variant: var(--el-surface-3);
+
+  /* Grounds: under the pointer, and chosen. */
+  --bg-hover: var(--el-surface-hover);
+  --hover-bg: var(--el-surface-hover);
+  --hover-color: var(--el-surface-hover);
+  --lamad-surface-hover: var(--el-surface-hover);
+  --surface-hover: var(--el-surface-hover);
+  --surface-hover-dark: var(--el-surface-hover);
+  --active-color: var(--el-action-soft);
+  --lamad-accent-light: var(--el-action-soft);
+  --lamad-accent-primary-light: var(--el-action-soft);
+  --primary-50: var(--el-action-soft);
+  --primary-100: var(--el-action-soft);
+  --primary-bg: var(--el-action-soft);
+  --primary-light: var(--el-action-soft);
+  --primary-surface: var(--el-action-soft);
+  --surface-highlight: var(--el-action-soft);
+
+  /* Lines. */
+  --border: var(--el-border);
+  --border-color: var(--el-border);
+  --border-dark: var(--el-border);
+  --border-light: var(--el-border);
+  --border-medium: var(--el-border);
+  --color-border: var(--el-border);
+  --elohim-border: var(--el-border);
+  --epr-card-border: var(--el-border);
+  --epr-popover-border: var(--el-border);
+  --lamad-border: var(--el-border);
+  --lamad-border-light: var(--el-border);
+  --surface-border: var(--el-border);
+  --lamad-border-hover: var(--el-border-strong);
+  --tech-accent: var(--el-border-strong);
+  --primary-200: var(--el-action-line);
+  --primary-300: var(--el-action-line);
+  --focus-ring: var(--el-focus-ring);
+
+  /* Words. */
+  --epr-card-title-color: var(--el-text-strong);
+  --epr-popover-color: var(--el-text-strong);
+  --lamad-text-primary: var(--el-text-strong);
+  --light: var(--el-text-strong);
+  --text-color: var(--el-text-strong);
+  --text-default: var(--el-text-strong);
+  --text-light: var(--el-text-strong);
+  --text-primary: var(--el-text-strong);
+  --text-primary-dark: var(--el-text-strong);
+  --epr-card-desc-color: var(--el-text);
+  --epr-panel-heading-color: var(--el-text);
+  --lamad-text-secondary: var(--el-text);
+  --leaf-light: var(--el-text);
+  --text-color-secondary: var(--el-text);
+  --text-secondary: var(--el-text);
+  --text-secondary-dark: var(--el-text);
+  --color-text-muted: var(--el-text-muted);
+  --elohim-fg-muted: var(--el-text-muted);
+  --epr-card-type-color: var(--el-text-muted);
+  --lamad-text-muted: var(--el-text-muted);
+  --lamad-text-tertiary: var(--el-text-muted);
+  --pin-progress-ctl: var(--el-text-muted);
+  --text-disabled: var(--el-text-muted);
+  --text-muted: var(--el-text-muted);
+  --text-tertiary: var(--el-text-muted);
+  --text-tertiary-dark: var(--el-text-muted);
+
+  /* To act. Words on any of these are --lamad-on-accent, never white. */
+  --active-border: var(--el-action);
+  --color-accent: var(--el-action);
+  --elohim-accent: var(--el-action);
+  --lamad-accent-dark: var(--el-action);
+  --lamad-accent-emphasis: var(--el-action);
+  --lamad-accent-primary: var(--el-action);
+  --lamad-primary: var(--el-action);
+  --primary: var(--el-action);
+  --primary-400: var(--el-action);
+  --primary-500: var(--el-action);
+  --primary-600: var(--el-action);
+  --primary-color: var(--el-action);
+  --secondary-color: var(--el-action);
+  --lamad-accent-primary-hover: var(--el-action-hover);
+  --primary-700: var(--el-action-hover);
+  --primary-dark: var(--el-action-hover);
+  --primary-hover: var(--el-action-hover);
+  --secondary-dark: var(--el-action-hover);
+  --lamad-on-accent: var(--el-on-action);
+  --text-on-primary: var(--el-on-action);
+  --epr-link-color: var(--el-link);
+  --link-color: var(--el-link);
+  --tech-glow: var(--el-link);
+  --tech-bright: var(--el-link-hover);
+
+  /* Golden hour. */
+  --accent: var(--el-accent-text);
+  --accent-dark: var(--el-accent-text);
+  --lamad-accent-secondary: var(--el-accent-text);
+  --secondary: var(--el-accent-text);
+  --earthy-orange: var(--el-warm);
+  --earthy-orange-light: var(--el-warm);
+
+  /* Standing: well. */
+  --capacity-used: var(--el-success);
+  --color-success: var(--el-success);
+  --commitment-fill: var(--el-success);
+  --device-online: var(--el-success);
+  --diff-positive: var(--el-success);
+  --epr-reach-color: var(--el-success);
+  --epr-resilience-green: var(--el-success);
+  --green-600: var(--el-success);
+  --green-700: var(--el-success);
+  --green-800: var(--el-success);
+  --health-healthy: var(--el-success);
+  --lamad-success: var(--el-success);
+  --pin-progress-fill: var(--el-success);
+  --settled-fg: var(--el-success);
+  --success: var(--el-success);
+  --success-color: var(--el-success);
+  --success-dark: var(--el-success);
+  --success-hover: var(--el-success);
+  --success-text: var(--el-success);
+  --color-success-bg: var(--el-success-soft);
+  --epr-reach-bg: var(--el-success-soft);
+  --green-50: var(--el-success-soft);
+  --green-100: var(--el-success-soft);
+  --settled-bg: var(--el-success-soft);
+  --success-bg: var(--el-success-soft);
+  --success-light: var(--el-success-soft);
+  --success-surface: var(--el-success-soft);
+  --green-200: var(--el-success-line);
+  --success-border: var(--el-success-line);
+
+  /* Standing: take care. */
+  --color-warn: var(--el-caution);
+  --color-warning: var(--el-caution);
+  --controversy-fg: var(--el-caution);
+  --epr-layer-color: var(--el-caution);
+  --epr-resilience-yellow: var(--el-caution);
+  --health-at-risk: var(--el-caution);
+  --lamad-warning: var(--el-caution);
+  --warning: var(--el-caution);
+  --warning-600: var(--el-caution);
+  --warning-color: var(--el-caution);
+  --warning-dark: var(--el-caution);
+  --warning-fg: var(--el-caution);
+  --warning-text: var(--el-caution);
+  --yellow-700: var(--el-caution);
+  --color-warning-bg: var(--el-caution-soft);
+  --controversy-bg: var(--el-caution-soft);
+  --epr-layer-bg: var(--el-caution-soft);
+  --warning-bg: var(--el-caution-soft);
+  --warning-light: var(--el-caution-soft);
+  --warning-surface: var(--el-caution-soft);
+  --yellow-50: var(--el-caution-soft);
+  --yellow-100: var(--el-caution-soft);
+  --warning-border: var(--el-caution-line);
+
+  /* Standing: something failed. */
+  --color-error: var(--el-error);
+  --color-error-text: var(--el-error);
+  --danger: var(--el-error);
+  --danger-color: var(--el-error);
+  --diff-negative: var(--el-error);
+  --elohim-danger: var(--el-error);
+  --error: var(--el-error);
+  --error-color: var(--el-error);
+  --error-dark: var(--el-error);
+  --error-text: var(--el-error);
+  --health-critical: var(--el-error);
+  --lamad-danger: var(--el-error);
+  --pin-progress-failed: var(--el-error);
+  --red-600: var(--el-error);
+  --red-700: var(--el-error);
+  --color-error-bg: var(--el-error-soft);
+  --error-bg: var(--el-error-soft);
+  --error-surface: var(--el-error-soft);
+  --red-50: var(--el-error-soft);
+  --color-error-border: var(--el-error-line);
+  --error-border: var(--el-error-line);
+  --red-200: var(--el-error-line);
+
+  /* Standing: worth knowing. */
+  --blue-700: var(--el-info);
+  --epr-type-color: var(--el-info);
+  --info: var(--el-info);
+  --info-dark: var(--el-info);
+  --info-text: var(--el-info);
+  --lamad-accent-blue: var(--el-info);
+  --lamad-info: var(--el-info);
+  --sensemaking-fg: var(--el-info);
+  --blue-100: var(--el-info-soft);
+  --epr-type-bg: var(--el-info-soft);
+  --info-bg: var(--el-info-soft);
+  --info-light: var(--el-info-soft);
+  --info-surface: var(--el-info-soft);
+  --sensemaking-bg: var(--el-info-soft);
+  --info-border: var(--el-info-line);
+
+  /* Standing: at rest, or not here. */
+  --lamad-accent-purple: var(--el-rest);
+  --purple: var(--el-rest);
+  --purple-700: var(--el-rest);
+  --purple-50: var(--el-rest-soft);
+  --purple-100: var(--el-rest-soft);
+  --device-offline: var(--el-text-muted);
+  --epr-resilience-none: var(--el-text-muted);
+
+  /* Corners. Cards are 8 whatever they asked for. */
+  --radius-sm: var(--el-radius-sm);
+  --radius-lg: var(--el-radius-md);
+  --radius-md: var(--el-radius-md);
+  --radius-full: var(--el-radius-pill);
+
+  /* Tooltips read as the page turned inside out. */
+  --tooltip-bg: var(--el-text-strong);
+  --tooltip-fg: var(--el-ground);
+
+  /* One quiet gradient, inside the action colour, so words on it stay readable. */
+  --lamad-accent-gradient: linear-gradient(135deg, var(--el-action), var(--el-action-hover));
+
+  /* The landing page's sky, from high overhead to the horizon. --space-black is a colour;
+     --space-1 to --space-12 below are lengths. */
+  --space-black: var(--el-sky-high);
+  --atmosphere-dark: var(--el-sky-high);
+  --atmosphere-mid: var(--el-sky-low);
+  --atmosphere-light: var(--el-ground);
+  --forest-dark: var(--el-surface-3);
+  --forest-light: var(--el-surface);
+
+  /* Lengths. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-12: 3rem;
+
+  /* Breakpoints, for reference: a media query cannot read a custom property. */
+  --bp-sm: 480px;
+  --bp-md: 768px;
+  --bp-lg: 1024px;
+  --bp-xl: 1280px;
+
+  /* Height of the doorway's page-info bar. The bar writes the real figure onto <html>
+     when it is open (elohim-chrome-asset omni-element.js); without it there is none. */
+  --omni-inset-top: 0px;
+}

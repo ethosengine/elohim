@@ -50,6 +50,7 @@ describe('AuthCallbackComponent (Lit wrapper)', () => {
     handleCallback: ReturnType<typeof vi.fn>;
     clearCallbackParams: ReturnType<typeof vi.fn>;
     consumeReturnUrl: ReturnType<typeof vi.fn>;
+    peekReturnUrl: ReturnType<typeof vi.fn>;
     isFlowInProgress: ReturnType<typeof signal<boolean>>;
   };
 
@@ -79,6 +80,7 @@ describe('AuthCallbackComponent (Lit wrapper)', () => {
       handleCallback: vi.fn().mockResolvedValue(successResult),
       clearCallbackParams: vi.fn(),
       consumeReturnUrl: vi.fn().mockReturnValue(null),
+      peekReturnUrl: vi.fn().mockReturnValue(null),
       isFlowInProgress: signal(false),
     };
 
@@ -168,6 +170,41 @@ describe('AuthCallbackComponent (Lit wrapper)', () => {
     await setup();
     const el = fixture.nativeElement.querySelector('elohim-imagodei-oauth-callback');
     expect(el.getAttribute('provider-label')).toBe('github');
+  });
+
+  // ==========================================================================
+  // Coming back without having signed in
+  // ==========================================================================
+
+  it.each([
+    ['cancelled at the doorway', { error: 'access_denied', state: 'xyz' }],
+    ['opened with nothing to finish', {}],
+    ['cut short', { code: 'abc' }],
+  ])('offers a next step when sign-in was %s', async (_how, params) => {
+    await setup(params as Record<string, string>);
+    const el = fixture.nativeElement as HTMLElement;
+
+    expect(el.querySelector('elohim-imagodei-oauth-callback')).toBeNull();
+    expect(el.querySelector('h1')?.textContent).toContain('Sign-in was not finished');
+    expect(el.querySelector('a[href="/identity/login"]')?.textContent).toContain('Try again');
+    expect(el.querySelector('a[href="/"]')).not.toBeNull();
+    expect(el.textContent).not.toMatch(/oauth|access_denied/i);
+  });
+
+  it('keeps where the person was going through a second try', async () => {
+    await setup();
+    mockOAuth.peekReturnUrl.mockReturnValue('/account/security?tab=2');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    component.onError(
+      new CustomEvent('error', { detail: { reason: 'OAuth state mismatch', recoverable: true } })
+    );
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    const again = el.querySelector<HTMLAnchorElement>('a[href^="/identity/login"]');
+    expect(new URL(again!.href).searchParams.get('returnUrl')).toBe('/account/security?tab=2');
+    expect(el.textContent).not.toMatch(/oauth/i);
   });
 
   // ==========================================================================

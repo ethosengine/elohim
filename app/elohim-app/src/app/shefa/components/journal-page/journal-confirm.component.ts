@@ -88,7 +88,7 @@ import { Component, ChangeDetectionStrategy, EventEmitter, input, Output } from 
 
       .btn-confirm {
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .btn-confirm:hover:not(:disabled) {

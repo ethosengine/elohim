@@ -47,6 +47,8 @@ import { ExplorationSidebarComponent } from '../exploration-sidebar/exploration-
 import type { EprHead, EprRelationship } from '@elohim/storage-client';
 import { GovernanceApiService } from '@elohim/service';
 import type { AccumulationStatus, MechanismSelection } from 'elohim-core';
+
+import { reachIcon, type IconName } from 'elohim-core/icons';
 // TODO: Quiz engine requires Perseus/React dependencies - enable when ready
 // import { InlineQuizComponent, InlineQuizCompletionEvent } from '../../quiz-engine';
 
@@ -139,14 +141,14 @@ interface InlineQuizCompletionEvent {
               [title]="getReachTooltip()"
               data-testid="lesson-reach-badge"
             >
-              {{ getReachIcon() }}
+              <elohim-icon [attr.name]="getReachIcon()"></elohim-icon>
             </span>
             <span
               class="resilience-info"
               [title]="getResilienceTooltip()"
               data-testid="lesson-resilience-info"
             >
-              {{ getResilienceIcon() }}
+              <elohim-icon [attr.name]="getResilienceIcon()"></elohim-icon>
             </span>
           </h1>
           @if (descriptionHtml) {
@@ -574,28 +576,9 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
     return labels[this.content.contentType] || this.content.contentType;
   }
 
-  /** Reach icon — concentric circles metaphor. */
-  getReachIcon(): string {
-    const reach = (this.content?.reach as string) || 'commons';
-    switch (reach) {
-      case 'private':
-      case 'self':
-        return '\u{1F512}';
-      case 'intimate':
-        return '\u{25C9}';
-      case 'trusted':
-        return '\u{25CE}';
-      case 'familiar':
-      case 'invited':
-        return '\u{25CB}\u{25CF}';
-      case 'community':
-      case 'local':
-      case 'neighborhood':
-      case 'municipal':
-        return '\u{25CE}\u{25CB}';
-      default:
-        return '\u{25CB}\u{25CB}\u{25CB}';
-    }
+  /** Who can see this, drawn as on every other surface. */
+  getReachIcon(): IconName | undefined {
+    return reachIcon(this.content?.reach ?? 'commons');
   }
 
   /** Reach tooltip. */
@@ -615,11 +598,11 @@ export class LessonViewComponent implements OnChanges, OnDestroy {
   }
 
   /** Resilience icon — stewardship health. */
-  getResilienceIcon(): string {
-    const count = this.content?.stewardedBy?.length || 0;
-    if (count >= 3) return '\u{1F7E2}';
-    if (count >= 1) return '\u{1F7E1}';
-    return '\u{26AA}';
+  getResilienceIcon(): IconName {
+    const count = this.content?.stewardedBy?.length ?? 0;
+    if (count >= 3) return 'radio_button_checked';
+    if (count >= 1) return 'radio_button_partial';
+    return 'radio_button_unchecked';
   }
 
   /** Resilience tooltip. */

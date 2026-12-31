@@ -48,9 +48,10 @@
           <div class="identifiers-list">
             @for (identifier of identifiers(); track identifier.id) {
               <div class="identifier-tag">
-                <span class="material-icons identifier-icon">
-                  {{ getProviderIcon(identifier.provider) }}
-                </span>
+                <elohim-icon
+                  class="identifier-icon"
+                  [attr.name]="getProviderIcon(identifier.provider)"
+                ></elohim-icon>
                 <span class="identifier-provider">
                   {{ getProviderLabel(identifier.provider) }}:
                 </span>
@@ -61,7 +62,7 @@
                   (click)="removeIdentifier(identifier.id)"
                   aria-label="Remove identifier"
                 >
-                  <span class="material-icons">close</span>
+                  <span class="material-icons" aria-hidden="true">close</span>
                 </button>
               </div>
             }
@@ -121,7 +122,7 @@
                   (click)="removeEstablishingContent(contentId)"
                   aria-label="Remove content"
                 >
-                  <span class="material-icons">close</span>
+                  <span class="material-icons" aria-hidden="true">close</span>
                 </button>
               </div>
             }

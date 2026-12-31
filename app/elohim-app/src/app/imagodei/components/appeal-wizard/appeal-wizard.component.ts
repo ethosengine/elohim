@@ -12,7 +12,16 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal, computed, input, output } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  inject,
+  signal,
+  computed,
+  input,
+  output,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, ActivatedRoute, RouterModule } from '@angular/router';
 
@@ -62,6 +71,7 @@ const APPEAL_GROUNDS: Record<AppealType, string[]> = {
 @Component({
   selector: 'app-appeal-wizard',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule, RouterModule],
   templateUrl: './appeal-wizard.component.html',
   styleUrls: ['./appeal-wizard.component.css'],

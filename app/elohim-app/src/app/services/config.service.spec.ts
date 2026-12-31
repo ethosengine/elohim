@@ -1,6 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
-import { ConfigService, AppConfig } from './config.service';
+import { firstValueFrom } from 'rxjs';
+
+import { ConfigService } from './config.service';
 import { environment } from '../../environments/environment';
 import { provideHttpClient } from '@angular/common/http';
 
@@ -70,7 +72,7 @@ describe('ConfigService', () => {
         httpMock.expectNone('/assets/config.json');
       }));
 
-    it('should use shareReplay for caching', () =>
+    it('gives every subscriber the same answer', () =>
       new Promise<void>(done => {
         let emissionCount = 0;
 
@@ -91,7 +93,6 @@ describe('ConfigService', () => {
             gitHash: environment.gitHash,
           });
 
-          // Should only emit once due to shareReplay
           expect(emissionCount).toBe(2);
           done();
         });
@@ -101,99 +102,19 @@ describe('ConfigService', () => {
   describe('getConfig in production environment', () => {
     beforeEach(() => {
       (environment as any).production = true;
+      (environment as any).logLevel = undefined;
+      (environment as any).environment = undefined;
       service = TestBed.inject(ConfigService);
     });
 
-    it('should load config from HTTP request', () =>
-      new Promise<void>(done => {
-        const mockConfig: AppConfig = {
-          logLevel: 'error',
-          environment: 'production',
-          gitHash: environment.gitHash,
-        };
-
-        service.getConfig().subscribe(config => {
-          expect(config).toEqual(mockConfig);
-          done();
-        });
-
-        const req = httpMock.expectOne('/assets/config.json');
-        expect(req.request.method).toBe('GET');
-        req.flush(mockConfig);
-      }));
-
-    it('should use default config when HTTP request returns null', () =>
-      new Promise<void>(done => {
-        service.getConfig().subscribe(config => {
-          expect(config).toEqual({
-            logLevel: 'error',
-            environment: 'production',
-            gitHash: environment.gitHash,
-          });
-          done();
-        });
-
-        const req = httpMock.expectOne('/assets/config.json');
-        req.flush(null);
-      }));
-
-    it('should use default config when HTTP request returns undefined', () =>
-      new Promise<void>(done => {
-        service.getConfig().subscribe(config => {
-          expect(config).toEqual({
-            logLevel: 'error',
-            environment: 'production',
-            gitHash: environment.gitHash,
-          });
-          done();
-        });
-
-        const req = httpMock.expectOne('/assets/config.json');
-        req.flush(null);
-      }));
-
-    it('should handle HTTP errors gracefully with default config', () =>
-      new Promise<void>(done => {
-        service.getConfig().subscribe(config => {
-          expect(config).toEqual({
-            logLevel: 'error',
-            environment: 'production',
-            gitHash: environment.gitHash,
-          });
-          done();
-        });
-
-        const req = httpMock.expectOne('/assets/config.json');
-        req.error(new ErrorEvent('Network error'));
-      }));
-
-    it('should cache config after successful load using shareReplay', () =>
-      new Promise<void>(done => {
-        const mockConfig: AppConfig = {
-          logLevel: 'info',
-          environment: 'production',
-          gitHash: environment.gitHash,
-        };
-
-        let subscriptionCount = 0;
-
-        service.getConfig().subscribe(config => {
-          subscriptionCount++;
-          expect(config).toEqual(mockConfig);
-        });
-
-        service.getConfig().subscribe(config => {
-          subscriptionCount++;
-          expect(config).toEqual(mockConfig);
-          expect(subscriptionCount).toBe(2);
-          done();
-        });
-
-        // Only one HTTP request should be made due to shareReplay
-        const req = httpMock.expectOne('/assets/config.json');
-        req.flush(mockConfig);
-        httpMock.expectNone('/assets/config.json');
-      }));
+    it('answers from the build and requests no settings file', async () => {
+      expect(await firstValueFrom(service.getConfig())).toEqual({
+        logLevel: 'error',
+        environment: 'production',
+        gitHash: environment.gitHash,
+      });
+      httpMock.expectNone(() => true);
+    });
   });
 
   describe('config interface and validation', () => {

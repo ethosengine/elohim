@@ -32,7 +32,7 @@
  *   Types: ComputeTileHubValue / ComputeTileDeviceValue from elohim-core,
  *          which type-alias the canonical `HubComputeAggregateView` and
  *          `DeviceSummary` views generated from the Rust ts-rs boundary.
- *   Brand tokens: --el-* from design spec §14, declared inline as EL_TOKENS
+ *   Brand tokens: projects/graphos/tokens, applied by .storybook/preview.ts
  */
 
 import type { Meta, StoryObj } from '@storybook/web-components';
@@ -41,53 +41,6 @@ import { html } from 'lit';
 import 'elohim-core/register';
 
 import type { ComputeTileHubValue, ComputeTileDeviceValue } from 'elohim-core';
-
-// ---------------------------------------------------------------------------
-// Brand tokens (inline — see designed composition story module JSDoc)
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
-const TILE_TOKENS_LIGHT = `
-  --elohim-compute-tile-bg:               var(--el-cream);
-  --elohim-compute-tile-fg:               var(--el-stone);
-  --elohim-compute-tile-border:           1px solid rgba(107, 97, 87, 0.2);
-  --elohim-compute-tile-radius:           var(--el-radius-md);
-  --elohim-compute-tile-padding:          var(--el-space-md) var(--el-space-lg);
-  --elohim-compute-tile-label-color:      var(--el-stone);
-  --elohim-compute-tile-value-color:      var(--el-green-deep);
-  --elohim-compute-tile-secondary-color:  var(--el-stone);
-  --elohim-compute-tile-state-color:      var(--el-green-light);
-  --elohim-compute-tile-gauge-track:      var(--el-starlight);
-  --elohim-compute-tile-gauge-fill:       var(--el-amber);
-  --elohim-compute-tile-meta-color:       var(--el-stone);
-`;
 
 // ---------------------------------------------------------------------------
 // Shared capability profile
@@ -183,7 +136,7 @@ const PROSE_HEADING = `
 const PROSE_BODY = `
   font-family: var(--el-font-body);
   font-size: 0.9375rem;
-  color: var(--el-stone);
+  color: var(--el-text);
   line-height: 1.65;
   margin-block: 0 var(--el-space-sm);
 `;
@@ -191,9 +144,7 @@ const PROSE_BODY = `
 const PROSE_LABEL = `
   font-family: var(--el-font-ui);
   font-size: 0.75rem;
-  color: var(--el-stone);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  color: var(--el-text);
   font-weight: 600;
   margin-block: 0 var(--el-space-xs);
 `;
@@ -201,7 +152,7 @@ const PROSE_LABEL = `
 const PROSE_CAPTION = `
   font-family: var(--el-font-body);
   font-size: 0.8125rem;
-  color: var(--el-stone);
+  color: var(--el-text);
   line-height: 1.5;
   margin-block: var(--el-space-xs) 0;
   font-style: italic;
@@ -261,10 +212,10 @@ export const Before: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-xl);
           max-inline-size: 480px;
           box-shadow: var(--el-shadow-soft);
@@ -286,7 +237,7 @@ export const Before: Story = {
 
       <p style="${PROSE_LABEL}">Matthew's household · 1 device</p>
 
-      <div style="${TILE_TOKENS_LIGHT}">
+      <div style="">
         <elohim-compute-tile
           .value=${matthewHouseholdBefore}
           .profile=${profile('standard')}
@@ -321,10 +272,10 @@ export const After: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-xl);
           max-inline-size: 480px;
           box-shadow: var(--el-shadow-soft);
@@ -345,7 +296,7 @@ export const After: Story = {
 
       <p style="${PROSE_LABEL}">Matthew's household · 3 devices</p>
 
-      <div style="${TILE_TOKENS_LIGHT}">
+      <div style="">
         <elohim-compute-tile
           .value=${matthewHouseholdAfter}
           .profile=${profile('standard')}
@@ -380,10 +331,10 @@ export const SideBySide: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-xl);
           max-inline-size: 900px;
         "
@@ -423,7 +374,7 @@ export const SideBySide: Story = {
         <div style="flex: 1; min-inline-size: 260px;">
           <p style="${PROSE_LABEL}">Before · 1 device</p>
 
-          <div style="${TILE_TOKENS_LIGHT}">
+          <div style="">
             <elohim-compute-tile
               .value=${matthewHouseholdBefore}
               .profile=${profile('standard')}
@@ -440,15 +391,13 @@ export const SideBySide: Story = {
             style="
               ${PROSE_LABEL}
               margin-block-start: var(--el-space-md);
-              color: var(--el-stone);
-              opacity: 0.7;
+              color: var(--el-text);
             "
           >
             Device drill-down
           </p>
           <div
             style="
-              ${TILE_TOKENS_LIGHT}
               --elohim-compute-tile-padding: var(--el-space-sm) var(--el-space-md);
             "
           >
@@ -481,7 +430,7 @@ export const SideBySide: Story = {
         <div style="flex: 1; min-inline-size: 260px;">
           <p style="${PROSE_LABEL}">After · 3 devices</p>
 
-          <div style="${TILE_TOKENS_LIGHT}">
+          <div style="">
             <elohim-compute-tile
               .value=${matthewHouseholdAfter}
               .profile=${profile('standard')}
@@ -498,15 +447,13 @@ export const SideBySide: Story = {
             style="
               ${PROSE_LABEL}
               margin-block-start: var(--el-space-md);
-              color: var(--el-stone);
-              opacity: 0.7;
+              color: var(--el-text);
             "
           >
             Detail lens
           </p>
           <div
             style="
-              ${TILE_TOKENS_LIGHT}
               --elohim-compute-tile-padding: var(--el-space-sm) var(--el-space-md);
             "
           >
@@ -524,10 +471,10 @@ export const SideBySide: Story = {
         style="
           font-family: var(--el-font-ui);
           font-size: 0.8125rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block-start: var(--el-space-lg);
           padding-block-start: var(--el-space-sm);
-          border-block-start: 1px solid rgba(107, 97, 87, 0.15);
+          border-block-start: 1px solid color-mix(in srgb, var(--el-stone) 15%, transparent);
           line-height: 1.5;
         "
       >

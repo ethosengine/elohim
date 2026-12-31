@@ -1,23 +1,20 @@
 /**
- * Session Migration Service — carry a visitor's progress onto the account they
- * just created.
- *
- * Philosophy:
- * - Zero-friction entry via session, meaningful upgrade to network
- * - Preserve all session progress during migration
- * - Handle partial failures gracefully with recovery
+ * Session Migration Service: carry what a visitor did onto the account they
+ * just signed in to.
  *
  * This service does NOT create identities. Registration happens at the doorway
  * portal (apps are relying parties, never portals), so by the time this runs
  * the human is already authenticated and the only question left is what their
  * visitor session should contribute:
  *
- * 1. Package session data (affinity, progress, activities)
- * 2. Apply the session's profile fields to the fresh profile — and only the
- *    fields the portal could not know (a display name it defaulted from the
- *    identifier, a bio, interests)
- * 3. Transfer progress data to the private source chain
- * 4. Link the session to the new identity, then clear it
+ * 1. Its profile fields, and only those the account does not have (a display
+ *    name the doorway defaulted from the identifier, a bio, interests)
+ * 2. The learning progress on this device, which becomes theirs
+ * 3. Mastery and older progress records, sent to the network when it is there
+ * 4. The session is then settled: it stays on the device, with what it said
+ *    about the person taken off it
+ *
+ * When any of 1 or 2 fails nothing is removed, and the next sign-in tries again.
  *
  * Called from AuthCallbackComponent after a successful OAuth exchange.
  */
@@ -29,6 +26,7 @@ import { Injectable, inject, signal, computed } from '@angular/core';
 import { ContentMasteryService } from '@app/lamad/services/content-mastery.service';
 
 import { HolochainClientService } from '../../elohim/services/holochain-client.service';
+import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
 import {
   type MigrationState,
   type MigrationResult,
@@ -38,6 +36,7 @@ import {
 
 import { IdentityService } from './identity.service';
 import { SessionHumanService } from './session-human.service';
+import { giveVisitorProgressTo } from './visitor-progress';
 
 // =============================================================================
 // Migration Service
@@ -48,6 +47,7 @@ export class SessionMigrationService {
   private readonly holochainClient = inject(HolochainClientService);
   private readonly sessionHumanService = inject(SessionHumanService);
   private readonly identityService = inject(IdentityService);
+  private readonly signedIn = inject(SignedInPersonService);
   private readonly contentMasteryService = inject(ContentMasteryService);
 
   // ==========================================================================
@@ -90,7 +90,7 @@ export class SessionMigrationService {
 
   /**
    * Apply a visitor session to the profile of the human who just signed in,
-   * carry their progress across, then retire the session.
+   * carry their progress across, then settle the session.
    *
    * Registration already happened — at the doorway's portal — so nothing here
    * creates an identity or handles a credential. `identifier` is the account
@@ -107,9 +107,13 @@ export class SessionMigrationService {
       return { success: false, error: 'No session to migrate' };
     }
 
-    const humanId = this.identityService.humanId();
-    const agentPubKey = this.identityService.agentPubKey();
-    if (!humanId || !agentPubKey) {
+    await this.identityService.waitForAuthenticatedState();
+
+    // Never the visitor's own id, which IdentityService answers with until the
+    // sign-in reaches it: that would attach the visit to itself. It is also the
+    // id AgentService looks for this person's progress under.
+    const humanId = this.signedIn.humanId();
+    if (!humanId) {
       return { success: false, error: 'Not signed in yet — nothing to attach the session to' };
     }
 
@@ -137,37 +141,34 @@ export class SessionMigrationService {
 
       await this.applyProfileFields(session, identifier);
 
-      // Step 3: Transfer progress data
+      // Step 3: The progress on this device becomes theirs
       this.updateState({ currentStep: 'Transferring progress...', progress: 60 });
+      const givenCount = await giveVisitorProgressTo(humanId, session.sessionId);
 
-      // Transfer path progress
-      const pathProgress = migrationPackage.pathProgress ?? [];
-      for (const progress of pathProgress) {
-        await this.transferPathProgress(progress);
-      }
-
-      // Transfer affinity data
-      const affinityCount = Object.keys(migrationPackage.affinity ?? {}).length;
-      if (affinityCount > 0) {
-        // Note: transferAffinity currently doesn't accept parameters
-        // Affinity data from migrationPackage.affinity will be handled in future update
-        this.transferAffinity();
-      }
-
-      // Step 3b: Migrate content mastery (localStorage → backend)
+      // Step 3b: Older progress records and mastery go to the network. They stay
+      // under the session id here, so only the first person to sign in sends
+      // them: later they may hold what somebody else learned.
       this.updateState({ currentStep: 'Migrating learning progress...', progress: 75 });
+      const firstToSignIn = !session.linkedHumanId;
+      const pathProgress = firstToSignIn ? (migrationPackage.pathProgress ?? []) : [];
+      for (const progress of pathProgress) {
+        await this.transferPathProgress(progress, humanId);
+      }
 
       let masteryCount = 0;
-      const masteryResult = await this.contentMasteryService.migrateToBackend();
-      if (masteryResult.success) {
-        masteryCount = masteryResult.migrated;
+      if (firstToSignIn) {
+        const masteryResult = await this.contentMasteryService.migrateToBackend();
+        if (masteryResult.success) {
+          masteryCount = masteryResult.migrated;
+        }
       }
 
       this.updateState({ currentStep: 'Finalizing...', progress: 90 });
 
-      // Step 4: Link the session to the identity, then clear it
-      this.sessionHumanService.markAsMigrated(agentPubKey, humanId);
-      this.sessionHumanService.clearAfterMigration();
+      // Step 4: Settle the session. Affinity stays with it on this device; the
+      // count says how much there is, not that any of it was sent.
+      const affinityCount = Object.keys(migrationPackage.affinity ?? {}).length;
+      this.sessionHumanService.settleOnAccount(humanId);
 
       // Success!
       this.updateState({ status: 'completed', currentStep: 'Migration complete!', progress: 100 });
@@ -177,7 +178,7 @@ export class SessionMigrationService {
         newHumanId: humanId,
         migratedData: {
           affinityCount,
-          pathProgressCount: pathProgress.length,
+          pathProgressCount: givenCount + pathProgress.length,
           activityCount: migrationPackage.activities?.length ?? 0,
           masteryCount,
         },
@@ -198,29 +199,32 @@ export class SessionMigrationService {
    *
    * Only fields the portal could not have known are sent, and the display name
    * is only replaced when the doorway defaulted it out of the identifier's
-   * local part — a name the human actually chose at the portal always wins.
+   * local part: a name the human actually chose at the portal always wins.
    * Nothing to say means no request at all.
+   *
+   * What the account already holds is read first. Not knowing is not the same
+   * as empty: when it cannot be read this rejects and nothing is sent, because
+   * the server would replace what the person wrote with what the visitor did.
    */
   private async applyProfileFields(
     session: NonNullable<ReturnType<SessionHumanService['getSession']>>,
     identifier?: string
   ): Promise<void> {
-    const update: UpdateProfileRequest = {};
-
     const sessionName = session.displayName?.trim();
-    if (sessionName && sessionName !== 'Traveler' && this.displayNameIsPlaceholder(identifier)) {
-      update.displayName = sessionName;
-    }
-
+    const name = sessionName && sessionName !== 'Traveler' ? sessionName : null;
     const bio = session.bio?.trim();
-    if (bio && !this.identityService.profile()?.bio) {
-      update.bio = bio;
+    const interests = session.interests ?? [];
+    if (!name && !bio && interests.length === 0) return;
+
+    const profile = await this.identityService.getCurrentHuman();
+    if (!profile && this.identityService.error()) {
+      throw new Error('The profile on the account could not be read');
     }
 
-    const interests = session.interests ?? [];
-    if (interests.length > 0 && (this.identityService.profile()?.affinities?.length ?? 0) === 0) {
-      update.affinities = interests;
-    }
+    const update: UpdateProfileRequest = {};
+    if (name && this.isPlaceholder(profile?.displayName, identifier)) update.displayName = name;
+    if (bio && !profile?.bio) update.bio = bio;
+    if (interests.length > 0 && !profile?.affinities?.length) update.affinities = interests;
 
     if (Object.keys(update).length === 0) return;
 
@@ -228,33 +232,26 @@ export class SessionMigrationService {
   }
 
   /**
-   * True when the signed-in display name is nothing but the identifier's local
-   * part — i.e. the doorway had no better answer and neither does the human's
+   * True when the account's display name is nothing but the identifier or its
+   * local part, i.e. the doorway had no better answer and neither does the human's
    * account yet, so the visitor's own name is an improvement.
    */
-  private displayNameIsPlaceholder(identifier?: string): boolean {
-    const current = this.identityService.displayName()?.trim() ?? '';
-    if (!current) return true;
-    if (!identifier) return false;
-    const localPart = identifier.split('@')[0]?.trim() ?? '';
-    return localPart.length > 0 && current.toLowerCase() === localPart.toLowerCase();
+  private isPlaceholder(accountName: string | undefined, identifier = ''): boolean {
+    const current = accountName?.trim().toLowerCase() ?? '';
+    const known = identifier.trim().toLowerCase();
+    return !current || current === known || current === known.split('@')[0];
   }
 
   /**
    * Transfer path progress to network.
    */
-  private async transferPathProgress(progress: {
-    pathId: string;
-    currentStepIndex: number;
-    completedStepIndices: number[];
-    startedAt: string;
-    lastActivityAt: string;
-  }): Promise<void> {
+  private async transferPathProgress(
+    progress: { pathId: string; currentStepIndex: number },
+    agentId: string
+  ): Promise<void> {
     try {
       // Agent progress lives in imagodei DNA (identity-bound learning state)
-      // Note: imagodei expects agent_id - we use current agent's human ID
-      const agentId = this.identityService.humanId() ?? 'anonymous';
-
+      // Note: imagodei expects agent_id - we use the person's human ID
       await this.holochainClient.callZome({
         zomeName: 'imagodei',
         fnName: 'get_or_create_agent_progress',
@@ -280,19 +277,6 @@ export class SessionMigrationService {
     } catch {
       // Silently continue with other progress - individual path failures should not fail the entire migration
     }
-  }
-
-  /**
-   * Transfer affinity data to network.
-   *
-   * MVP stub: Affinity data is intentionally not transferred during migration.
-   * The affinity will be rebuilt as user interacts with content in the network.
-   * Future implementation should call a zome function to store affinity data.
-   */
-  private transferAffinity(): void {
-    // For now, we'll store this as a batch - future: individual affinity records
-    // This could call a zome function to store affinity data
-    // For MVP, the affinity will be rebuilt as user interacts with content
   }
 
   /**

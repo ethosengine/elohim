@@ -1,10 +1,7 @@
 /**
  * Library B designed story — elohim-compute-tile
  *
- * Binds the Elohim brand tokens (§14, elohim-protocol-design-spec.md) to the
- * `<elohim-compute-tile>` primitive via story-decorator overrides. The element
- * itself is NEVER modified — binding happens above via `--elohim-compute-tile-*`
- * CSS custom properties mapped to `--el-*` brand tokens.
+ * `<elohim-compute-tile>` in the Elohim brand. The element itself is never modified.
  *
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — `ComputeTileHubValue` and `ComputeTileDeviceValue` from
@@ -13,23 +10,8 @@
  *      `@elohim/storage-client`).
  *   2. Manifest vocabulary — none referenced directly in this tile (no contentType
  *      or contentFormat fields in the compute shape).
- *   3. Brand tokens — inline `EL_TOKENS` constant declares the full `--el-*`
- *      palette from design spec §14. Injected via story-level decorators because
- *      no global stylesheet injects them into the storybook today.
- *
- * Binding canvas:
- *   --elohim-compute-tile-bg          → --el-cream (light) / --el-night (dark)
- *   --elohim-compute-tile-fg          → --el-stone (light) / --el-starlight (dark)
- *   --elohim-compute-tile-border      → --el-stone at 20% opacity (light) / none (dark)
- *   --elohim-compute-tile-radius      → --el-radius-md (8px)
- *   --elohim-compute-tile-padding     → --el-space-md --el-space-lg
- *   --elohim-compute-tile-label-color → --el-stone (light) / --el-starlight (dark)
- *   --elohim-compute-tile-value-color → --el-green-deep (light) / --el-amber (dark)
- *   --elohim-compute-tile-secondary-color → --el-stone (light) / --el-starlight at 80%
- *   --elohim-compute-tile-state-color → --el-green-light (idle/online) / --el-clay (warn)
- *   --elohim-compute-tile-gauge-track → --el-starlight (light) / rgba night overlay
- *   --elohim-compute-tile-gauge-fill  → --el-amber
- *   --elohim-compute-tile-meta-color  → --el-stone (light) / --el-starlight
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Follow-up for component-architect:
  *   - No new @cssprop hooks needed — the override surface is complete.
@@ -48,78 +30,6 @@ import type {
 // ---------------------------------------------------------------------------
 // Brand token declaration
 // ---------------------------------------------------------------------------
-
-/**
- * The full --el-* token set from design spec §14.
- * Injected via story decorators because no global stylesheet seeds them today.
- * When the graphos token stylesheet ships, this constant can be removed and
- * the values will resolve naturally from the cascade.
- */
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
-/**
- * Light-mode token binding for --elohim-compute-tile-*.
- * Maps every declared @cssprop hook to a graphos brand value.
- */
-const TILE_TOKENS_LIGHT = `
-  --elohim-compute-tile-bg:               var(--el-cream);
-  --elohim-compute-tile-fg:               var(--el-stone);
-  --elohim-compute-tile-border:           1px solid rgba(107, 97, 87, 0.2);
-  --elohim-compute-tile-radius:           var(--el-radius-md);
-  --elohim-compute-tile-padding:          var(--el-space-md) var(--el-space-lg);
-  --elohim-compute-tile-label-color:      var(--el-stone);
-  --elohim-compute-tile-value-color:      var(--el-green-deep);
-  --elohim-compute-tile-secondary-color:  var(--el-stone);
-  --elohim-compute-tile-state-color:      var(--el-green-light);
-  --elohim-compute-tile-gauge-track:      var(--el-starlight);
-  --elohim-compute-tile-gauge-fill:       var(--el-amber);
-  --elohim-compute-tile-meta-color:       var(--el-stone);
-`;
-
-/**
- * Dark-mode (constellation) token binding.
- * Starlight text on Deep Sky — enters the register of the logo.
- */
-const TILE_TOKENS_DARK = `
-  --elohim-compute-tile-bg:               var(--el-night);
-  --elohim-compute-tile-fg:               var(--el-starlight);
-  --elohim-compute-tile-border:           none;
-  --elohim-compute-tile-radius:           var(--el-radius-md);
-  --elohim-compute-tile-padding:          var(--el-space-md) var(--el-space-lg);
-  --elohim-compute-tile-label-color:      var(--el-starlight);
-  --elohim-compute-tile-value-color:      var(--el-amber);
-  --elohim-compute-tile-secondary-color:  var(--el-starlight);
-  --elohim-compute-tile-state-color:      var(--el-green-light);
-  --elohim-compute-tile-gauge-track:      rgba(232, 228, 217, 0.12);
-  --elohim-compute-tile-gauge-fill:       var(--el-amber);
-  --elohim-compute-tile-meta-color:       var(--el-starlight);
-`;
 
 /**
  * High-contrast override — no opacity reductions, explicit borders,
@@ -287,11 +197,10 @@ type Story = StoryObj;
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
-        ${TILE_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
         box-shadow: var(--el-shadow-soft);
         max-inline-size: 360px;
@@ -305,11 +214,10 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
-        ${TILE_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
         max-inline-size: 360px;
       "
@@ -492,7 +400,7 @@ export const Dark: Story = {
           'Dark theme — the constellation register. Deep Sky background, Starlight text, ' +
           'Harvest Gold value color. The interface enters the visual language of the logo: ' +
           'reading stars by their own light. No pure-black background — the night carries ' +
-          'the green undertone of Deep Sky (#0F1A12).',
+          'the green undertone of Deep Sky.',
       },
     },
   },
@@ -507,11 +415,11 @@ export const HighContrast: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${TILE_TOKENS_HIGH_CONTRAST}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 360px;
         "
@@ -549,11 +457,10 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${TILE_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 360px;
         "
@@ -637,12 +544,11 @@ export const Error: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${TILE_TOKENS_LIGHT}
           --elohim-compute-tile-state-color: var(--el-clay);
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 360px;
         "
@@ -673,12 +579,11 @@ export const Stale: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${TILE_TOKENS_LIGHT}
           --elohim-compute-tile-state-color: var(--el-plum);
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 360px;
         "
@@ -710,12 +615,11 @@ export const Offline: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${TILE_TOKENS_LIGHT}
           --elohim-compute-tile-state-color: var(--el-stone);
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 360px;
         "
@@ -859,10 +763,10 @@ export const PolymorphicComparison: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           display: flex;
           flex-wrap: wrap;
@@ -877,7 +781,6 @@ export const PolymorphicComparison: Story = {
   render: () => html`
     <div
       style="
-        ${TILE_TOKENS_LIGHT}
         flex: 1;
         min-inline-size: 280px;
       "
@@ -886,10 +789,8 @@ export const PolymorphicComparison: Story = {
         style="
           font-family: var(--el-font-body);
           font-size: 0.875rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-xs);
-          letter-spacing: 0.04em;
-          text-transform: uppercase;
           font-weight: 500;
         "
       >
@@ -903,7 +804,6 @@ export const PolymorphicComparison: Story = {
 
     <div
       style="
-        ${TILE_TOKENS_LIGHT}
         flex: 1;
         min-inline-size: 280px;
       "
@@ -912,10 +812,8 @@ export const PolymorphicComparison: Story = {
         style="
           font-family: var(--el-font-body);
           font-size: 0.875rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-xs);
-          letter-spacing: 0.04em;
-          text-transform: uppercase;
           font-weight: 500;
         "
       >

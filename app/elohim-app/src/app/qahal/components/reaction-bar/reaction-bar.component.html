@@ -13,13 +13,13 @@
       (click)="onReactionClick(reaction)"
       type="button"
     >
-      <span class="reaction-icon">{{ reaction.icon }}</span>
+      <elohim-icon class="reaction-icon" [attr.name]="reaction.icon"></elohim-icon>
       <span class="reaction-label" *ngIf="!compact">{{ reaction.label }}</span>
       <span class="reaction-count" *ngIf="showCounts && getReactionCount(reaction.type) > 0">
         {{ getReactionCount(reaction.type) }}
       </span>
       <span class="mediated-indicator" *ngIf="reaction.mediated" title="This reaction is mediated">
-        ⚖️
+        <elohim-icon name="governance"></elohim-icon>
       </span>
     </button>
   </div>
@@ -32,10 +32,12 @@
       *ngIf="reactionCounts.byCategory.supportive > 0 || reactionCounts.byCategory.critical > 0"
     >
       <span class="supportive-count" *ngIf="reactionCounts.byCategory.supportive > 0">
-        💚 {{ reactionCounts.byCategory.supportive }}
+        <elohim-icon name="care"></elohim-icon>
+        {{ reactionCounts.byCategory.supportive }}
       </span>
       <span class="critical-count" *ngIf="reactionCounts.byCategory.critical > 0">
-        🧡 {{ reactionCounts.byCategory.critical }}
+        <elohim-icon name="rate_review"></elohim-icon>
+        {{ reactionCounts.byCategory.critical }}
       </span>
     </span>
   </div>
@@ -56,13 +58,16 @@
     tabindex="-1"
   >
     <div class="mediation-header">
-      <span class="mediation-icon">⚖️</span>
+      <span class="mediation-icon"><elohim-icon name="governance"></elohim-icon></span>
       <h3>A Moment of Reflection</h3>
     </div>
 
     <div class="mediation-content" *ngIf="mediationContext">
       <div class="reaction-preview">
-        <span class="preview-icon">{{ mediationContext.reaction.icon }}</span>
+        <elohim-icon
+          class="preview-icon"
+          [attr.name]="mediationContext.reaction.icon"
+        ></elohim-icon>
         <span class="preview-label">{{ mediationContext.reaction.label }}</span>
       </div>
 
@@ -97,7 +102,7 @@
             (click)="onMediationResponse(false, alt)"
             type="button"
           >
-            <span class="alt-icon">{{ getReactionDisplay(alt)?.icon }}</span>
+            <elohim-icon class="alt-icon" [attr.name]="getReactionDisplay(alt)?.icon"></elohim-icon>
             <span class="alt-label">{{ getReactionDisplay(alt)?.label }}</span>
           </button>
         </div>

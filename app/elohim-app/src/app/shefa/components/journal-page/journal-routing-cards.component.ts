@@ -1,14 +1,15 @@
-import { Component, ChangeDetectionStrategy, EventEmitter, Output, input } from '@angular/core';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  EventEmitter,
+  Output,
+  input,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
+
+import { reachIcon } from 'elohim-core/icons';
 
 import type { RoutingSuggestion } from '../../models/journal-routing.model';
-
-const REACH_ICONS: Record<string, string> = {
-  private: '\u{1F512}',
-  close: '\u{1F464}',
-  community: '\u{1F465}',
-  network: '\u{1F310}',
-  constitutional: '\u2696\uFE0F',
-};
 
 const REACH_LABELS: Record<string, string> = {
   private: 'Private',
@@ -21,6 +22,7 @@ const REACH_LABELS: Record<string, string> = {
 @Component({
   selector: 'app-journal-routing-cards',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="collapsed-preview" data-testid="collapsed-text">
@@ -43,7 +45,8 @@ const REACH_LABELS: Record<string, string> = {
           <div class="card-header">
             <span class="card-title" data-testid="card-title">{{ card.title }}</span>
             <span class="reach-badge" data-testid="card-reach">
-              {{ reachIcon(card.reach) }} {{ reachLabel(card.reach) }}
+              <elohim-icon [attr.name]="reachIcon(card.reach)"></elohim-icon>
+              {{ reachLabel(card.reach) }}
             </span>
           </div>
           <p class="card-summary">{{ card.summary }}</p>
@@ -133,7 +136,7 @@ const REACH_LABELS: Record<string, string> = {
 
       .btn-edit:hover {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .routing-card {
@@ -202,7 +205,7 @@ const REACH_LABELS: Record<string, string> = {
         padding: 0.375rem 1rem;
         font-size: 0.875rem;
         font-weight: 600;
-        color: white;
+        color: var(--el-on-action);
         background: var(--primary, #4285f4);
         border: none;
         border-radius: var(--radius-md, 8px);
@@ -269,9 +272,7 @@ export class JournalRoutingCardsComponent {
     return lines.slice(0, 3).join('\n');
   }
 
-  reachIcon(reach: string): string {
-    return REACH_ICONS[reach] ?? '';
-  }
+  readonly reachIcon = reachIcon;
 
   reachLabel(reach: string): string {
     return REACH_LABELS[reach] ?? reach;

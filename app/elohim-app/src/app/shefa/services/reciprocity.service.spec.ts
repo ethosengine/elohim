@@ -1,9 +1,10 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-import { AgentService } from '@app/elohim/services/agent.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
+import { NotSignedInError } from '@app/elohim/utils/person-id';
 
 import { environment } from '../../../environments/environment';
 
@@ -62,15 +63,15 @@ const GQL_ENVELOPE = {
 // Shared TestBed setup
 // ---------------------------------------------------------------------------
 
-function setupTestBed() {
+function setupTestBed(signedInAs: () => { humanId: string } = () => ({ humanId: 'agent_M' })) {
   TestBed.configureTestingModule({
     providers: [
       provideHttpClient(),
       provideHttpClientTesting(),
       ReciprocityService,
       {
-        provide: AgentService,
-        useValue: { getCurrentAgentId: () => 'agent_M' },
+        provide: SignedInPersonService,
+        useValue: { require: signedInAs },
       },
     ],
   });
@@ -210,5 +211,51 @@ describe('ReciprocityService — flag ON (GraphQL path)', () => {
     http.expectOne('/api/v1/graphql').flush({ data: null });
     await expect(promise).rejects.toThrow('no data');
     expect(service.error()).not.toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Nobody signed in, and a node that stops answering
+// ---------------------------------------------------------------------------
+
+describe('ReciprocityService — who asks and how often', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    TestBed.resetTestingModule();
+  });
+
+  it.each([false, true])(
+    'asks nothing for a visitor and says why (GraphQL %s)',
+    async useGraphqlTopology => {
+      environment.features = { useGraphqlTopology };
+      const { service, http } = setupTestBed(() => {
+        throw new NotSignedInError();
+      });
+
+      await expect(service.getReciprocity()).rejects.toBeInstanceOf(NotSignedInError);
+      expect(service.failure()).toBeInstanceOf(NotSignedInError);
+      http.verify();
+    }
+  );
+
+  it('waits longer after each failure and stops on a settled answer', async () => {
+    vi.useFakeTimers();
+    environment.features = { useGraphqlTopology: false };
+    const { service, http } = setupTestBed();
+    const answer = async (status: number) => {
+      http.expectOne('/api/v1/reciprocity').flush('no', { status, statusText: 'No' });
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    const stop = service.startPolling(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await answer(500);
+    await vi.advanceTimersByTimeAsync(1000);
+    http.expectNone('/api/v1/reciprocity');
+    await vi.advanceTimersByTimeAsync(1000);
+    await answer(404);
+    await vi.advanceTimersByTimeAsync(600_000);
+    http.verify();
+    stop();
   });
 });

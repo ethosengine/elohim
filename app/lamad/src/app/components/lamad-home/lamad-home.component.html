@@ -9,7 +9,9 @@
         (click)="setViewMode('paths')"
         data-testid="home-tab-paths"
       >
-        <span class="tab-icon">📚</span>
+        <span class="tab-icon"
+          ><elohim-icon name="learning"></elohim-icon
+        ></span>
         Learning Paths
       </button>
       <button
@@ -19,7 +21,9 @@
         (click)="setViewMode('explore')"
         data-testid="home-tab-explore"
       >
-        <span class="tab-icon">🌎</span>
+        <span class="tab-icon"
+          ><elohim-icon name="knowledge"></elohim-icon
+        ></span>
         Knowledge Graph
       </button>
     </div>
@@ -51,14 +55,19 @@
 
           <h2 class="featured-title">{{ activeFocus.pathTitle }}</h2>
           <p class="featured-description">
-            Next: {{ activeFocus.nextStepTitle || 'Continue your journey' }}
+            Next: {{ activeFocus.nextStepTitle || "Continue your journey" }}
           </p>
 
           <div class="progress-container">
             <div class="progress-bar">
-              <div class="progress-fill" [style.width.%]="activeFocus.progressPercent"></div>
+              <div
+                class="progress-fill"
+                [style.width.%]="activeFocus.progressPercent"
+              ></div>
             </div>
-            <span class="progress-text">{{ activeFocus.progressPercent }}% Complete</span>
+            <span class="progress-text"
+              >{{ activeFocus.progressPercent }}% Complete</span
+            >
           </div>
 
           <div class="featured-actions">
@@ -92,14 +101,23 @@
           <p class="featured-description">{{ featuredPath.description }}</p>
 
           <div class="featured-meta">
-            <span [class]="'meta-item difficulty ' + getDifficultyClass(featuredPath.difficulty)">
+            <span
+              [class]="
+                'meta-item difficulty ' +
+                getDifficultyClass(featuredPath.difficulty)
+              "
+            >
               {{ formatDifficulty(featuredPath.difficulty) }}
             </span>
             @if (featuredPath.estimatedDuration) {
-              <span class="meta-item duration">{{ featuredPath.estimatedDuration }}</span>
+              <span class="meta-item duration">{{
+                featuredPath.estimatedDuration
+              }}</span>
             }
             @if (featuredPath.stepCount) {
-              <span class="meta-item steps">{{ featuredPath.stepCount }} steps</span>
+              <span class="meta-item steps"
+                >{{ featuredPath.stepCount }} steps</span
+              >
             }
           </div>
 
@@ -130,7 +148,7 @@
       <section class="paths-section">
         <div class="section-header">
           <h2 class="section-title">
-            {{ showAllPaths ? 'All Paths' : 'Featured Paths' }}
+            {{ showAllPaths ? "All Paths" : "Featured Paths" }}
             @if (!showAllPaths && hasMorePaths) {
               <span class="path-count">({{ totalPathCount }} total)</span>
             }
@@ -142,7 +160,7 @@
               (click)="toggleShowAllPaths()"
               data-testid="home-toggle-all-paths"
             >
-              {{ showAllPaths ? 'Show Featured' : 'View All Paths' }}
+              {{ showAllPaths ? "Show Featured" : "View All Paths" }}
             </button>
           }
         </div>
@@ -163,13 +181,20 @@
                 <div class="path-header">
                   <h3 class="path-title">{{ path.title }}</h3>
                   @if (getPathProgress(path.id) !== null) {
-                    <span class="path-progress-text">{{ getPathProgress(path.id) }}%</span>
+                    <span class="path-progress-text"
+                      >{{ getPathProgress(path.id) }}%</span
+                    >
                   }
                 </div>
                 <p class="path-description">{{ path.description }}</p>
 
                 <div class="path-meta">
-                  <span [class]="'meta-item difficulty ' + getDifficultyClass(path.difficulty)">
+                  <span
+                    [class]="
+                      'meta-item difficulty ' +
+                      getDifficultyClass(path.difficulty)
+                    "
+                  >
                     {{ formatDifficulty(path.difficulty) }}
                   </span>
                   @if (path.stepCount) {

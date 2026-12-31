@@ -1,6 +1,6 @@
 <div class="data-section">
   <span class="section-title">
-    <span class="material-icons section-title-icon">download</span>
+    <span class="material-icons section-title-icon" aria-hidden="true">download</span>
     Data & Privacy
   </span>
 
@@ -8,7 +8,7 @@
   @if (hostingCost(); as cost) {
     <div class="hosting-card">
       <h4 class="subsection-title">
-        <span class="material-icons">cloud</span>
+        <span class="material-icons" aria-hidden="true">cloud</span>
         Hosting Costs
       </h4>
       <div class="metrics-grid">
@@ -27,7 +27,7 @@
       </div>
       @if (cost.migrationRecommended) {
         <div class="migration-hint">
-          <span class="material-icons">info</span>
+          <span class="material-icons" aria-hidden="true">info</span>
           Consider upgrading to App Steward to reduce hosting costs.
         </div>
       }
@@ -38,7 +38,7 @@
   @if (nodeOperatorIncome(); as income) {
     <div class="hosting-card income-card">
       <h4 class="subsection-title">
-        <span class="material-icons">dns</span>
+        <span class="material-icons" aria-hidden="true">dns</span>
         Hosting Income
       </h4>
       <div class="metrics-grid">
@@ -68,7 +68,7 @@
   @if (isAuthenticated() && keyBackup(); as backup) {
     <div class="backup-card" [class.backed-up]="backup.isBackedUp">
       <div class="backup-header">
-        <span class="material-icons backup-icon">
+        <span class="material-icons backup-icon" aria-hidden="true">
           {{ backup.isBackedUp ? 'verified_user' : 'warning' }}
         </span>
         <div class="backup-info">
@@ -89,7 +89,7 @@
       </div>
       @if (backup.isBackedUp && !backup.recoveryTested) {
         <div class="backup-warning">
-          <span class="material-icons">info</span>
+          <span class="material-icons" aria-hidden="true">info</span>
           Recovery has not been tested. Consider verifying your backup.
         </div>
       }
@@ -102,7 +102,7 @@
       Export your identity and session data. You have full control over your data.
     </p>
     <button type="button" class="btn btn-secondary" (click)="exportData.emit()">
-      <span class="material-icons">download</span>
+      <span class="material-icons" aria-hidden="true">download</span>
       Export Data
     </button>
   </div>

@@ -8,7 +8,10 @@ import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient } from '@angular/common/http';
 
+import { vi } from 'vitest';
+
 import { AccountPackageService } from './account-package.service';
+import { AuthService } from './auth.service';
 
 import type {
   AccountImportResultView,
@@ -186,6 +189,54 @@ describe('AccountPackageService', () => {
         request.url.endsWith('/account/export/nonexistent')
       );
       req.flush('Not found', { status: 404, statusText: 'Not Found' });
+    });
+  });
+
+  describe('exportOwnRecord', () => {
+    const token = vi.fn();
+
+    beforeEach(() => {
+      token.mockReturnValue('jwt-adam');
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideHttpClient(),
+          provideHttpClientTesting(),
+          { provide: AuthService, useValue: { token, identifier: () => 'adam@alpha.elohim.host' } },
+        ],
+      });
+      service = TestBed.inject(AccountPackageService);
+      httpMock = TestBed.inject(HttpTestingController);
+    });
+
+    it('is the record of whoever is signed in, as the server knows them', async () => {
+      const pending = service.exportOwnRecord();
+      for (const url of ['/api/v1/identity/me', '/api/v1/account']) {
+        const req = httpMock.expectOne(url);
+        expect(req.request.headers.get('Authorization')).toBe('Bearer jwt-adam');
+        req.flush({ from: url });
+      }
+
+      await expect(pending).resolves.toMatchObject({
+        signedInAs: 'adam@alpha.elohim.host',
+        profile: { from: '/api/v1/identity/me' },
+        account: { from: '/api/v1/account' },
+      });
+    });
+
+    it('gives no file at all when part of the record could not be read', async () => {
+      const pending = service.exportOwnRecord();
+      httpMock.expectOne('/api/v1/account').flush({});
+      httpMock
+        .expectOne('/api/v1/identity/me')
+        .flush({}, { status: 502, statusText: 'Bad Gateway' });
+
+      await expect(pending).rejects.toBeTruthy();
+    });
+
+    it('asks nothing for someone who is signed out', async () => {
+      token.mockReturnValue(null);
+      await expect(service.exportOwnRecord()).rejects.toThrow('Sign in');
     });
   });
 });

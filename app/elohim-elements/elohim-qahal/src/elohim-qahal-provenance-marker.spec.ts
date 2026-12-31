@@ -1,5 +1,6 @@
 import { elementUpdated, expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
+import { iconGlyph } from 'elohim-core/icons';
 import {
   clearMediaQueries,
   measureLuminanceChanges,
@@ -11,20 +12,26 @@ import './register.js';
 import { ElohimQahalProvenanceMarker as ElohimQahalProvenanceMarkerClass } from './elohim-qahal-provenance-marker.js';
 import type { ElohimQahalProvenanceMarker } from './elohim-qahal-provenance-marker.js';
 
+/** The drawing the element shows, or undefined when it shows none the icon face has. */
+const drawing = (el: Element, within = 'elohim-icon') =>
+  iconGlyph(el.shadowRoot!.querySelector(within)?.getAttribute('name'));
+
 describe('<elohim-qahal-provenance-marker>', () => {
-  it('renders the four provenance categories with distinct symbols', async () => {
-    const cases: [string, string][] = [
-      ['protocol-panel', '●'],
-      ['curated-epr', '◆'],
-      ['installed-applet', '⬢'],
-      ['external-hyperlink', '⤤'],
-    ];
-    for (const [category, expected] of cases) {
+  it('draws a different icon for each of the four categories', async () => {
+    const drawings = new Set();
+    for (const category of [
+      'protocol-panel',
+      'curated-epr',
+      'installed-applet',
+      'external-hyperlink',
+    ]) {
       const el = await fixture(html`
         <elohim-qahal-provenance-marker category=${category}></elohim-qahal-provenance-marker>
       `);
-      expect(el.shadowRoot!.textContent).to.include(expected);
+      expect(drawing(el), category).to.be.a('string');
+      drawings.add(drawing(el));
     }
+    expect(drawings.size).to.equal(4);
   });
 
   it('aria-labels the category', async () => {

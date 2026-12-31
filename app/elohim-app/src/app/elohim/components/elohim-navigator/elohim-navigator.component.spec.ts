@@ -60,6 +60,8 @@ describe('ElohimNavigatorComponent', () => {
     mockRouter.serializeUrl.mockReturnValue('/lamad');
 
     mockHolochainService = {
+      state: signal('connected'),
+      connection: signal({ state: 'connected' }),
       disconnect: vi.fn(),
       connect: vi.fn(),
       getDisplayInfo: vi.fn(),
@@ -198,34 +200,80 @@ describe('ElohimNavigatorComponent', () => {
     expect(component.showUpgradeModal).toBe(true);
   });
 
-  describe('EPR-aware navigation (cross-bundle rail)', () => {
-    it('switchContext rides eprNav', () => {
-      component.switchContext({
-        id: 'lamad',
-        name: 'Lamad',
-        icon: '📚',
-        route: '/lamad',
-        tagline: '',
-        available: true,
-      } as never);
-      expect(mockEprNav.navigate).toHaveBeenCalledWith('/lamad');
-    });
+  describe('the shared bar', () => {
+    const signIn = () => {
+      mockIdentityService.mode.set('hosted');
+      mockIdentityService.displayName.set('adam@alpha.elohim.host');
+    };
 
-    it('goToIdentityProfile rides eprNav', () => {
-      component.goToIdentityProfile();
-      expect(mockEprNav.navigate).toHaveBeenCalledWith('/identity/profile');
-    });
+    /** Render, let the element draw, and hand back its shadow tree. */
+    async function bar(): Promise<ShadowRoot> {
+      fixture.detectChanges();
+      const nav = (fixture.nativeElement as HTMLElement).querySelector('elohim-navigator')!;
+      await nav.updateComplete;
+      return nav.shadowRoot!;
+    }
 
-    it('goToLogin carries the returnUrl', () => {
-      component.goToLogin();
+    const byTestId = (root: ShadowRoot, id: string) =>
+      root.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+    it('shows a visitor one sign-in, which comes back to this page', async () => {
+      byTestId(await bar(), 'nav-login-button')!.click();
       expect(mockEprNav.navigate).toHaveBeenCalledWith(
         expect.stringMatching(/^\/identity\/login\?returnUrl=/)
       );
     });
 
-    it('onLogout returns home via eprNav', async () => {
-      await component.onLogout();
+    it('shows someone signed in their initial, and no sign-in', async () => {
+      signIn();
+      const root = await bar();
+      expect(byTestId(root, 'nav-login-button')).toBeNull();
+      expect(byTestId(root, 'profile-bubble')!.textContent!.trim()).toBe('A');
+    });
+
+    it('counts a person as signed in as soon as auth has succeeded', async () => {
+      mockAuthService.isAuthenticated.mockReturnValue(true);
+      mockIdentityService.mode.set('session'); // the identity state follows a moment later
+      expect(byTestId(await bar(), 'nav-login-button')).toBeNull();
+    });
+
+    it('goes to a chosen place through the app, not a page load', async () => {
+      byTestId(await bar(), 'nav-context-toggle')!.click();
+      const link = byTestId(await bar(), 'context-app-shefa')!;
+      const click = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true });
+      link.dispatchEvent(click);
+      expect(mockEprNav.navigate).toHaveBeenCalledWith('/shefa');
+      expect(click.defaultPrevented).toBe(true);
+    });
+
+    it.each(['doorway', 'account', 'you', 'debug', 'map'] as const)(
+      'lists the place a person is in and marks it, wherever that is: %s',
+      async here => {
+        fixture.componentRef.setInput('context', here);
+        byTestId(await bar(), 'nav-context-toggle')!.click();
+        const marked = (await bar()).querySelectorAll('[role="menuitem"][aria-current="page"]');
+        expect(Array.from(marked, item => item.getAttribute('data-testid'))).toEqual([
+          `context-app-${here}`,
+        ]);
+      }
+    );
+
+    it('signs out from the menu and goes home', async () => {
+      signIn();
+      byTestId(await bar(), 'profile-bubble')!.click();
+      byTestId(await bar(), 'logout-button')!.click();
+      await fixture.whenStable();
+      expect(mockIdentityService.logout).toHaveBeenCalled();
       expect(mockEprNav.navigate).toHaveBeenCalledWith('/');
+    });
+
+    it('searches inside the place the person is in', async () => {
+      fixture.componentRef.setInput('showSearch', true);
+      const input = byTestId(await bar(), 'nav-search-input') as HTMLInputElement;
+      input.value = 'a & b';
+      input.dispatchEvent(new Event('input'));
+      input.form!.requestSubmit();
+      expect(mockEprNav.navigate).toHaveBeenCalledWith('/lamad/search?q=a%20%26%20b');
     });
   });
 });

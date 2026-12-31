@@ -35,7 +35,7 @@ describe('<elohim-qahal-curated-epr-list>', () => {
     expect(emptyNote!.textContent).to.include('No curated EPRs');
   });
 
-  it('each item has a ◆ provenance marker with category="curated-epr"', async () => {
+  it('each item has a provenance marker with category="curated-epr"', async () => {
     const el = await fixture<ElohimQahalCuratedEprList>(html`
       <elohim-qahal-curated-epr-list .eprs=${SAMPLE_EPRS}></elohim-qahal-curated-epr-list>
     `);
@@ -43,17 +43,6 @@ describe('<elohim-qahal-curated-epr-list>', () => {
       'elohim-qahal-provenance-marker[category="curated-epr"]'
     );
     expect(markers).to.have.lengthOf(3);
-  });
-
-  it('each item has a ◆ symbol in its marker', async () => {
-    const el = await fixture<ElohimQahalCuratedEprList>(html`
-      <elohim-qahal-curated-epr-list .eprs=${SAMPLE_EPRS}></elohim-qahal-curated-epr-list>
-    `);
-    const markers = el.shadowRoot!.querySelectorAll('elohim-qahal-provenance-marker');
-    expect(markers.length).to.be.greaterThan(0);
-    for (const marker of Array.from(markers)) {
-      expect(marker.shadowRoot!.textContent).to.include('◆');
-    }
   });
 
   it('renders label text for each EPR', async () => {

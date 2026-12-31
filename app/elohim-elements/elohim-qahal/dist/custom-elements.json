@@ -1580,11 +1580,11 @@
             },
             {
               "kind": "method",
-              "name": "#badgeIndicator",
+              "name": "#badgeIcon",
               "privacy": "private",
               "return": {
                 "type": {
-                  "text": "string"
+                  "text": "IconName"
                 }
               },
               "parameters": [
@@ -1989,7 +1989,7 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "Provenance marker — symbol denoting which substrate category an item belongs to.\n\nUsed in the resource list sidebar to distinguish protocol-panel, curated EPR,\ninstalled-applet, and external-hyperlink items at a glance.",
+          "description": "Provenance marker — icon denoting which substrate category an item belongs to.\n\nUsed in the resource list sidebar to distinguish protocol-panel, curated EPR,\ninstalled-applet, and external-hyperlink items at a glance.",
           "name": "ElohimQahalProvenanceMarker",
           "members": [
             {
@@ -2596,8 +2596,18 @@
       "declarations": [
         {
           "kind": "class",
-          "description": "Standing ring — Bloom-tier dots indicating capability tier at a glance.\n\nRenders six dots (●●●○○○-style) showing the cumulative tier at the current Bloom level.\nUsed in member-ring drill-downs and standing-inspector panels.",
+          "description": "Standing ring — Bloom-tier dots indicating capability tier at a glance.\n\nRenders six dots, filled as far as the tier reached, showing the cumulative tier at the current Bloom level.\nUsed in member-ring drill-downs and standing-inspector panels.",
           "name": "ElohimQahalStandingRing",
+          "cssParts": [
+            {
+              "description": "One tier",
+              "name": "dot"
+            },
+            {
+              "description": "A tier at or below the current one",
+              "name": "reached"
+            }
+          ],
           "members": [
             {
               "kind": "field",

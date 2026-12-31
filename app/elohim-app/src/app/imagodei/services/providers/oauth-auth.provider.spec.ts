@@ -459,6 +459,21 @@ describe('OAuthAuthProvider', () => {
       expect(sessionStorage.getItem(RETURN_URL_KEY)).toBeNull();
     });
 
+    it('forgets an older address when the next sign-in has none', () => {
+      provider.storeReturnUrl('/account/security');
+      provider.storeReturnUrl('/');
+
+      expect(provider.consumeReturnUrl()).toBeNull();
+    });
+
+    it('hands back only a page of this origin, whoever wrote the stored value', () => {
+      provider.storeReturnUrl('//evil.example/account');
+      expect(provider.consumeReturnUrl()).toBeNull();
+
+      sessionStorage.setItem('elohim-oauth-return-url', 'https://evil.example/');
+      expect(provider.consumeReturnUrl()).toBeNull();
+    });
+
     it('should remove URL on consume (one-time read)', () => {
       provider.storeReturnUrl('/lamad/path/123');
 

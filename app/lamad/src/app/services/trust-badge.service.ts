@@ -27,10 +27,7 @@ import {
   toCompactBadge,
   warningToIndicator,
 } from '../models/trust-badge.model';
-import {
-  ContentAttestation,
-  CONTENT_REACH_LEVELS,
-} from '../models/content-attestation.model';
+import { ContentAttestation, CONTENT_REACH_LEVELS } from '../models/content-attestation.model';
 import { ContentFlag, ContentNode } from '../models/content-node.model';
 import { ContentService } from './content.service';
 import { LAMAD_AGENT, type ILamadAgent } from '../interfaces/agent.interface';
@@ -354,7 +351,7 @@ export class TrustBadgeService {
     actions.push({
       action: 'view-trust-profile',
       label: 'View Trust Profile',
-      icon: '🔍',
+      icon: 'search',
       available: true,
       route: `/resource/${content.id}/trust`, // route-literal-ok: legacy /resource route builder (appends /trust sub-segment /epr/{id} cannot carry) — migrate to claims-minted route when trust-badge joins the EPR-link surface
     });
@@ -367,7 +364,7 @@ export class TrustBadgeService {
       actions.push({
         action: 'endorse',
         label: 'Endorse',
-        icon: '👍',
+        icon: 'thumb_up',
         available: agentAttestations.includes('community-member'),
         unavailableReason: agentAttestations.includes('community-member')
           ? undefined
@@ -379,7 +376,7 @@ export class TrustBadgeService {
       actions.push({
         action: 'request-attestation',
         label: 'Request Review',
-        icon: '📝',
+        icon: 'rate_review',
         available: true,
         route: `/resource/${content.id}/attestation/request`, // route-literal-ok: legacy /resource route builder (appends /attestation/request sub-segments /epr/{id} cannot carry) — migrate to claims-minted route when trust-badge joins the EPR-link surface
       });
@@ -389,7 +386,7 @@ export class TrustBadgeService {
       actions.push({
         action: 'report',
         label: 'Report Issue',
-        icon: '🚩',
+        icon: 'flag',
         available: true,
       });
     }
@@ -424,7 +421,7 @@ export class TrustBadgeService {
         {
           action: 'view-trust-profile',
           label: 'View Trust Profile',
-          icon: '🔍',
+          icon: 'search',
           available: true,
           route: `/resource/${contentId}/trust`, // route-literal-ok: legacy /resource route builder (appends /trust sub-segment /epr/{id} cannot carry) — migrate to claims-minted route when trust-badge joins the EPR-link surface
         },

@@ -1,4 +1,4 @@
-import { CapabilityAwareElement } from 'elohim-core';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
 import { css, html, LitElement } from 'lit';
 import { property } from 'lit/decorators.js';
 
@@ -8,11 +8,11 @@ export type ProvenanceCategory =
   | 'installed-applet'
   | 'external-hyperlink';
 
-const SYMBOLS: Record<ProvenanceCategory, string> = {
-  'protocol-panel': '●',
-  'curated-epr': '◆',
-  'installed-applet': '⬢',
-  'external-hyperlink': '⤤',
+const ICONS: Record<ProvenanceCategory, IconName> = {
+  'protocol-panel': 'dashboard',
+  'curated-epr': 'bookmark',
+  'installed-applet': 'extension',
+  'external-hyperlink': 'open_in_new',
 };
 
 const LABELS: Record<ProvenanceCategory, string> = {
@@ -23,7 +23,7 @@ const LABELS: Record<ProvenanceCategory, string> = {
 };
 
 /**
- * Provenance marker — symbol denoting which substrate category an item belongs to.
+ * Provenance marker — icon denoting which substrate category an item belongs to.
  *
  * Used in the resource list sidebar to distinguish protocol-panel, curated EPR,
  * installed-applet, and external-hyperlink items at a glance.
@@ -59,10 +59,10 @@ export class ElohimQahalProvenanceMarker extends CapabilityAwareElement(LitEleme
   @property({ type: Boolean, reflect: true }) offline = false;
 
   override render() {
-    const symbol = (SYMBOLS as Record<string, string>)[this.category] ?? '';
+    const icon = (ICONS as Record<string, IconName | undefined>)[this.category] ?? '';
     const label = (LABELS as Record<string, string>)[this.category] ?? this.category;
     return html`
-      <span aria-label=${label}>${symbol}</span>
+      <span role="img" aria-label=${label}><elohim-icon name=${icon}></elohim-icon></span>
     `;
   }
 }

@@ -6,7 +6,7 @@
   </p>
   @if (showRecoveryContext()) {
     <div class="recovery-banner">
-      <span class="recovery-banner-icon material-icons">security</span>
+      <span class="recovery-banner-icon material-icons" aria-hidden="true">shield</span>
       <span class="recovery-banner-text">
         Recovery Status: {{ onlineDoorwayCount() }} of {{ doorways().length }} doorways online
       </span>
@@ -48,7 +48,7 @@
             data-testid="doorway-visit-btn"
           >
             Visit
-            <span class="material-icons">open_in_new</span>
+            <span class="material-icons" aria-hidden="true">open_in_new</span>
           </button>
           @if (doorway.id !== activeDoorwayId()) {
             <button

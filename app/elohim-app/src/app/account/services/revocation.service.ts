@@ -4,31 +4,35 @@
  * POST /api/v1/account/self-revocation          → selfRevoke()
  * POST /api/v1/account/recovery/:id/vote        → voteOnRecovery()
  *
- * Both endpoints return 503 PHASE_11_PENDING in M5. The service surfaces
- * a structured error signal rather than throwing, so the UI can still render
- * the revocation history (read side) while mutations are pending.
+ * The server does not carry out either change yet and answers 503. The service
+ * says so in `error` rather than throwing, so the UI can still render the
+ * revocation history (read side).
  *
  * GET /api/v1/account/revocations               → listRevocations()
  * GET /api/v1/account/pending-recovery          → listPendingRecovery()
  */
 
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Injectable, computed, inject, signal } from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
-import type { KeyRevocationView, RecoveryRequestView } from '../models/account.model';
+import { AuthService } from '@app/imagodei';
 
-/** M5 stub notice surfaced to the UI when a write endpoint returns 503. */
-const PHASE_11_PENDING_MSG = 'M5 stub — revocation mutations are Phase 11 pending.';
+import { asSignedIn, changeFailureWords, readFailureWords } from './account-request';
+
+import type { KeyRevocationView, RecoveryRequestView } from '../models/account.model';
 
 @Injectable({ providedIn: 'root' })
 export class RevocationService {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
 
   private readonly revocationsSignal = signal<KeyRevocationView[]>([]);
   private readonly pendingRecoverySignal = signal<RecoveryRequestView[]>([]);
-  private readonly errorSignal = signal<string | null>(null);
+  private readonly revocationsErrorSignal = signal<string | null>(null);
+  private readonly pendingRecoveryErrorSignal = signal<string | null>(null);
+  private readonly changeErrorSignal = signal<string | null>(null);
 
   // ---------------------------------------------------------------------------
   // Public signals
@@ -36,84 +40,90 @@ export class RevocationService {
 
   readonly revocations = this.revocationsSignal.asReadonly();
   readonly pendingRecovery = this.pendingRecoverySignal.asReadonly();
-  readonly error = this.errorSignal.asReadonly();
+
+  /** Why a list is not there, in words for the person. Null with an empty list means empty. */
+  readonly revocationsError = this.revocationsErrorSignal.asReadonly();
+  readonly pendingRecoveryError = this.pendingRecoveryErrorSignal.asReadonly();
+
+  /** The last failure of any kind, a refused change first. */
+  readonly error = computed(
+    () =>
+      this.changeErrorSignal() ?? this.revocationsErrorSignal() ?? this.pendingRecoveryErrorSignal()
+  );
 
   // ---------------------------------------------------------------------------
   // Read
   // ---------------------------------------------------------------------------
 
   async listRevocations(): Promise<void> {
-    this.errorSignal.set(null);
+    this.revocationsErrorSignal.set(null);
     try {
       const data = await firstValueFrom(
-        this.http.get<KeyRevocationView[]>('/api/v1/account/revocations')
+        this.http.get<KeyRevocationView[]>('/api/v1/account/revocations', asSignedIn(this.auth))
       );
       this.revocationsSignal.set(data);
     } catch (e) {
-      this.errorSignal.set(toMessage(e));
+      this.revocationsErrorSignal.set(readFailureWords(e, this.auth));
     }
   }
 
   async listPendingRecovery(): Promise<void> {
-    this.errorSignal.set(null);
+    this.pendingRecoveryErrorSignal.set(null);
     try {
       const data = await firstValueFrom(
-        this.http.get<RecoveryRequestView[]>('/api/v1/account/pending-recovery')
+        this.http.get<RecoveryRequestView[]>(
+          '/api/v1/account/pending-recovery',
+          asSignedIn(this.auth)
+        )
       );
       this.pendingRecoverySignal.set(data);
     } catch (e) {
-      this.errorSignal.set(toMessage(e));
+      this.pendingRecoveryErrorSignal.set(readFailureWords(e, this.auth));
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Write (Phase 11 pending — surface 503 gracefully)
+  // Write
   // ---------------------------------------------------------------------------
 
   /**
    * Initiate self-revocation of the given agent public key.
-   * Returns true on success, false when the endpoint returns 503 (Phase 11 pending).
+   * Returns true on success, false when nothing was changed (see `error`).
    */
   async selfRevoke(revokedPubKey: string): Promise<boolean> {
-    this.errorSignal.set(null);
+    this.changeErrorSignal.set(null);
     try {
-      await firstValueFrom(this.http.post('/api/v1/account/self-revocation', { revokedPubKey }));
+      await firstValueFrom(
+        this.http.post('/api/v1/account/self-revocation', { revokedPubKey }, asSignedIn(this.auth))
+      );
       return true;
     } catch (e) {
-      this.errorSignal.set(isPhase11Pending(e) ? PHASE_11_PENDING_MSG : toMessage(e));
+      this.changeErrorSignal.set(changeFailureWords(e, this.auth));
       return false;
     }
   }
 
   /**
    * Cast a vote on a pending recovery request.
-   * Returns true on success, false when the endpoint returns 503 (Phase 11 pending).
+   * Returns true on success, false when nothing was changed (see `error`).
    */
   async voteOnRecovery(
     recoveryRequestId: string,
     decision: 'approve' | 'reject'
   ): Promise<boolean> {
-    this.errorSignal.set(null);
+    this.changeErrorSignal.set(null);
     try {
       await firstValueFrom(
-        this.http.post(`/api/v1/account/recovery/${recoveryRequestId}/vote`, { decision })
+        this.http.post(
+          `/api/v1/account/recovery/${recoveryRequestId}/vote`,
+          { decision },
+          asSignedIn(this.auth)
+        )
       );
       return true;
     } catch (e) {
-      this.errorSignal.set(isPhase11Pending(e) ? PHASE_11_PENDING_MSG : toMessage(e));
+      this.changeErrorSignal.set(changeFailureWords(e, this.auth));
       return false;
     }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function isPhase11Pending(e: unknown): boolean {
-  return e instanceof HttpErrorResponse && e.status === 503;
-}
-
-function toMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
 }

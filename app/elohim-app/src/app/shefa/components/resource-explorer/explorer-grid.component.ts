@@ -1,14 +1,15 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 import type { ExplorerNode } from '@app/shefa/models';
 
 @Component({
   selector: 'app-explorer-grid',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     @if (folders().length === 0 && files().length === 0) {
       <div class="empty-state">
-        <span class="material-icons empty-icon">folder_open</span>
+        <span class="material-icons empty-icon" aria-hidden="true">folder_open</span>
         <p class="empty-text">This folder is empty</p>
       </div>
     }
@@ -19,7 +20,7 @@ import type { ExplorerNode } from '@app/shefa/models';
         <div class="folder-grid">
           @for (folder of folders(); track folder.id) {
             <button type="button" class="folder-card" (click)="folderClicked.emit(folder.id)">
-              <span class="material-icons folder-icon">{{ folder.icon || 'folder' }}</span>
+              <elohim-icon class="folder-icon" [attr.name]="folder.icon || 'folder'"></elohim-icon>
               <span class="folder-name">{{ folder.title }}</span>
               @if (folder.itemCount > 0) {
                 <span class="folder-count">{{ folder.itemCount }} items</span>
@@ -36,7 +37,7 @@ import type { ExplorerNode } from '@app/shefa/models';
         <div class="file-grid">
           @for (file of files(); track file.id) {
             <button type="button" class="file-card" (click)="fileClicked.emit(file.resourceId!)">
-              <span class="file-icon">{{ file.icon }}</span>
+              <span class="file-icon"><elohim-icon [attr.name]="file.icon"></elohim-icon></span>
               <span class="file-name">{{ file.title }}</span>
               @if (file.contentType) {
                 <span class="file-type">{{ file.contentType }}</span>
@@ -112,7 +113,7 @@ import type { ExplorerNode } from '@app/shefa/models';
     }
 
     .folder-icon {
-      font-size: 2rem;
+      --elohim-icon-size: 2rem;
       color: var(--lamad-accent-primary, #6366f1);
     }
 

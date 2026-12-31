@@ -1,9 +1,13 @@
+/// <reference types="vite/client" />
 import type { Preview } from '@storybook/web-components';
 
-// Brand webfont substrate (@font-face only — see fonts.css header). Without
-// this, every `--el-font-*` binding in Library B silently falls back to
-// system-ui/Georgia and the typography half of the design spec can't execute.
-import './fonts.css';
+// The shipped token artifact through its one entry, as both app bundles load it: colours,
+// binding, faces and what plain HTML looks like. `?inline` hands it over as text, so it can be
+// worn and taken off below. main.ts keeps the minifier away from it.
+import tokens from '../projects/graphos/tokens/index.css?inline';
+
+// The icon face belongs to the elements, not to the brand: both libraries draw with it.
+import 'elohim-core/icons.css';
 import 'elohim-core/register';
 import { VIEWPORT_ARCHETYPES } from 'elohim-core';
 
@@ -21,14 +25,28 @@ const viewportOptions = Object.fromEntries(
   ])
 );
 
+// Library B wears the brand; Library A proves the elements need none. The artifact speaks
+// from :root, so it is put on for a Designed story and taken off for any other. A designed
+// story picks a theme with <div data-theme="light"> or "dark" and binds nothing itself.
+const brand = document.createElement('style');
+brand.textContent = tokens;
+
 const preview: Preview = {
+  decorators: [
+    (story, { title }) => {
+      if (title.startsWith('Designed/')) document.head.append(brand);
+      else brand.remove();
+      return story();
+    },
+  ],
   parameters: {
+    // Behind a Designed story the page is already the ground of the system's theme. These two
+    // put the other one there; a Default story has no brand to take them from and ignores them.
     backgrounds: {
-      default: 'dark',
-      values: [
-        { name: 'dark', value: '#0a0a0a' },
-        { name: 'light', value: '#f3f4f6' },
-      ],
+      options: {
+        light: { name: 'Linen', value: 'var(--el-cream)' },
+        dark: { name: 'Deep Sky', value: 'var(--el-night)' },
+      },
     },
     a11y: {
       element: '#storybook-root',

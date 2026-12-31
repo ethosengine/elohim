@@ -10,7 +10,8 @@
  *   1. Types  — `ContributorPresenceView` from `@elohim/storage-client` (ts-rs generated).
  *   2. Manifest — presence field values follow the protocol vocabulary
  *                (`presenceState` values and `stewardId` formats from imagodei).
- *   3. Tokens — `--el-*` palette declared inline, matching design-spec §14.
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Fixtures are drawn from the protocol's seeded presence cohort
  * (genesis/data/presences/). Names, roles, and ids are realistic, not placeholders.
@@ -47,39 +48,8 @@ import 'elohim-imagodei/register';
 // Brand token constants (design spec §14)
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 /** Light — warm Linen surface, Hearthstone text, amber-tinted badge */
 const CARD_TOKENS_LIGHT = `
-  --elohim-contributor-card-bg:           var(--el-cream);
-  --elohim-contributor-card-fg:           var(--el-stone);
-  --elohim-contributor-card-border:       1px solid color-mix(in oklch, var(--el-stone) 18%, transparent);
-  --elohim-contributor-card-radius:       var(--el-radius-md);
   --elohim-contributor-card-padding:      var(--el-space-md);
   --elohim-contributor-card-gap:          var(--el-space-sm);
   --elohim-contributor-card-avatar-size:  3rem;
@@ -88,16 +58,10 @@ const CARD_TOKENS_LIGHT = `
   --elohim-contributor-card-badge-fg:     var(--el-green-deep);
   --elohim-contributor-card-badge-border: 1px solid color-mix(in oklch, var(--el-amber) 40%, transparent);
   --elohim-contributor-card-badge-radius: 999px;
-  --elohim-contributor-card-stats-fg:     color-mix(in oklch, var(--el-stone) 70%, transparent);
-  --elohim-contributor-card-hover-bg:     color-mix(in oklch, var(--el-amber) 8%, var(--el-cream));
 `;
 
 /** Dark — constellation Indigo Night surface, Starlight text, subdued amber badge */
 const CARD_TOKENS_DARK = `
-  --elohim-contributor-card-bg:           var(--el-night-alt);
-  --elohim-contributor-card-fg:           var(--el-starlight);
-  --elohim-contributor-card-border:       1px solid color-mix(in oklch, var(--el-starlight) 12%, transparent);
-  --elohim-contributor-card-radius:       var(--el-radius-md);
   --elohim-contributor-card-padding:      var(--el-space-md);
   --elohim-contributor-card-gap:          var(--el-space-sm);
   --elohim-contributor-card-avatar-size:  3rem;
@@ -106,8 +70,6 @@ const CARD_TOKENS_DARK = `
   --elohim-contributor-card-badge-fg:     var(--el-starlight);
   --elohim-contributor-card-badge-border: 1px solid color-mix(in oklch, var(--el-amber) 30%, transparent);
   --elohim-contributor-card-badge-radius: 999px;
-  --elohim-contributor-card-stats-fg:     color-mix(in oklch, var(--el-starlight) 60%, transparent);
-  --elohim-contributor-card-hover-bg:     color-mix(in oklch, var(--el-amber) 6%, var(--el-night-alt));
 `;
 
 // ---------------------------------------------------------------------------
@@ -117,11 +79,11 @@ const CARD_TOKENS_DARK = `
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${CARD_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: var(--el-space-xl);
         max-inline-size: 360px;
         box-shadow: var(--el-shadow-soft);
@@ -135,11 +97,11 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${CARD_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         padding: var(--el-space-xl);
         max-inline-size: 360px;
       "
@@ -244,19 +206,6 @@ with a steward. These are not empty states — they are **opportunities to honor
 someone**. The "Open to steward" badge carries warm Harvest Gold tones in light
 mode and a subdued amber note in constellation dark, so it reads as invitation
 rather than absence.
-
-**Token binding (all 14 \`--elohim-contributor-card-*\` props):**
-
-| Property | Light (Linen day) | Dark (constellation) |
-|---|---|---|
-| bg | \`--el-cream\` | \`--el-night-alt\` |
-| fg | \`--el-stone\` | \`--el-starlight\` |
-| border | stone 18% | starlight 12% |
-| avatar-bg | amber 22% in cream | plum 35% in night-alt |
-| badge-bg | amber 12% in cream | amber 10% in night-alt |
-| badge-fg | \`--el-green-deep\` | \`--el-starlight\` |
-| stats-fg | stone 70% | starlight 60% |
-| hover-bg | amber 8% in cream | amber 6% in night-alt |
 
 Library B — graphos-designer. Primitive CSS untouched.
         `.trim(),

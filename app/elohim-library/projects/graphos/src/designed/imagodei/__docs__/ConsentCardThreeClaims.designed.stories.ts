@@ -19,7 +19,8 @@
  *   1. Types — ClaimRef, RequestingClient from elohim-imagodei.
  *   2. Manifest vocabulary — imagodei and qahal domains; lamad.mastery is a
  *      lamad-domain claim.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14).
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Library B boundary: NEVER modifies any primitive's CSS, JSDoc, or tag name.
  */
@@ -40,121 +41,55 @@ import type {
 // Brand token declaration — graphos design spec §14
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 // Portal-shell tokens — light
 const PORTAL_TOKENS_LIGHT = `
-  --elohim-portal-bg:           var(--el-cream);
-  --elohim-portal-fg:           var(--el-night);
-  --elohim-portal-panel-bg:     var(--el-linen);
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 // Trust-indicator — doorway-host context for this consent scene
 const TRUST_TOKENS_LIGHT = `
   --elohim-trust-bg:             transparent;
-  --elohim-trust-fg:             var(--el-stone);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
 
 // Consent-card — warm-tinted RP strip background; Vineyard approve button
 const CONSENT_TOKENS_LIGHT = `
-  --elohim-consent-rp-bg:              #FCF0D8;
-  --elohim-consent-rp-fg:              var(--el-night);
-  --elohim-consent-toggle-accent:     var(--el-green-deep);
   --elohim-consent-claim-row-bg:       var(--el-cream);
-  --elohim-consent-claim-row-border:   1px solid rgba(107, 97, 87, 0.18);
-  --elohim-consent-approve-bg:         var(--el-green-deep);
-  --elohim-consent-approve-fg:         var(--el-linen);
   --elohim-consent-decline-bg:         transparent;
   --elohim-consent-decline-fg:         var(--el-stone);
   --elohim-consent-gap:                var(--el-space-sm);
-  --elohim-consent-radius:             var(--el-radius-md);
-  --elohim-consent-muted-opacity:      0.65;
+  --elohim-consent-muted-opacity:      0.8;
 `;
 
 // Attestor-row
 const ATTESTOR_TOKENS_LIGHT = `
   --elohim-attestor-avatar-size:     32px;
-  --elohim-attestor-bg:              var(--el-green-light);
-  --elohim-attestor-ring:            var(--el-cream);
   --elohim-attestor-gap:             -6px;
   --elohim-attestor-overflow-opacity: 0.75;
 `;
 
 // Dark mode
 const PORTAL_TOKENS_DARK = `
-  --elohim-portal-bg:           var(--el-night);
-  --elohim-portal-fg:           var(--el-starlight);
-  --elohim-portal-panel-bg:     #162019;
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 const TRUST_TOKENS_DARK = `
-  --elohim-trust-bg:             rgba(232, 228, 217, 0.07);
-  --elohim-trust-fg:             var(--el-starlight);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-starlight) 7%, transparent);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
 
 const CONSENT_TOKENS_DARK = `
-  --elohim-consent-rp-bg:              rgba(212, 160, 62, 0.1);
-  --elohim-consent-rp-fg:              var(--el-starlight);
-  --elohim-consent-toggle-accent:     var(--el-green-deep);
-  --elohim-consent-claim-row-bg:       rgba(232, 228, 217, 0.04);
-  --elohim-consent-claim-row-border:   1px solid rgba(232, 228, 217, 0.12);
-  --elohim-consent-approve-bg:         var(--el-green-deep);
-  --elohim-consent-approve-fg:         var(--el-starlight);
+  --elohim-consent-claim-row-bg:       color-mix(in srgb, var(--el-starlight) 4%, transparent);
   --elohim-consent-decline-bg:         transparent;
   --elohim-consent-decline-fg:         var(--el-starlight);
   --elohim-consent-gap:                var(--el-space-sm);
-  --elohim-consent-radius:             var(--el-radius-md);
-  --elohim-consent-muted-opacity:      0.5;
+  --elohim-consent-muted-opacity:      0.8;
 `;
 
 const ATTESTOR_TOKENS_DARK = `
   --elohim-attestor-avatar-size:     32px;
-  --elohim-attestor-bg:              var(--el-green-deep);
-  --elohim-attestor-ring:            var(--el-night);
   --elohim-attestor-gap:             -6px;
   --elohim-attestor-overflow-opacity: 0.75;
 `;
@@ -230,16 +165,16 @@ const doorwayHostResolution: AuthorityResolution = {
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_LIGHT}
         ${TRUST_TOKENS_LIGHT}
         ${CONSENT_TOKENS_LIGHT}
         ${ATTESTOR_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-night);
+        color: var(--el-text-strong);
       "
     >
       ${story()}
@@ -250,17 +185,16 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_DARK}
         ${TRUST_TOKENS_DARK}
         ${CONSENT_TOKENS_DARK}
         ${ATTESTOR_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-starlight);
-        color-scheme: dark;
+        color: var(--el-text);
       "
     >
       ${story()}
@@ -290,13 +224,13 @@ Claims:
 - \`lamad.mastery\` — optional; he may decline
 
 The RP brand strip carries Graphos Designer's constellation glyph in a warm cream-gold
-tinted background (#FCF0D8 in light mode) — the Harvest Gold warmth without the
+tinted background — the Harvest Gold warmth without the
 aggressive orange of a CTA button. The approve button is Vineyard green; decline is quiet.
 
 The trust-indicator is inherited from the portal-shell context: alpha.elohim.host (⌂)
 is still present in the header, so Matthew knows which doorway is signing this consent.
 
-Library B — primitive untouched; brand tokens bound via story decorator.
+Library B — primitive untouched; tokens from projects/graphos/tokens.
         `.trim(),
       },
     },
@@ -329,8 +263,7 @@ export const Default: Story = {
           <div slot="policy-link" style="
             font-family: var(--el-font-body);
             font-size: 0.8125rem;
-            color: var(--el-stone);
-            opacity: 0.8;
+            color: var(--el-text);
           ">
             By approving, Graphos Designer will receive only the claims you share above.
             You can revoke access from your imagodei settings at any time.
@@ -339,7 +272,7 @@ export const Default: Story = {
 
         <span slot="footer">
           Signing as matthew&#64;alpha.elohim.host &middot;
-          <a href="/identity/settings" style="color: inherit; opacity: 0.7;">manage access</a>
+          <a href="/identity/settings" style="color: inherit;">manage access</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -349,9 +282,9 @@ export const Default: Story = {
       description: {
         story:
           'Three-claim consent — the full scene. The RP brand strip carries the Graphos ' +
-          'constellation glyph in a warm cream-gold (#FCF0D8) background. The display-name ' +
+          'constellation glyph in a warm cream-gold background. The display-name ' +
           'toggle is checked and disabled ("required"). Community standing and lamad mastery ' +
-          'can be toggled off. The Vineyard green approve button (#2D5F3B) is quiet and ' +
+          'can be toggled off. The Vineyard green approve button is quiet and ' +
           'grounded — not a pushy green CTA. The trust-indicator at top confirms which ' +
           'doorway is hosting this consent.',
       },
@@ -382,8 +315,7 @@ export const Dark: Story = {
           <div slot="policy-link" style="
             font-family: var(--el-font-body);
             font-size: 0.8125rem;
-            color: var(--el-starlight);
-            opacity: 0.6;
+            color: var(--el-text);
           ">
             By approving, Graphos Designer receives only the claims you share above.
             Revoke access from your imagodei settings at any time.
@@ -392,7 +324,7 @@ export const Dark: Story = {
 
         <span slot="footer">
           Signing as matthew&#64;alpha.elohim.host &middot;
-          <a href="/identity/settings" style="color: inherit; opacity: 0.5;">manage access</a>
+          <a href="/identity/settings" style="color: inherit;">manage access</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -402,8 +334,8 @@ export const Dark: Story = {
       description: {
         story:
           'Dark mode consent. The RP brand strip uses a Harvest Gold wash at low opacity ' +
-          '(rgba(212, 160, 62, 0.1)) — warm signal without brightness. The claim rows are ' +
-          'barely-there translucent panels (rgba(232, 228, 217, 0.04)). The Vineyard green ' +
+          '— warm signal without brightness. The claim rows are ' +
+          'barely-there translucent panels. The Vineyard green ' +
           'approve button holds its ground in dark mode: same earthy anchor.',
       },
     },
@@ -433,8 +365,7 @@ export const AllOptional: Story = {
           <div slot="policy-link" style="
             font-family: var(--el-font-body);
             font-size: 0.8125rem;
-            color: var(--el-stone);
-            opacity: 0.8;
+            color: var(--el-text);
           ">
             All claims are optional. You may approve with none selected.
           </div>
@@ -518,16 +449,16 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           ${TRUST_TOKENS_LIGHT}
           ${CONSENT_TOKENS_LIGHT}
           ${ATTESTOR_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}

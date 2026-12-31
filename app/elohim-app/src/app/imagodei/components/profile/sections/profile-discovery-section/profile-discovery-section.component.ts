@@ -1,4 +1,4 @@
-import { Component, inject, input, output } from '@angular/core';
+import { Component, inject, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { Router } from '@angular/router';
 
 // @coverage: 100.0% (2026-03-03)
@@ -15,6 +15,7 @@ import { eprToUniversalHref } from '@elohim/service';
 @Component({
   selector: 'app-profile-discovery-section',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './profile-discovery-section.component.html',
   styleUrls: ['./profile-discovery-section.component.css'],
 })

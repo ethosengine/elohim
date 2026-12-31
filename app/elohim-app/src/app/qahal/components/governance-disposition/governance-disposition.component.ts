@@ -313,7 +313,7 @@ import type {
 
     .btn-primary {
       background: var(--primary-color, #2196f3);
-      color: #fff;
+      color: var(--el-on-action);
     }
 
     .btn-secondary {

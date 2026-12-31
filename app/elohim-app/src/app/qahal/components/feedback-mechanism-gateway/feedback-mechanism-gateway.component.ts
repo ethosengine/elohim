@@ -16,7 +16,16 @@
  * pillar-projection Manifest.
  */
 
-import { Component, ElementRef, effect, inject, input, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  effect,
+  inject,
+  input,
+  signal,
+  viewChild,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { Router } from '@angular/router';
 
 import { GovernanceApiService } from '@elohim/service';
@@ -41,6 +50,7 @@ import type {
 @Component({
   selector: 'app-feedback-mechanism-gateway',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [
     ContextMenuOnlyComponent,
     ReactionBarComponent,
@@ -67,7 +77,7 @@ import type {
             data-testid="close-challenge-form"
             (click)="closeChallengeForm()"
           >
-            &times;
+            <elohim-icon name="close"></elohim-icon>
           </button>
           <app-file-challenge
             [entityType]="entityType()"

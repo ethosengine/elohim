@@ -1,7 +1,9 @@
 import { HttpClient } from '@angular/common/http';
-import { Component, inject, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, inject, signal } from '@angular/core';
 
 // @coverage: 100.0% (2026-02-24)
+
+import 'elohim-core/register';
 
 import { environment } from '../../../environments/environment';
 
@@ -15,7 +17,7 @@ export interface BuildInfo {
 
 @Component({
   selector: 'app-footer',
-  imports: [],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './footer.component.html',
   styleUrl: './footer.component.css',
 })

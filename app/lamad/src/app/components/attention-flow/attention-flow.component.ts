@@ -1,5 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 import { eprToUniversalHref } from '@elohim/service';
 import type { EconomicEventView } from '@elohim/storage-client/generated';
@@ -16,6 +22,7 @@ import { EventService } from '@elohim/rea-runtime';
 @Component({
   selector: 'app-attention-flow',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './attention-flow.component.html',
   styleUrls: ['./attention-flow.component.css'],
@@ -48,11 +55,11 @@ export class AttentionFlowComponent implements OnInit {
 
   getEventIcon(event: EconomicEventView): string {
     const type = event.lamadEventType;
-    if (type === 'content-view') return '\u{1F441}';
-    if (type === 'content-complete') return '\u{2705}';
-    if (type === 'assessment-complete') return '\u{1F3AF}';
-    if (type === 'quiz-submit') return '\u{1F4DD}';
-    return '\u{25CF}';
+    if (type === 'content-view') return 'visibility';
+    if (type === 'content-complete') return 'check_circle';
+    if (type === 'assessment-complete') return 'task_alt';
+    if (type === 'quiz-submit') return 'quiz';
+    return 'circle';
   }
 
   /**

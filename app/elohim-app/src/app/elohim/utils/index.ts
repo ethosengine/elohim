@@ -3,3 +3,6 @@ export * from './id-generator';
 export * from '@elohim/service/angular/utils/access-control.helper';
 export * from '@elohim/service/angular/utils/epr-ref';
 export * from './epr-codec';
+export * from './list-answer';
+export * from './person-id';
+export * from './request-failure';

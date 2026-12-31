@@ -1,5 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, inject } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 // @coverage: 99.0% (2026-02-24)
@@ -25,6 +34,7 @@ import { GovernanceService, Vote } from '@app/elohim/services/governance.service
 @Component({
   selector: 'app-proposal-vote',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule],
   templateUrl: './proposal-vote.component.html',
   styleUrls: ['./proposal-vote.component.css'],
@@ -42,29 +52,29 @@ export class ProposalVoteComponent implements OnInit, OnDestroy {
     {
       id: 'agree',
       label: 'Agree',
-      icon: '👍',
-      color: '#27ae60',
+      icon: 'thumb_up',
+      color: 'var(--el-success)',
       description: 'I support this proposal',
     },
     {
       id: 'abstain',
       label: 'Abstain',
-      icon: '🤝',
-      color: '#3498db',
+      icon: 'pan_tool',
+      color: 'var(--el-info)',
       description: 'I am neutral or unsure',
     },
     {
       id: 'disagree',
       label: 'Disagree',
-      icon: '👎',
-      color: '#e67e22',
+      icon: 'thumb_down',
+      color: 'var(--el-caution)',
       description: "I have concerns but won't block",
     },
     {
       id: 'block',
       label: 'Block',
-      icon: '🛑',
-      color: '#e74c3c',
+      icon: 'block',
+      color: 'var(--el-error)',
       description: 'I have a principled objection',
       requiresReasoning: true,
     },

@@ -9,7 +9,7 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
+import { Component, OnInit, inject, signal, computed, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterModule } from '@angular/router';
 
@@ -29,6 +29,7 @@ type FilterState = 'all' | PresenceState;
 @Component({
   selector: 'app-presence-list',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule, RouterModule],
   templateUrl: './presence-list.component.html',
   styleUrls: ['./presence-list.component.css'],

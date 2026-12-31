@@ -10,7 +10,16 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, inject } from '@angular/core';
+import {
+  Component,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  OnInit,
+  Output,
+  inject,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 // @coverage: 47.8% (2026-02-24)
 
@@ -28,6 +37,7 @@ type StorageViewType = 'type' | 'reach' | 'node';
 @Component({
   selector: 'app-storage-distribution',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './storage-distribution.component.html',
   styleUrls: ['./storage-distribution.component.scss'],
@@ -164,23 +174,32 @@ export class StorageDistributionComponent implements OnInit, OnDestroy {
    */
   getContentTypeIcon(type: string): string {
     const icons: Record<string, string> = {
-      video: '🎬',
-      audio: '🎵',
-      image: '🖼️',
-      document: '📄',
-      application: '💻',
-      learning: '📚',
-      other: '📦',
+      video: 'movie',
+      audio: 'music_note',
+      image: 'image',
+      document: 'description',
+      application: 'computer',
+      learning: 'learning',
+      other: 'package_2',
     };
-    return icons[type] || '📦';
+    return icons[type] || 'package_2';
   }
 
   /**
    * Get icon for reach level
    */
   getReachIcon(level: number): string {
-    const icons = ['🔒', '🏠', '👪', '🤝', '🏘️', '🌍', '🌐', '🌏'];
-    return icons[level] || '📍';
+    const icons = [
+      'private',
+      'care',
+      'household',
+      'group',
+      'neighbour',
+      'community',
+      'commons',
+      'everyone',
+    ];
+    return icons[level] || 'place';
   }
 
   /**

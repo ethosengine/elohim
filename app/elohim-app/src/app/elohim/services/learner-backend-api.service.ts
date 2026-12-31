@@ -42,6 +42,7 @@ import type {
 } from '@app/lamad/models/practice.model';
 
 const BASE = '/api/v1/mastery';
+const POINTS_UNAVAILABLE = 'Learning points are not counted yet.';
 
 @Injectable({ providedIn: 'root' })
 export class LearnerBackendApiService implements ILearnerBackend {
@@ -195,29 +196,19 @@ export class LearnerBackendApiService implements ILearnerBackend {
   // Learning Points Operations (Shefa Integration)
   // ==========================================================================
 
-  async earnLamadPoints(input: EarnLamadPointsInput): Promise<EarnLamadPointsResult | null> {
-    return firstValueFrom(
-      this.http
-        .post<EarnLamadPointsResult>(`${BASE}/points/earn`, input)
-        .pipe(catchError(() => of(null)))
-    );
+  // The node declares the points routes but has no points to give: earning answers
+  // "not implemented" and the doorway serves neither read. Until it does, asking
+  // is a failed request on every visit, so these say so instead of sending one.
+
+  earnLamadPoints(_input: EarnLamadPointsInput): Promise<EarnLamadPointsResult | null> {
+    return Promise.reject(new Error(POINTS_UNAVAILABLE));
   }
 
-  async getMyLamadPointBalance(): Promise<LearnerPointBalanceOutput | null> {
-    return firstValueFrom(
-      this.http
-        .get<LearnerPointBalanceOutput>(`${BASE}/points/balance`)
-        .pipe(catchError(() => of(null)))
-    );
+  getMyLamadPointBalance(): Promise<LearnerPointBalanceOutput | null> {
+    return Promise.reject(new Error(POINTS_UNAVAILABLE));
   }
 
-  async getMyLamadPointHistory(limit?: number): Promise<LamadPointEventOutput[]> {
-    const params: Record<string, string> = {};
-    if (limit !== undefined) params['limit'] = String(limit);
-    return firstValueFrom(
-      this.http
-        .get<LamadPointEventOutput[]>(`${BASE}/points/history`, { params })
-        .pipe(catchError(() => of([])))
-    );
+  getMyLamadPointHistory(_limit?: number): Promise<LamadPointEventOutput[]> {
+    return Promise.reject(new Error(POINTS_UNAVAILABLE));
   }
 }

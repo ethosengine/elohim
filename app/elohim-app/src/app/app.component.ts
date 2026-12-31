@@ -1,4 +1,3 @@
-import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -7,8 +6,9 @@ import {
   OnDestroy,
   inject,
   effect,
+  signal,
 } from '@angular/core';
-import { RouterOutlet, Router, NavigationEnd } from '@angular/router';
+import { RouterOutlet, Router, NavigationEnd, NavigationError } from '@angular/router';
 
 import { filter } from 'rxjs/operators';
 
@@ -18,13 +18,13 @@ import { BlobBootstrapService } from '@app/lamad/services/blob-bootstrap.service
 
 import { environment } from '../environments/environment';
 
-import { ThemeToggleComponent } from './components/theme-toggle/theme-toggle.component';
 import { EPR_RESOLUTION_PROVIDER } from './elohim/providers/epr-resolution.provider';
 import { EprNavService } from './elohim/services/epr-nav.service';
 import { HolochainClientService } from './elohim/services/holochain-client.service';
 import { resolveDoorwayUrl } from './elohim/utils/runtime-doorway';
 import { AuthService } from './imagodei/services/auth.service';
 import { TauriAuthService } from './imagodei/services/tauri-auth.service';
+import { ThemeService } from './services/theme.service';
 
 // @coverage: 88.4% (2026-02-24)
 
@@ -38,7 +38,7 @@ interface RetryConfig {
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, ThemeToggleComponent, CommonModule],
+  imports: [RouterOutlet],
   templateUrl: './app.component.html',
   styleUrl: './app.component.css',
   // OnPush-unsafe: ROOT view — an OnPush root is never marked dirty, so a global
@@ -48,8 +48,12 @@ interface RetryConfig {
 })
 export class AppComponent implements OnInit, OnDestroy {
   title = 'elohim-app';
-  /** Show floating theme toggle only on root landing page */
-  showFloatingToggle = false;
+
+  /**
+   * What the first page is doing. The router draws nothing until it has a page,
+   * so while there is none the shell says what is happening.
+   */
+  readonly firstPage = signal<'opening' | 'failed' | 'open'>('opening');
 
   private readonly eprNav = inject(EprNavService);
   private readonly holochainService = inject(HolochainClientService);
@@ -79,6 +83,9 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private readonly router = inject(Router);
 
+  /** Held here so that every page carries the person's theme, also the one the server renders. */
+  private readonly theme = inject(ThemeService);
+
   constructor() {
     // Post-unlock trigger (Tauri): when status transitions to 'authenticated' after needs_unlock,
     // initialize Holochain connection (which was deferred during lock gate)
@@ -104,15 +111,12 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    // Track route changes to show floating toggle only on root landing page
-    this.router.events
-      .pipe(filter(event => event instanceof NavigationEnd))
-      .subscribe((event: NavigationEnd) => {
-        this.showFloatingToggle = this.isRootLandingPage(event.url);
-      });
-
-    // Check initial route
-    this.showFloatingToggle = this.isRootLandingPage(this.router.url);
+    this.router.events.pipe(filter(event => event instanceof NavigationEnd)).subscribe(() => {
+      this.firstPage.set('open');
+    });
+    this.router.events.pipe(filter(event => event instanceof NavigationError)).subscribe(() => {
+      this.firstPage.update(state => (state === 'opening' ? 'failed' : state));
+    });
 
     // Register web+epr protocol handler (browser primitive for EPR links)
     this.registerEprProtocolHandler();
@@ -346,20 +350,16 @@ export class AppComponent implements OnInit, OnDestroy {
   /**
    * Move the keyboard to the page's main content. Pages come and go under this
    * shell and few carry the id the link names, so look for the main that is
-   * there now; with none, let the browser follow the link.
+   * there now, or for the element with that id where the main is inside an
+   * element's shadow; with neither, let the browser follow the link.
    */
   skipToMain(event: Event): void {
-    const main = this.elRef.nativeElement.querySelector<HTMLElement>('main, [role="main"]');
+    const main = this.elRef.nativeElement.querySelector<HTMLElement>(
+      'main, [role="main"], #main-content'
+    );
     if (!main) return;
     event.preventDefault();
     if (!main.hasAttribute('tabindex')) main.setAttribute('tabindex', '-1');
     main.focus();
-  }
-
-  /** Check if URL is the root landing page (/ or empty) */
-  private isRootLandingPage(url: string): boolean {
-    // Strip query params and fragments
-    const path = url.split('?')[0].split('#')[0];
-    return path === '/' || path === '';
   }
 }

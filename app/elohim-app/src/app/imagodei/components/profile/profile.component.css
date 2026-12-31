@@ -1,5 +1,4 @@
 .profile-container {
-  min-height: 100vh;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -425,7 +424,7 @@
 
 .btn-primary {
   background: var(--primary-500, #3b82f6);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .btn-primary:not(:disabled):hover {

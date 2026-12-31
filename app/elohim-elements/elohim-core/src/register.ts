@@ -1,4 +1,5 @@
 import { ElohimButton } from './elohim-button.js';
+import { ElohimCardGrid } from './elohim-card-grid.js';
 import { ElohimComputeTile } from './elohim-compute-tile.js';
 import { ElohimContentAnalytics } from './elohim-content-analytics.js';
 import { ElohimContextMenu } from './elohim-context-menu.js';
@@ -10,14 +11,18 @@ import { ElohimFeedbackMechanismGateway } from './elohim-feedback-mechanism-gate
 import { ElohimGateFeedbackTrigger } from './elohim-gate-feedback-trigger.js';
 import { ElohimGraduatedFeedback } from './elohim-graduated-feedback.js';
 import { ElohimHypercardPanel } from './elohim-hypercard-panel.js';
-import { ElohimSeamMap } from './elohim-seam-map.js';
+import { ElohimIcon } from './elohim-icon.js';
 import { ElohimLangPicker } from './elohim-lang-picker.js';
 import { ElohimMentionBase } from './elohim-mention-base.js';
 import { ElohimNavigator } from './elohim-navigator.js';
 import { ElohimPageChrome } from './elohim-page-chrome.js';
+import { ElohimPageHeader } from './elohim-page-header.js';
 import { ElohimReactionBar } from './elohim-reaction-bar.js';
 import { ElohimResiliencyBadge } from './elohim-resiliency-badge.js';
+import { ElohimSeamMap } from './elohim-seam-map.js';
 import { ElohimSkeleton } from './elohim-skeleton.js';
+import { ElohimStatePanel } from './elohim-state-panel.js';
+import { ElohimSubnav } from './elohim-subnav.js';
 import { ElohimThemeToggle } from './elohim-theme-toggle.js';
 
 // Registration lives here, not on the ElohimButton class via @customElement,
@@ -41,6 +46,10 @@ if (!customElements.get('elohim-button')) {
 
 if (!customElements.get('elohim-compute-tile')) {
   customElements.define('elohim-compute-tile', ElohimComputeTile);
+}
+
+if (!customElements.get('elohim-icon')) {
+  customElements.define('elohim-icon', ElohimIcon);
 }
 
 if (!customElements.get('elohim-skeleton')) {
@@ -117,4 +126,20 @@ if (!customElements.get('elohim-seam-map')) {
 
 if (!customElements.get('elohim-resiliency-badge')) {
   customElements.define('elohim-resiliency-badge', ElohimResiliencyBadge);
+}
+
+if (!customElements.get('elohim-state-panel')) {
+  customElements.define('elohim-state-panel', ElohimStatePanel);
+}
+
+if (!customElements.get('elohim-page-header')) {
+  customElements.define('elohim-page-header', ElohimPageHeader);
+}
+
+if (!customElements.get('elohim-card-grid')) {
+  customElements.define('elohim-card-grid', ElohimCardGrid);
+}
+
+if (!customElements.get('elohim-subnav')) {
+  customElements.define('elohim-subnav', ElohimSubnav);
 }

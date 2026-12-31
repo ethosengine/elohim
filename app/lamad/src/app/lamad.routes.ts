@@ -1,6 +1,7 @@
 import { Routes } from '@angular/router';
 
 import { lamadIdentityGuard } from './guards/lamad-identity.guard';
+import { pageTitle } from './page-title';
 
 // @coverage: 4.8% (2026-03-03)
 
@@ -46,6 +47,7 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/path-navigator/path-navigator.component').then(
             m => m.PathNavigatorComponent
           ),
+        ...pageTitle('Lamad: Lesson'),
       },
 
       // Path overview/landing page
@@ -56,6 +58,7 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/path-overview/path-overview.component').then(
             m => m.PathOverviewComponent
           ),
+        ...pageTitle('Lamad: Learning path'),
       },
 
       // ============================================
@@ -71,6 +74,7 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/legacy-resource-redirect/legacy-resource-redirect.component').then(
             m => m.LegacyResourceRedirectComponent
           ),
+        ...pageTitle('Lamad: Opening a record'),
       },
 
       // Content Editor - edit existing content
@@ -81,14 +85,12 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/content-editor-page/content-editor-page.component').then(
             m => m.ContentEditorPageComponent
           ),
-        data: {
-          title: 'Edit Content',
+        ...pageTitle('Lamad: Edit content', {
           seo: {
-            title: 'Edit Content',
             description: 'Edit content in the knowledge graph.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // ============================================
@@ -101,15 +103,13 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/learner-dashboard/learner-dashboard.component').then(
             m => m.LearnerDashboardComponent
           ),
-        data: {
-          title: 'My Learning Dashboard',
+        ...pageTitle('Lamad: Your learning', {
           seo: {
-            title: 'My Learning Dashboard',
             description:
               'Track your learning progress, view completed paths, and continue your journey.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // The person's own lifestream (R-A4): agent-private observations on
@@ -118,14 +118,12 @@ export const LAMAD_ROUTES: Routes = [
         path: 'me/stream',
         loadComponent: async () =>
           import('./components/my-stream/my-stream.component').then(m => m.MyStreamComponent),
-        data: {
-          title: 'My Stream',
+        ...pageTitle('Lamad: Your stream', {
           seo: {
-            title: 'My Stream',
             description: 'What you have looked at, kept privately on your own node.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // Profile page - session human profile management
@@ -136,14 +134,12 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/profile-page/profile-page.component').then(
             m => m.ProfilePageComponent
           ),
-        data: {
-          title: 'My Profile',
+        ...pageTitle('Lamad: Your learning profile', {
           seo: {
-            title: 'My Profile',
             description: 'Manage your profile and preferences.',
             openGraph: { ogType: 'profile' },
           },
-        },
+        }),
       },
 
       // ============================================
@@ -157,15 +153,13 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/graph-explorer/graph-explorer.component').then(
             m => m.GraphExplorerComponent
           ),
-        data: {
-          title: 'Knowledge Explorer',
+        ...pageTitle('Lamad: Explore', {
           seo: {
-            title: 'Knowledge Explorer',
             description:
               'Explore the knowledge graph visually. Discover connections between concepts and find your learning path.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // Meaning map - list/card view alternative
@@ -173,28 +167,24 @@ export const LAMAD_ROUTES: Routes = [
         path: 'map',
         loadComponent: async () =>
           import('./components/meaning-map/meaning-map.component').then(m => m.MeaningMapComponent),
-        data: {
-          title: 'Meaning Map',
+        ...pageTitle('Lamad: Meaning map', {
           seo: {
-            title: 'Meaning Map',
             description: 'Browse and discover learning resources organized by meaning and purpose.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       {
         path: 'search',
         loadComponent: async () =>
           import('./components/search/search.component').then(m => m.SearchComponent),
-        data: {
-          title: 'Search',
+        ...pageTitle('Lamad: Search', {
           seo: {
-            title: 'Search',
             description: 'Search for learning paths, concepts, and resources.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // ============================================
@@ -205,15 +195,13 @@ export const LAMAD_ROUTES: Routes = [
         path: '',
         loadComponent: async () =>
           import('./components/lamad-home/lamad-home.component').then(m => m.LamadHomeComponent),
-        data: {
-          title: 'Lamad',
+        ...pageTitle('Lamad', {
           seo: {
-            title: 'Lamad - Learning Paths',
             description:
               'Discover curated learning paths for human flourishing. Start your journey today.',
             openGraph: { ogType: 'website' },
           },
-        },
+        }),
       },
 
       // ============================================
@@ -226,6 +214,7 @@ export const LAMAD_ROUTES: Routes = [
           import('./components/not-found/lamad-not-found.component').then(
             m => m.LamadNotFoundComponent
           ),
+        ...pageTitle('Lamad: Page not found'),
       },
     ],
   },

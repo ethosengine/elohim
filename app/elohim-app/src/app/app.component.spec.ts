@@ -1,8 +1,15 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { NgZone, provideZoneChangeDetection, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  NgZone,
+  provideZoneChangeDetection,
+  signal,
+} from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter, Router, NavigationEnd } from '@angular/router';
+import { By } from '@angular/platform-browser';
+import { provideRouter, Router, NavigationEnd, NavigationError } from '@angular/router';
 
 import { Observable, Subject } from 'rxjs';
 
@@ -137,6 +144,18 @@ describe('AppComponent', () => {
     expect(app.title).toEqual('elohim-app');
   });
 
+  it('puts the chosen theme on a page that has no theme button of its own', () => {
+    localStorage.setItem('elohim-theme', 'dark');
+    document.documentElement.removeAttribute('data-theme');
+    mockRouter.url = '/shefa';
+    try {
+      TestBed.createComponent(AppComponent).detectChanges();
+      expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+    } finally {
+      localStorage.removeItem('elohim-theme');
+    }
+  });
+
   it('the skip link moves the keyboard to the main of the page that is showing', () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
@@ -181,108 +200,24 @@ describe('AppComponent', () => {
     expect(compiled.querySelector('app-protocol-omni')).toBeFalsy();
   });
 
-  it('should show floating toggle on root landing page (/)', () => {
-    mockRouter.url = '/';
+  it('says a page is opening until it has, and says so when it cannot', () => {
+    mockRouter = Object.assign(mockRouter, { url: '/', navigated: false });
     const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
+    const status = (): string =>
+      fixture.nativeElement.querySelector('[data-testid="page-opening"]')?.textContent ?? '';
 
-    app.ngOnInit();
-
-    expect(app.showFloatingToggle).toBe(true);
-  });
-
-  it('should hide floating toggle on lamad routes', () => {
-    mockRouter.url = '/lamad/home';
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-
-    app.ngOnInit();
-
-    expect(app.showFloatingToggle).toBe(false);
-  });
-
-  it('should hide floating toggle on shefa routes', () => {
-    mockRouter.url = '/shefa';
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-
-    app.ngOnInit();
-
-    expect(app.showFloatingToggle).toBe(false);
-  });
-
-  it('should hide floating toggle on qahal routes', () => {
-    mockRouter.url = '/qahal';
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-
-    app.ngOnInit();
-
-    expect(app.showFloatingToggle).toBe(false);
-  });
-
-  it('should update showFloatingToggle when navigating away from root', () => {
-    mockRouter.url = '/';
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-
-    app.ngOnInit();
-    expect(app.showFloatingToggle).toBe(true);
-
-    routerEventsSubject.next(new NavigationEnd(1, '/lamad/search', '/lamad/search'));
-
-    expect(app.showFloatingToggle).toBe(false);
-  });
-
-  it('should update showFloatingToggle when navigating to root', () => {
-    mockRouter.url = '/lamad/home';
-    const fixture = TestBed.createComponent(AppComponent);
-    const app = fixture.componentInstance;
-
-    app.ngOnInit();
-    expect(app.showFloatingToggle).toBe(false);
-
-    routerEventsSubject.next(new NavigationEnd(2, '/', '/'));
-
-    expect(app.showFloatingToggle).toBe(true);
-  });
-
-  it('should render theme toggle component on root page', () => {
-    mockRouter.url = '/';
-    const fixture = TestBed.createComponent(AppComponent);
-    fixture.componentInstance.ngOnInit();
     fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('app-theme-toggle')).toBeTruthy();
-  });
+    expect(status()).toContain('Opening');
 
-  it('should not render theme toggle component on non-root pages', () => {
-    mockRouter.url = '/lamad';
-    const fixture = TestBed.createComponent(AppComponent);
-    fixture.componentInstance.ngOnInit();
+    routerEventsSubject.next(
+      new NavigationError(1, '/identity/profile', new Error('chunk')) as never
+    );
     fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('app-theme-toggle')).toBeFalsy();
-  });
+    expect(status()).toContain('could not open');
 
-  it('renders a post-first-paint route update without a manual change-detection trigger', async () => {
-    mockRouter.url = '/lamad';
-    const fixture = TestBed.createComponent(AppComponent);
-    fixture.autoDetectChanges(true);
-    await fixture.whenStable();
-
-    const host = fixture.nativeElement as HTMLElement;
-    expect(host.querySelector('app-theme-toggle')).toBeFalsy();
-
-    // This is the browser sequence: Router emits inside Angular's zone after
-    // first paint. Do not call detectChanges() after the mutation — doing so
-    // would unconditionally check an OnPush root and mask the regression.
-    TestBed.inject(NgZone).run(() => {
-      routerEventsSubject.next(new NavigationEnd(2, '/', '/'));
-    });
-    await fixture.whenStable();
-
-    expect(host.querySelector('app-theme-toggle')).toBeTruthy();
+    routerEventsSubject.next(new NavigationEnd(2, '/identity/profile', '/identity/profile'));
+    fixture.detectChanges();
+    expect(status()).toBe('');
   });
 
   describe('ngOnDestroy', () => {
@@ -556,56 +491,52 @@ describe('AppComponent', () => {
       expect((app as any).connectionAttempt).toBe(0);
     });
   });
+});
 
-  describe('isRootLandingPage URL parsing', () => {
-    it('should handle URLs with query parameters', () => {
-      mockRouter.url = '/?theme=dark';
-      const fixture = TestBed.createComponent(AppComponent);
-      const app = fixture.componentInstance;
+/** A page that changes the way most of the app does: no signal, no markForCheck. */
+@Component({
+  template: `
+    <span data-testid="probe">{{ value }}</span>
+  `,
+  changeDetection: ChangeDetectionStrategy.Eager,
+})
+class PlainPageComponent {
+  value = 'before';
+}
 
-      app.ngOnInit();
-
-      expect(app.showFloatingToggle).toBe(true);
+describe('AppComponent as the root view', () => {
+  // An OnPush root is skipped by the zone's tick, and every page under it freezes. Calling
+  // detectChanges() after the change would hide that, so nothing here does.
+  it('lets a page show a change made after first paint', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    TestBed.configureTestingModule({
+      providers: [
+        provideZoneChangeDetection(),
+        provideRouter([{ path: '**', component: PlainPageComponent }]),
+        { provide: HolochainClientService, useValue: {} },
+        { provide: AuthService, useValue: { isAuthenticated: signal(false) } },
+        {
+          provide: TauriAuthService,
+          useValue: { isTauriEnvironment: () => false, status: signal('idle'), destroy: vi.fn() },
+        },
+        { provide: BlobBootstrapService, useValue: { startBootstrap: vi.fn() } },
+        { provide: EPR_RESOLUTION_PROVIDER, useValue: mockEprResolution },
+      ],
     });
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.autoDetectChanges(true);
+    await TestBed.inject(Router).navigateByUrl('/shefa');
+    await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    const page = fixture.debugElement.query(By.directive(PlainPageComponent));
+    expect(host.querySelector('[data-testid="probe"]')!.textContent).toBe('before');
 
-    it('should handle URLs with fragments', () => {
-      mockRouter.url = '/#section1';
-      const fixture = TestBed.createComponent(AppComponent);
-      const app = fixture.componentInstance;
-
-      app.ngOnInit();
-
-      expect(app.showFloatingToggle).toBe(true);
+    TestBed.inject(NgZone).run(() => {
+      (page.componentInstance as PlainPageComponent).value = 'after';
     });
+    await fixture.whenStable();
 
-    it('should handle URLs with both query params and fragments', () => {
-      mockRouter.url = '/?tab=intro#top';
-      const fixture = TestBed.createComponent(AppComponent);
-      const app = fixture.componentInstance;
-
-      app.ngOnInit();
-
-      expect(app.showFloatingToggle).toBe(true);
-    });
-
-    it('should handle empty string as root page', () => {
-      mockRouter.url = '';
-      const fixture = TestBed.createComponent(AppComponent);
-      const app = fixture.componentInstance;
-
-      app.ngOnInit();
-
-      expect(app.showFloatingToggle).toBe(true);
-    });
-
-    it('should not treat /lamad with query params as root', () => {
-      mockRouter.url = '/lamad?filter=new';
-      const fixture = TestBed.createComponent(AppComponent);
-      const app = fixture.componentInstance;
-
-      app.ngOnInit();
-
-      expect(app.showFloatingToggle).toBe(false);
-    });
+    expect(host.querySelector('[data-testid="probe"]')!.textContent).toBe('after');
+    vi.unstubAllGlobals();
   });
 });

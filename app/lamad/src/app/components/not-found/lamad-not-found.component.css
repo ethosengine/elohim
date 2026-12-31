@@ -1,5 +1,11 @@
+:host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
 .not-found-container {
-  min-height: calc(100vh - 64px); /* Account for Lamad header */
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -45,14 +51,14 @@
 }
 
 .book-2 {
-  background: var(--lamad-accent-secondary);
+  background: var(--el-accent);
   bottom: 24px;
   width: 75px;
   transform: translateX(-50%) rotate(-2deg);
 }
 
 .book-3 {
-  background: linear-gradient(135deg, var(--lamad-accent-primary), var(--lamad-accent-secondary));
+  background: var(--el-warm);
   bottom: 48px;
   width: 80px;
   transform: translateX(-50%) rotate(1deg);
@@ -131,13 +137,13 @@ h1 {
   border: none;
 }
 
-.btn i {
+.btn elohim-icon {
   font-size: 0.875rem;
 }
 
 .btn-primary {
   background: var(--lamad-accent-gradient);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .btn-primary:hover {
@@ -203,7 +209,7 @@ h1 {
   transform: translateY(-2px);
 }
 
-.suggestion-card i {
+.suggestion-card elohim-icon {
   font-size: 1.5rem;
   color: var(--lamad-accent-primary);
   width: 40px;

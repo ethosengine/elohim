@@ -65,13 +65,18 @@ import { StorageClientService } from './elohim/services/storage-client.service';
 import { resolveDoorwayUrl } from './elohim/utils/runtime-doorway';
 import { ELOHIM_OWNS_UNIVERSAL_ROUTE, ELOHIM_ROUTE_CLAIMS } from './generated/route-claims';
 import { AuthService } from './imagodei/services/auth.service';
+import { signInRefusedInterceptor } from './imagodei/services/sign-in-refused.interceptor';
 import { EconomicEventsApiService } from './shefa/services/economic-events-api.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
-    provideHttpClient(withXhr(), withInterceptors([apiBaseUrlInterceptor])),
+    // Outermost first: a refused sign-in is judged on the final answer, after any failover.
+    provideHttpClient(
+      withXhr(),
+      withInterceptors([signInRefusedInterceptor, apiBaseUrlInterceptor])
+    ),
     // ElohimClient - mode-aware content client (browser via doorway, tauri via local storage)
     // doorwayUrl resolves to window.location.origin when served from a projected bundle,
     // keeping API calls co-origin with the serving doorway (alpha or prod).

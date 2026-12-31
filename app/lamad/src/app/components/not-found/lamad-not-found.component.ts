@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 
 // @coverage: 100.0% (2026-02-24)
@@ -18,6 +18,7 @@ import { SeoService } from '../../shared/services/seo.service';
 @Component({
   selector: 'app-lamad-not-found',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './lamad-not-found.component.html',
   styleUrl: './lamad-not-found.component.css',

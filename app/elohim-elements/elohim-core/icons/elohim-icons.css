@@ -1,0 +1,50 @@
+/* The one icon face, for both bundles and Storybook (design spec section 8).
+ *
+ * elohim-icons.woff2 is a subset of Material Symbols Rounded (Google, Apache-2.0): weight 400,
+ * outlined, optical size 24. The names it carries are ICON_GLYPHS in src/icons/icon-names.ts;
+ * icons/build-icon-font.mjs rebuilds it. It is committed, so no build or page needs the network.
+ *
+ * New work uses <elohim-icon name="...">. The .material-icons class stays for the markup that
+ * already has it; give those elements aria-hidden="true".
+ */
+@font-face {
+  font-family: 'Elohim Icons';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('./elohim-icons.woff2') format('woff2');
+}
+
+/* Draws a-z, 0-9 and _ as nothing (Adobe Blank, OFL-1.1, subset). It stands behind the icon face
+ * for the class form below, so that a missing face leaves an empty box and never the word. */
+@font-face {
+  font-family: 'Elohim Icons Blank';
+  font-style: normal;
+  font-weight: 400;
+  src: url('data:font/woff2;base64,d09GMgABAAAAAAMYAA4AAAAAG+AAAALDAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAABmAAgUAICAloEQwKpBSOIAuEPAABNgIkA4Q+BCAFhCAHIAwKG70NyAQe0O7rJVkIc/BKqv5fYlZojyjt6q5kCZbuAOR/jqVeJEZ7Aljkv39dWBTReESRekexahzqVPcGNsAB2VbqLA7m4N/SZ6DUS7EDW5CbZAtQ7s0XFuJ4jHf0hz6v/zzT2v052e0TuQV51eRgaK1MvQH2KpOZ1mihl6PBYENEZdlQw1Idhc5ROKHLGkvnDov9LnWsZohBYipRUq3q1dCGxDmCK/w37f8VMoQ/878bwT0hgnETqMTyD8AKbEjByzjhgERikIqVOX2nVxvEYKVNa/1CP9Dn9NkrdgaP13Y57m6uLs5Ojg72drY2Sgoi/KMzIiPMoKdXqgr+qtjD/18G+Sv5CekR/NOIX4lPCI/iNyMjruKTyHESIISUSuGXnZ2d7Rf5jGkHpNbvK4gIJYZMc4hFGiHCI2vvCpe6v/C2iNBho5TvqoB/rfN27vYz9l3R3e6Rdt0RXW7v6Wb7G+bLjy8j8ndnxew/GnO4/WT+cwEyCfOC89rigi1eVveMbw5KvWTx/YrCL8KHvpffKegNalCZqMSDZodOrGhWzlaD//q/eqlesvDTKlEt2UweglrFKAWv0R3HHNSgA90C2GHjqEf2iOW1ROAnPCQSNyEliiRujdvMS2yZoEVix1ISPupGAtDLBBOYpBFNNON0MEYfJhPIimL8MweJYoQxeoimmiIqyKWTEdrpIo9B2hhmgEjq6EKc7OWO0UQXY3u/1gjDGMQSRQwJJJJODfWY28sIE3Sss03pyShSiNNzh2hjgK75Q91EMUgf7cQBMTGZRDwJzmTSabm5FJBHddnjTrVzUK1PK7zntpXjhp6bzwgms+8Fe97XXQanMIgjhljiiaghUevYn1nPLONMuLVDjGNQyvAzhsYwU2wbh05t2srvgNNhLIq2kzBqV/4Q0awiSvSvCHovcb/WkUsxXBFLA9ZuDQUA') format('woff2');
+}
+
+.material-icons {
+  display: inline-block;
+  flex-shrink: 0;
+  inline-size: 1em;
+  block-size: 1em;
+  overflow: hidden;
+  font: normal 400 24px / 1 'Elohim Icons', 'Elohim Icons Blank';
+  font-feature-settings: 'liga';
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  direction: ltr;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Hold the icon's place in server-rendered pages until the element is defined. */
+elohim-icon:not(:defined) {
+  display: inline-block;
+  inline-size: var(--elohim-icon-size, 1.25em);
+  block-size: var(--elohim-icon-size, 1.25em);
+  vertical-align: -0.25em;
+}

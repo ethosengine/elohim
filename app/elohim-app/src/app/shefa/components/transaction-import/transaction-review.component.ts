@@ -20,7 +20,7 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Component, OnInit, OnDestroy, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 
@@ -58,6 +58,7 @@ interface UITransaction extends StagedTransaction {
 @Component({
   selector: 'app-transaction-review',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule],
   templateUrl: './transaction-review.component.html',
   styleUrls: ['./transaction-review.component.scss'],

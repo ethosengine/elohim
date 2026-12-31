@@ -109,7 +109,7 @@ describe('<elohim-qahal-external-link-list>', () => {
     }
   });
 
-  it('each rendered link has a ⤤ provenance marker', async () => {
+  it('each rendered link has a provenance marker', async () => {
     const el = await fixture<ElohimQahalExternalLinkList>(html`
       <elohim-qahal-external-link-list
         .links=${SAMPLE_LINKS}
@@ -121,9 +121,6 @@ describe('<elohim-qahal-external-link-list>', () => {
       'elohim-qahal-provenance-marker[category="external-hyperlink"]'
     );
     expect(markers).to.have.lengthOf(2);
-    for (const marker of Array.from(markers)) {
-      expect(marker.shadowRoot!.textContent).to.include('⤤');
-    }
   });
 
   it('markers carry offline attribute when offline is true', async () => {

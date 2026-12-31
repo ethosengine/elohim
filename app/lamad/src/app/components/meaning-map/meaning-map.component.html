@@ -1,7 +1,10 @@
 <div class="mission-map-container">
   <!-- Header with overall stats -->
   <div class="mission-header">
-    <h1>📚 Learning Mission Map</h1>
+    <h1>
+      <elohim-icon name="learning"></elohim-icon>
+      Learning Mission Map
+    </h1>
     <p class="subtitle">Your personalized path through the Elohim Protocol documentation</p>
 
     <div class="overall-stats">
@@ -37,7 +40,7 @@
         type="button"
       >
         <div class="category-info">
-          <span class="category-icon">{{ category.icon }}</span>
+          <span class="category-icon"><elohim-icon [attr.name]="category.icon"></elohim-icon></span>
           <h2 class="category-name">{{ category.displayName }}</h2>
           <span class="node-count">({{ category.nodes.length }})</span>
         </div>
@@ -55,7 +58,11 @@
           <span class="affinity-percentage">
             {{ getAffinityPercentage(category.stats?.averageAffinity ?? 0) }}%
           </span>
-          <span class="expand-icon">{{ category.expanded ? '▼' : '▶' }}</span>
+          <span class="expand-icon">
+            <elohim-icon
+              [attr.name]="category.expanded ? 'expand_more' : 'chevron_right'"
+            ></elohim-icon>
+          </span>
         </div>
       </button>
 
@@ -71,7 +78,9 @@
         >
           <div class="node-header">
             <div class="node-type-badge">
-              <span class="type-icon">{{ getContentTypeIcon(node.contentType) }}</span>
+              <span class="type-icon">
+                <elohim-icon [attr.name]="getContentTypeIcon(node.contentType)"></elohim-icon>
+              </span>
               <span class="type-label">{{ getContentTypeDisplay(node.contentType) }}</span>
             </div>
 

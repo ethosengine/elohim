@@ -16,7 +16,14 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, signal, computed, Input } from '@angular/core';
+import {
+  Component,
+  OnDestroy,
+  signal,
+  computed,
+  Input,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 // @coverage: 28.6% (2026-02-24)
@@ -57,6 +64,7 @@ type VerificationStep = 'intro' | 'questions' | 'submitting' | 'result';
 @Component({
   selector: 'app-elohim-verify',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule],
   templateUrl: './elohim-verify.component.html',
   styleUrls: ['./elohim-verify.component.css'],

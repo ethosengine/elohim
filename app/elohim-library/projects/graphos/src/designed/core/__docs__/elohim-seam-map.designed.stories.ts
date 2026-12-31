@@ -1,8 +1,7 @@
 /**
  * Library B designed story — elohim-seam-map
  *
- * Binds the Elohim brand tokens to `<elohim-seam-map>` via story-decorator
- * overrides. The primitive itself is NEVER modified — binding happens via
+ * `<elohim-seam-map>` in the Elohim brand. The primitive itself is NEVER modified — binding happens via
  * `--elohim-seam-map-*` CSS custom properties mapped to `--el-*` tokens.
  *
  * Design language:
@@ -40,96 +39,6 @@ const trimmedMap: SeamMap = {
 };
 
 // ---------------------------------------------------------------------------
-// Brand tokens — full palette (all tokens referenced below must be defined here)
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:   #2D5F3B;
-  --el-green-light:  #7FB069;
-  --el-amber:        #D4A03E;
-  --el-clay:         #B8664F;
-  --el-cream:        #F5F0E8;
-  --el-stone:        #6B6157;
-  --el-sky:          #7BAFCB;
-  --el-plum:         #6E4B6B;
-  --el-starlight:    #E8E4D9;
-  --el-night:        #0F1A12;
-  --el-night-alt:    #1A1A2E;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-display: 'Fraunces', Georgia, serif;
-`;
-
-// ---------------------------------------------------------------------------
-// Seam-map token blocks — Light (Linen register)
-// ---------------------------------------------------------------------------
-
-const SEAM_MAP_TOKENS_LIGHT = `
-  --elohim-seam-map-bg:                   var(--el-cream);
-  --elohim-seam-map-fg:                   var(--el-stone);
-  --elohim-seam-map-border:               1px solid var(--el-stone);
-  --elohim-seam-map-radius:               12px;
-  --elohim-seam-map-padding:              1.5rem;
-  --elohim-seam-map-header-bg:            color-mix(in oklch, var(--el-green-deep) 8%, var(--el-cream));
-  --elohim-seam-map-header-fg:            var(--el-green-deep);
-  --elohim-seam-map-group-bg:             color-mix(in oklch, var(--el-stone) 6%, var(--el-cream));
-  --elohim-seam-map-group-fg:             var(--el-stone);
-  --elohim-seam-map-row-bg:               var(--el-cream);
-  --elohim-seam-map-row-bg-hover:         color-mix(in oklch, var(--el-amber) 8%, var(--el-cream));
-  --elohim-seam-map-row-bg-selected:      color-mix(in oklch, var(--el-amber) 14%, var(--el-cream));
-  --elohim-seam-map-row-border:           1px solid color-mix(in oklch, var(--el-stone) 20%, transparent);
-  --elohim-seam-map-cell-full:            var(--el-amber);
-  --elohim-seam-map-cell-partial:         var(--el-green-light);
-  --elohim-seam-map-cell-host:            var(--el-green-deep);
-  --elohim-seam-map-cell-none:            color-mix(in oklch, var(--el-stone) 15%, transparent);
-  --elohim-seam-map-track-t1-bg:          color-mix(in oklch, var(--el-green-deep) 7%, var(--el-cream));
-  --elohim-seam-map-track-t2-bg:          color-mix(in oklch, var(--el-sky) 7%, var(--el-cream));
-  --elohim-seam-map-track-t3-bg:          color-mix(in oklch, var(--el-amber) 6%, var(--el-cream));
-  --elohim-seam-map-track-t4-bg:          color-mix(in oklch, var(--el-plum) 6%, var(--el-cream));
-  --elohim-seam-map-detail-bg:            color-mix(in oklch, var(--el-green-deep) 5%, var(--el-cream));
-  --elohim-seam-map-detail-border:        1px solid color-mix(in oklch, var(--el-green-deep) 25%, transparent);
-  --elohim-seam-map-detail-heading-color: var(--el-green-deep);
-  --elohim-seam-map-detail-body-color:    var(--el-stone);
-  --elohim-seam-map-detail-label-color:   color-mix(in oklch, var(--el-stone) 75%, transparent);
-  --elohim-seam-map-meta-color:           color-mix(in oklch, var(--el-stone) 55%, transparent);
-  --elohim-seam-map-state-color:          var(--el-clay);
-`;
-
-// ---------------------------------------------------------------------------
-// Seam-map token blocks — Dark (Constellation register)
-// ---------------------------------------------------------------------------
-
-const SEAM_MAP_TOKENS_DARK = `
-  --elohim-seam-map-bg:                   var(--el-night);
-  --elohim-seam-map-fg:                   var(--el-starlight);
-  --elohim-seam-map-border:               1px solid color-mix(in oklch, var(--el-starlight) 18%, transparent);
-  --elohim-seam-map-radius:               12px;
-  --elohim-seam-map-padding:              1.5rem;
-  --elohim-seam-map-header-bg:            color-mix(in oklch, var(--el-green-deep) 30%, var(--el-night));
-  --elohim-seam-map-header-fg:            color-mix(in oklch, var(--el-green-light) 85%, var(--el-starlight));
-  --elohim-seam-map-group-bg:             color-mix(in oklch, var(--el-starlight) 5%, var(--el-night));
-  --elohim-seam-map-group-fg:             color-mix(in oklch, var(--el-starlight) 70%, transparent);
-  --elohim-seam-map-row-bg:               var(--el-night);
-  --elohim-seam-map-row-bg-hover:         color-mix(in oklch, var(--el-amber) 10%, var(--el-night));
-  --elohim-seam-map-row-bg-selected:      color-mix(in oklch, var(--el-amber) 18%, var(--el-night));
-  --elohim-seam-map-row-border:           1px solid color-mix(in oklch, var(--el-starlight) 10%, transparent);
-  --elohim-seam-map-cell-full:            var(--el-amber);
-  --elohim-seam-map-cell-partial:         color-mix(in oklch, var(--el-starlight) 60%, var(--el-green-light));
-  --elohim-seam-map-cell-host:            color-mix(in oklch, var(--el-green-light) 80%, var(--el-amber));
-  --elohim-seam-map-cell-none:            color-mix(in oklch, var(--el-starlight) 12%, transparent);
-  --elohim-seam-map-track-t1-bg:          color-mix(in oklch, var(--el-green-deep) 18%, var(--el-night));
-  --elohim-seam-map-track-t2-bg:          color-mix(in oklch, var(--el-sky) 12%, var(--el-night));
-  --elohim-seam-map-track-t3-bg:          color-mix(in oklch, var(--el-amber) 10%, var(--el-night));
-  --elohim-seam-map-track-t4-bg:          color-mix(in oklch, var(--el-plum) 14%, var(--el-night));
-  --elohim-seam-map-detail-bg:            color-mix(in oklch, var(--el-green-deep) 20%, var(--el-night));
-  --elohim-seam-map-detail-border:        1px solid color-mix(in oklch, var(--el-green-light) 30%, transparent);
-  --elohim-seam-map-detail-heading-color: var(--el-green-light);
-  --elohim-seam-map-detail-body-color:    var(--el-starlight);
-  --elohim-seam-map-detail-label-color:   color-mix(in oklch, var(--el-starlight) 55%, transparent);
-  --elohim-seam-map-meta-color:           color-mix(in oklch, var(--el-starlight) 40%, transparent);
-  --elohim-seam-map-state-color:          var(--el-clay);
-`;
-
-// ---------------------------------------------------------------------------
 // Meta
 // ---------------------------------------------------------------------------
 
@@ -140,7 +49,7 @@ const meta: Meta = {
       description: {
         component:
           'Library B — brand-bound view of `<elohim-seam-map>`. ' +
-          'Tokens bound via decorator; primitive not modified. ' +
+          'Colours come from projects/graphos/tokens; the story picks a theme.' +
           'Constellation dot language: amber = active seam, green = resting, clay = caution state.',
       },
     },
@@ -159,9 +68,9 @@ export const Light: Story = {
   decorators: [
     story => html`
       <div
-        style="${EL_TOKENS}${SEAM_MAP_TOKENS_LIGHT}
+        data-theme="light" style="
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: 1.5rem;
         "
       >
@@ -207,11 +116,10 @@ export const Dark: Story = {
   decorators: [
     story => html`
       <div
-        style="${EL_TOKENS}${SEAM_MAP_TOKENS_DARK}
+        data-theme="dark" style="
           font-family: var(--el-font-ui);
-          background: var(--el-night);
-          color: var(--el-starlight);
-          color-scheme: dark;
+          background: var(--el-ground);
+          color: var(--el-text);
           padding: 1.5rem;
         "
       >
@@ -258,9 +166,9 @@ export const LightWithPanel: Story = {
   decorators: [
     story => html`
       <div
-        style="${EL_TOKENS}${SEAM_MAP_TOKENS_LIGHT}
+        data-theme="light" style="
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: 1.5rem;
         "
       >

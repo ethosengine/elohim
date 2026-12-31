@@ -18,6 +18,7 @@ import {
 import { SessionHumanService } from '../../imagodei/services/session-human.service';
 
 import { DataLoaderService } from './data-loader.service';
+import { SignedInPersonService } from './signed-in-person.service';
 
 // Models from elohim (local)
 
@@ -49,7 +50,7 @@ export class AgentService implements OnDestroy {
   private readonly agentSubject = new BehaviorSubject<Agent | null>(null);
   readonly agent$ = this.agentSubject.asObservable();
 
-  // Progress cache (keyed by pathId)
+  // Progress cache (keyed by agent and path, so signing in never shows someone else's)
   private readonly progressCache = new Map<string, AgentProgress>();
 
   // Attestations set
@@ -57,6 +58,7 @@ export class AgentService implements OnDestroy {
 
   private readonly dataLoader = inject(DataLoaderService);
   private readonly sessionHumanService = inject(SessionHumanService, { optional: true });
+  private readonly signedIn = inject(SignedInPersonService);
 
   constructor() {
     this.initializeAgent();
@@ -105,7 +107,10 @@ export class AgentService implements OnDestroy {
    * Get the current agent.
    */
   getCurrentAgent(): Observable<Agent | null> {
-    return this.agent$.pipe(take(1));
+    return this.agent$.pipe(
+      take(1),
+      map(agent => this.asSignedIn(agent))
+    );
   }
 
   /**
@@ -113,7 +118,14 @@ export class AgentService implements OnDestroy {
    * @deprecated Use getCurrentAgent() observable instead
    */
   getAgent(): Agent | null {
-    return this.agentSubject.value;
+    return this.asSignedIn(this.agentSubject.value);
+  }
+
+  /** The device's agent record under the signed-in person's own id and name, when somebody is. */
+  private asSignedIn(agent: Agent | null): Agent | null {
+    const person = this.signedIn.person();
+    if (!agent || !person) return agent;
+    return { ...agent, id: person.humanId, displayName: person.displayName ?? agent.displayName };
   }
 
   /**
@@ -121,37 +133,61 @@ export class AgentService implements OnDestroy {
    * Scans localStorage for all progress entries.
    */
   getAgentProgress(): Observable<AgentProgress[]> {
-    const progress: AgentProgress[] = [];
-    const agentId = this.getCurrentAgentId();
+    return of(this.storedProgress());
+  }
 
-    // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered (only called from lazy-loaded non-SSR routes, never during "/" bootstrap)
-    for (let i = 0; i < localStorage.length; i++) {
-      // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
-      const key = localStorage.key(i);
-      if (key?.startsWith(`lamad-progress-${agentId}-`)) {
+  /**
+   * Whose progress is kept under which id on this device: the signed-in person's
+   * id, or the visitor's session id when nobody is signed in.
+   *
+   * A session id is a key for this device only. For anything sent to the network
+   * use SignedInPersonService, which answers null for a visitor.
+   */
+  getCurrentAgentId(): string {
+    return this.signedIn.humanId() ?? this.visitorId();
+  }
+
+  private visitorId(): string {
+    if (this.sessionHumanService) {
+      return this.sessionHumanService.getSessionId();
+    }
+    return this.agentSubject.value?.id ?? 'anonymous';
+  }
+
+  /**
+   * Every progress record this device holds for the current agent. What a person
+   * did before signing in counts as theirs until they have a record of their own
+   * for the same path.
+   */
+  private storedProgress(): AgentProgress[] {
+    const byPath = new Map<string, AgentProgress>();
+    for (const agentId of new Set([this.visitorId(), this.getCurrentAgentId()])) {
+      // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered (only called from lazy-loaded non-SSR routes, never during "/" bootstrap)
+      for (let i = 0; i < localStorage.length; i++) {
+        // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
+        const key = localStorage.key(i);
+        if (!key?.startsWith(`lamad-progress-${agentId}-`)) continue;
         try {
           // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
           const data = localStorage.getItem(key);
           if (data) {
-            progress.push(JSON.parse(data) as AgentProgress);
+            const progress = JSON.parse(data) as AgentProgress;
+            byPath.set(progress.pathId, progress);
           }
         } catch {
           // Skip malformed entries
         }
       }
     }
-
-    return of(progress);
+    return [...byPath.values()];
   }
 
-  /**
-   * Get the current agent ID (synchronous, for cache keys).
-   */
-  getCurrentAgentId(): string {
-    if (this.sessionHumanService) {
-      return this.sessionHumanService.getSessionId();
-    }
-    return this.agentSubject.value?.id ?? 'anonymous';
+  private remember(progress: AgentProgress): void {
+    this.progressCache.set(this.cacheKey(progress.pathId), progress);
+  }
+
+  private cacheKey(pathId: string): string {
+    return `${this.getCurrentAgentId()} ${pathId}`;
   }
 
   /**
@@ -190,29 +226,34 @@ export class AgentService implements OnDestroy {
    */
   getProgressForPath(pathId: string): Observable<AgentProgress | null> {
     // Check cache first
-    if (this.progressCache.has(pathId)) {
-      return of(this.progressCache.get(pathId)!);
-    }
+    const cached = this.progressCache.get(this.cacheKey(pathId));
+    if (cached) return of(cached);
 
     const agentId = this.getCurrentAgentId();
+    const visitorId = this.visitorId();
 
-    // Check localStorage (prototype writes go here)
-    const localProgress = this.dataLoader.getLocalProgress(agentId, pathId);
-    if (localProgress) {
-      this.progressCache.set(pathId, localProgress);
-      localProgress.attestationsEarned.forEach(a => this.attestations.add(a));
-      return of(localProgress);
-    }
-
-    // Fall back to JSON file
-    return this.dataLoader.getAgentProgress(agentId, pathId).pipe(
+    return this.loadProgress(agentId, pathId).pipe(
+      switchMap(own => {
+        if (own || visitorId === agentId) return of(own);
+        // Signed in, with nothing recorded yet: carry on from what this device
+        // recorded before they signed in. It is saved as theirs on the next step.
+        return this.loadProgress(visitorId, pathId).pipe(
+          map(before => before && { ...before, agentId })
+        );
+      }),
       tap(progress => {
         if (progress) {
-          this.progressCache.set(pathId, progress);
+          this.remember(progress);
           progress.attestationsEarned.forEach(a => this.attestations.add(a));
         }
       })
     );
+  }
+
+  /** localStorage first (writes go there), then the persistent cache. */
+  private loadProgress(agentId: string, pathId: string): Observable<AgentProgress | null> {
+    const local = this.dataLoader.getLocalProgress(agentId, pathId);
+    return local ? of(local) : this.dataLoader.getAgentProgress(agentId, pathId);
   }
 
   /**
@@ -249,7 +290,7 @@ export class AgentService implements OnDestroy {
         progress.currentStepIndex = Math.max(progress.currentStepIndex, stepIndex + 1);
         progress.lastActivityAt = now;
 
-        this.progressCache.set(pathId, progress);
+        this.remember(progress);
 
         // M-AGGR-1: path/step tracking now flows via EconomicEvents to the substrate.
 
@@ -282,7 +323,7 @@ export class AgentService implements OnDestroy {
         existingProgress.stepAffinity[stepIndex] = Math.max(0, Math.min(1, current + delta));
         existingProgress.lastActivityAt = new Date().toISOString();
 
-        this.progressCache.set(pathId, existingProgress);
+        this.remember(existingProgress);
         return this.dataLoader.saveAgentProgress(existingProgress);
       })
     );
@@ -313,7 +354,7 @@ export class AgentService implements OnDestroy {
         progress.stepNotes[stepIndex] = notes;
         progress.lastActivityAt = now;
 
-        this.progressCache.set(pathId, progress);
+        this.remember(progress);
 
         // M-AGGR-1: notes-saved tracking now flows via EconomicEvents to the substrate.
 
@@ -339,7 +380,7 @@ export class AgentService implements OnDestroy {
         existingProgress.reflectionResponses[stepIndex] = responses;
         existingProgress.lastActivityAt = new Date().toISOString();
 
-        this.progressCache.set(pathId, existingProgress);
+        this.remember(existingProgress);
         return this.dataLoader.saveAgentProgress(existingProgress);
       })
     );
@@ -408,7 +449,7 @@ export class AgentService implements OnDestroy {
         }
         progress.lastActivityAt = now;
 
-        this.progressCache.set('__global__', progress);
+        this.remember(progress);
         return this.dataLoader.saveAgentProgress(progress);
       })
     );
@@ -535,7 +576,7 @@ export class AgentService implements OnDestroy {
 
         progress.lastActivityAt = now;
 
-        this.progressCache.set('__global__', progress);
+        this.remember(progress);
         return this.dataLoader.saveAgentProgress(progress);
       })
     );
@@ -555,32 +596,13 @@ export class AgentService implements OnDestroy {
    */
   getLearningFrontier(): Observable<FrontierItem[]> {
     // In prototype, scan localStorage for progress entries
-    const frontier: FrontierItem[] = [];
-    const agentId = this.getCurrentAgentId();
-
-    // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered (only called from lazy-loaded non-SSR routes, never during "/" bootstrap)
-    for (let i = 0; i < localStorage.length; i++) {
-      // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
-      const key = localStorage.key(i);
-      if (key?.startsWith(`lamad-progress-${agentId}-`)) {
-        try {
-          // eslint-disable-next-line no-restricted-syntax -- browser-only profile/dashboard analytics surface, never SSR-rendered
-          const data = localStorage.getItem(key);
-          if (data) {
-            const progress = JSON.parse(data) as AgentProgress;
-            if (!progress.completedAt) {
-              frontier.push({
-                pathId: progress.pathId,
-                nextStepIndex: progress.currentStepIndex,
-                lastActivity: progress.lastActivityAt,
-              });
-            }
-          }
-        } catch {
-          // Skip malformed entries
-        }
-      }
-    }
+    const frontier: FrontierItem[] = this.storedProgress()
+      .filter(progress => !progress.completedAt)
+      .map(progress => ({
+        pathId: progress.pathId,
+        nextStepIndex: progress.currentStepIndex,
+        lastActivity: progress.lastActivityAt,
+      }));
 
     // Sort by most recent activity
     frontier.sort(

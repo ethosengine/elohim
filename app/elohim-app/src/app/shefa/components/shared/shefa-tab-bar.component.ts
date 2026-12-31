@@ -21,7 +21,7 @@ export interface ShefaTab {
           (click)="selectTab.emit(tab.id)"
         >
           @if (tab.icon) {
-            <span class="material-icons tab-icon">{{ tab.icon }}</span>
+            <span class="material-icons tab-icon" aria-hidden="true">{{ tab.icon }}</span>
           }
           {{ tab.label }}
         </button>

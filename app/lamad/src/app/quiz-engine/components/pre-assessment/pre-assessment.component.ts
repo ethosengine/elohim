@@ -8,6 +8,7 @@ import {
   ChangeDetectionStrategy,
   signal,
   computed,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 22.2% (2026-02-24)
@@ -68,6 +69,7 @@ export interface SkipSelectionEvent {
 @Component({
   selector: 'app-pre-assessment',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -76,7 +78,9 @@ export interface SkipSelectionEvent {
         <!-- Offer Phase -->
         <div class="offer-phase">
           <header class="offer-header">
-            <div class="offer-icon">🎯</div>
+            <div class="offer-icon">
+              <elohim-icon name="flag"></elohim-icon>
+            </div>
             <h2 class="offer-title">Ready to Begin?</h2>
             <p class="offer-subtitle">{{ pathTitle }}</p>
           </header>
@@ -88,7 +92,7 @@ export interface SkipSelectionEvent {
             </p>
 
             <div class="time-estimate">
-              <span class="time-icon">⏱️</span>
+              <span class="time-icon"><elohim-icon name="timer"></elohim-icon></span>
               <div class="time-text">
                 <span class="time-label">Pre-assessment takes</span>
                 <span class="time-value">~{{ assessmentMinutes }} minutes</span>
@@ -113,10 +117,13 @@ export interface SkipSelectionEvent {
         <!-- Results Phase -->
         <div class="results-phase-content">
           <header class="results-header">
-            <div class="results-icon">✨</div>
+            <div class="results-icon">
+              <elohim-icon name="check_circle"></elohim-icon>
+            </div>
             <h2 class="results-title">Pre-Assessment Complete</h2>
             <p class="results-score">
-              You demonstrated {{ formatPercent(skipAheadResult!.preAssessmentScore) }} mastery
+              You demonstrated
+              {{ formatPercent(skipAheadResult!.preAssessmentScore) }} mastery
             </p>
           </header>
 
@@ -179,7 +186,8 @@ export interface SkipSelectionEvent {
 
           @if (skipAheadResult!.recommendedStartSection) {
             <p class="recommendation-hint">
-              💡 Recommended: Start from "{{ getRecommendedSectionTitle() }}"
+              <elohim-icon name="insight"></elohim-icon>
+              Recommended: Start from "{{ getRecommendedSectionTitle() }}"
             </p>
           }
         </div>
@@ -291,7 +299,7 @@ export interface SkipSelectionEvent {
 
       .btn-assess {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -421,7 +429,7 @@ export interface SkipSelectionEvent {
         text-transform: uppercase;
         letter-spacing: 0.03em;
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         border-radius: var(--radius-sm, 4px);
       }
 
@@ -433,7 +441,7 @@ export interface SkipSelectionEvent {
 
       .btn-apply {
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -459,7 +467,7 @@ export interface SkipSelectionEvent {
 
       .btn-start {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 

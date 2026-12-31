@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, signal, computed, inject } from '@angular/core';
+import { Component, OnInit, signal, computed, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
 // @coverage: 98.6% (2026-02-24)
@@ -25,6 +25,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 @Component({
   selector: 'app-shefa-home',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   template: `
     <div class="shefa-dashboard">
@@ -53,7 +54,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       <!-- Stats Grid -->
       <div class="stats-grid" *ngIf="!loading()">
         <div class="stat-card">
-          <div class="stat-icon">📊</div>
+          <div class="stat-icon"><elohim-icon name="amounts"></elohim-icon></div>
           <div class="stat-content">
             <div class="stat-value">{{ totalEvents() }}</div>
             <div class="stat-label">Economic Events</div>
@@ -61,7 +62,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         </div>
 
         <div class="stat-card">
-          <div class="stat-icon">❤️</div>
+          <div class="stat-icon"><elohim-icon name="care"></elohim-icon></div>
           <div class="stat-content">
             <div class="stat-value">{{ totalAppreciations() }}</div>
             <div class="stat-label">Appreciations</div>
@@ -69,7 +70,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         </div>
 
         <div class="stat-card">
-          <div class="stat-icon">🤝</div>
+          <div class="stat-icon"><elohim-icon name="community"></elohim-icon></div>
           <div class="stat-content">
             <div class="stat-value">{{ uniqueAgents() }}</div>
             <div class="stat-label">Active Agents</div>
@@ -77,7 +78,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         </div>
 
         <div class="stat-card">
-          <div class="stat-icon">✨</div>
+          <div class="stat-icon"><elohim-icon name="recognition"></elohim-icon></div>
           <div class="stat-content">
             <div class="stat-value">{{ totalRecognition() | number: '1.0-0' }}</div>
             <div class="stat-label">Recognition Points</div>
@@ -97,13 +98,13 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
           <div class="events-list" *ngIf="events().length > 0; else noEvents">
             <div class="event-item" *ngFor="let event of events().slice(0, 10)">
               <div class="event-icon" [ngClass]="getActionClass(event.action)">
-                {{ getActionIcon(event.action) }}
+                <elohim-icon [attr.name]="getActionIcon(event.action)"></elohim-icon>
               </div>
               <div class="event-details">
                 <div class="event-action">{{ formatAction(event.action) }}</div>
                 <div class="event-parties">
                   <span class="provider">{{ shortenId(event.provider) }}</span>
-                  <span class="arrow">→</span>
+                  <span class="arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
                   <span class="receiver">{{ shortenId(event.receiver) }}</span>
                 </div>
                 <div class="event-meta">
@@ -119,7 +120,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
           <ng-template #noEvents>
             <div class="empty-state">
-              <div class="empty-icon">📭</div>
+              <div class="empty-icon"><elohim-icon name="inbox"></elohim-icon></div>
               <p>No economic events yet</p>
               <p class="empty-hint">Events will appear here as value flows through the network</p>
             </div>
@@ -138,11 +139,11 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
               class="appreciation-item"
               *ngFor="let appreciation of appreciations().slice(0, 10)"
             >
-              <div class="appreciation-icon">💜</div>
+              <div class="appreciation-icon"><elohim-icon name="care"></elohim-icon></div>
               <div class="appreciation-details">
                 <div class="appreciation-flow">
                   <span class="appreciator">{{ shortenId(appreciation.appreciatedBy) }}</span>
-                  <span class="arrow">→</span>
+                  <span class="arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
                   <span class="appreciated">{{ shortenId(appreciation.appreciationTo) }}</span>
                 </div>
                 <div class="appreciation-meta">
@@ -160,7 +161,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
           <ng-template #noAppreciations>
             <div class="empty-state">
-              <div class="empty-icon">❤️</div>
+              <div class="empty-icon"><elohim-icon name="care"></elohim-icon></div>
               <p>No appreciations yet</p>
               <p class="empty-hint">Recognition will flow as learners engage with content</p>
             </div>
@@ -170,20 +171,31 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
       <!-- Action Buttons -->
       <div class="dashboard-actions" *ngIf="!loading()">
-        <button class="action-btn primary" (click)="refreshData()">🔄 Refresh Data</button>
-        <button class="action-btn" (click)="testConnection()">🔌 Test Connection</button>
+        <button class="action-btn primary" (click)="refreshData()">
+          <elohim-icon name="refresh"></elohim-icon>
+          Refresh Data
+        </button>
+        <button class="action-btn" (click)="testConnection()">
+          <elohim-icon name="power"></elohim-icon>
+          Test Connection
+        </button>
         <a class="action-btn" routerLink="/shefa/cluster" data-testid="shefa-home-cluster">
-          🕸️ My Cluster
+          <elohim-icon name="devices"></elohim-icon>
+          My Cluster
         </a>
         <a class="action-btn" routerLink="/shefa/peers" data-testid="shefa-home-peers">
-          🌐 Peer Network
+          <elohim-icon name="neighbour"></elohim-icon>
+          Peer Network
         </a>
-        <a [attr.href]="lamadHref" class="action-btn">📚 Explore Lamad</a>
+        <a [attr.href]="lamadHref" class="action-btn">
+          <elohim-icon name="learning"></elohim-icon>
+          Explore Lamad
+        </a>
       </div>
 
       <!-- Error State -->
       <div class="error-banner" *ngIf="error()">
-        <span class="error-icon">⚠️</span>
+        <span class="error-icon"><elohim-icon name="warning"></elohim-icon></span>
         {{ error() }}
         <button class="dismiss-btn" (click)="dismissError()">Dismiss</button>
       </div>
@@ -211,11 +223,11 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       .header-content h1 {
         font-size: 2rem;
         margin: 0;
-        color: var(--lamad-text-primary, #f8fafc);
+        color: var(--el-text-strong);
       }
 
       .subtitle {
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
         margin: 0.25rem 0 0 0;
       }
 
@@ -230,13 +242,13 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .connection-status.connected {
-        background: rgba(34, 197, 94, 0.1);
-        color: #22c55e;
+        background: var(--el-success-soft);
+        color: var(--el-success);
       }
 
       .connection-status.disconnected {
-        background: rgba(239, 68, 68, 0.1);
-        color: #ef4444;
+        background: var(--el-surface-3);
+        color: var(--el-text);
       }
 
       .status-dot {
@@ -253,14 +265,14 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         align-items: center;
         justify-content: center;
         padding: 4rem;
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
       }
 
       .spinner {
         width: 40px;
         height: 40px;
-        border: 3px solid var(--lamad-border, rgba(99, 102, 241, 0.2));
-        border-top-color: var(--lamad-accent-primary, #6366f1);
+        border: 3px solid var(--el-border);
+        border-top-color: var(--el-action);
         border-radius: 50%;
         animation: spin 1s linear infinite;
         margin-bottom: 1rem;
@@ -281,8 +293,8 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .stat-card {
-        background: var(--lamad-surface, rgba(30, 30, 46, 0.8));
-        border: 1px solid var(--lamad-border, rgba(99, 102, 241, 0.1));
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 12px;
         padding: 1.5rem;
         display: flex;
@@ -295,7 +307,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
       .stat-card:hover {
         transform: translateY(-2px);
-        border-color: var(--lamad-accent-primary, #6366f1);
+        border-color: var(--el-action);
       }
 
       .stat-icon {
@@ -305,19 +317,19 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         display: flex;
         align-items: center;
         justify-content: center;
-        background: var(--lamad-bg-primary, #0f0f1a);
+        background: var(--el-ground);
         border-radius: 10px;
       }
 
       .stat-value {
         font-size: 1.75rem;
         font-weight: 600;
-        color: var(--lamad-text-primary, #f8fafc);
+        color: var(--el-text-strong);
       }
 
       .stat-label {
         font-size: 0.875rem;
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
       }
 
       /* Dashboard Columns */
@@ -335,8 +347,8 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .dashboard-section {
-        background: var(--lamad-surface, rgba(30, 30, 46, 0.8));
-        border: 1px solid var(--lamad-border, rgba(99, 102, 241, 0.1));
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 12px;
         overflow: hidden;
       }
@@ -346,21 +358,21 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         justify-content: space-between;
         align-items: center;
         padding: 1rem 1.5rem;
-        border-bottom: 1px solid var(--lamad-border, rgba(99, 102, 241, 0.1));
-        background: var(--lamad-bg-primary, rgba(15, 15, 26, 0.5));
+        border-bottom: 1px solid var(--el-border);
+        background: var(--el-ground);
       }
 
       .section-header h2 {
         margin: 0;
         font-size: 1rem;
         font-weight: 600;
-        color: var(--lamad-text-primary, #f8fafc);
+        color: var(--el-text-strong);
       }
 
       .event-count {
         font-size: 0.75rem;
-        color: var(--lamad-text-muted, #64748b);
-        background: var(--lamad-bg-primary, #0f0f1a);
+        color: var(--el-text-muted);
+        background: var(--el-ground);
         padding: 0.25rem 0.75rem;
         border-radius: 10px;
       }
@@ -376,13 +388,13 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         display: flex;
         gap: 1rem;
         padding: 1rem 1.5rem;
-        border-bottom: 1px solid var(--lamad-border, rgba(99, 102, 241, 0.05));
+        border-bottom: 1px solid var(--el-border);
         transition: background 0.2s;
       }
 
       .event-item:hover,
       .appreciation-item:hover {
-        background: var(--lamad-bg-primary, rgba(15, 15, 26, 0.5));
+        background: var(--el-ground);
       }
 
       .event-item:last-child,
@@ -397,26 +409,26 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         display: flex;
         align-items: center;
         justify-content: center;
-        background: var(--lamad-bg-primary, #0f0f1a);
+        background: var(--el-ground);
         border-radius: 8px;
         font-size: 1.25rem;
         flex-shrink: 0;
       }
 
       .event-icon.use {
-        background: rgba(59, 130, 246, 0.2);
+        background: var(--el-info-soft);
       }
       .event-icon.produce {
-        background: rgba(34, 197, 94, 0.2);
+        background: var(--el-success-soft);
       }
       .event-icon.transfer {
-        background: rgba(168, 85, 247, 0.2);
+        background: var(--el-rest-soft);
       }
       .event-icon.consume {
-        background: rgba(239, 68, 68, 0.2);
+        background: var(--el-error-soft);
       }
       .event-icon.raise {
-        background: rgba(251, 191, 36, 0.2);
+        background: var(--el-caution-soft);
       }
 
       .event-details,
@@ -427,7 +439,7 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
       .event-action {
         font-weight: 600;
-        color: var(--lamad-text-primary, #f8fafc);
+        color: var(--el-text-strong);
         margin-bottom: 0.25rem;
         text-transform: capitalize;
       }
@@ -435,30 +447,30 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       .event-parties,
       .appreciation-flow {
         font-size: 0.875rem;
-        color: var(--lamad-text-secondary, #e2e8f0);
+        color: var(--el-text);
         display: flex;
         align-items: center;
         gap: 0.5rem;
       }
 
       .arrow {
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
       }
 
       .provider,
       .appreciator {
-        color: var(--lamad-accent-primary, #6366f1);
+        color: var(--el-action);
       }
 
       .receiver,
       .appreciated {
-        color: #22c55e;
+        color: var(--el-success);
       }
 
       .event-meta,
       .appreciation-meta {
         font-size: 0.75rem;
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
         margin-top: 0.25rem;
         display: flex;
         gap: 1rem;
@@ -466,17 +478,16 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
 
       .appreciation-note {
         font-size: 0.75rem;
-        color: var(--lamad-text-secondary, #e2e8f0);
+        color: var(--el-text);
         font-style: italic;
         margin-top: 0.25rem;
-        opacity: 0.8;
       }
 
       /* Empty State */
       .empty-state {
         text-align: center;
         padding: 3rem 1.5rem;
-        color: var(--lamad-text-muted, #64748b);
+        color: var(--el-text-muted);
       }
 
       .empty-icon {
@@ -492,7 +503,6 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       .empty-hint {
         font-size: 0.875rem;
         margin-top: 0.5rem !important;
-        opacity: 0.7;
       }
 
       /* Action Buttons */
@@ -508,9 +518,9 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         align-items: center;
         gap: 0.5rem;
         padding: 0.75rem 1.5rem;
-        background: var(--lamad-surface, rgba(30, 30, 46, 0.8));
-        border: 1px solid var(--lamad-border, rgba(99, 102, 241, 0.2));
-        color: var(--lamad-text-secondary, #e2e8f0);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
+        color: var(--el-text);
         text-decoration: none;
         border-radius: 8px;
         font-size: 0.875rem;
@@ -520,19 +530,19 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .action-btn:hover {
-        background: var(--lamad-accent-primary, #6366f1);
-        border-color: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        background: var(--el-action-hover);
+        border-color: var(--el-action);
+        color: var(--el-on-action);
       }
 
       .action-btn.primary {
-        background: var(--lamad-accent-primary, #6366f1);
-        border-color: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        background: var(--el-action);
+        border-color: var(--el-action);
+        color: var(--el-on-action);
       }
 
       .action-btn.primary:hover {
-        background: var(--lamad-accent-secondary, #4f46e5);
+        background: var(--el-action-hover);
       }
 
       /* Error Banner */
@@ -541,14 +551,14 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
         bottom: 2rem;
         left: 50%;
         transform: translateX(-50%);
-        background: rgba(239, 68, 68, 0.9);
-        color: white;
+        background: var(--el-error);
+        color: var(--el-on-action);
         padding: 1rem 1.5rem;
         border-radius: 8px;
         display: flex;
         align-items: center;
         gap: 1rem;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+        box-shadow: var(--el-shadow-soft);
         z-index: 1000;
       }
 
@@ -557,9 +567,9 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .dismiss-btn {
-        background: rgba(255, 255, 255, 0.2);
+        background: transparent;
         border: none;
-        color: white;
+        color: var(--el-on-action);
         padding: 0.25rem 0.75rem;
         border-radius: 4px;
         cursor: pointer;
@@ -567,7 +577,8 @@ const RECOGNITION_POINTS_UNIT = 'recognition-points';
       }
 
       .dismiss-btn:hover {
-        background: rgba(255, 255, 255, 0.3);
+        background: transparent;
+        text-decoration: underline;
       }
     `,
   ],
@@ -747,17 +758,17 @@ export class ShefaHomeComponent implements OnInit {
 
   getActionIcon(action: string): string {
     const icons: Record<string, string> = {
-      use: '👁',
-      produce: '✨',
-      consume: '🔥',
-      transfer: '📦',
-      raise: '⬆️',
-      lower: '⬇️',
-      cite: '📝',
-      work: '🛠️',
-      'deliver-service': '🤝',
+      use: 'visibility',
+      produce: 'provision',
+      consume: 'local_fire_department',
+      transfer: 'exchange',
+      raise: 'recognition',
+      lower: 'arrow_downward',
+      cite: 'edit_note',
+      work: 'work',
+      'deliver-service': 'commitment',
     };
-    return icons[action] || '●';
+    return icons[action] || 'circle';
   }
 
   getActionClass(action: string): string {

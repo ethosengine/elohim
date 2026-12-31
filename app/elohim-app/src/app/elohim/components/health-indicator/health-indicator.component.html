@@ -11,10 +11,12 @@
     aria-label="System health status"
   >
     <span class="indicator-dot" [class.checking]="isChecking()">
-      {{ quickStatus().icon }}
+      <elohim-icon [attr.name]="quickStatus().icon"></elohim-icon>
     </span>
     <span class="indicator-label">{{ quickStatus().label }}</span>
-    <span class="expand-icon">{{ isExpanded ? '▲' : '▼' }}</span>
+    <span class="expand-icon">
+      <elohim-icon [attr.name]="isExpanded ? 'expand_less' : 'expand_more'"></elohim-icon>
+    </span>
   </button>
 
   <!-- Expanded details panel -->
@@ -29,14 +31,16 @@
           [disabled]="isChecking()"
           aria-label="Refresh health checks"
         >
-          <span [class.spinning]="isChecking()">↻</span>
+          <span [class.spinning]="isChecking()"><elohim-icon name="refresh"></elohim-icon></span>
         </button>
       </div>
 
       <div class="checks-list">
         @for (check of checksArray(); track check.key) {
           <div class="check-item" [ngClass]="getStatusClass(check.status)">
-            <span class="check-icon">{{ getStatusIcon(check.status) }}</span>
+            <span class="check-icon">
+              <elohim-icon [attr.name]="getStatusIcon(check.status)"></elohim-icon>
+            </span>
             <div class="check-info">
               <span class="check-label">{{ check.label }}</span>
               <span class="check-message">{{ check.message }}</span>

@@ -31,12 +31,10 @@ Angular selects files in `src/environments/` through `angular.json`.
 Development uses `environment.ts` and staging uses `environment.staging.ts`.
 Both read their settings directly from the selected file.
 
-The production build uses `environment.prod.ts`. In production,
-`src/app/services/config.service.ts` fetches `/assets/config.json`.
-Check the deployed file and its ConfigMap if a deployment shows the wrong
-environment. The file can set `environment`, `gitHash` and `logLevel`
-(`debug`, `info`, `warn` or `error`). If the request fails, the service
-uses the production label, error logging and the build's commit identifier.
+The production build uses `environment.prod.ts`. Every build reads its
+settings from the file it was compiled with; the app requests no settings
+file when it starts. A deployment that needs different settings needs its
+own build configuration.
 
 ## Generate a component and build
 

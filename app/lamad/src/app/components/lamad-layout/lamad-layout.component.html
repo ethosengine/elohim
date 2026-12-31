@@ -1,32 +1,37 @@
-<div class="lamad-container">
-  <!-- Elohim Navigator (unified header — Lit element from elohim-core) -->
-  <elohim-navigator
-    [attr.context]="'lamad'"
-    [attr.show-search]="true"
-    [contextApps]="navigatorApps"
-    [identityRoutes]="navigatorIdentityRoutes"
-    (navigate)="onNavigatorNavigate($event)"
+<elohim-navigator
+  class="bar"
+  context="lamad"
+  skip-to="main-content"
+  [showSearch]="true"
+  [contextApps]="navigatorApps"
+  [identityRoutes]="navigatorIdentityRoutes"
+  [isAuthenticated]="signedIn()"
+  [displayName]="identity.displayName()"
+  (navigate)="onNavigatorNavigate($event)"
+  (search)="onNavigatorSearch($event)"
+  (logout)="onNavigatorLogout()"
+></elohim-navigator>
+
+<!-- Live sync convergence strip (non-blocking; self-hides when caught up) -->
+<app-sync-progress></app-sync-progress>
+
+@if (isReady) {
+  <!-- A page that brings its own main landmark must not sit inside a second one. -->
+  <div
+    class="lamad-main"
+    tabindex="-1"
+    [attr.id]="pageHasOwnMain ? null : 'main-content'"
+    [attr.role]="pageHasOwnMain ? null : 'main'"
   >
-    <!-- Live sync convergence strip (non-blocking; self-hides when caught up) -->
-    <app-sync-progress></app-sync-progress>
+    <router-outlet></router-outlet>
+  </div>
+} @else {
+  <main class="loading-state" id="main-content" tabindex="-1" aria-busy="true">
+    <div class="spinner" aria-hidden="true"></div>
+    <p role="status">Loading content...</p>
+  </main>
+}
 
-    <!-- Loading State -->
-    <div *ngIf="!isReady" class="loading-state">
-      <div class="spinner"></div>
-      <p>Loading content...</p>
-    </div>
-
-    <!-- Main Content -->
-    <div class="lamad-main" *ngIf="isReady">
-      <router-outlet></router-outlet>
-    </div>
-  </elohim-navigator>
-
-  <!-- Footer -->
-  <footer class="lamad-footer">
-    <p>
-      Lamad Learning Platform | Where Understanding is Earned |
-      <a href="/" class="footer-link" data-testid="lamad-footer-home-link">Powered by Elohim Protocol</a>
-    </p>
-  </footer>
-</div>
+<footer class="lamad-footer">
+  <a href="/" class="footer-link" data-testid="lamad-footer-home-link">Elohim Protocol home</a>
+</footer>

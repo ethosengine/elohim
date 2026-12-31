@@ -10,7 +10,7 @@
 
   <!-- SLA Timer -->
   <div class="sla-timer" [ngClass]="slaStatus">
-    <span class="sla-icon">⏱️</span>
+    <span class="sla-icon"><elohim-icon name="timer"></elohim-icon></span>
     <span class="sla-label">Voting ends:</span>
     <span class="sla-time">{{ timeRemaining }}</span>
     <span class="sla-status-badge" *ngIf="slaStatus === 'breached'">SLA Breached</span>
@@ -57,7 +57,7 @@
     <div class="quorum-header">
       <span class="quorum-label">Quorum Progress</span>
       <span class="quorum-status" [class.met]="quorumMet">
-        {{ quorumMet ? 'Quorum Met ✓' : voteResults.total + '/' + quorumRequired + ' required' }}
+        {{ quorumMet ? 'Quorum met' : voteResults.total + '/' + quorumRequired + ' required' }}
       </span>
     </div>
     <div class="quorum-bar">
@@ -85,7 +85,7 @@
         (click)="selectPosition(position)"
         type="button"
       >
-        <span class="position-icon">{{ position.icon }}</span>
+        <span class="position-icon"><elohim-icon [attr.name]="position.icon"></elohim-icon></span>
         <span class="position-label">{{ position.label }}</span>
         <span class="position-description">{{ position.description }}</span>
         <span class="reasoning-required" *ngIf="position.requiresReasoning">
@@ -98,7 +98,8 @@
     <div class="current-vote" *ngIf="currentVote">
       <span class="current-vote-label">Your position:</span>
       <span class="current-vote-badge" [style.background-color]="getPosition(currentVote)?.color">
-        {{ getPosition(currentVote)?.icon }} {{ getPosition(currentVote)?.label }}
+        <elohim-icon [attr.name]="getPosition(currentVote)?.icon"></elohim-icon>
+        {{ getPosition(currentVote)?.label }}
       </span>
     </div>
 

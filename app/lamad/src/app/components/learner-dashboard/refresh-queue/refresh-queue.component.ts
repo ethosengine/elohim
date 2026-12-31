@@ -30,7 +30,9 @@ import type { ContentMastery } from '../../../models';
                   class="freshness-indicator"
                   [style.background-color]="getFreshnessColorValue(item.freshness)"
                 >
-                  <span class="material-icons">{{ getFreshnessIconValue(item.freshness) }}</span>
+                  <span class="material-icons" aria-hidden="true">
+                    {{ getFreshnessIconValue(item.freshness) }}
+                  </span>
                 </div>
                 <div class="item-content">
                   <div class="item-id">{{ item.contentId }}</div>
@@ -48,7 +50,7 @@ import type { ContentMastery } from '../../../models';
                   data-testid="practice-link"
                   title="Practice this content"
                 >
-                  <span class="material-icons">play_arrow</span>
+                  <span class="material-icons" aria-hidden="true">play_arrow</span>
                   Practice
                 </a>
               </div>
@@ -56,7 +58,7 @@ import type { ContentMastery } from '../../../models';
           </div>
         } @else {
           <div class="empty-queue">
-            <span class="material-icons empty-icon">check_circle</span>
+            <span class="material-icons empty-icon" aria-hidden="true">check_circle</span>
             <p>All content is fresh! Great work maintaining your mastery.</p>
           </div>
         }
@@ -67,8 +69,8 @@ import type { ContentMastery } from '../../../models';
     `
       .refresh-queue {
         padding: 1.5rem;
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #e5e7eb);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 0.5rem;
       }
 
@@ -76,7 +78,7 @@ import type { ContentMastery } from '../../../models';
         font-size: 1.125rem;
         font-weight: 600;
         margin: 0 0 1.5rem 0;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .queue-list {
@@ -90,13 +92,13 @@ import type { ContentMastery } from '../../../models';
         align-items: center;
         gap: 1rem;
         padding: 1rem;
-        background: var(--bg-secondary, #f9fafb);
+        background: var(--el-surface-2);
         border-radius: 0.375rem;
         transition: background 0.2s ease;
       }
 
       .queue-item:hover {
-        background: #f3f4f6;
+        background: var(--el-surface-hover);
       }
 
       .freshness-indicator {
@@ -107,7 +109,7 @@ import type { ContentMastery } from '../../../models';
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
+        color: var(--el-on-action);
       }
 
       .freshness-indicator .material-icons {
@@ -122,7 +124,7 @@ import type { ContentMastery } from '../../../models';
       .item-id {
         font-size: 0.875rem;
         font-weight: 500;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -131,7 +133,7 @@ import type { ContentMastery } from '../../../models';
 
       .item-meta {
         font-size: 0.75rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .separator {
@@ -143,8 +145,8 @@ import type { ContentMastery } from '../../../models';
         align-items: center;
         gap: 0.375rem;
         padding: 0.5rem 1rem;
-        background: #667eea;
-        color: white;
+        background: var(--el-action);
+        color: var(--el-on-action);
         text-decoration: none;
         border-radius: 0.375rem;
         font-size: 0.875rem;
@@ -154,7 +156,7 @@ import type { ContentMastery } from '../../../models';
       }
 
       .practice-link:hover {
-        background: #5568d3;
+        background: var(--el-action-hover);
       }
 
       .practice-link .material-icons {
@@ -168,19 +170,19 @@ import type { ContentMastery } from '../../../models';
         gap: 1rem;
         padding: 2rem 1rem;
         text-align: center;
-        background: var(--bg-secondary, #f9fafb);
+        background: var(--el-surface-2);
         border-radius: 0.375rem;
       }
 
       .empty-icon {
         font-size: 3rem;
-        color: #4caf50;
+        color: var(--el-success);
       }
 
       .empty-queue p {
         margin: 0;
         font-size: 0.875rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       @media (max-width: 640px) {

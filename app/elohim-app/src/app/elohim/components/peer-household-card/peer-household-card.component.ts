@@ -1,11 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Input, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 import type { PeerHouseholdEdge } from '@app/generated/peer-household-edge';
 
 @Component({
   selector: 'app-peer-household-card',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="peer-card" [class.dark]="!edge.online" data-testid="peer-household-card">
@@ -26,7 +27,8 @@ import type { PeerHouseholdEdge } from '@app/generated/peer-household-edge';
       </div>
       @if (edge.isCriticalForMe) {
         <div class="critical" data-testid="peer-card-critical-for-me">
-          ⚠ critical-for-me — they hold sole-replica content for you
+          <elohim-icon name="warning"></elohim-icon>
+          critical-for-me — they hold sole-replica content for you
         </div>
       }
       @if (edge.iAmCriticalForThem) {

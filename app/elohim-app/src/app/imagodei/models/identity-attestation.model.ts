@@ -405,7 +405,7 @@ export const CHALLENGE_STATUS_DISPLAY = {
 /** Freeze type display info */
 export const FREEZE_TYPE_DISPLAY = {
   auto_anomaly: { label: 'Anomaly Detected', icon: 'psychology' },
-  community_challenge: { label: 'Community Challenge', icon: 'groups' },
+  community_challenge: { label: 'Community Challenge', icon: 'community' },
   steward_emergency: { label: 'Steward Emergency', icon: 'admin_panel_settings' },
 } as const;
 

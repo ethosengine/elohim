@@ -4,8 +4,8 @@
  * `/api/v1/identity/*` is identity-scoped: the doorway resolves the caller from
  * the bearer's claims and tells storage who is asking (`X-Agent-Cid`). A
  * credential-less request is anonymous by construction and storage answers 401
- * — swallowed by this service's `catchError`, but logged by the browser as a
- * console error on every authenticated page load. These tests pin both halves:
+ * — which the browser logs as a console error on every page load. These tests
+ * pin both halves:
  * a signed-in human's request CARRIES the bearer, and an anonymous one is never
  * sent at all.
  */
@@ -85,5 +85,17 @@ describe('IdentityApiService', () => {
     await expect(service.getMyHuman()).resolves.toBeNull();
 
     httpMock.expectNone(IDENTITY_ME);
+  });
+
+  it('tells "you have no profile yet" apart from "we could not ask"', async () => {
+    configure(storedSession('jwt-abc'));
+
+    const absent = service.getMyHuman();
+    httpMock.expectOne(IDENTITY_ME).flush({}, { status: 404, statusText: 'Not Found' });
+    await expect(absent).resolves.toBeNull();
+
+    const failed = service.getMyHuman();
+    httpMock.expectOne(IDENTITY_ME).flush({}, { status: 502, statusText: 'Bad Gateway' });
+    await expect(failed).rejects.toMatchObject({ status: 502 });
   });
 });

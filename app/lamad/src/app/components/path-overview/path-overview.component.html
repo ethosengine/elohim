@@ -28,7 +28,7 @@
     <!-- Back Navigation -->
     <nav class="back-nav">
       <button type="button" class="btn-back" (click)="goHome()" data-testid="overview-back-home">
-        <span class="icon">&#8592;</span>
+        <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
         All Paths
       </button>
     </nav>
@@ -41,7 +41,8 @@
             {{ getDifficultyDisplay() }}
           </span>
           <span class="duration" *ngIf="path.estimatedDuration">
-            ⏱ {{ path.estimatedDuration }}
+            <elohim-icon name="timer"></elohim-icon>
+            {{ path.estimatedDuration }}
           </span>
         </div>
 
@@ -96,7 +97,7 @@
         </div>
 
         <div class="shared-mastery-note" *ngIf="(pathCompletion?.sharedContentCompleted ?? 0) > 0">
-          <span class="checkmark-green">✓</span>
+          <span class="checkmark-green"><elohim-icon name="check"></elohim-icon></span>
           {{ pathCompletion!.sharedContentCompleted }} concepts mastered in other paths!
         </div>
       </section>
@@ -120,11 +121,15 @@
                 <div class="chapter-header-right">
                   @if (item.chapter.attestationGranted) {
                     <span class="attestation-badge" title="Earn attestation on completion">
-                      🏆 {{ item.chapter.attestationGranted }}
+                      <elohim-icon name="recognition"></elohim-icon>
+                      {{ item.chapter.attestationGranted }}
                     </span>
                   }
                   @if (item.chapter.estimatedDuration) {
-                    <span class="duration-badge">⏱ {{ item.chapter.estimatedDuration }}</span>
+                    <span class="duration-badge">
+                      <elohim-icon name="timer"></elohim-icon>
+                      {{ item.chapter.estimatedDuration }}
+                    </span>
                   }
                   <span class="chapter-meta">
                     {{ item.completedConcepts }}/{{ item.totalConcepts }}
@@ -194,7 +199,10 @@
                           mod.module.learningObjectives && mod.module.learningObjectives.length > 0
                         ) {
                           <div class="learning-objectives">
-                            <span class="objectives-label">🎯 Learning Objectives:</span>
+                            <span class="objectives-label">
+                              <elohim-icon name="flag"></elohim-icon>
+                              Learning Objectives:
+                            </span>
                             <ul class="objectives-list">
                               @for (objective of mod.module.learningObjectives; track objective) {
                                 <li>{{ objective }}</li>
@@ -244,7 +252,9 @@
                                         [style.width.%]="sec.completionPercentage"
                                       ></div>
                                     </div>
-                                    <span class="section-arrow">→</span>
+                                    <span class="section-arrow">
+                                      <elohim-icon name="arrow_forward"></elohim-icon>
+                                    </span>
                                   </div>
                                 </button>
                               }
@@ -291,19 +301,35 @@
                                               >
                                                 <span class="concept-status-icon">
                                                   @if (concept.isCompleted) {
-                                                    <span class="checkmark">✓</span>
+                                                    <span class="checkmark">
+                                                      <elohim-icon
+                                                        name="check"
+                                                        label="Done"
+                                                      ></elohim-icon>
+                                                    </span>
                                                   } @else if (concept.isGlobalCompletion) {
                                                     <span
                                                       class="checkmark global"
                                                       title="Mastered in another journey"
                                                     >
-                                                      ✓
+                                                      <elohim-icon
+                                                        name="check"
+                                                        label="Mastered in another journey"
+                                                      ></elohim-icon>
                                                     </span>
                                                   } @else {
-                                                    <span class="circle">○</span>
+                                                    <span class="circle">
+                                                      <elohim-icon
+                                                        name="radio_button_unchecked"
+                                                      ></elohim-icon>
+                                                    </span>
                                                   }
                                                 </span>
-                                                <span class="concept-icon">{{ concept.icon }}</span>
+                                                <span class="concept-icon">
+                                                  <elohim-icon
+                                                    [attr.name]="concept.icon"
+                                                  ></elohim-icon>
+                                                </span>
                                                 <span class="concept-name">
                                                   {{ concept.title }}
                                                 </span>
@@ -358,15 +384,28 @@
             >
               <div class="step-indicator">
                 @if (s.isCompleted) {
-                  <span class="checkmark">✓</span>
+                  <span class="checkmark">
+                    <elohim-icon name="check" label="Done"></elohim-icon>
+                  </span>
                 } @else if (s.isGlobalCompletion) {
-                  <span class="checkmark global" title="Mastered in another journey">✓</span>
+                  <span class="checkmark global" title="Mastered in another journey">
+                    <elohim-icon name="check" label="Mastered in another journey"></elohim-icon>
+                  </span>
                 } @else if (s.isLocked) {
-                  <span class="lock">🔒</span>
+                  <span class="lock">
+                    <elohim-icon name="lock" label="Not open yet"></elohim-icon>
+                  </span>
                 } @else if (s.accessType === 'mastery-unlocked') {
-                  <span class="mastery-unlock-icon" title="Accessible via prior mastery">🧠</span>
+                  <span class="mastery-unlock-icon" title="Accessible via prior mastery">
+                    <elohim-icon
+                      name="psychology"
+                      label="Accessible via prior mastery"
+                    ></elohim-icon>
+                  </span>
                 } @else if (s.accessType === 'skip-ahead') {
-                  <span class="skip-ahead-icon" title="Skipped via pre-assessment">⏭</span>
+                  <span class="skip-ahead-icon" title="Skipped via pre-assessment">
+                    <elohim-icon name="skip_next" label="Skipped via pre-assessment"></elohim-icon>
+                  </span>
                 } @else {
                   <span class="number">{{ s.step.order + 1 }}</span>
                 }
@@ -374,7 +413,7 @@
 
               <div class="step-content">
                 <div class="step-header-row">
-                  <span class="step-icon">{{ s.icon }}</span>
+                  <span class="step-icon"><elohim-icon [attr.name]="s.icon"></elohim-icon></span>
                   <h3 class="step-title">{{ s.step.stepTitle }}</h3>
                   @if (s.masteryTier !== 'unseen') {
                     <span
@@ -382,7 +421,7 @@
                       [ngClass]="getMasteryTierClass(s.masteryTier)"
                       [title]="getMasteryTierLabel(s.masteryTier)"
                     >
-                      {{ getMasteryTierIcon(s.masteryTier) }}
+                      <elohim-icon [attr.name]="getMasteryTierIcon(s.masteryTier)"></elohim-icon>
                       {{ getMasteryTierLabel(s.masteryTier) }}
                     </span>
                   }
@@ -400,7 +439,7 @@
               </div>
 
               @if (!s.isLocked && !s.isCompleted) {
-                <span class="step-arrow">&#8594;</span>
+                <span class="step-arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
               }
             </li>
           }
@@ -422,7 +461,7 @@
       <!-- Action Buttons -->
       <section class="action-section">
         <div *ngIf="isCompleted()" class="completed-message">
-          <span class="checkmark">✓</span>
+          <span class="checkmark"><elohim-icon name="check"></elohim-icon></span>
           Path Completed!
         </div>
 
@@ -460,7 +499,7 @@
           class="view-resource-link"
           data-testid="overview-view-as-content"
         >
-          <span class="icon">↗</span>
+          <span class="icon"><elohim-icon name="open_in_new"></elohim-icon></span>
           View as Content
         </a>
       </section>

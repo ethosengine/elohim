@@ -342,12 +342,12 @@
 
 .inherited-badge {
   background: var(--warning, #f59e0b);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .inalienable-badge {
   background: var(--info, #3b82f6);
-  color: white;
+  color: var(--el-on-action);
 }
 
 /* Age Select */
@@ -475,7 +475,7 @@
 .day-toggle.active {
   background: var(--primary, #4f46e5);
   border-color: var(--primary, #4f46e5);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .remove-window-btn {
@@ -591,7 +591,7 @@
   background: var(--primary, #4f46e5);
   border: none;
   border-radius: var(--radius-md, 0.5rem);
-  color: white;
+  color: var(--el-on-action);
   font-size: 0.95rem;
   font-weight: 500;
   cursor: pointer;

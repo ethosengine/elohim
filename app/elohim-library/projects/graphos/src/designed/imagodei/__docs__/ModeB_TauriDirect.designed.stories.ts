@@ -19,7 +19,8 @@
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — AuthorityResolution, AttestorRef from elohim-imagodei.
  *   2. Manifest vocabulary — imagodei domain; peer-conductor trust mode.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14).
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Library B boundary: NEVER modifies any primitive's CSS, JSDoc, or tag name.
  */
@@ -38,52 +39,14 @@ import type {
 // Brand token declaration — graphos design spec §14
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 // Portal-shell — light mode
 const PORTAL_TOKENS_LIGHT = `
-  --elohim-portal-bg:           var(--el-cream);
-  --elohim-portal-fg:           var(--el-night);
-  --elohim-portal-panel-bg:     var(--el-linen);
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 // Trust-indicator — peer-conductor direct; sky-blue, no doorway annotation
 const TRUST_TOKENS_LIGHT = `
-  --elohim-trust-bg:             rgba(123, 175, 203, 0.08);
-  --elohim-trust-fg:             var(--el-stone);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-sky) 8%, transparent);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
@@ -91,64 +54,32 @@ const TRUST_TOKENS_LIGHT = `
 // Login-card — earth tones, Vineyard green submit
 const LOGIN_TOKENS_LIGHT = `
   --elohim-login-bg:             transparent;
-  --elohim-login-fg:             var(--el-night);
-  --elohim-login-input-bg:       var(--el-cream);
-  --elohim-login-input-border:   1px solid rgba(107, 97, 87, 0.35);
-  --elohim-login-button-bg:      var(--el-green-deep);
-  --elohim-login-button-fg:      var(--el-linen);
-  --elohim-login-oauth-border:   1px solid rgba(107, 97, 87, 0.2);
-  --elohim-login-gap:            var(--el-space-sm);
-  --elohim-login-radius:         var(--el-radius-md);
-  --elohim-login-error-fg:       var(--el-clay);
 `;
 
 // Attestor-row
 const ATTESTOR_TOKENS_LIGHT = `
   --elohim-attestor-avatar-size:     32px;
-  --elohim-attestor-bg:              var(--el-green-light);
-  --elohim-attestor-ring:            var(--el-cream);
   --elohim-attestor-gap:             -6px;
   --elohim-attestor-overflow-opacity: 0.75;
 `;
 
 // Dark mode
 const PORTAL_TOKENS_DARK = `
-  --elohim-portal-bg:           var(--el-night);
-  --elohim-portal-fg:           var(--el-starlight);
-  --elohim-portal-panel-bg:     #162019;
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 const TRUST_TOKENS_DARK = `
-  --elohim-trust-bg:             rgba(123, 175, 203, 0.1);
-  --elohim-trust-fg:             var(--el-starlight);
-  --elohim-trust-host-accent:    var(--el-amber);
-  --elohim-trust-peer-accent:    var(--el-sky);
-  --elohim-trust-radius:         var(--el-radius-sm);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-sky) 10%, transparent);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
 
 const LOGIN_TOKENS_DARK = `
   --elohim-login-bg:             transparent;
-  --elohim-login-fg:             var(--el-starlight);
-  --elohim-login-input-bg:       rgba(232, 228, 217, 0.05);
-  --elohim-login-input-border:   1px solid rgba(232, 228, 217, 0.18);
-  --elohim-login-button-bg:      var(--el-green-deep);
-  --elohim-login-button-fg:      var(--el-starlight);
-  --elohim-login-oauth-border:   1px solid rgba(232, 228, 217, 0.12);
-  --elohim-login-gap:            var(--el-space-sm);
-  --elohim-login-radius:         var(--el-radius-md);
-  --elohim-login-error-fg:       var(--el-clay);
 `;
 
 const ATTESTOR_TOKENS_DARK = `
   --elohim-attestor-avatar-size:     32px;
-  --elohim-attestor-bg:              var(--el-green-deep);
-  --elohim-attestor-ring:            var(--el-night);
   --elohim-attestor-gap:             -6px;
   --elohim-attestor-overflow-opacity: 0.75;
 `;
@@ -194,16 +125,16 @@ const tauriDirectResolution: AuthorityResolution = {
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_LIGHT}
         ${TRUST_TOKENS_LIGHT}
         ${LOGIN_TOKENS_LIGHT}
         ${ATTESTOR_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-night);
+        color: var(--el-text-strong);
       "
     >
       ${story()}
@@ -214,17 +145,16 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_DARK}
         ${TRUST_TOKENS_DARK}
         ${LOGIN_TOKENS_DARK}
         ${ATTESTOR_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-starlight);
-        color-scheme: dark;
+        color: var(--el-text);
       "
     >
       ${story()}
@@ -257,7 +187,7 @@ label changes to reflect the actual infrastructure reality.
 Susan, James, and Marta appear in the attestor-row regardless of infrastructure.
 Social trust is a qahal relationship, not a doorway feature.
 
-Library B — primitive untouched; brand tokens bound via story decorator.
+Library B — primitive untouched; tokens from projects/graphos/tokens.
         `.trim(),
       },
     },
@@ -294,11 +224,11 @@ export const Default: Story = {
         >
           <div slot="unlock-prompt" style="
             padding: var(--el-space-sm);
-            border: 1px solid rgba(107, 97, 87, 0.25);
+            border: 1px solid var(--el-border);
             border-radius: var(--el-radius-md);
             font-size: 0.875rem;
-            color: var(--el-stone);
-            background: var(--el-cream);
+            color: var(--el-text);
+            background: var(--el-ground);
             margin-block-end: var(--el-space-xs);
           ">
             <strong style="color: var(--el-green-deep);">Biometric unlock available.</strong>
@@ -323,7 +253,7 @@ export const Default: Story = {
 
         <span slot="footer">
           Running on this device &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.7;">need your recovery witnesses?</a>
+          <a href="/identity/recovery" style="color: inherit;">need your recovery witnesses?</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -370,7 +300,7 @@ export const Dark: Story = {
 
         <span slot="footer">
           Running on this device &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.5;">need your recovery witnesses?</a>
+          <a href="/identity/recovery" style="color: inherit;">need your recovery witnesses?</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -381,7 +311,7 @@ export const Dark: Story = {
         story:
           'Dark / constellation register. The trust-indicator ◇ in sky-blue on Deep Sky ' +
           'background reads with calm authority — no urgency, no drama. The attestors\' ' +
-          'avatar chips use Vineyard green (#2D5F3B) backgrounds on Deep Sky rings: ' +
+          'avatar chips use Vineyard green backgrounds on Deep Sky rings: ' +
           'a quiet signal that your people are here.',
       },
     },
@@ -397,16 +327,16 @@ export const SideBySideComparison: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           display: flex;
           flex-wrap: wrap;
           gap: var(--el-space-lg);
           align-items: flex-start;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}
@@ -418,10 +348,8 @@ export const SideBySideComparison: Story = {
       <p style="
         font-family: var(--el-font-body);
         font-size: 0.8125rem;
-        color: var(--el-stone);
+        color: var(--el-text);
         margin-block: 0 var(--el-space-xs);
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
         font-weight: 500;
       ">Tauri direct (no doorway)</p>
 
@@ -430,7 +358,7 @@ export const SideBySideComparison: Story = {
         ${TRUST_TOKENS_LIGHT}
         ${LOGIN_TOKENS_LIGHT}
         ${ATTESTOR_TOKENS_LIGHT}
-        background: var(--el-linen);
+        background: var(--el-surface);
         border-radius: var(--el-radius-lg);
         padding: var(--el-space-lg);
         box-shadow: var(--el-shadow-soft);
@@ -439,7 +367,7 @@ export const SideBySideComparison: Story = {
           trust-mode="peer-conductor"
           authority-label="your conductor on this device"
         ></elohim-imagodei-trust-indicator>
-        <div style="margin-block-start: var(--el-space-sm); font-size: 0.9rem; color: var(--el-stone);">
+        <div style="margin-block-start: var(--el-space-sm); font-size: 0.9rem; color: var(--el-text);">
           No ingress addendum — conductor is purely local.
         </div>
       </div>
@@ -449,10 +377,8 @@ export const SideBySideComparison: Story = {
       <p style="
         font-family: var(--el-font-body);
         font-size: 0.8125rem;
-        color: var(--el-stone);
+        color: var(--el-text);
         margin-block: 0 var(--el-space-xs);
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
         font-weight: 500;
       ">Via doorway ingress</p>
 
@@ -461,7 +387,7 @@ export const SideBySideComparison: Story = {
         ${TRUST_TOKENS_LIGHT}
         ${LOGIN_TOKENS_LIGHT}
         ${ATTESTOR_TOKENS_LIGHT}
-        background: var(--el-linen);
+        background: var(--el-surface);
         border-radius: var(--el-radius-lg);
         padding: var(--el-space-lg);
         box-shadow: var(--el-shadow-soft);
@@ -470,7 +396,7 @@ export const SideBySideComparison: Story = {
           trust-mode="peer-conductor"
           authority-label="your conductor — alpha.elohim.host is helping with ingress"
         ></elohim-imagodei-trust-indicator>
-        <div style="margin-block-start: var(--el-space-sm); font-size: 0.9rem; color: var(--el-stone);">
+        <div style="margin-block-start: var(--el-space-sm); font-size: 0.9rem; color: var(--el-text);">
           Ingress addendum names alpha.elohim.host's limited role.
         </div>
       </div>
@@ -501,16 +427,16 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           ${TRUST_TOKENS_LIGHT}
           ${LOGIN_TOKENS_LIGHT}
           ${ATTESTOR_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}

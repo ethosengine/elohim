@@ -11,7 +11,8 @@
       data-testid="debug-nav-pin"
       (click)="toggleNavPin()"
     >
-      {{ navPinned() ? '📌 Unpin from navigation' : '📍 Pin to navigation' }}
+      <elohim-icon [attr.name]="navPinned() ? 'keep_off' : 'keep'"></elohim-icon>
+      {{ navPinned() ? 'Unpin from navigation' : 'Pin to navigation' }}
     </button>
     <span class="nav-pin-hint" *ngIf="navVisible() && !navPinned()">
       (currently shown in nav via dev mode)
@@ -29,7 +30,7 @@
       [attr.aria-selected]="lens.id === activeId()"
       (click)="select(lens.id)"
     >
-      <span class="tab-icon">{{ lens.icon }}</span>
+      <span class="tab-icon"><elohim-icon [attr.name]="lens.icon"></elohim-icon></span>
       {{ lens.title }}
     </button>
   </nav>

@@ -18,7 +18,8 @@
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — no AuthorityResolution available; the shell has no resolved authority.
  *   2. Manifest vocabulary — imagodei domain; portal-host authorization.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14).
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Library B boundary: NEVER modifies any primitive's CSS, JSDoc, or tag name.
  */
@@ -32,59 +33,19 @@ import 'elohim-imagodei/register';
 // Brand token declaration — graphos design spec §14
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 // Portal-shell — no trust header shown; shell still provides layout
 const PORTAL_TOKENS_LIGHT = `
-  --elohim-portal-bg:           var(--el-cream);
-  --elohim-portal-fg:           var(--el-night);
-  --elohim-portal-panel-bg:     var(--el-linen);
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 const PORTAL_TOKENS_DARK = `
-  --elohim-portal-bg:           var(--el-night);
-  --elohim-portal-fg:           var(--el-starlight);
-  --elohim-portal-panel-bg:     #162019;
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 // Error region base style (light)
 const ERROR_REGION_LIGHT = `
-  background: rgba(107, 97, 87, 0.06);
-  border: 1px solid rgba(107, 97, 87, 0.2);
+  background: color-mix(in srgb, var(--el-stone) 6%, transparent);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 24px;
   max-inline-size: 480px;
@@ -92,8 +53,8 @@ const ERROR_REGION_LIGHT = `
 
 // Error region (dark)
 const ERROR_REGION_DARK = `
-  background: rgba(232, 228, 217, 0.04);
-  border: 1px solid rgba(232, 228, 217, 0.12);
+  background: color-mix(in srgb, var(--el-starlight) 4%, transparent);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 24px;
   max-inline-size: 480px;
@@ -106,13 +67,13 @@ const ERROR_REGION_DARK = `
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-night);
+        color: var(--el-text-strong);
       "
     >
       ${story()}
@@ -123,14 +84,13 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-starlight);
-        color-scheme: dark;
+        color: var(--el-text);
       "
     >
       ${story()}
@@ -166,7 +126,7 @@ Brand voice: calm, practical, not accusatory. The household is not at fault.
 The protocol's infrastructure has an authorization boundary that has not been
 crossed — this is expected behavior, not a bug.
 
-Library B — primitive untouched; brand tokens bound via story decorator.
+Library B — primitive untouched; tokens from projects/graphos/tokens.
         `.trim(),
       },
     },
@@ -195,7 +155,7 @@ export const Default: Story = {
           font-family: var(--el-font-display);
           font-size: 1.1875rem;
           font-weight: 500;
-          color: var(--el-night);
+          color: var(--el-text-strong);
           margin-block: 0 var(--el-space-sm);
           line-height: 1.35;
         ">
@@ -205,7 +165,7 @@ export const Default: Story = {
         <p style="
           font-family: var(--el-font-body);
           font-size: 0.9375rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-md);
           line-height: 1.65;
         ">
@@ -217,7 +177,7 @@ export const Default: Story = {
         <p style="
           font-family: var(--el-font-body);
           font-size: 0.9375rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-md);
           line-height: 1.65;
         ">
@@ -236,8 +196,8 @@ export const Default: Story = {
               font-family: var(--el-font-ui);
               font-size: 0.9375rem;
               font-weight: 600;
-              color: var(--el-linen);
-              background: var(--el-green-deep);
+              color: var(--el-on-action);
+              background: var(--el-action);
               border-radius: var(--el-radius-md);
               padding: 0.625rem 1.25rem;
               text-decoration: none;
@@ -251,7 +211,7 @@ export const Default: Story = {
             style="
               font-family: var(--el-font-ui);
               font-size: 0.9375rem;
-              color: var(--el-stone);
+              color: var(--el-text);
               text-decoration: underline;
               text-underline-offset: 2px;
             "
@@ -261,7 +221,7 @@ export const Default: Story = {
 
       <span slot="footer">
         alpha.elohim.host &middot; commons stewardship &middot;
-        <a href="/identity/help" style="color: inherit; opacity: 0.7;">help</a>
+        <a href="/identity/help" style="color: inherit;">help</a>
       </span>
     </elohim-imagodei-portal-shell>
   `,
@@ -297,7 +257,7 @@ export const Dark: Story = {
           font-family: var(--el-font-display);
           font-size: 1.1875rem;
           font-weight: 500;
-          color: var(--el-starlight);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-sm);
           line-height: 1.35;
         ">
@@ -307,8 +267,7 @@ export const Dark: Story = {
         <p style="
           font-family: var(--el-font-body);
           font-size: 0.9375rem;
-          color: var(--el-starlight);
-          opacity: 0.75;
+          color: var(--el-text);
           margin-block: 0 var(--el-space-md);
           line-height: 1.65;
         ">
@@ -320,8 +279,7 @@ export const Dark: Story = {
         <p style="
           font-family: var(--el-font-body);
           font-size: 0.9375rem;
-          color: var(--el-starlight);
-          opacity: 0.75;
+          color: var(--el-text);
           margin-block: 0 var(--el-space-md);
           line-height: 1.65;
         ">
@@ -339,8 +297,8 @@ export const Dark: Story = {
               font-family: var(--el-font-ui);
               font-size: 0.9375rem;
               font-weight: 600;
-              color: var(--el-starlight);
-              background: var(--el-green-deep);
+              color: var(--el-on-action);
+              background: var(--el-action);
               border-radius: var(--el-radius-md);
               padding: 0.625rem 1.25rem;
               text-decoration: none;
@@ -354,8 +312,7 @@ export const Dark: Story = {
             style="
               font-family: var(--el-font-ui);
               font-size: 0.9375rem;
-              color: var(--el-starlight);
-              opacity: 0.6;
+              color: var(--el-text);
               text-decoration: underline;
               text-underline-offset: 2px;
             "
@@ -365,7 +322,7 @@ export const Dark: Story = {
 
       <span slot="footer">
         alpha.elohim.host &middot;
-        <a href="/identity/help" style="color: inherit; opacity: 0.5;">help</a>
+        <a href="/identity/help" style="color: inherit;">help</a>
       </span>
     </elohim-imagodei-portal-shell>
   `,
@@ -399,7 +356,7 @@ export const WithIdentifierDetail: Story = {
           font-family: var(--el-font-display);
           font-size: 1.1875rem;
           font-weight: 500;
-          color: var(--el-night);
+          color: var(--el-text-strong);
           margin-block: 0 var(--el-space-xs);
         ">
           This portal cannot reach your doorway.
@@ -408,13 +365,12 @@ export const WithIdentifierDetail: Story = {
         <p style="
           font-family: var(--el-font-mono);
           font-size: 0.875rem;
-          color: var(--el-clay);
-          background: rgba(184, 102, 79, 0.07);
+          color: var(--el-error);
+          background: color-mix(in srgb, var(--el-clay) 7%, transparent);
           border-radius: var(--el-radius-sm);
           padding: 0.25rem 0.5rem;
           display: inline-block;
           margin-block: var(--el-space-xs) var(--el-space-sm);
-          letter-spacing: 0.04em;
         ">
           matthew&#64;beta.elohim.host
         </p>
@@ -422,7 +378,7 @@ export const WithIdentifierDetail: Story = {
         <p style="
           font-family: var(--el-font-body);
           font-size: 0.9375rem;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-md);
           line-height: 1.65;
         ">
@@ -437,8 +393,8 @@ export const WithIdentifierDetail: Story = {
               font-family: var(--el-font-ui);
               font-size: 0.875rem;
               font-weight: 600;
-              color: var(--el-linen);
-              background: var(--el-green-deep);
+              color: var(--el-on-action);
+              background: var(--el-action);
               border-radius: var(--el-radius-md);
               padding: 0.5rem 1rem;
               text-decoration: none;
@@ -451,8 +407,8 @@ export const WithIdentifierDetail: Story = {
             style="
               font-family: var(--el-font-ui);
               font-size: 0.875rem;
-              color: var(--el-stone);
-              border: 1px solid rgba(107, 97, 87, 0.35);
+              color: var(--el-text);
+              border: 1px solid var(--el-border);
               border-radius: var(--el-radius-md);
               padding: 0.5rem 1rem;
               text-decoration: none;
@@ -465,7 +421,7 @@ export const WithIdentifierDetail: Story = {
             style="
               font-family: var(--el-font-ui);
               font-size: 0.875rem;
-              color: var(--el-stone);
+              color: var(--el-text);
               text-decoration: underline;
               text-underline-offset: 2px;
               align-self: center;
@@ -476,7 +432,7 @@ export const WithIdentifierDetail: Story = {
 
       <span slot="footer">
         alpha.elohim.host &middot;
-        <a href="/identity/help" style="color: inherit; opacity: 0.7;">help</a>
+        <a href="/identity/help" style="color: inherit;">help</a>
       </span>
     </elohim-imagodei-portal-shell>
   `,
@@ -485,7 +441,7 @@ export const WithIdentifierDetail: Story = {
       description: {
         story:
           'With identifier detail: the entered identifier is echoed in a monospaced clay-tinted ' +
-          'badge — JetBrains Mono in Terracotta (#B8664F) on a warm clay wash. Three affordances: ' +
+          'badge — JetBrains Mono in Terracotta on a warm clay wash. Three affordances: ' +
           '"Go to beta.elohim.host" (primary), "Try a different identifier" (reset), and ' +
           '"identity recovery" (fallback). This variant is appropriate when the error surface ' +
           'can safely echo back what was entered.',

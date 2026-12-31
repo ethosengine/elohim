@@ -35,6 +35,7 @@ import type {
 } from '@elohim/storage-client/generated';
 
 import { GovernanceApiService } from './governance-api.service';
+import { NotSignedInError } from './person-id';
 
 describe('GovernanceApiService', () => {
   let service: GovernanceApiService;
@@ -119,6 +120,68 @@ describe('GovernanceApiService', () => {
     });
   });
 
+  describe('what a caller can rely on', () => {
+    const reads: [string, (api: GovernanceApiService) => Promise<unknown>][] = [
+      ['queryGovernanceStates', api => api.queryGovernanceStates('content')],
+      ['getGovernanceState', api => api.getGovernanceState('content', 'c-1')],
+      ['queryChallenges', api => api.queryChallenges('c-1')],
+      ['queryProposals', api => api.queryProposals('c-1')],
+      ['queryPrecedents', api => api.queryPrecedents('c-1')],
+      ['queryDiscussions', api => api.queryDiscussions('c-1')],
+      ['getProposalOptions', api => api.getProposalOptions('p-1')],
+      ['getSignals', api => api.getSignals('content', 'c-1')],
+      ['getSignalAggregate', api => api.getSignalAggregate('content', 'c-1')],
+      ['getChallengesForEntity', api => api.getChallengesForEntity('content', 'c-1')],
+      ['getChallenge', api => api.getChallenge('ch-1')],
+      ['getAppeals', api => api.getAppeals('ch-1')],
+      ['getStatements', api => api.getStatements('content', 'c-1')],
+      ['getClusters', api => api.getClusters('content', 'c-1')],
+      ['getDisposition', api => api.getDisposition('human-1')],
+      ['getProxyVotes', api => api.getProxyVotes('p-1')],
+    ];
+
+    it.each(reads)('%s rejects when the node fails, and never answers "none"', async (_name, read) => {
+      const answer = read(service);
+      httpMock.expectOne(() => true).flush('down', { status: 503, statusText: 'Down' });
+      await expect(answer).rejects.toMatchObject({ status: 503 });
+    });
+
+    it('sends an id with a colon and a slash as it is', () => {
+      const id = 'agent:a/b';
+      void service.getSignals('content', id);
+      const { urlWithParams } = httpMock.expectOne(() => true).request;
+      expect(new URL(urlWithParams, 'http://node').searchParams.get('entityId')).toBe(id);
+    });
+
+    it('asks for neither the mechanism nor the accumulation, which no doorway serves', async () => {
+      const selection = await service.getMechanismSelection('content', 'c-1');
+      const status = await service.getAccumulationStatus('content', 'c-1');
+
+      httpMock.expectNone(() => true);
+      expect(selection.policyManifestCid).toBeNull();
+      expect(status.policyManifestCid).toBeNull();
+    });
+
+    it.each(['current-user', 'session-tab-1', ''])('records nothing for "%s"', async humanId => {
+      const writes = [
+        service.castVote('p-1', { humanId, position: 'agree', reason: null }),
+        service.voteOnStatement('s-1', { humanId, vote: 'agree' }),
+        service.submitStatement({ entityType: 'content', entityId: 'c-1', humanId, text: 'Hi' }),
+        service.postParticipation({
+          entityType: 'content',
+          entityId: 'c-1',
+          humanId,
+          mechanismLevel: 1,
+          participationType: 'reaction',
+        }),
+        service.getDisposition(humanId),
+      ];
+
+      for (const write of writes) await expect(write).rejects.toBeInstanceOf(NotSignedInError);
+      httpMock.expectNone(() => true);
+    });
+  });
+
   describe('getProposalOptions', () => {
     it('should GET /api/v1/governance/proposals/{id}/options', async () => {
       const promise = service.getProposalOptions('prop-1');
@@ -132,18 +195,6 @@ describe('GovernanceApiService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe('opt-1');
       expect(result[0].label).toBe('Option A');
-    });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getProposalOptions('prop-missing');
-
-      const req = httpMock.expectOne(
-        (r) => r.url === '/api/v1/governance/proposals/prop-missing/options',
-      );
-      req.flush('Not found', { status: 404, statusText: 'Not Found' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
     });
   });
 
@@ -235,16 +286,6 @@ describe('GovernanceApiService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].entityType).toBe('content');
       expect(result[0].entityId).toBe('entity-1');
-    });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getSignals('content', 'entity-missing');
-
-      const req = httpMock.expectOne((r) => r.url === '/api/v1/governance/signals');
-      req.flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
     });
   });
 
@@ -396,16 +437,6 @@ describe('GovernanceApiService', () => {
       expect(result[0].entityType).toBe('content');
       expect(result[0].entityId).toBe('entity-1');
     });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getChallengesForEntity('content', 'entity-missing');
-
-      const req = httpMock.expectOne((r) => r.url === '/api/v1/governance/challenges');
-      req.flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
-    });
   });
 
   describe('getChallenge', () => {
@@ -423,7 +454,7 @@ describe('GovernanceApiService', () => {
       expect(result!.challengerId).toBe('human-1');
     });
 
-    it('should return null on error', async () => {
+    it('answers null when there is no such record', async () => {
       const promise = service.getChallenge('ch-missing');
 
       const req = httpMock.expectOne(
@@ -437,12 +468,12 @@ describe('GovernanceApiService', () => {
   });
 
   describe('getAppeals', () => {
-    it('should GET /api/v1/governance/challenges/{id}/appeals', async () => {
+    it('should GET /api/v1/governance/appeals/{id}', async () => {
       const promise = service.getAppeals('ch-1');
 
       const req = httpMock.expectOne(
         (r) =>
-          r.url === '/api/v1/governance/challenges/ch-1/appeals' && r.method === 'GET',
+          r.url === '/api/v1/governance/appeals/ch-1' && r.method === 'GET',
       );
       req.flush([mockAppeal]);
 
@@ -450,18 +481,6 @@ describe('GovernanceApiService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe('appeal-1');
       expect(result[0].challengeId).toBe('ch-1');
-    });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getAppeals('ch-missing');
-
-      const req = httpMock.expectOne(
-        (r) => r.url === '/api/v1/governance/challenges/ch-missing/appeals',
-      );
-      req.flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
     });
   });
 
@@ -556,18 +575,6 @@ describe('GovernanceApiService', () => {
       expect(result[0].id).toBe('stmt-1');
       expect(result[0].entityType).toBe('content');
     });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getStatements('content', 'entity-missing');
-
-      const req = httpMock.expectOne(
-        (r) => r.url === '/api/v1/governance/sensemaking/statements',
-      );
-      req.flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
-    });
   });
 
   describe('getClusters', () => {
@@ -607,23 +614,6 @@ describe('GovernanceApiService', () => {
       expect(result.bridgingStatements[0].isBridging).toBe(true);
       expect(result.totalParticipants).toBe(5);
       expect(result.totalStatements).toBe(10);
-    });
-
-    it('should return empty result on error', async () => {
-      const promise = service.getClusters('content', 'entity-missing');
-
-      const req = httpMock.expectOne(
-        (r) => r.url === '/api/v1/governance/sensemaking/clusters',
-      );
-      req.flush('Server error', { status: 500, statusText: 'Internal Server Error' });
-
-      const result = await promise;
-      expect(result.entityType).toBe('content');
-      expect(result.entityId).toBe('entity-missing');
-      expect(result.clusters).toEqual([]);
-      expect(result.bridgingStatements).toEqual([]);
-      expect(result.totalParticipants).toBe(0);
-      expect(result.totalStatements).toBe(0);
     });
   });
 
@@ -680,7 +670,7 @@ describe('GovernanceApiService', () => {
       expect(result!.totalVotesCast).toBe(42);
     });
 
-    it('should return null on error', async () => {
+    it('answers null when there is no such record', async () => {
       const promise = service.getDisposition('human-missing');
 
       const req = httpMock.expectOne(
@@ -783,18 +773,6 @@ describe('GovernanceApiService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe('pv-1');
       expect(result[0].proxyElohimId).toBe('elohim-agent-1');
-    });
-
-    it('should return empty array on error', async () => {
-      const promise = service.getProxyVotes('prop-missing');
-
-      const req = httpMock.expectOne(
-        (r) => r.url === '/api/v1/governance/proposals/prop-missing/proxy-votes',
-      );
-      req.flush('Not found', { status: 404, statusText: 'Not Found' });
-
-      const result = await promise;
-      expect(result).toEqual([]);
     });
   });
 

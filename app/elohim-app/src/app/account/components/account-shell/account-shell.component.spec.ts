@@ -33,15 +33,19 @@ describe('AccountShellComponent', () => {
     expect(nav).toBeTruthy();
   });
 
-  it('should render all 5 nav links', () => {
+  it('sets the pages that are not built apart, under a name that says so', () => {
     const fixture = TestBed.createComponent(AccountShellComponent);
     fixture.detectChanges();
-    const el = fixture.nativeElement as HTMLElement;
-    expect(el.querySelector('[data-testid="nav-security"]')).toBeTruthy();
-    expect(el.querySelector('[data-testid="nav-personal-info"]')).toBeTruthy();
-    expect(el.querySelector('[data-testid="nav-data-privacy"]')).toBeTruthy();
-    expect(el.querySelector('[data-testid="nav-people-sharing"]')).toBeTruthy();
-    expect(el.querySelector('[data-testid="nav-third-party-apps"]')).toBeTruthy();
+    const nav = (fixture.nativeElement as HTMLElement).querySelector('elohim-subnav')!;
+    const names = Array.from(nav.children, el => el.getAttribute('data-testid') ?? el.textContent);
+    expect(names).toEqual([
+      'nav-security',
+      'Not built yet',
+      'nav-personal-info',
+      'nav-data-privacy',
+      'nav-people-sharing',
+      'nav-third-party-apps',
+    ]);
   });
 
   it('should render a router-outlet', () => {

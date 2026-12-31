@@ -56,6 +56,27 @@ import type { ConnectionConfig, ConnectionResult, Logger } from '@elohim/service
 
 const CONNECTION_FAILED = 'Connection failed';
 
+/** The doorway's word for "I know this person, and their account is kept elsewhere". */
+const NOT_HOSTED_HERE = 'not-hosted-here';
+
+/**
+ * The doorway answered that it does not host this person's account. That is a
+ * settled answer: asking again with the same sign-in gets the same one.
+ */
+export class NotHostedHereError extends Error {
+  override readonly name = 'NotHostedHereError';
+
+  constructor() {
+    super('This doorway does not host your account.');
+  }
+}
+
+/** The connection strategy hands the doorway's refusal over as text. */
+function saysNotHostedHere(failure: unknown): boolean {
+  const text = failure instanceof Error ? failure.message : failure;
+  return typeof text === 'string' && text.includes(NOT_HOSTED_HERE);
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -103,6 +124,18 @@ export class HolochainClientService {
    */
   private healSigningCredentialsPromise: Promise<ConnectionResult | null> | null = null;
 
+  /** The connection being made now. Everyone who asks meanwhile waits for this one. */
+  private connecting: Promise<void> | null = null;
+
+  /** The sign-in the doorway said it does not host, so the same one is not sent again. */
+  private readonly unhostedToken = signal<string | null>(null);
+
+  /**
+   * True once the doorway has said it does not host this person's account.
+   * Reading and signing in still work; what needs their own agent does not.
+   */
+  readonly notHostedHere = computed(() => this.unhostedToken() !== null);
+
   /** Expose connection state as readonly */
   readonly connection = this.connectionSignal.asReadonly();
 
@@ -143,16 +176,14 @@ export class HolochainClientService {
     // Read doorway JWT from localStorage for conductor affinity routing.
     // In multi-conductor deployments, doorway uses this token to route
     // admin and app WebSocket connections to the same conductor.
-    let doorwayToken: string | undefined;
+    const doorwayToken = this.readDoorwayToken();
     let installedAppId: string | undefined;
     try {
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside try/catch SSR fallback
-      doorwayToken = localStorage.getItem('elohim-auth-token') ?? undefined;
       // Per-user app ID from login auto-provisioning (multi-conductor)
       // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside try/catch SSR fallback
       installedAppId = localStorage.getItem('elohim-installed-app-id') ?? undefined;
     } catch {
-      // localStorage not available (SSR) — no token
+      // localStorage not available (SSR) — no app id
     }
 
     // Bridge Angular LoggerService to connection strategy Logger interface
@@ -161,7 +192,7 @@ export class HolochainClientService {
       info: (msg: string, ctx?: Record<string, unknown>) => this.logger.info(msg, ctx),
       warn: (msg: string, ctx?: Record<string, unknown>) => this.logger.warn(msg, ctx),
       error: (msg: string, err?: unknown, ctx?: Record<string, unknown>) =>
-        this.logger.error(msg, err, ctx),
+        saysNotHostedHere(err) ? this.logger.debug(msg, ctx) : this.logger.error(msg, err, ctx),
     };
 
     return {
@@ -192,6 +223,17 @@ export class HolochainClientService {
       doorwayToken,
       logger: strategyLogger,
     };
+  }
+
+  /** The doorway JWT of the signed-in person, or `undefined` when nobody is (or during SSR). */
+  // eslint-disable-next-line sonarjs/function-return-type -- intentional `string | undefined`; the rule misfires on nullable unions in this toolchain
+  private readDoorwayToken(): string | undefined {
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: inside try/catch SSR fallback
+      return localStorage.getItem('elohim-auth-token') ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -302,12 +344,29 @@ export class HolochainClientService {
    * 11. Connect to AppWebsocket
    *
    * The service manages Angular state updates based on strategy results.
+   *
+   * Callers that ask at the same time share one connection. Rejects with
+   * {@link NotHostedHereError} when the doorway does not host this person's
+   * account, and then asks it nothing more until they sign in again.
    */
   async connect(config?: Partial<HolochainConfig>): Promise<void> {
     if (config) {
       this.config = { ...DEFAULT_HOLOCHAIN_CONFIG, ...config };
     }
 
+    const refused = this.unhostedToken();
+    if (refused !== null) {
+      if (refused === this.readDoorwayToken()) throw new NotHostedHereError();
+      this.unhostedToken.set(null);
+    }
+
+    this.connecting ??= this.openConnection().finally(() => {
+      this.connecting = null;
+    });
+    return this.connecting;
+  }
+
+  private async openConnection(): Promise<void> {
     this.updateState({ state: 'connecting' });
 
     try {
@@ -337,6 +396,14 @@ export class HolochainClientService {
         mode: this.strategy.mode,
       });
     } catch (err) {
+      if (saysNotHostedHere(err)) {
+        const notHosted = new NotHostedHereError();
+        this.unhostedToken.set(this.readDoorwayToken() ?? null);
+        this.logger.info(notHosted.message);
+        this.updateState({ state: 'error', error: notHosted.message });
+        throw notHosted;
+      }
+
       const errorMessage = err instanceof Error ? err.message : 'Unknown connection error';
       this.logger.error(CONNECTION_FAILED, err, { strategy: this.strategy.name });
 
@@ -485,6 +552,11 @@ export class HolochainClientService {
               attempt: this.reconnectConfig.currentRetries,
               error: err instanceof Error ? err.message : String(err),
             });
+            // A doorway that does not host this person will not start to by being asked again.
+            if (err instanceof NotHostedHereError) {
+              this.isReconnecting = false;
+              return;
+            }
             // Schedule another attempt
             this.scheduleReconnect();
           }

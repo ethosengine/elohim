@@ -71,7 +71,7 @@
 
 .active-badge {
   background-color: var(--primary-color, #6366f1);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .steward-badge {

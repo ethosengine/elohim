@@ -16,6 +16,8 @@
  * - Social (Social Medium): Building healthier digital spaces, online communication
  */
 
+import { subscaleIcon } from '../models/discovery-assessment.model';
+
 import { registerInstrument } from './instrument-registry';
 
 import type {
@@ -48,7 +50,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
       'Interest in AI governance, constitutional frameworks, and ensuring AI serves humanity',
     dimension: EPIC_DOMAIN_DIMENSION,
     color: '#8B5CF6', // Purple
-    icon: '🏛️',
+    icon: 'governance',
   },
   {
     id: 'care',
@@ -57,7 +59,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
       'Passion for recognizing care work, supporting caregivers, and making invisible contributions visible',
     dimension: EPIC_DOMAIN_DIMENSION,
     color: '#EC4899', // Pink
-    icon: '💝',
+    icon: 'care',
   },
   {
     id: 'economic',
@@ -66,7 +68,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
       'Interest in transforming workplace dynamics, worker ownership, and equitable economic systems',
     dimension: EPIC_DOMAIN_DIMENSION,
     color: '#10B981', // Green
-    icon: '📊',
+    icon: 'exchange',
   },
   {
     id: 'public',
@@ -74,7 +76,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
     description: 'Commitment to democratic participation, transparency, and civic engagement',
     dimension: EPIC_DOMAIN_DIMENSION,
     color: '#3B82F6', // Blue
-    icon: '🔍',
+    icon: 'visibility',
   },
   {
     id: 'social',
@@ -83,7 +85,7 @@ export const EPIC_DOMAIN_SUBSCALES: SubscaleDefinition[] = [
       'Focus on building healthier digital spaces, fostering connection, and improving online communication',
     dimension: EPIC_DOMAIN_DIMENSION,
     color: '#F59E0B', // Amber
-    icon: '💬',
+    icon: 'conversation',
   },
 ];
 
@@ -225,7 +227,7 @@ export function findPrimaryEpicDomain(subscaleTotals: Record<string, number>): {
     id: maxId,
     name: subscale.name,
     score: maxScore,
-    icon: subscale.icon ?? '📌',
+    icon: subscaleIcon(subscale.icon),
     color: subscale.color ?? '#888',
   };
 }
@@ -246,7 +248,7 @@ export function sortEpicDomainsByScore(subscaleTotals: Record<string, number>): 
   const mapped = EPIC_DOMAIN_SUBSCALES.map(subscale => ({
     id: subscale.id,
     name: subscale.name,
-    icon: subscale.icon ?? '📌',
+    icon: subscaleIcon(subscale.icon),
     color: subscale.color ?? '#888',
     score: subscaleTotals[subscale.id] || 0,
     percent: ((subscaleTotals[subscale.id] || 0) / total) * 100,

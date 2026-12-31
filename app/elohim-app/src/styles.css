@@ -1,8 +1,9 @@
 /* MapLibre GL map styles */
 @import 'maplibre-gl/dist/maplibre-gl.css';
-@import './styles/brand.css';
 
-/* Global styles for elohim.host landing page */
+/* The palette, every legacy name for it, the element binding and the four faces.
+   Colour, radius, shadow and font values live there and nowhere in this app. */
+@import '../../elohim-library/projects/graphos/tokens/index.css';
 
 * {
   margin: 0;
@@ -10,174 +11,41 @@
   box-sizing: border-box;
 }
 
-:root {
-  /* The UA must agree with the token palette (theme-authority spec D-2,
-     mirrors elohim-core/tokens.scss): dark is the default scheme exactly as
-     the dark palette is the default below. System colors (Canvas, CanvasText,
-     ...) follow color-scheme, never data-theme -- without this line they stay
-     LIGHT while the tokens go dark (regression class C2; bit the resilience
-     hypercard panel 2026-06-12: white Canvas surface on the dark app). */
-  color-scheme: dark;
-
-  /* Space theme colors - Dark Mode (Default) */
-  --space-black: #000000;
-  --atmosphere-dark: #0a0a0a;
-  --atmosphere-mid: #1a1a2e;
-  --atmosphere-light: #16213e;
-  --text-light: #f3f4f6;
-
-  /* Accent colors for interactive elements */
-  --primary: #6b46c1;
-  --secondary: #ec4899;
-  --accent: #10b981;
-
-  /* Footer earthy theme colors */
-  --forest-dark: rgb(26, 35, 31);
-  --forest-light: rgb(36, 49, 41);
-  --leaf-light: rgb(201, 212, 197);
-  --tech-glow: rgb(127, 203, 238);
-  --tech-accent: rgba(127, 203, 238, 0.15);
-  --tech-bright: rgba(127, 203, 238, 0.8);
-  --earthy-orange: rgb(217, 124, 43);
-  --earthy-orange-light: rgba(217, 124, 43, 0.8);
-
-  /* Lamad Learning Platform - Clean Professional Theme (Dark Mode Default) */
-  --lamad-bg-primary: #0f172a;
-  --lamad-bg-secondary: #1e293b;
-  --lamad-bg-tertiary: #334155;
-  --lamad-surface: rgba(30, 41, 59, 0.8);
-  --lamad-surface-hover: rgba(51, 65, 85, 0.9);
-
-  --lamad-text-primary: #f1f5f9;
-  --lamad-text-secondary: #cbd5e1;
-  --lamad-text-tertiary: #94a3b8;
-  --lamad-text-muted: #64748b;
-
-  --lamad-border: rgba(148, 163, 184, 0.2);
-  --lamad-border-hover: rgba(148, 163, 184, 0.4);
-
-  --lamad-accent-primary: #6366f1;
-  --lamad-accent-secondary: #8b5cf6;
-  --lamad-accent-gradient: linear-gradient(135deg, #6366f1, #8b5cf6);
-
-  --lamad-success: #10b981;
-  --lamad-warning: #f59e0b;
-  --lamad-info: #3b82f6;
-
-  /* On-accent pair (theme-authority spec D-3) — twin of elohim-core/tokens.scss */
-  --lamad-accent-emphasis: #4f46e5;
-  --lamad-on-accent: #ffffff;
-
-  /* ============================================================================
-       Responsive Breakpoints
-       ============================================================================
-       Standard breakpoints for consistent responsive design across components.
-       Usage: @media (max-width: 768px) or use these values as reference.
-       ============================================================================ */
-  --bp-sm: 480px; /* Small mobile */
-  --bp-md: 768px; /* Tablet / Large mobile */
-  --bp-lg: 1024px; /* Desktop */
-  --bp-xl: 1280px; /* Large desktop */
-}
-
-/* Light Theme - Activates based on device preference */
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-
-    /* Sky theme colors - Light Mode */
-    --space-black: #e3f2fd;
-    --atmosphere-dark: #bbdefb;
-    --atmosphere-mid: #90caf9;
-    --atmosphere-light: #64b5f6;
-    --text-light: #1a1a1a;
-
-    /* Accent colors for interactive elements - nature-inspired for beautiful day */
-    --primary: #1976d2;
-    --secondary: #f57c00;
-    --accent: #00897b;
-
-    /* Footer soft meadow theme colors - desaturated for beautiful day aesthetic */
-    --forest-dark: rgb(195, 205, 180);
-    --forest-light: rgb(235, 240, 225);
-    --leaf-light: rgb(40, 55, 30);
-    --tech-glow: rgb(15, 85, 150);
-    --tech-accent: rgba(15, 85, 150, 0.15);
-    --tech-bright: rgba(15, 85, 150, 0.95);
-    --earthy-orange: rgb(175, 85, 30);
-    --earthy-orange-light: rgba(175, 85, 30, 0.8);
-
-    /* Lamad Learning Platform - Clean Professional Theme (Light Mode) */
-    --lamad-bg-primary: #ffffff;
-    --lamad-bg-secondary: #f8fafc;
-    --lamad-bg-tertiary: #f1f5f9;
-    --lamad-surface: rgba(255, 255, 255, 0.95);
-    --lamad-surface-hover: rgba(248, 250, 252, 1);
-
-    --lamad-text-primary: #0f172a;
-    --lamad-text-secondary: #334155;
-    --lamad-text-tertiary: #475569;
-    --lamad-text-muted: #525252;
-
-    --lamad-border: rgba(15, 23, 42, 0.15);
-    --lamad-border-hover: rgba(15, 23, 42, 0.3);
-
-    --lamad-accent-primary: #4f46e5;
-    --lamad-accent-secondary: #7c3aed;
-    --lamad-accent-gradient: linear-gradient(135deg, #4f46e5, #7c3aed);
-
-    --lamad-success: #059669;
-    --lamad-warning: #d97706;
-    --lamad-info: #2563eb;
-
-    /* On-accent pair (theme-authority spec D-3) — twin of elohim-core/tokens.scss */
-    --lamad-accent-emphasis: #4f46e5;
-    --lamad-on-accent: #ffffff;
-  }
-}
-
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
-  background:
-    radial-gradient(ellipse at 20% 30%, rgba(107, 70, 193, 0.15) 0%, transparent 50%),
-    radial-gradient(ellipse at 80% 70%, rgba(236, 72, 153, 0.12) 0%, transparent 50%),
-    radial-gradient(ellipse at 50% 100%, rgba(16, 185, 129, 0.1) 0%, transparent 60%),
-    linear-gradient(
-      135deg,
-      var(--atmosphere-dark) 0%,
-      var(--atmosphere-mid) 50%,
-      var(--atmosphere-light) 100%
-    );
-  color: var(--text-light);
   overflow-x: hidden;
-  cursor: default;
 }
 
-/* Global fixed starry sky background - appears bright on black, subtle on gradient */
-body::before {
+/* The landing page opens onto the sky: Morning dissolving into Linen by day, starlight
+   on Deep Sky by night. Every other page sits on the plain ground. */
+body:has(app-home) {
+  background: linear-gradient(
+      180deg,
+      var(--el-sky-high) 0,
+      var(--el-sky-low) 65vh,
+      var(--el-ground) 130vh
+    )
+    var(--el-ground);
+}
+
+body:has(app-home)::before {
   content: '';
   position: fixed;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0;
   background:
-    radial-gradient(2px 2px at 20px 30px, rgba(255, 255, 255, 0.9), transparent),
-    radial-gradient(2px 2px at 40px 70px, rgba(255, 255, 255, 0.8), transparent),
-    radial-gradient(1px 1px at 90px 40px, rgba(255, 255, 255, 1), transparent),
-    radial-gradient(1px 1px at 130px 80px, rgba(255, 255, 255, 0.7), transparent),
-    radial-gradient(2px 2px at 160px 30px, rgba(255, 255, 255, 0.9), transparent),
-    radial-gradient(1px 1px at 200px 90px, rgba(255, 255, 255, 0.8), transparent),
-    radial-gradient(2px 2px at 240px 50px, rgba(255, 255, 255, 0.85), transparent),
-    radial-gradient(1px 1px at 280px 20px, rgba(255, 255, 255, 0.9), transparent),
-    radial-gradient(1px 1px at 320px 100px, rgba(255, 255, 255, 1), transparent),
-    radial-gradient(2px 2px at 360px 60px, rgba(255, 255, 255, 0.75), transparent);
-  background-repeat: repeat;
+    radial-gradient(2px 2px at 20px 30px, var(--el-star), transparent),
+    radial-gradient(1.5px 1.5px at 40px 70px, var(--el-star), transparent),
+    radial-gradient(1px 1px at 90px 40px, var(--el-star), transparent),
+    radial-gradient(1px 1px at 130px 80px, var(--el-star), transparent),
+    radial-gradient(2px 2px at 160px 30px, var(--el-star), transparent),
+    radial-gradient(1px 1px at 200px 90px, var(--el-star), transparent),
+    radial-gradient(1.5px 1.5px at 240px 50px, var(--el-star), transparent),
+    radial-gradient(1px 1px at 280px 20px, var(--el-star), transparent),
+    radial-gradient(1px 1px at 320px 100px, var(--el-star), transparent),
+    radial-gradient(2px 2px at 360px 60px, var(--el-star), transparent);
   background-size: 400px 200px;
   animation: twinkle 8s linear infinite;
   pointer-events: none;
   z-index: -5;
-  mix-blend-mode: screen;
 }
 
 @keyframes twinkle {
@@ -187,27 +55,6 @@ body::before {
   }
   50% {
     opacity: 0.85;
-  }
-}
-
-/* Light mode: Clear blue sky without clouds and softer atmospheric gradients */
-@media (prefers-color-scheme: light) {
-  body {
-    background:
-      radial-gradient(ellipse at 20% 30%, rgba(255, 250, 205, 0.3) 0%, transparent 50%),
-      radial-gradient(ellipse at 80% 70%, rgba(135, 206, 235, 0.2) 0%, transparent 50%),
-      radial-gradient(ellipse at 50% 100%, rgba(195, 205, 180, 0.25) 0%, transparent 60%),
-      linear-gradient(
-        135deg,
-        var(--atmosphere-dark) 0%,
-        var(--atmosphere-mid) 50%,
-        var(--atmosphere-light) 100%
-      );
-  }
-
-  body::before {
-    /* Hide the stars overlay for a clean, clear blue sky */
-    display: none;
   }
 }
 
@@ -224,7 +71,7 @@ html {
    ============================================================================ */
 
 :focus-visible {
-  outline: 2px solid var(--lamad-accent-primary, #6366f1);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 2px;
 }
 
@@ -256,12 +103,12 @@ html {
   width: auto;
   height: auto;
   padding: 0.75rem 1.5rem;
-  background: var(--lamad-accent-primary, #6366f1);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   font-weight: 600;
-  border-radius: 0.5rem;
+  border-radius: var(--el-radius-md);
   text-decoration: none;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--el-shadow-medium);
 }
 
 /* Custom scrollbar */
@@ -270,19 +117,12 @@ html {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--el-surface-2);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, var(--primary), var(--secondary));
-  border-radius: 4px;
-}
-
-/* Light mode scrollbar */
-@media (prefers-color-scheme: light) {
-  ::-webkit-scrollbar-track {
-    background: rgba(0, 0, 0, 0.05);
-  }
+  background: var(--el-border-control);
+  border-radius: var(--el-radius-sm);
 }
 
 /* Global float animation - used by hero component */
@@ -307,444 +147,160 @@ html {
   }
 }
 
-/* Section Styles */
-.section {
-  min-height: 100vh;
-  padding: 5rem 2rem;
+/* ============================================================================
+   The landing page's sections
+   ============================================================================
+   Kept inside app-home. These class names (.card, .quote, .section) are common
+   words, and unscoped they reached every page: a story's detail and a device's page
+   each say class="section", and each section stood a full screen tall.
+   Sections drift up as they arrive. They are never hidden, so the words are there
+   without scripts, in print, and for whoever scrolls faster than the observer.
+   ============================================================================ */
+
+:where(app-home) .section {
+  padding: var(--el-space-2xl) var(--el-space-md);
   display: flex;
   align-items: center;
   justify-content: center;
   position: relative;
 }
 
-.section-content {
+:where(app-home) .section-content {
   max-width: 900px;
   width: 100%;
-  opacity: 0;
-  transform: translateY(30px);
-  transition:
-    opacity 0.8s ease-out,
-    transform 0.8s ease-out;
-  will-change: transform, opacity;
+  transform: translateY(16px);
+  transition: transform 0.8s ease-out;
 }
 
-.section-content.visible {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
+:where(app-home) .section-content.visible {
+  transform: none;
 }
 
-.section h2 {
-  font-size: clamp(2rem, 5vw, 3.5rem);
-  margin-bottom: 2rem;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
+:where(app-home) .section h2 {
+  font-size: clamp(2rem, 5vw, 3.25rem);
+  margin-bottom: var(--el-space-lg);
+  color: var(--el-text-strong);
 }
 
-.section p {
+:where(app-home) .section h3 {
+  font-size: 1.375rem;
+  margin: var(--el-space-lg) 0 var(--el-space-xs);
+  color: var(--el-text-strong);
+}
+
+:where(app-home) .section p {
+  font-family: var(--el-font-body);
   font-size: 1.2rem;
-  line-height: 1.8;
-  margin-bottom: 1.5rem;
-  opacity: 0.9;
+  line-height: 1.7;
+  margin-bottom: var(--el-space-md);
 }
 
-/* Cards */
-.card-grid {
+:where(app-home) .card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 2rem;
-  margin: 3rem 0;
+  gap: var(--el-space-md);
+  margin: var(--el-space-xl) 0;
 }
 
-.card {
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 16px;
-  padding: 2rem;
-  transition: all 0.3s ease;
-  opacity: 0;
-  transform: translateY(20px);
-  will-change: transform, opacity;
+:where(app-home) .card {
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  box-shadow: var(--el-shadow-soft);
+  padding: var(--el-space-lg);
+  transition: box-shadow var(--el-duration-normal) var(--el-ease-default);
 }
 
-.card.visible {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
+:where(app-home) .card:hover {
+  box-shadow: var(--el-shadow-medium);
 }
 
-.card.visible:nth-child(1) {
-  transition-delay: 0ms;
-}
-.card.visible:nth-child(2) {
-  transition-delay: 100ms;
-}
-.card.visible:nth-child(3) {
-  transition-delay: 200ms;
-}
-.card.visible:nth-child(4) {
-  transition-delay: 300ms;
-}
-.card.visible:nth-child(5) {
-  transition-delay: 400ms;
-}
-.card.visible:nth-child(6) {
-  transition-delay: 500ms;
+:where(app-home) .section .card h3 {
+  color: var(--el-accent-text);
+  margin: 0 0 var(--el-space-sm);
+  font-size: 1.25rem;
 }
 
-.card:hover {
-  background: rgba(255, 255, 255, 0.08);
-  transform: translate3d(0, -5px, 0);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+:where(app-home) .section .card p:last-child {
+  margin-bottom: 0;
 }
 
-.card h3 {
-  color: var(--accent);
-  margin-bottom: 1rem;
-  font-size: 1.3rem;
-}
-
-/* Light mode card styles */
-@media (prefers-color-scheme: light) {
-  .card {
-    background: rgba(255, 255, 255, 0.85);
-    border: 1px solid rgba(0, 0, 0, 0.15);
-  }
-
-  .card:hover {
-    background: rgba(255, 255, 255, 0.95);
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
-  }
-}
-
-/* Quote */
-.quote {
+:where(app-home) .quote {
+  font-family: var(--el-font-body);
   font-size: 1.5rem;
   font-style: italic;
   text-align: center;
-  margin: 3rem 0;
-  padding: 2rem;
-  border-left: 4px solid var(--secondary);
-  background: rgba(255, 255, 255, 0.03);
-  border-radius: 8px;
+  color: var(--el-text-strong);
+  margin: var(--el-space-xl) 0;
+  padding: var(--el-space-lg);
+  border-left: 4px solid var(--el-accent);
+  background: var(--el-surface-2);
+  border-radius: var(--el-radius-md);
 }
 
-.quote-author {
+:where(app-home) .quote-author {
   font-size: 1rem;
   font-style: normal;
-  margin-top: 1rem;
-  opacity: 0.7;
+  margin-top: var(--el-space-sm);
+  color: var(--el-text-muted);
 }
 
-/* Light mode quote styles */
-@media (prefers-color-scheme: light) {
-  .quote {
-    background: rgba(255, 255, 255, 0.65);
-    border-left-color: var(--secondary);
-  }
-}
-
-/* Vision Section */
-.vision-grid {
+:where(app-home) .vision-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 1rem;
-  margin: 3rem 0;
+  gap: var(--el-space-sm);
+  margin: var(--el-space-xl) 0;
 }
 
-.vision-item {
-  padding: 1.5rem;
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.1), rgba(236, 72, 153, 0.1));
-  border-radius: 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: all 0.3s ease;
+:where(app-home) .vision-item {
+  padding: var(--el-space-md);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  box-shadow: var(--el-shadow-soft);
 }
 
-.vision-item:hover {
-  transform: scale3d(1.05, 1.05, 1);
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.2), rgba(236, 72, 153, 0.2));
-}
-
-/* Light mode vision items */
-@media (prefers-color-scheme: light) {
-  .vision-item {
-    background: linear-gradient(135deg, rgba(135, 206, 235, 0.2), rgba(255, 250, 205, 0.2));
-    border: 1px solid rgba(0, 0, 0, 0.1);
-  }
-
-  .vision-item:hover {
-    background: linear-gradient(135deg, rgba(135, 206, 235, 0.35), rgba(255, 250, 205, 0.35));
-  }
-}
-
-/* CTA Section */
-.cta {
+:where(app-home) .cta {
   text-align: center;
-  padding: 5rem 2rem;
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.2), rgba(236, 72, 153, 0.2));
-  border-radius: 24px;
-  margin: 3rem 0;
+  padding: var(--el-space-2xl) var(--el-space-lg);
+  background: var(--el-action-soft);
+  border-radius: var(--el-radius-md);
+  margin: var(--el-space-xl) 0;
 }
 
-.cta h3 {
-  font-size: 2.5rem;
-  margin-bottom: 2rem;
+:where(app-home) .section .cta h3 {
+  font-size: 2.25rem;
+  margin: 0 0 var(--el-space-lg);
 }
 
-.cta-button {
+:where(app-home) .cta-button {
   display: inline-block;
   padding: 1rem 3rem;
-  background: linear-gradient(135deg, var(--primary), var(--secondary));
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   text-decoration: none;
-  border-radius: 50px;
-  font-size: 1.2rem;
-  font-weight: bold;
-  transition: all 0.3s ease;
-  box-shadow: 0 10px 30px rgba(107, 70, 193, 0.3);
+  border-radius: var(--el-radius-md);
+  font-size: 1.125rem;
+  font-weight: 600;
+  transition: background-color var(--el-duration-normal) var(--el-ease-default);
 }
 
-.cta-button:hover {
-  transform: translate3d(0, -3px, 0);
-  box-shadow: 0 15px 40px rgba(107, 70, 193, 0.4);
+:where(app-home) .cta-button:hover {
+  background: var(--el-action-hover);
+  color: var(--el-on-action);
 }
 
-/* Light mode CTA styles */
-@media (prefers-color-scheme: light) {
-  .cta {
-    background: linear-gradient(135deg, rgba(255, 250, 205, 0.4), rgba(195, 205, 180, 0.3));
-  }
-
-  .cta-button {
-    box-shadow: 0 10px 30px rgba(94, 53, 177, 0.3);
-  }
-
-  .cta-button:hover {
-    box-shadow: 0 15px 40px rgba(94, 53, 177, 0.4);
+/* Four in a grid stand two by two, so none is left alone on the last row. */
+@media (min-width: 769px) {
+  :where(app-home) :is(.card-grid, .vision-grid):has(> :nth-child(4):last-child) {
+    grid-template-columns: 1fr 1fr;
   }
 }
 
-/* Footer */
-footer {
-  text-align: center;
-  padding: 3rem;
-}
-
-/* Mobile Responsiveness */
 @media (max-width: 768px) {
-  .hero h1 {
-    font-size: 2.5rem;
-  }
-
-  .hero p {
-    font-size: 1.2rem;
-  }
-
-  .section h2 {
-    font-size: 2rem;
-  }
-
-  .card-grid {
+  :where(app-home) .card-grid {
     grid-template-columns: 1fr;
   }
-}
-
-/* Manual Theme Overrides - These take precedence over media queries */
-
-/* The scheme must follow the MANUAL choice too -- ThemeStore writes
-   data-theme on documentElement (the :root authority); body carries a
-   legacy compat copy that can never reach :root-declared var chains or
-   the UA color-scheme. Mirrors elohim-core/tokens.scss. */
-:root[data-theme='light'] {
-  color-scheme: light;
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-
-/* Light Theme Override - Applied when user manually selects light theme */
-body[data-theme='light'] {
-  --space-black: #e3f2fd;
-  --atmosphere-dark: #bbdefb;
-  --atmosphere-mid: #90caf9;
-  --atmosphere-light: #64b5f6;
-  --text-light: #1a1a1a;
-  --primary: #5e35b1;
-  --secondary: #d81b60;
-  --accent: #00897b;
-  --forest-dark: rgb(46, 125, 50);
-  --forest-light: rgb(102, 187, 106);
-  --leaf-light: rgb(27, 94, 32);
-  --tech-glow: rgb(1, 87, 155);
-  --tech-accent: rgba(1, 87, 155, 0.15);
-  --tech-bright: rgba(1, 87, 155, 0.9);
-  --earthy-orange: rgb(230, 81, 0);
-  --earthy-orange-light: rgba(230, 81, 0, 0.8);
-
-  /* Lamad Learning Platform - Clean Professional Theme (Light Mode) */
-  --lamad-bg-primary: #ffffff;
-  --lamad-bg-secondary: #f8fafc;
-  --lamad-bg-tertiary: #f1f5f9;
-  --lamad-surface: rgba(255, 255, 255, 0.95);
-  --lamad-surface-hover: rgba(248, 250, 252, 1);
-
-  --lamad-text-primary: #0f172a;
-  --lamad-text-secondary: #334155;
-  --lamad-text-tertiary: #475569;
-  --lamad-text-muted: #525252;
-
-  --lamad-border: rgba(15, 23, 42, 0.15);
-  --lamad-border-hover: rgba(15, 23, 42, 0.3);
-
-  --lamad-accent-primary: #4f46e5;
-  --lamad-accent-secondary: #7c3aed;
-  --lamad-accent-gradient: linear-gradient(135deg, #4f46e5, #7c3aed);
-
-  --lamad-success: #059669;
-  --lamad-warning: #d97706;
-  --lamad-info: #2563eb;
-
-  /* On-accent pair (theme-authority spec D-3) — twin of elohim-core/tokens.scss */
-  --lamad-accent-emphasis: #4f46e5;
-  --lamad-on-accent: #ffffff;
-}
-
-body[data-theme='light']::before {
-  display: none;
-}
-
-body[data-theme='light'] ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-body[data-theme='light'] .card {
-  background: rgba(255, 255, 255, 0.7);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-body[data-theme='light'] .card:hover {
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.15);
-}
-
-body[data-theme='light'] .quote {
-  background: rgba(255, 255, 255, 0.5);
-  border-left-color: var(--secondary);
-}
-
-body[data-theme='light'] .vision-item {
-  background: linear-gradient(135deg, rgba(94, 53, 177, 0.15), rgba(216, 27, 96, 0.15));
-  border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-body[data-theme='light'] .vision-item:hover {
-  background: linear-gradient(135deg, rgba(94, 53, 177, 0.25), rgba(216, 27, 96, 0.25));
-}
-
-body[data-theme='light'] .cta {
-  background: linear-gradient(135deg, rgba(94, 53, 177, 0.2), rgba(216, 27, 96, 0.2));
-}
-
-body[data-theme='light'] .cta-button {
-  box-shadow: 0 10px 30px rgba(94, 53, 177, 0.3);
-}
-
-body[data-theme='light'] .cta-button:hover {
-  box-shadow: 0 15px 40px rgba(94, 53, 177, 0.4);
-}
-
-/* Dark Theme Override - Applied when user manually selects dark theme */
-/* Dark is already the default, so we just need to ensure it stays dark */
-body[data-theme='dark'] {
-  --space-black: #000000;
-  --atmosphere-dark: #0a0a0a;
-  --atmosphere-mid: #1a1a2e;
-  --atmosphere-light: #16213e;
-  --text-light: #f3f4f6;
-  --primary: #6b46c1;
-  --secondary: #ec4899;
-  --accent: #10b981;
-  --forest-dark: rgb(26, 35, 31);
-  --forest-light: rgb(36, 49, 41);
-  --leaf-light: rgb(201, 212, 197);
-  --tech-glow: rgb(127, 203, 238);
-  --tech-accent: rgba(127, 203, 238, 0.15);
-  --tech-bright: rgba(127, 203, 238, 0.8);
-  --earthy-orange: rgb(217, 124, 43);
-  --earthy-orange-light: rgba(217, 124, 43, 0.8);
-
-  /* Lamad Learning Platform - Clean Professional Theme (Dark Mode) */
-  --lamad-bg-primary: #0f172a;
-  --lamad-bg-secondary: #1e293b;
-  --lamad-bg-tertiary: #334155;
-  --lamad-surface: rgba(30, 41, 59, 0.8);
-  --lamad-surface-hover: rgba(51, 65, 85, 0.9);
-
-  --lamad-text-primary: #f1f5f9;
-  --lamad-text-secondary: #cbd5e1;
-  --lamad-text-tertiary: #94a3b8;
-  --lamad-text-muted: #64748b;
-
-  --lamad-border: rgba(148, 163, 184, 0.2);
-  --lamad-border-hover: rgba(148, 163, 184, 0.4);
-
-  --lamad-accent-primary: #6366f1;
-  --lamad-accent-secondary: #8b5cf6;
-  --lamad-accent-gradient: linear-gradient(135deg, #6366f1, #8b5cf6);
-
-  --lamad-success: #10b981;
-  --lamad-warning: #f59e0b;
-  --lamad-info: #3b82f6;
-
-  /* On-accent pair (theme-authority spec D-3) — twin of elohim-core/tokens.scss */
-  --lamad-accent-emphasis: #4f46e5;
-  --lamad-on-accent: #ffffff;
-}
-
-body[data-theme='dark']::before {
-  display: block;
-}
-
-body[data-theme='dark'] ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
-}
-
-body[data-theme='dark'] .card {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-body[data-theme='dark'] .card:hover {
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-}
-
-body[data-theme='dark'] .quote {
-  background: rgba(255, 255, 255, 0.03);
-  border-left-color: var(--secondary);
-}
-
-body[data-theme='dark'] .vision-item {
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.1), rgba(236, 72, 153, 0.1));
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-body[data-theme='dark'] .vision-item:hover {
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.2), rgba(236, 72, 153, 0.2));
-}
-
-body[data-theme='dark'] .cta {
-  background: linear-gradient(135deg, rgba(107, 70, 193, 0.2), rgba(236, 72, 153, 0.2));
-}
-
-body[data-theme='dark'] .cta-button {
-  box-shadow: 0 10px 30px rgba(107, 70, 193, 0.3);
-}
-
-body[data-theme='dark'] .cta-button:hover {
-  box-shadow: 0 15px 40px rgba(107, 70, 193, 0.4);
 }
 
 /* ============================================================================
@@ -869,7 +425,7 @@ body[data-theme='dark'] .cta-button:hover {
   width: 100vw !important;
   height: 100vh !important;
   z-index: 1000;
-  background: var(--lamad-bg-primary, #ffffff);
+  background: var(--el-ground);
   overflow: auto;
   transition: all 0.3s ease;
 }
@@ -877,15 +433,6 @@ body[data-theme='dark'] .cta-button:hover {
 /* Lock body scroll when focused view is active */
 body.focused-view-mode {
   overflow: hidden;
-}
-
-/* Hide app navigation elements in focused view */
-body.focused-view-mode .elohim-navigator,
-body.focused-view-mode .app-navigation,
-body.focused-view-mode .lamad-nav,
-body.focused-view-mode app-header,
-body.focused-view-mode .site-header {
-  display: none !important;
 }
 
 /* ============================================================================

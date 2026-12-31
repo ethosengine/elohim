@@ -213,25 +213,42 @@ describe('<elohim-graduated-feedback> — ua-prefs precondition gate', () => {
 });
 
 describe('<elohim-graduated-feedback> — theme-contrast gate', () => {
-  // tokens cells: no shipped binding for this element yet — system cells only
-  // (theme-authority spec §4.1). The blank-slate contract per scheme.
-  const CELLS: ThemeCell[] = ['system-light', 'system-dark'];
+  const CELLS: ThemeCell[] = ['system-light', 'system-dark', 'tokens-light', 'tokens-dark'];
 
   for (const cell of CELLS) {
-    it(`passes contrast in ${cell}`, async () => {
+    it(`every answer stays readable once chosen, in ${cell}`, async () => {
       const { el } = await themeFixture<ElohimGraduatedFeedback>(
         html`
-          <elohim-graduated-feedback></elohim-graduated-feedback>
+          <elohim-graduated-feedback context="proposal"></elohim-graduated-feedback>
         `,
         cell
       );
       await el.updateComplete;
-      // Select a position to reveal the selected button (hex bg + CanvasText),
-      // intensity slider label, and submit button — the text-bearing states.
-      el.shadowRoot?.querySelector<HTMLButtonElement>('[data-testid="position-useful"]')?.click();
-      await el.updateComplete;
-      assertThemeContrast(el);
+      const answers = el.shadowRoot!.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+      for (const answer of answers) {
+        // The words also bring the slider's label, the reasoning field and the send button.
+        answer.click();
+        await el.updateComplete;
+        assertThemeContrast(el);
+      }
       await axeScanStrict(el);
+    });
+
+    it(`every answer has its own shade in the community bar, in ${cell}`, async () => {
+      const { el } = await themeFixture<ElohimGraduatedFeedback>(
+        html`
+          <elohim-graduated-feedback
+            context="proposal"
+            .totalResponses=${5}
+            .distribution=${{ Block: 1, Disagree: 1, Abstain: 1, Agree: 1, 'Strongly Agree': 1 }}
+          ></elohim-graduated-feedback>
+        `,
+        cell
+      );
+      await el.updateComplete;
+      const bar = el.shadowRoot!.querySelector('[part="distribution-bar"]')!;
+      const shades = Array.from(bar.children).map(part => getComputedStyle(part).backgroundColor);
+      expect(new Set(shades).size, shades.join(' ')).to.equal(5);
     });
   }
 });

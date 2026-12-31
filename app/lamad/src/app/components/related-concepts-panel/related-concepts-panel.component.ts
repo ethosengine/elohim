@@ -10,6 +10,7 @@ import {
   ChangeDetectorRef,
   OnDestroy,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 87.5% (2026-02-24)
@@ -43,6 +44,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
 @Component({
   selector: 'app-related-concepts-panel',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, ConceptCardComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -56,7 +58,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
 
       @if (!isLoading && isEmpty) {
         <div class="empty-state">
-          <span class="empty-icon">🔗</span>
+          <span class="empty-icon"><elohim-icon name="link"></elohim-icon></span>
           <span>No related concepts found</span>
         </div>
       }
@@ -66,7 +68,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (result.prerequisites.length > 0) {
           <section class="relationship-section prerequisites">
             <h4 class="section-header">
-              <span class="section-icon">📚</span>
+              <span class="section-icon"><elohim-icon name="learning"></elohim-icon></span>
               Prerequisites
               <span class="section-count">({{ result.prerequisites.length }})</span>
             </h4>
@@ -89,7 +91,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (showHierarchy && result.parents.length > 0) {
           <section class="relationship-section parents">
             <h4 class="section-header">
-              <span class="section-icon">⬆️</span>
+              <span class="section-icon"><elohim-icon name="arrow_upward"></elohim-icon></span>
               Part Of
               <span class="section-count">({{ result.parents.length }})</span>
             </h4>
@@ -112,7 +114,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (result.related.length > 0) {
           <section class="relationship-section related">
             <h4 class="section-header">
-              <span class="section-icon">🔗</span>
+              <span class="section-icon"><elohim-icon name="link"></elohim-icon></span>
               Related Topics
               <span class="section-count">({{ result.related.length }})</span>
             </h4>
@@ -135,7 +137,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (result.extensions.length > 0) {
           <section class="relationship-section extensions">
             <h4 class="section-header">
-              <span class="section-icon">🚀</span>
+              <span class="section-icon"><elohim-icon name="rocket_launch"></elohim-icon></span>
               Go Deeper
               <span class="section-count">({{ result.extensions.length }})</span>
             </h4>
@@ -158,7 +160,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (showHierarchy && result.children.length > 0) {
           <section class="relationship-section children">
             <h4 class="section-header">
-              <span class="section-icon">⬇️</span>
+              <span class="section-icon"><elohim-icon name="arrow_downward"></elohim-icon></span>
               Contains
               <span class="section-count">({{ result.children.length }})</span>
             </h4>
@@ -181,7 +183,7 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         @if (result.discovered.length > 0) {
           <section class="relationship-section discovered">
             <h4 class="section-header">
-              <span class="section-icon">✨</span>
+              <span class="section-icon"><elohim-icon name="auto_awesome"></elohim-icon></span>
               Discovered — you might also explore
               <span class="section-count">({{ result.discovered.length }})</span>
             </h4>
@@ -221,15 +223,15 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         justify-content: center;
         gap: 0.5rem;
         padding: 2rem 1rem;
-        color: var(--text-secondary, #5f6368);
+        color: var(--el-text);
         text-align: center;
       }
 
       .loading-spinner {
         width: 1.5rem;
         height: 1.5rem;
-        border: 2px solid var(--border-color, #e9ecef);
-        border-top-color: var(--primary, #4285f4);
+        border: 2px solid var(--el-border);
+        border-top-color: var(--el-action);
         border-radius: 50%;
         animation: spin 0.8s linear infinite;
       }
@@ -259,10 +261,8 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
         padding: 0.25rem 0;
         font-size: 0.8125rem;
         font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-        color: var(--text-secondary, #5f6368);
-        border-bottom: 1px solid var(--border-color, #e9ecef);
+        color: var(--el-text);
+        border-bottom: 1px solid var(--el-border);
       }
 
       .section-icon {
@@ -282,32 +282,32 @@ import { ConceptCardComponent } from '../concept-card/concept-card.component';
 
       /* Section-specific styling */
       .prerequisites .section-header {
-        color: var(--warning-text, #b06000);
+        color: var(--el-caution);
       }
 
       .extensions .section-header {
-        color: var(--success-text, #137333);
+        color: var(--el-success);
       }
 
       .related .section-header {
-        color: var(--info-text, #174ea6);
+        color: var(--el-info);
       }
 
       .parents .section-header,
       .children .section-header {
-        color: var(--text-secondary, #5f6368);
+        color: var(--el-text);
       }
 
       /* Discovered (computed) — visually muted/exploratory, distinct from authored */
       .discovered .section-header {
-        color: var(--lamad-text-tertiary, #80868b);
+        color: var(--el-text-muted);
         font-style: italic;
         border-bottom-style: dashed;
       }
 
       .discovered .discovered-card-wrapper {
         position: relative;
-        border-left: 2px dashed var(--border-color, #e9ecef);
+        border-left: 2px dashed var(--el-border);
         padding-left: 0.5rem;
         opacity: 0.92;
       }

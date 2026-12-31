@@ -7,8 +7,10 @@ import {
   effect,
   inject,
   signal,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
+import { reachIcon, type IconName } from 'elohim-core/icons';
 import { Observable } from 'rxjs';
 
 import {
@@ -16,14 +18,6 @@ import {
   type ReachTier,
   type MutationContext,
 } from '../../services/gate-interaction.service';
-
-const REACH_ICONS: Record<ReachTier, string> = {
-  private: '\u{1F512}',
-  close: '\u{1F464}',
-  community: '\u{1F465}',
-  network: '\u{1F310}',
-  constitutional: '\u2696\uFE0F',
-};
 
 const REACH_LABELS: Record<ReachTier, string> = {
   private: 'Private',
@@ -36,6 +30,7 @@ const REACH_LABELS: Record<ReachTier, string> = {
 @Component({
   selector: 'app-gate-artifact-card',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   providers: [GateInteractionService],
   template: `
@@ -73,7 +68,8 @@ const REACH_LABELS: Record<ReachTier, string> = {
           </div>
           <div class="affirm-bar">
             <span class="reach-badge" [title]="reachLabel()" data-testid="reach-badge">
-              {{ reachIcon() }} {{ reachLabel() }}
+              <elohim-icon [attr.name]="reachIcon()"></elohim-icon>
+              {{ reachLabel() }}
             </span>
             <button class="btn-affirm" (click)="onAffirm()" data-testid="artifact-affirm">
               Affirm &amp; Post
@@ -125,7 +121,8 @@ const REACH_LABELS: Record<ReachTier, string> = {
             {{ interaction.draftText() }}
           </div>
           <span class="reach-badge posted-badge" data-testid="reach-badge">
-            {{ reachIcon() }} {{ reachLabel() }}
+            <elohim-icon [attr.name]="reachIcon()"></elohim-icon>
+            {{ reachLabel() }}
           </span>
         }
       }
@@ -247,7 +244,7 @@ const REACH_LABELS: Record<ReachTier, string> = {
       .btn-submit {
         align-self: flex-end;
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .btn-submit:hover:not(:disabled) {
@@ -262,7 +259,7 @@ const REACH_LABELS: Record<ReachTier, string> = {
 
       .btn-affirm {
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .btn-affirm:hover {
@@ -272,7 +269,7 @@ const REACH_LABELS: Record<ReachTier, string> = {
       .btn-resubmit {
         align-self: flex-end;
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .btn-resubmit:hover:not(:disabled) {
@@ -351,8 +348,8 @@ export class GateArtifactCardComponent {
     });
   }
 
-  reachIcon(): string {
-    return REACH_ICONS[this.interaction.reachTier()];
+  reachIcon(): IconName | undefined {
+    return reachIcon(this.interaction.reachTier());
   }
 
   reachLabel(): string {

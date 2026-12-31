@@ -4,35 +4,28 @@
  * Proves the element works as a blank-slate primitive: no brand tokens bound,
  * CSS system colors as defaults, override surface honest.
  *
- * <elohim-navigator> is the protocol's application navigation bar.
- * Includes: context switcher, search (optional), profile tray, banners.
- * All navigation is callback/event-driven — no direct routing.
+ * <elohim-navigator> is the one top bar. Every place in the app wears it.
+ * The host says which places exist and who is signed in; the bar asks for
+ * everything else by event.
  */
 
 import type { Meta, StoryObj } from '@storybook/web-components';
 import { html } from 'lit';
 
 import 'elohim-core/register';
-import type { ElohimContextAppConfig, ElohimNavigatorBannerItem } from 'elohim-core';
+import {
+  ELOHIM_IDENTITY_ROUTES,
+  ELOHIM_PLACES,
+  type ElohimNavigatorBannerItem,
+} from 'elohim-core';
 
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
-/** Host-supplied context apps (§12.3: routing lives in the host, not the primitive). */
-const CONTEXT_APPS: ElohimContextAppConfig[] = [
-  { id: 'lamad', name: 'Lamad', icon: '📚', route: '/lamad', tagline: 'Learning & Content', available: true },
-  { id: 'community', name: 'Qahal', icon: '👥', route: '/community', tagline: 'Community & Governance', available: true },
-  { id: 'shefa', name: 'Shefa', icon: '✨', route: '/shefa', tagline: 'Economics of Flourishing', available: true },
-  { id: 'avodah', name: 'Avodah', icon: '🔨', route: '/avodah', tagline: 'Work & Stewardship', available: true },
-  { id: 'map', name: 'Map', icon: '🌍', route: '/map', tagline: 'Living Places', available: true },
-];
-
-const IDENTITY_ROUTES = {
-  profile: '/identity/profile',
-  login: '/identity/login',
-  register: '/identity/register',
-};
+/** The shared lists every host passes; the element itself holds no address. */
+const CONTEXT_APPS = [...ELOHIM_PLACES];
+const IDENTITY_ROUTES = ELOHIM_IDENTITY_ROUTES;
 
 const INFO_BANNER: ElohimNavigatorBannerItem = {
   id: 'system-notice-1',
@@ -56,21 +49,22 @@ const meta: Meta = {
     docs: {
       description: {
         component: `
-\`<elohim-navigator>\` — the protocol's application navigation bar.
+\`<elohim-navigator>\` is the one top bar. It is a single row at every width.
 
-Includes:
-- Context switcher (dropdown) — entries are **host-supplied** via \`.contextApps\` (§12.3: no routing baked into the primitive). Empty → switcher hidden.
-- Identity tray routes — **host-supplied** via \`.identityRoutes\`. Absent entries render no tray item.
-- Optional search input (\`show-search\`)
-- Profile tray (authenticated or sign-in)
-- Banner notices at top
+In order: the home mark, the name of this place (press it for the other places),
+search where a place has it, a status when something needs saying, then one control
+for the person. Theme, language, account and sign-out are in that person's menu.
 
-All navigation dispatches \`navigate\`, search dispatches \`search\`,
-logout dispatches \`logout\`, banner dismiss dispatches \`banner-dismiss\`.
-All support equivalent callback props.
+- Places come from the host as \`.contextApps\`; \`placesFrom(here)\` is the shared list, with the place you are in always on it. With none, the name is plain text.
+- Identity pages come from the host as \`.identityRoutes\`; \`ELOHIM_IDENTITY_ROUTES\` is the shared set. A route left out has no item.
+- \`context-label\` names a page that is in none of the places, such as "Account".
+- \`skip-to\` is the id of the main region; the bar then starts with a skip link.
+- Slots: \`status\` in the row, \`identity\` at the foot of the person's menu.
+
+Destinations are real links. Each fires a cancelable \`navigate\`; a host with its own
+router cancels it and routes. \`search\`, \`logout\` and \`banner-dismiss\` ask the host to act.
 
 **Override surface:** \`--elohim-nav-*\`.
-**Parts:** \`nav-bar\`, \`context-switcher-btn\`, \`context-tray\`, \`search-input\`, \`profile-bubble\`, \`profile-tray\`, \`banner\`.
         `.trim(),
       },
     },
@@ -94,7 +88,6 @@ export const Authenticated: Story = {
       .isAuthenticated=${true}
       display-name="Alice"
       identifier="alice.pilot"
-      identity-mode="hosted"
     ></elohim-navigator>
   `,
 };
@@ -111,7 +104,7 @@ export const Unauthenticated: Story = {
   `,
   parameters: {
     docs: {
-      description: { story: 'No session — profile bubble shows sign-in options when opened.' },
+      description: { story: 'Nobody signed in: one "Sign in", and a person icon whose menu still holds theme and language.' },
     },
   },
 };
@@ -262,6 +255,7 @@ export const RTLCanary: Story = {
     <elohim-navigator
       context="lamad"
       .contextApps=${CONTEXT_APPS}
+      .identityRoutes=${IDENTITY_ROUTES}
       .isAuthenticated=${true}
       display-name="עלי"
     ></elohim-navigator>

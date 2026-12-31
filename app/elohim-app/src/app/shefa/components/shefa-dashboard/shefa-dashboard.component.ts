@@ -14,7 +14,7 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, Input, inject } from '@angular/core';
+import { Component, OnInit, OnDestroy, Input, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 37.7% (2026-02-24)
 
@@ -66,6 +66,7 @@ const DEFAULT_CONFIG: DashboardConfig = {
 @Component({
   selector: 'app-shefa-dashboard',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './shefa-dashboard.component.html',
   styleUrls: ['./shefa-dashboard.component.scss'],

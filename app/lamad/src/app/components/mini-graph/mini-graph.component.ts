@@ -13,6 +13,7 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 43.4% (2026-02-24)
@@ -74,6 +75,7 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
 @Component({
   selector: 'app-mini-graph',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -105,7 +107,7 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
         title="Explore in full graph"
         aria-label="Open full graph explorer"
       >
-        ⤢
+        <elohim-icon name="open_in_full"></elohim-icon>
       </button>
     </div>
   `,
@@ -114,8 +116,8 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
       .mini-graph-container {
         position: relative;
         width: 100%;
-        background: var(--surface-secondary, #f8f9fa);
-        border-radius: var(--radius-md, 8px);
+        background: var(--el-surface-2);
+        border-radius: var(--el-radius-md);
         overflow: hidden;
       }
 
@@ -131,14 +133,14 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: var(--surface-secondary, #f8f9fa);
+        background: var(--el-surface-2);
       }
 
       .loading-spinner {
         width: 1.5rem;
         height: 1.5rem;
-        border: 2px solid var(--border-color, #e9ecef);
-        border-top-color: var(--primary, #4285f4);
+        border: 2px solid var(--el-border);
+        border-top-color: var(--el-action);
         border-radius: 50%;
         animation: spin 0.8s linear infinite;
       }
@@ -150,17 +152,17 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
       }
 
       .empty-state {
-        color: var(--text-tertiary, #80868b);
+        color: var(--el-text-muted);
         font-size: 0.875rem;
       }
 
       .node-tooltip {
         position: absolute;
         padding: 0.375rem 0.625rem;
-        background: var(--surface-elevated, #fff);
-        border: 1px solid var(--border-color, #e9ecef);
-        border-radius: var(--radius-sm, 4px);
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
+        border-radius: var(--el-radius-sm);
+        box-shadow: var(--el-shadow-soft);
         pointer-events: none;
         z-index: 10;
         display: flex;
@@ -173,7 +175,7 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
       .tooltip-title {
         font-weight: 500;
         font-size: 0.8125rem;
-        color: var(--text-primary, #202124);
+        color: var(--el-text-strong);
         white-space: nowrap;
         max-width: 150px;
         overflow: hidden;
@@ -182,8 +184,7 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
 
       .tooltip-type {
         font-size: 0.6875rem;
-        color: var(--text-tertiary, #80868b);
-        text-transform: uppercase;
+        color: var(--el-text-muted);
       }
 
       .expand-button {
@@ -195,19 +196,19 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
         display: flex;
         align-items: center;
         justify-content: center;
-        background: var(--surface-elevated, #fff);
-        border: 1px solid var(--border-color, #e9ecef);
-        border-radius: var(--radius-sm, 4px);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
+        border-radius: var(--el-radius-sm);
         cursor: pointer;
         font-size: 1rem;
-        color: var(--text-secondary, #5f6368);
+        color: var(--el-text);
         transition: all 0.15s ease;
       }
 
       .expand-button:hover {
-        background: var(--primary, #4285f4);
-        color: white;
-        border-color: var(--primary, #4285f4);
+        background: var(--el-action-hover);
+        color: var(--el-on-action);
+        border-color: var(--el-action);
       }
 
       /* SVG Styles (applied via D3) */
@@ -225,43 +226,43 @@ interface D3Link extends d3.SimulationLinkDatum<D3Node> {
       }
 
       :host ::ng-deep .node-circle.focus {
-        fill: var(--primary, #4285f4);
-        stroke: var(--primary-dark, #1967d2);
+        fill: var(--el-action);
+        stroke: var(--el-action-hover);
         stroke-width: 3px;
       }
 
       :host ::ng-deep .node-circle.neighbor {
-        fill: var(--accent, #fbbc04);
-        stroke: var(--accent-dark, #e37400);
+        fill: var(--el-surface-3);
+        stroke: var(--el-action);
       }
 
       :host ::ng-deep .edge-line {
-        stroke: var(--border-color, #dadce0);
+        stroke: var(--el-border-strong);
         stroke-width: 1.5px;
         fill: none;
       }
 
       :host ::ng-deep .edge-line.prerequisite {
-        stroke: var(--warning, #ea8600);
+        stroke: var(--el-caution);
         stroke-dasharray: 4, 2;
       }
 
       :host ::ng-deep .edge-line.extension {
-        stroke: var(--success, #34a853);
+        stroke: var(--el-success);
       }
 
       :host ::ng-deep .edge-line.related {
-        stroke: var(--info, #4285f4);
+        stroke: var(--el-info);
         stroke-dasharray: 2, 2;
       }
 
       :host ::ng-deep .edge-line.contains {
-        stroke: var(--text-tertiary, #80868b);
+        stroke: var(--el-text-muted);
       }
 
       :host ::ng-deep .node-label {
         font-size: 10px;
-        fill: var(--text-primary, #202124);
+        fill: var(--el-text-strong);
         text-anchor: middle;
         pointer-events: none;
         user-select: none;

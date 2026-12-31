@@ -261,7 +261,7 @@ describe('Epic Domain Discovery Instrument', () => {
 
     const primary = findPrimaryEpicDomain(scores);
 
-    expect(primary?.icon).toBe('💝');
+    expect(primary?.icon).toBe('care');
   });
 
   it('should include color in primary domain result', () => {

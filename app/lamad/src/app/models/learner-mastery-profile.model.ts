@@ -35,7 +35,7 @@ export interface LearnerLevelDefinition {
   /** Minimum XP to reach this level */
   xpThreshold: number;
 
-  /** Display color (hex) */
+  /** Palette token behind the level badge; the words on it are --el-on-action */
   color: string;
 }
 
@@ -44,14 +44,14 @@ export interface LearnerLevelDefinition {
  * XP thresholds follow a curve rewarding sustained engagement.
  */
 export const LEARNER_LEVELS: LearnerLevelDefinition[] = [
-  { level: 1, label: 'Newcomer', icon: 'child_care', xpThreshold: 0, color: '#9e9e9e' },
-  { level: 2, label: 'Explorer', icon: 'explore', xpThreshold: 100, color: '#ff9800' },
-  { level: 3, label: 'Student', icon: 'school', xpThreshold: 500, color: '#ffc107' },
-  { level: 4, label: 'Apprentice', icon: 'handyman', xpThreshold: 1500, color: '#4caf50' },
-  { level: 5, label: 'Practitioner', icon: 'psychology', xpThreshold: 4000, color: '#03a9f4' },
-  { level: 6, label: 'Scholar', icon: 'menu_book', xpThreshold: 8000, color: '#2196f3' },
-  { level: 7, label: 'Sage', icon: 'self_improvement', xpThreshold: 15000, color: '#9c27b0' },
-  { level: 8, label: 'Creator', icon: 'auto_awesome', xpThreshold: 30000, color: '#e91e63' },
+  { level: 1, label: 'Newcomer', icon: 'child_care', xpThreshold: 0, color: 'var(--el-info)' },
+  { level: 2, label: 'Explorer', icon: 'explore', xpThreshold: 100, color: 'var(--el-info)' },
+  { level: 3, label: 'Student', icon: 'school', xpThreshold: 500, color: 'var(--el-success)' },
+  { level: 4, label: 'Apprentice', icon: 'handyman', xpThreshold: 1500, color: 'var(--el-success)' },
+  { level: 5, label: 'Practitioner', icon: 'psychology', xpThreshold: 4000, color: 'var(--el-caution)' },
+  { level: 6, label: 'Scholar', icon: 'menu_book', xpThreshold: 8000, color: 'var(--el-caution)' },
+  { level: 7, label: 'Sage', icon: 'self_improvement', xpThreshold: 15000, color: 'var(--el-rest)' },
+  { level: 8, label: 'Creator', icon: 'auto_awesome', xpThreshold: 30000, color: 'var(--el-action)' },
 ];
 
 /**

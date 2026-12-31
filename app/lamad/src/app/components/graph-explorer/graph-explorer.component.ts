@@ -9,6 +9,7 @@ import {
   ElementRef,
   ViewChild,
   AfterViewInit,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 
@@ -65,6 +66,7 @@ const EDGE_TYPE_NEXT: ClusterEdge['type'] = 'NEXT';
 @Component({
   selector: 'app-graph-explorer',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './graph-explorer.component.html',
   styleUrls: ['./graph-explorer.component.css'],
@@ -241,9 +243,9 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('cy', '50%')
       .attr('r', '50%');
 
-    gradient.append('stop').attr('offset', '0%').attr('stop-color', 'rgba(99, 102, 241, 0.3)');
+    gradient.append('stop').attr('offset', '0%').attr('stop-color', 'var(--el-action-soft)');
 
-    gradient.append('stop').attr('offset', '100%').attr('stop-color', 'rgba(99, 102, 241, 0.1)');
+    gradient.append('stop').attr('offset', '100%').attr('stop-color', 'var(--el-surface)');
 
     // Arrow marker for progression edges
     defs
@@ -258,7 +260,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('class', 'arrow-marker')
       .append('path')
       .attr('d', 'M0,-5L10,0L0,5')
-      .attr('fill', '#6366f1');
+      .attr('fill', 'var(--el-action)');
   }
 
   /**
@@ -544,6 +546,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .append('circle')
       .attr('r', d => this.getNodeRadius(d))
       .attr('fill', d => this.getClusterFill(d))
+      .attr('fill-opacity', 0.45) // the learning path stays visible where it runs under a chapter
       .attr('stroke', d => this.getClusterStroke(d))
       .attr('stroke-width', 2)
       .attr('stroke-dasharray', d => (d.isExpanded ? '5,3' : 'none'))
@@ -565,7 +568,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('class', 'progress-arc')
       .attr('d', d => this.createProgressArc(d))
       .attr('fill', 'none')
-      .attr('stroke', '#22c55e')
+      .attr('stroke', 'var(--el-success)')
       .attr('stroke-width', 4)
       .attr('opacity', 0.8);
 
@@ -576,8 +579,8 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('r', 14)
       .attr('cx', d => this.getNodeRadius(d) - 8)
       .attr('cy', d => -this.getNodeRadius(d) + 8)
-      .attr('fill', '#3b82f6')
-      .attr('stroke', '#fff')
+      .attr('fill', 'var(--el-action)')
+      .attr('stroke', 'var(--el-ground)')
       .attr('stroke-width', 2);
 
     node
@@ -586,7 +589,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('x', d => this.getNodeRadius(d) - 8)
       .attr('y', d => -this.getNodeRadius(d) + 13)
       .attr('text-anchor', 'middle')
-      .attr('fill', '#fff')
+      .attr('fill', 'var(--el-on-action)')
       .attr('font-size', '11px')
       .attr('font-weight', 'bold')
       .text(d => d.totalConceptCount);
@@ -599,7 +602,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .attr('x', 0)
       .attr('y', 5)
       .attr('text-anchor', 'middle')
-      .attr('fill', '#e0e6ed')
+      .attr('fill', 'var(--el-text-strong)')
       .attr('font-size', '18px')
       .attr('font-weight', 'bold')
       .text(d => (this.hierarchicalGraph.isExpanded(d.id) ? '−' : '+'));
@@ -609,7 +612,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .append('text')
       .attr('dy', d => this.getNodeRadius(d) + 18)
       .attr('text-anchor', 'middle')
-      .attr('fill', '#e0e6ed')
+      .attr('fill', 'var(--el-text-strong)')
       .attr('font-size', d => (d.isCluster ? '13px' : '11px'))
       .attr('font-weight', d => (d.isCluster ? '600' : '500'))
       .text(d => this.truncateTitle(d.title, d.isCluster ? 25 : 18));
@@ -620,7 +623,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
       .append('text')
       .attr('dy', d => -this.getNodeRadius(d) - 8)
       .attr('text-anchor', 'middle')
-      .attr('fill', '#94a3b8')
+      .attr('fill', 'var(--el-text-muted)')
       .attr('font-size', '10px')
       .attr('text-transform', 'uppercase')
       .attr('letter-spacing', '0.05em')
@@ -702,7 +705,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
    */
   private getClusterFill(node: ClusterNode): string {
     const config = CLUSTER_LEVEL_CONFIG[node.clusterLevel];
-    return config?.color || 'rgba(99, 102, 241, 0.2)';
+    return config?.color || 'var(--el-action-soft)';
   }
 
   /**
@@ -710,7 +713,7 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
    */
   private getClusterStroke(node: ClusterNode): string {
     const config = CLUSTER_LEVEL_CONFIG[node.clusterLevel];
-    return config?.strokeColor || '#6366f1';
+    return config?.strokeColor || 'var(--el-action)';
   }
 
   /**
@@ -719,17 +722,17 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
   private getNodeColor(node: ClusterNode): string {
     switch (node.state) {
       case STATE_PROFICIENT:
-        return '#fbbf24';
+        return 'var(--el-success)';
       case STATE_IN_PROGRESS:
-        return '#facc15';
+        return 'var(--el-accent)';
       case STATE_RECOMMENDED:
-        return '#22c55e';
+        return 'var(--el-action-soft)';
       case 'review':
-        return '#f97316';
+        return 'var(--el-error-soft)';
       case 'locked':
-        return '#475569';
+        return 'var(--el-surface-2)';
       default:
-        return '#64748b';
+        return 'var(--el-surface-3)';
     }
   }
 
@@ -739,17 +742,17 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
   private getNodeStroke(node: ClusterNode): string {
     switch (node.state) {
       case STATE_PROFICIENT:
-        return '#3b82f6';
+        return 'var(--el-success)';
       case STATE_IN_PROGRESS:
-        return '#3b82f6';
+        return 'var(--el-caution)';
       case STATE_RECOMMENDED:
-        return '#22c55e';
+        return 'var(--el-action)';
       case 'review':
-        return '#f97316';
+        return 'var(--el-warm)';
       case 'locked':
-        return '#64748b';
+        return 'var(--el-border-control)';
       default:
-        return '#94a3b8';
+        return 'var(--el-border-control)';
     }
   }
 
@@ -759,15 +762,15 @@ export class GraphExplorerComponent implements OnInit, OnDestroy, AfterViewInit 
   private getEdgeColor(edge: ClusterEdge): string {
     switch (edge.type) {
       case EDGE_TYPE_NEXT:
-        return '#6366f1'; // Indigo for progression
+        return 'var(--el-action)';
       case 'CONTAINS':
-        return '#22c55e';
+        return 'var(--el-info)';
       case 'PREREQ':
-        return '#3b82f6';
+        return 'var(--el-caution)';
       case 'RELATED':
-        return '#8b5cf6';
+        return 'var(--el-rest)';
       default:
-        return edge.isAggregated ? '#6366f1' : '#475569';
+        return edge.isAggregated ? 'var(--el-action)' : 'var(--el-border-control)';
     }
   }
 

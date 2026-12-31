@@ -7,6 +7,7 @@ import {
   computed,
   Inject,
   ChangeDetectionStrategy,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
@@ -56,6 +57,7 @@ import type { LearnerMasteryProfile } from '../../models/learner-mastery-profile
 @Component({
   selector: 'app-profile-page',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './profile-page.component.html',
   // OnPush-unsafe: ngOnInit subscribe mutation — see backlog-onpush-eager-debt-inventory
@@ -343,7 +345,7 @@ export class ProfilePageComponent implements OnInit, OnDestroy {
       case 'explore':
         return 'explore';
       default:
-        return 'lens';
+        return 'circle';
     }
   }
 
@@ -399,7 +401,7 @@ export class ProfilePageComponent implements OnInit, OnDestroy {
       return_visit: 'replay',
       first_exploration: 'explore',
     };
-    return icons[type] ?? 'lens';
+    return icons[type] ?? 'circle';
   }
 
   getTimelineEventColor(significance: string): string {

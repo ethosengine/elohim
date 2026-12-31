@@ -1,0 +1,49 @@
+/* graphos tokens: faces and element defaults
+ *
+ * Four self-hosted faces, and what plain HTML looks like before a component says otherwise.
+ * Every selector sits in :where(), so it weighs nothing and any component rule wins.
+ * Interface is DM Sans, headings Fraunces, code JetBrains Mono. Prose that a person sits
+ * down to read opts into Source Serif with `font-family: var(--el-font-body)`.
+ */
+
+@import '@fontsource-variable/fraunces/full.css';
+@import '@fontsource-variable/fraunces/full-italic.css';
+@import '@fontsource-variable/source-serif-4/opsz.css';
+@import '@fontsource-variable/source-serif-4/opsz-italic.css';
+@import '@fontsource-variable/dm-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+:where(body) {
+  font-family: var(--el-font-ui);
+  line-height: var(--el-leading-body);
+  color: var(--el-text);
+  background-color: var(--el-ground);
+}
+
+:where(h1, h2, h3, h4) {
+  font-family: var(--el-font-display);
+  font-weight: 600;
+  line-height: var(--el-leading-heading);
+  color: var(--el-text-strong);
+}
+
+:where(button, input, select, textarea) {
+  font-family: inherit;
+}
+
+/* A button with no colour of its own reads as the words around it, not the browser's black. */
+:where(button:enabled) {
+  color: inherit;
+}
+
+:where(code, pre, kbd, samp) {
+  font-family: var(--el-font-mono);
+}
+
+:where(a) {
+  color: var(--el-link);
+}
+
+:where(a:hover) {
+  color: var(--el-link-hover);
+}

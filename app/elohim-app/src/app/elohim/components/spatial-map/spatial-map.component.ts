@@ -9,6 +9,7 @@ import {
   signal,
   computed,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import * as maplibregl from 'maplibre-gl';
@@ -65,6 +66,7 @@ const HAZARD_MARKERS = 'hazard-markers';
 @Component({
   selector: 'app-spatial-map',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="map-wrapper">
@@ -89,7 +91,7 @@ const HAZARD_MARKERS = 'hazard-markers';
             aria-label="Close place panel"
             (click)="selectedPlace.set(null)"
           >
-            &times;
+            <elohim-icon name="close"></elohim-icon>
           </button>
           <h3>{{ selectedPlace()!.name }}</h3>
           <div class="badges">

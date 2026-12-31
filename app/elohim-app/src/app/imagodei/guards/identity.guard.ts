@@ -15,49 +15,31 @@ import { Router, type CanActivateFn, type UrlTree } from '@angular/router';
 
 // @coverage: 100.0% (2026-02-24)
 
-import { isNetworkMode } from '../models/identity.model';
 import { AuthService } from '../services/auth.service';
 import { IdentityService } from '../services/identity.service';
 import { SessionHumanService } from '../services/session-human.service';
 
+import { isSignedIn } from './signed-in';
+
 /** Login route for unauthenticated users */
 const LOGIN_ROUTE = '/identity/login';
 
-/** Max time to wait for identity state to settle after auth (ms) */
-const IDENTITY_SETTLE_TIMEOUT = 5000;
+/** Where someone who is signed in reads what is open to them and how to ask for more. */
+const CAPABILITIES_ROUTE = '/identity/stewardship/capabilities';
 
 /**
  * Guard that requires network authentication.
  *
- * Redirects to /login if not authenticated via network.
- * Passes return URL as query parameter for post-auth redirect.
- *
- * Handles the race between AuthService (updated immediately on login)
- * and IdentityService (async transition to hosted/steward mode).
- * When AuthService reports authenticated but IdentityService hasn't
- * settled yet, waits briefly for the identity state to transition.
+ * Someone signed out goes to sign in, carrying the page they asked for.
+ * Someone signed in passes at once: see {@link isSignedIn}.
  */
-export const identityGuard: CanActivateFn = async (route, state): Promise<boolean | UrlTree> => {
-  const identityService = inject(IdentityService);
-  const authService = inject(AuthService);
-  const router = inject(Router);
-
-  // Fast path: identity already in network mode
-  const mode = identityService.mode();
-  if (isNetworkMode(mode) && identityService.isAuthenticated()) {
+// eslint-disable-next-line sonarjs/function-return-type -- Angular guard specification requires boolean | UrlTree
+export const identityGuard: CanActivateFn = (_route, state): boolean | UrlTree => {
+  if (isSignedIn(inject(AuthService), inject(IdentityService))) {
     return true;
   }
 
-  // Auth is valid but identity hasn't transitioned yet — wait for it to settle
-  if (authService.isAuthenticated()) {
-    const settled = await identityService.waitForAuthenticatedState(IDENTITY_SETTLE_TIMEOUT);
-    if (settled) {
-      return true;
-    }
-  }
-
-  // Redirect to login with return URL
-  return router.createUrlTree([LOGIN_ROUTE], {
+  return inject(Router).createUrlTree([LOGIN_ROUTE], {
     queryParams: { returnUrl: state.url },
   });
 };
@@ -69,14 +51,14 @@ export const identityGuard: CanActivateFn = async (route, state): Promise<boolea
  * for authenticated users.
  */
 // eslint-disable-next-line sonarjs/function-return-type -- Angular guard specification requires boolean | UrlTree
-export const sessionOrAuthGuard: CanActivateFn = (): boolean | UrlTree => {
+export const sessionOrAuthGuard: CanActivateFn = (_route, state): boolean | UrlTree => {
   const identityService = inject(IdentityService);
+  const authService = inject(AuthService);
   const sessionHumanService = inject(SessionHumanService);
   const router = inject(Router);
 
   // Allow if authenticated via network (hosted or steward)
-  const mode = identityService.mode();
-  if (isNetworkMode(mode) && identityService.isAuthenticated()) {
+  if (isSignedIn(authService, identityService)) {
     return true;
   }
 
@@ -86,7 +68,9 @@ export const sessionOrAuthGuard: CanActivateFn = (): boolean | UrlTree => {
   }
 
   // Neither - redirect to login
-  return router.createUrlTree([LOGIN_ROUTE]);
+  return router.createUrlTree([LOGIN_ROUTE], {
+    queryParams: { returnUrl: state.url },
+  });
 };
 
 /**
@@ -103,11 +87,11 @@ export function attestationGuard(requiredAttestation: string): CanActivateFn {
   // eslint-disable-next-line sonarjs/function-return-type -- Angular guard specification requires boolean | UrlTree
   return (route, state): boolean | UrlTree => {
     const identityService = inject(IdentityService);
+    const authService = inject(AuthService);
     const router = inject(Router);
 
     // Must be network authenticated (hosted or steward)
-    const mode = identityService.mode();
-    if (!isNetworkMode(mode) || !identityService.isAuthenticated()) {
+    if (!isSignedIn(authService, identityService)) {
       return router.createUrlTree([LOGIN_ROUTE], {
         queryParams: { returnUrl: state.url },
       });
@@ -119,8 +103,8 @@ export function attestationGuard(requiredAttestation: string): CanActivateFn {
       return true;
     }
 
-    // Missing attestation - redirect to access denied
-    return router.createUrlTree(['/access-denied'], {
+    // Missing attestation - show what is open to them, never a page that is not there
+    return router.createUrlTree([CAPABILITIES_ROUTE], {
       queryParams: {
         required: requiredAttestation,
         returnUrl: state.url,

@@ -1,5 +1,6 @@
 import { elementUpdated, expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
+import { iconGlyph } from 'elohim-core/icons';
 import {
   clearMediaQueries,
   measureLuminanceChanges,
@@ -222,14 +223,11 @@ describe('<elohim-qahal-memory-safety> — reassurance states', () => {
     const notSeenEl = await fixture<ElohimQahalMemorySafety>(html`
       <elohim-qahal-memory-safety .feltStatus=${NOT_YET_SEEN}></elohim-qahal-memory-safety>
     `);
-    const protectedIndicator = protectedEl
-      .shadowRoot!.querySelector('.status-badge [aria-hidden]')!
-      .textContent!.trim();
-    const notSeenIndicator = notSeenEl
-      .shadowRoot!.querySelector('.status-badge [aria-hidden]')!
-      .textContent!.trim();
+    const drawing = (el: ElohimQahalMemorySafety) =>
+      iconGlyph(el.shadowRoot!.querySelector('.status-badge elohim-icon')?.getAttribute('name'));
     // Honesty discipline: must be visually distinct from protected
-    expect(notSeenIndicator).to.not.equal(protectedIndicator);
+    expect(drawing(protectedEl)).to.be.a('string');
+    expect(drawing(notSeenEl)).to.be.a('string').and.not.equal(drawing(protectedEl));
   });
 
   it('"not-yet-seen" badge uses a dashed border (CSS pattern check)', () => {

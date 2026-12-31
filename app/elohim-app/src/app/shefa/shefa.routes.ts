@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 
+import { pageTitle } from '@app/elohim/utils/page-title';
 import { identityGuard } from '@app/imagodei/guards/identity.guard';
 
 /**
@@ -31,14 +32,12 @@ export const SHEFA_ROUTES: Routes = [
         path: '',
         loadComponent: async () =>
           import('./components/shefa-home/shefa-home.component').then(m => m.ShefaHomeComponent),
-        data: {
-          title: 'Shefa - Economics of Human Flourishing',
+        ...pageTitle('Shefa', {
           seo: {
-            title: 'Shefa Economy',
             description:
               'Economic coordination layer implementing ValueFlows patterns for multi-dimensional value tracking.',
           },
-        },
+        }),
       },
       {
         path: 'accounts',
@@ -46,8 +45,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Accounts',
+        ...pageTitle('Shefa: Accounts', {
           placeholder: {
             title: 'Accounts',
             description:
@@ -59,7 +57,7 @@ export const SHEFA_ROUTES: Routes = [
               'Account categorization',
             ],
           },
-        },
+        }),
       },
       {
         path: 'transactions',
@@ -67,8 +65,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Transactions',
+        ...pageTitle('Shefa: Transactions', {
           placeholder: {
             title: 'Transactions',
             description:
@@ -80,7 +77,7 @@ export const SHEFA_ROUTES: Routes = [
               'Export and reporting',
             ],
           },
-        },
+        }),
       },
       {
         path: 'devices',
@@ -88,22 +85,18 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/device-stewardship/device-stewardship.component').then(
             m => m.DeviceStewardshipComponent
           ),
-        data: {
-          title: 'Shefa - Your Stewardship',
-        },
+        ...pageTitle('Shefa: Your stewardship'),
       },
       {
         path: 'cluster',
         loadComponent: async () =>
           import('./pages/my-cluster/my-cluster.component').then(m => m.MyClusterComponent),
-        data: {
-          title: 'Your devices',
+        ...pageTitle('Shefa: Your devices', {
           seo: {
-            title: 'Your devices',
             description:
               'Federated view of every device that signs as you — laptop, home server, phone, steward.',
           },
-        },
+        }),
       },
       {
         path: 'peers',
@@ -111,14 +104,12 @@ export const SHEFA_ROUTES: Routes = [
           import('./pages/peer-topology/peer-topology.component').then(
             m => m.PeerTopologyComponent
           ),
-        data: {
-          title: 'Your peer households',
+        ...pageTitle('Shefa: Peer households', {
           seo: {
-            title: 'Peer households',
             description:
               'Households you reciprocate with — who hosts your content, whose content you host, where the resilience cliffs are.',
           },
-        },
+        }),
       },
       {
         path: 'reciprocity',
@@ -126,13 +117,11 @@ export const SHEFA_ROUTES: Routes = [
           import('./pages/reciprocity-ledger/reciprocity-ledger.component').then(
             m => m.ReciprocityLedgerComponent
           ),
-        data: {
-          title: 'Reciprocity',
+        ...pageTitle('Shefa: Reciprocity', {
           seo: {
-            title: 'Reciprocity',
             description: 'Your inflow + outflow hosting commitments and net reciprocation.',
           },
-        },
+        }),
       },
       {
         path: 'journal/:id',
@@ -141,7 +130,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/journal-page/journal-page.component').then(
             m => m.JournalPageComponent
           ),
-        data: { title: 'Shefa - Journal' },
+        ...pageTitle('Shefa: Journal'),
       },
       {
         path: 'dashboard',
@@ -149,13 +138,11 @@ export const SHEFA_ROUTES: Routes = [
           import('../elohim/components/shefa-dashboard/shefa-dashboard.component').then(
             m => m.ShefaDashboardComponent
           ),
-        data: {
-          title: 'Shefa Dashboard - Network Metrics',
+        ...pageTitle('Shefa: Network health', {
           seo: {
-            title: 'Shefa Dashboard',
             description: 'Network health overview and custodian performance metrics for operators.',
           },
-        },
+        }),
       },
       {
         path: 'resources',
@@ -163,13 +150,11 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/resource-explorer/resource-explorer.component').then(
             m => m.ResourceExplorerComponent
           ),
-        data: {
-          title: 'Shefa - My Resources',
+        ...pageTitle('Shefa: Resources', {
           seo: {
-            title: 'Resource Explorer',
             description: 'Browse and manage your stewarded resources across all categories.',
           },
-        },
+        }),
       },
       {
         path: 'resources/property',
@@ -177,8 +162,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Property',
+        ...pageTitle('Shefa: Property', {
           placeholder: {
             title: 'Property',
             description:
@@ -190,7 +174,7 @@ export const SHEFA_ROUTES: Routes = [
               'Community land trust integration',
             ],
           },
-        },
+        }),
       },
       {
         path: 'resources/energy',
@@ -198,8 +182,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Energy',
+        ...pageTitle('Shefa: Energy', {
           placeholder: {
             title: 'Energy',
             description:
@@ -211,7 +194,7 @@ export const SHEFA_ROUTES: Routes = [
               'Consumption analytics',
             ],
           },
-        },
+        }),
       },
       {
         path: 'resources/knowledge',
@@ -219,8 +202,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Knowledge',
+        ...pageTitle('Shefa: Knowledge', {
           placeholder: {
             title: 'Knowledge',
             description:
@@ -232,7 +214,7 @@ export const SHEFA_ROUTES: Routes = [
               'Attribution and provenance',
             ],
           },
-        },
+        }),
       },
       {
         path: 'resources/:lensType',
@@ -240,7 +222,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/resource-explorer/resource-explorer.component').then(
             m => m.ResourceExplorerComponent
           ),
-        data: { title: 'Shefa - Resources' },
+        ...pageTitle('Shefa: Resources by kind'),
       },
       {
         path: 'resources/:lensType/:folderId',
@@ -248,7 +230,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/resource-explorer/resource-explorer.component').then(
             m => m.ResourceExplorerComponent
           ),
-        data: { title: 'Shefa - Resources' },
+        ...pageTitle('Shefa: Resource folder'),
       },
       {
         path: 'exchange',
@@ -256,8 +238,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Exchange',
+        ...pageTitle('Shefa: Exchange', {
           placeholder: {
             title: 'Exchange',
             description:
@@ -269,7 +250,7 @@ export const SHEFA_ROUTES: Routes = [
               'Fulfillment verification',
             ],
           },
-        },
+        }),
       },
       {
         path: 'insurance',
@@ -277,8 +258,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Insurance',
+        ...pageTitle('Shefa: Mutual insurance', {
           placeholder: {
             title: 'Mutual Insurance',
             description:
@@ -290,7 +270,7 @@ export const SHEFA_ROUTES: Routes = [
               'Premium calculation',
             ],
           },
-        },
+        }),
       },
       {
         path: 'constitutional',
@@ -298,8 +278,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Constitutional Limits',
+        ...pageTitle('Shefa: Constitutional limits', {
           placeholder: {
             title: 'Constitutional Limits',
             description:
@@ -311,7 +290,7 @@ export const SHEFA_ROUTES: Routes = [
               'Audit trail and compliance',
             ],
           },
-        },
+        }),
       },
       {
         path: 'planning',
@@ -319,8 +298,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Flow Planning',
+        ...pageTitle('Shefa: Flow planning', {
           placeholder: {
             title: 'Flow Planning',
             description:
@@ -332,7 +310,7 @@ export const SHEFA_ROUTES: Routes = [
               'Coordination planning',
             ],
           },
-        },
+        }),
       },
       {
         path: 'settings',
@@ -340,8 +318,7 @@ export const SHEFA_ROUTES: Routes = [
           import('./components/shared/shefa-placeholder.component').then(
             m => m.ShefaPlaceholderComponent
           ),
-        data: {
-          title: 'Shefa - Settings',
+        ...pageTitle('Shefa: Settings', {
           placeholder: {
             title: 'Settings',
             description: 'Configure your Shefa economy preferences and integrations.',
@@ -352,7 +329,7 @@ export const SHEFA_ROUTES: Routes = [
               'Privacy controls',
             ],
           },
-        },
+        }),
       },
     ],
   },

@@ -199,7 +199,7 @@ export function getProviderIcon(provider: string): string {
     website: 'language',
     linkedin: 'work',
     youtube: 'play_circle',
-    mastodon: 'forum',
+    mastodon: 'conversation',
   };
   return icons[provider] ?? 'link';
 }

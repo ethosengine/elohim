@@ -78,7 +78,7 @@
   width: 20px;
   height: 20px;
   background: var(--error-color, #dc2626);
-  color: white;
+  color: var(--el-on-action);
   border-radius: 50%;
   font-size: 0.75rem;
   font-weight: 700;

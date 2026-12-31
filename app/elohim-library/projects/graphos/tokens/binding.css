@@ -1,0 +1,370 @@
+/* graphos tokens: element binding
+ *
+ * Dresses the blank-slate Lit elements: each published @cssprop gets a palette value.
+ * The values are the approved Library B stories' (projects/graphos/src/designed), whose
+ * light and dark halves became one semantic token each.
+ *
+ * Every -bg here has its -fg from the same row. An element whose surface is bound and
+ * whose words are not falls back to system colours on ours.
+ *
+ * Some names take a whole border (`1px solid …`) and some take only its colour. The
+ * element's @cssprop doc says which; the wrong shape silently drops the border.
+ */
+
+:root {
+  /* The bar's own measures. A page that fills the window, or sticks below the bar, counts
+     from --elohim-nav-block-size; what sits under the bar starts at --elohim-nav-inset. */
+  --elohim-nav-block-size: 3.5rem;
+  --elohim-nav-inset: clamp(0.5rem, 2cqi, 1rem);
+
+  /* <elohim-navigator> */
+  --elohim-nav-bg: var(--el-ground);
+  --elohim-nav-fg: var(--el-text);
+  --elohim-nav-border: 1px solid var(--el-border);
+  --elohim-nav-muted-fg: var(--el-text-muted);
+  --elohim-nav-bubble-bg: var(--el-green-deep);
+  --elohim-nav-bubble-fg: var(--el-cream);
+  --elohim-nav-danger-fg: var(--el-error);
+  --elohim-nav-search-bg: var(--el-surface);
+  --elohim-nav-search-fg: var(--el-text-strong);
+  --elohim-nav-search-border: 1px solid var(--el-border-control);
+  --elohim-nav-search-radius: var(--el-radius-sm);
+  --elohim-nav-tray-bg: var(--el-surface);
+  --elohim-nav-tray-fg: var(--el-text);
+  --elohim-nav-tray-border: 1px solid var(--el-border);
+  --elohim-nav-tray-shadow: var(--el-shadow-medium);
+  --elohim-nav-banner-info-bg: var(--el-info-soft);
+  --elohim-nav-banner-info-fg: var(--el-info);
+  --elohim-nav-banner-warning-bg: var(--el-caution-soft);
+  --elohim-nav-banner-warning-fg: var(--el-caution);
+  --elohim-nav-banner-error-bg: var(--el-error-soft);
+  --elohim-nav-banner-error-fg: var(--el-error);
+
+  /* <elohim-page-chrome>, <elohim-default-omnibar> */
+  --elohim-omnibar-bg: var(--el-surface);
+  --elohim-omnibar-fg: var(--el-text);
+  --elohim-omnibar-border: var(--el-border);
+
+  /* <elohim-theme-toggle>, <elohim-lang-picker> */
+  --elohim-theme-toggle-fg: var(--el-text);
+  --elohim-theme-toggle-badge-bg: var(--el-green-deep);
+  --elohim-theme-toggle-badge-fg: var(--el-cream);
+  --elohim-lang-picker-fg: var(--el-text);
+  --elohim-lang-picker-border: var(--el-border);
+
+  /* <elohim-page-header>, <elohim-subnav>, <elohim-card-grid>, <elohim-state-panel>:
+     the structure every page shares */
+  --elohim-focus-ring: var(--el-focus-ring);
+  --elohim-page-header-fg: var(--el-text-strong);
+  --elohim-page-header-purpose-fg: var(--el-text);
+  --elohim-page-header-font: var(--el-font-display);
+  --elohim-subnav-fg: var(--el-text);
+  --elohim-subnav-current-fg: var(--el-action);
+  --elohim-subnav-current-bg: var(--el-action-soft);
+  --elohim-subnav-hover-bg: var(--el-surface-hover);
+  --elohim-subnav-label-fg: var(--el-text-muted);
+  --elohim-subnav-radius: var(--el-radius-sm);
+  --elohim-card-bg: var(--el-surface);
+  --elohim-card-fg: var(--el-text);
+  --elohim-card-border: 1px solid var(--el-border);
+  --elohim-card-radius: var(--el-radius-md);
+  --elohim-card-shadow: var(--el-shadow-soft);
+  --elohim-card-hover-shadow: var(--el-shadow-medium);
+  --elohim-state-fg: var(--el-text-strong);
+  --elohim-state-body-fg: var(--el-text);
+  --elohim-state-radius: var(--el-radius-md);
+  --elohim-state-heading-font: var(--el-font-display);
+  --elohim-state-node: var(--el-accent);
+  --elohim-state-line: var(--el-border-strong);
+  --elohim-state-action-bg: var(--el-action);
+  --elohim-state-action-fg: var(--el-on-action);
+  --elohim-state-action-border: 1px solid transparent;
+  --elohim-state-action-radius: var(--el-radius-md);
+
+  /* <elohim-button>, inputs. The secondary look: a page marks its one primary button. */
+  --elohim-button-bg: var(--el-surface);
+  --elohim-button-fg: var(--el-text-strong);
+  --elohim-button-border: 1px solid var(--el-border-control);
+  --elohim-button-radius: var(--el-radius-md);
+  --elohim-radius-sm: var(--el-radius-sm);
+  --elohim-input-border: var(--el-border-control);
+  --elohim-input-focus-ring: var(--el-focus-ring);
+  --elohim-input-error-fg: var(--el-error);
+
+  /* <elohim-context-menu> */
+  --elohim-menu-bg: var(--el-surface);
+  --elohim-menu-border: var(--el-border);
+  --elohim-menu-radius: var(--el-radius-md);
+  --elohim-menu-shadow: var(--el-shadow-medium);
+
+  /* <elohim-hypercard-panel> */
+  --elohim-hypercard-bg: var(--el-surface);
+  --elohim-hypercard-border: 1px solid var(--el-border);
+  --elohim-hypercard-radius: var(--el-radius-md);
+  --elohim-hypercard-shadow: var(--el-shadow-medium);
+
+  /* <elohim-epr-link>, <elohim-mention>, <elohim-skeleton> */
+  --elohim-link-border: var(--el-border);
+  --elohim-link-hover-bg: var(--el-surface-hover);
+  --elohim-link-unavailable-fg: var(--el-text-muted);
+  --elohim-mention-bg: var(--el-surface-2);
+  --elohim-mention-fg: var(--el-text);
+  --elohim-mention-border: var(--el-border);
+  --elohim-mention-fallback-dot: var(--el-accent);
+  --elohim-mention-radius: var(--el-radius-pill);
+  --elohim-skeleton-bg: var(--el-surface-3);
+  --elohim-skeleton-shimmer: color-mix(in oklch, var(--el-amber) 25%, transparent);
+  --elohim-skeleton-radius: var(--el-radius-sm);
+
+  /* <elohim-epr-popover> */
+  --elohim-epr-popover-bg: var(--el-surface);
+  --elohim-epr-popover-fg: var(--el-text);
+  --elohim-epr-popover-border: 1px solid var(--el-border);
+  --elohim-epr-popover-radius: var(--el-radius-md);
+  --elohim-epr-popover-shadow: var(--el-shadow-medium);
+  --elohim-epr-type-bg: var(--el-success-soft);
+  --elohim-epr-type-fg: var(--el-success);
+  --elohim-epr-tag-bg: var(--el-accent-soft);
+  --elohim-epr-tag-fg: var(--el-accent-text);
+  --elohim-epr-reach-bg: var(--el-surface-3);
+  --elohim-epr-reach-fg: var(--el-text);
+  --elohim-epr-layer-bg: var(--el-surface-3);
+  --elohim-epr-layer-fg: var(--el-text);
+  --elohim-epr-link-color: var(--el-link);
+  --elohim-epr-divider-color: var(--el-border);
+
+  /* <elohim-epr-relationships-panel> */
+  --elohim-epr-panel-heading-color: var(--el-text);
+  --elohim-epr-panel-card-bg: var(--el-surface-2);
+  --elohim-epr-panel-card-border: 1px solid var(--el-border);
+  --elohim-epr-panel-card-fg: var(--el-action);
+  --elohim-epr-panel-card-radius: var(--el-radius-md);
+  --elohim-epr-panel-gap: var(--el-space-sm);
+  --elohim-epr-panel-card-gap: var(--el-space-sm);
+
+  /* <elohim-content-analytics> */
+  --elohim-analytics-bg: var(--el-surface-2);
+  --elohim-analytics-fg: var(--el-text);
+  --elohim-analytics-padding: 1.25rem;
+  --elohim-analytics-title-font: var(--el-font-display);
+  --elohim-analytics-title-size: 1.125rem;
+  --elohim-analytics-value-size: 1.75rem;
+  --elohim-analytics-value-weight: 700;
+  --elohim-analytics-label-size: 0.75rem;
+  --elohim-analytics-label-color: var(--el-text-muted);
+  --elohim-analytics-note-size: 0.75rem;
+  --elohim-analytics-note-color: var(--el-text-muted);
+  --elohim-analytics-grid-gap: 1rem;
+
+  /* <elohim-compute-tile> */
+  --elohim-compute-tile-bg: var(--el-surface);
+  --elohim-compute-tile-fg: var(--el-text);
+  --elohim-compute-tile-border: 1px solid var(--el-border);
+  --elohim-compute-tile-radius: var(--el-radius-md);
+  --elohim-compute-tile-padding: var(--el-space-md) var(--el-space-lg);
+  --elohim-compute-tile-label-color: var(--el-text);
+  --elohim-compute-tile-value-color: var(--el-action);
+  --elohim-compute-tile-secondary-color: var(--el-text);
+  --elohim-compute-tile-state-color: var(--el-success);
+  --elohim-compute-tile-meta-color: var(--el-text-muted);
+  --elohim-compute-tile-gauge-track: var(--el-surface-3);
+  --elohim-compute-tile-gauge-fill: var(--el-accent);
+
+  /* <elohim-reaction-bar> */
+  --elohim-reaction-btn-bg: var(--el-surface-2);
+  --elohim-reaction-btn-fg: var(--el-text);
+  --elohim-reaction-btn-border: 1px solid var(--el-border);
+  --elohim-reaction-btn-radius: var(--el-radius-pill);
+  --elohim-reaction-btn-active-bg: var(--el-accent-soft);
+  --elohim-reaction-btn-active-fg: var(--el-accent-text);
+  --elohim-reaction-btn-active-border: 1px solid var(--el-accent);
+  --elohim-reaction-count-fg: var(--el-text);
+  --elohim-reaction-mediation-bg: var(--el-surface);
+  --elohim-reaction-mediation-fg: var(--el-text);
+  --elohim-reaction-warning-color: var(--el-error);
+  --elohim-reaction-scrim: var(--el-scrim);
+
+  /* <elohim-graduated-feedback>. The scale runs clay to vineyard in both themes. */
+  --elohim-feedback-label-color: var(--el-text);
+  --elohim-feedback-position-bg: var(--el-surface-2);
+  --elohim-feedback-position-fg: var(--el-text);
+  --elohim-feedback-position-radius: var(--el-radius-sm);
+  --elohim-feedback-border: var(--el-border-control);
+  --elohim-feedback-input-bg: var(--el-surface);
+  --elohim-feedback-input-fg: var(--el-text-strong);
+  --elohim-feedback-link-fg: var(--el-link);
+  --elohim-feedback-accent: var(--el-accent);
+  --elohim-feedback-submit-bg: var(--el-action);
+  --elohim-feedback-submit-fg: var(--el-on-action);
+  --elohim-feedback-submit-radius: var(--el-radius-md);
+  --elohim-feedback-scale-0: color-mix(in srgb, var(--el-clay) 88%, var(--el-night));
+  --elohim-feedback-scale-0-fg: var(--el-linen);
+  --elohim-feedback-scale-25: color-mix(in oklch, var(--el-clay) 45%, var(--el-amber));
+  --elohim-feedback-scale-25-fg: var(--el-night);
+  --elohim-feedback-scale-50: var(--el-amber);
+  --elohim-feedback-scale-50-fg: var(--el-night);
+  --elohim-feedback-scale-75: var(--el-green-light);
+  --elohim-feedback-scale-75-fg: var(--el-night);
+  --elohim-feedback-scale-100: var(--el-green-deep);
+  --elohim-feedback-scale-100-fg: var(--el-cream);
+
+  /* <elohim-gate-feedback-trigger>, <elohim-feedback-mechanism-gateway> */
+  --elohim-gate-trigger-bg: var(--el-surface-2);
+  --elohim-gate-trigger-fg: var(--el-text);
+  --elohim-gate-trigger-hover-fg: var(--el-action);
+  --elohim-gate-trigger-border: 1px solid var(--el-border);
+  --elohim-gate-trigger-radius: var(--el-radius-sm);
+  --elohim-gate-menu-bg: var(--el-surface);
+  --elohim-gate-menu-fg: var(--el-text);
+  --elohim-gate-menu-border: 1px solid var(--el-border);
+  --elohim-gate-menu-item-hover-bg: var(--el-surface-hover);
+  --elohim-gate-menu-radius: var(--el-radius-md);
+  --elohim-gate-menu-shadow: var(--el-shadow-medium);
+  --elohim-gate-modal-bg: var(--el-surface);
+  --elohim-gate-modal-fg: var(--el-text);
+  --elohim-gate-modal-border: 1px solid var(--el-border);
+  --elohim-gate-modal-radius: var(--el-radius-md);
+  --elohim-gate-modal-shadow: var(--el-shadow-medium);
+  --elohim-gate-scrim: var(--el-scrim);
+  --elohim-gate-close-fg: var(--el-text);
+  --elohim-gate-textarea-bg: var(--el-ground);
+  --elohim-gate-textarea-fg: var(--el-text-strong);
+  --elohim-gate-textarea-border: 1px solid var(--el-border-control);
+  --elohim-gate-submit-bg: var(--el-action);
+  --elohim-gate-submit-fg: var(--el-on-action);
+  --elohim-gate-submit-radius: var(--el-radius-md);
+  --elohim-gateway-loading-color: var(--el-text-muted);
+  --elohim-gateway-sensemaking-bg: var(--el-accent-soft);
+  --elohim-gateway-sensemaking-fg: var(--el-accent-text);
+  --elohim-gateway-controversy-bg: var(--el-error-soft);
+  --elohim-gateway-controversy-fg: var(--el-error);
+  --elohim-gateway-settled-bg: var(--el-success-soft);
+  --elohim-gateway-settled-fg: var(--el-success);
+
+  /* <elohim-seam-map> */
+  --elohim-seam-map-bg: var(--el-surface);
+  --elohim-seam-map-fg: var(--el-text);
+  --elohim-seam-map-border: 1px solid var(--el-border-strong);
+  --elohim-seam-map-radius: var(--el-radius-md);
+  --elohim-seam-map-padding: 1.5rem;
+  --elohim-seam-map-header-height: 10rem;
+  --elohim-seam-map-header-bg: var(--el-action-soft);
+  --elohim-seam-map-header-fg: var(--el-action);
+  --elohim-seam-map-group-bg: var(--el-surface-2);
+  --elohim-seam-map-group-fg: var(--el-text);
+  --elohim-seam-map-row-bg: var(--el-surface);
+  --elohim-seam-map-row-bg-hover: var(--el-surface-hover);
+  --elohim-seam-map-row-bg-selected: var(--el-accent-soft);
+  --elohim-seam-map-row-border: var(--el-border);
+  --elohim-seam-map-cell-full: var(--el-accent);
+  --elohim-seam-map-cell-partial: var(--el-green-light);
+  --elohim-seam-map-cell-host: var(--el-action);
+  --elohim-seam-map-cell-none: var(--el-border);
+  --elohim-seam-map-track-t1-bg: var(--el-success-soft);
+  --elohim-seam-map-track-t2-bg: var(--el-info-soft);
+  --elohim-seam-map-track-t3-bg: var(--el-accent-soft);
+  --elohim-seam-map-track-t4-bg: var(--el-rest-soft);
+  --elohim-seam-map-detail-bg: var(--el-action-soft);
+  --elohim-seam-map-detail-border: 1px solid var(--el-action-line);
+  --elohim-seam-map-detail-heading-color: var(--el-action);
+  --elohim-seam-map-detail-body-color: var(--el-text);
+  --elohim-seam-map-detail-label-color: var(--el-text);
+  --elohim-seam-map-meta-color: var(--el-text-muted);
+  --elohim-seam-map-state-color: var(--el-error);
+
+  /* imagodei: the sign-in portal and everything inside its panel */
+  --elohim-portal-bg: var(--el-ground);
+  --elohim-portal-fg: var(--el-text-strong);
+  --elohim-portal-panel-bg: var(--el-surface);
+  --elohim-portal-panel-radius: var(--el-radius-lg);
+  --elohim-portal-grid-gap: var(--el-space-md);
+  --elohim-portal-footer-size: 0.875rem;
+  --elohim-trust-fg: var(--el-text);
+  --elohim-trust-host-accent: var(--el-accent);
+  --elohim-trust-peer-accent: var(--el-sky);
+  --elohim-trust-radius: var(--el-radius-sm);
+  --elohim-resolver-fg: var(--el-text-strong);
+  --elohim-resolver-gap: var(--el-space-sm);
+  --elohim-resolver-label-size: 0.9375rem;
+  --elohim-login-fg: var(--el-text-strong);
+  --elohim-login-input-bg: var(--el-ground);
+  --elohim-login-input-border: var(--el-border-control);
+  --elohim-login-button-bg: var(--el-action);
+  --elohim-login-button-fg: var(--el-on-action);
+  --elohim-login-oauth-border: var(--el-border-control);
+  --elohim-login-gap: var(--el-space-sm);
+  --elohim-login-radius: var(--el-radius-md);
+  --elohim-login-error-fg: var(--el-error);
+  --elohim-attestor-bg: var(--el-surface-3);
+  --elohim-attestor-ring: var(--el-ground);
+  --elohim-consent-approve-bg: var(--el-action);
+  --elohim-consent-approve-fg: var(--el-on-action);
+  --elohim-consent-claim-row-border: 1px solid var(--el-border);
+  --elohim-consent-radius: var(--el-radius-md);
+  --elohim-consent-rp-bg: var(--el-accent-soft);
+  --elohim-consent-rp-fg: var(--el-text-strong);
+  --elohim-consent-toggle-accent: var(--el-action);
+  --elohim-device-consent-gap: var(--el-space-md);
+  --elohim-device-consent-radius: var(--el-radius-md);
+  --elohim-device-consent-code-font: var(--el-font-mono);
+  --elohim-device-consent-code-bg: var(--el-accent-soft);
+  --elohim-device-consent-key-bg: var(--el-accent-soft);
+  --elohim-device-consent-act-row-bg: var(--el-surface-2);
+  --elohim-device-consent-act-row-border: 1px solid var(--el-border);
+  --elohim-device-consent-toggle-accent: var(--el-action);
+  --elohim-device-consent-note-border: 3px solid var(--el-accent);
+  --elohim-device-consent-approve-bg: var(--el-action);
+  --elohim-device-consent-approve-fg: var(--el-on-action);
+  --elohim-device-consent-decline-fg: var(--el-text);
+  --elohim-device-consent-focus-ring: 2px solid var(--el-focus-ring);
+  --elohim-witness-trail-failed-color: var(--el-error);
+  --elohim-witness-trail-focus-ring: 2px solid var(--el-focus-ring);
+  --elohim-witness-trail-note-border: 3px solid var(--el-error-line);
+
+  /* <elohim-contributor-card>, <elohim-resiliency-badge>, <elohim-memory-safety> */
+  --elohim-contributor-card-bg: var(--el-surface);
+  --elohim-contributor-card-fg: var(--el-text);
+  --elohim-contributor-card-border: 1px solid var(--el-border);
+  --elohim-contributor-card-radius: var(--el-radius-md);
+  --elohim-contributor-card-hover-bg: var(--el-surface-hover);
+  --elohim-contributor-card-stats-fg: var(--el-text-muted);
+  --elohim-resiliency-badge-held-fg: var(--el-success);
+  --elohim-resiliency-badge-thin-fg: var(--el-caution);
+  --elohim-resiliency-badge-hover-bg: var(--el-surface-hover);
+  --elohim-memory-safety-bg: var(--el-surface);
+  --elohim-memory-safety-fg: var(--el-text);
+  --elohim-memory-safety-border: 1px solid var(--el-border);
+  --elohim-memory-safety-radius: var(--el-radius-md);
+  --elohim-memory-safety-cta-bg: var(--el-action);
+  --elohim-memory-safety-cta-fg: var(--el-on-action);
+  --elohim-memory-safety-cta-border: 1px solid transparent;
+  --elohim-memory-safety-cta-radius: var(--el-radius-md);
+  --elohim-memory-safety-holder-chip-bg: var(--el-surface-3);
+  --elohim-memory-safety-holder-chip-fg: var(--el-text-strong);
+  --elohim-memory-safety-status-protected-color: var(--el-success);
+  --elohim-memory-safety-status-watching-color: var(--el-info);
+  --elohim-memory-safety-status-needs-help-color: var(--el-error);
+  --elohim-memory-safety-status-not-yet-seen-color: var(--el-text-muted);
+
+  /* Names the qahal and imagodei elements share */
+  --elohim-color-surface-0: var(--el-ground);
+  --elohim-color-surface-1: var(--el-surface);
+  --elohim-color-surface-2: var(--el-surface-2);
+  --elohim-color-surface-3: var(--el-surface-3);
+  --elohim-color-fg-1: var(--el-text-strong);
+  --elohim-color-fg-2: var(--el-text);
+  --elohim-color-fg-3: var(--el-text-muted);
+  --elohim-color-border: var(--el-border);
+  --elohim-color-focus: var(--el-focus-ring);
+  --elohim-color-accent: var(--el-accent);
+  --elohim-color-healthy: var(--el-success);
+  --elohim-color-degraded: var(--el-caution);
+  --elohim-color-down: var(--el-error);
+  --elohim-color-protected-bg: var(--el-caution-soft);
+  --elohim-color-protected-fg: var(--el-caution);
+  --elohim-color-protected-border: var(--el-caution-line);
+  --elohim-tier-visitor: var(--el-border-strong);
+  --elohim-tier-engaged: var(--el-sky);
+  --elohim-tier-contributor: var(--el-green-light);
+  --elohim-tier-steward: var(--el-amber);
+}

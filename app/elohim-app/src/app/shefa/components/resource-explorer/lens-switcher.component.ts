@@ -17,7 +17,7 @@ import type { LensDefinition } from '@app/shefa/models';
           [title]="lens.description"
           (click)="lensChanged.emit(lens.type)"
         >
-          <span class="material-icons lens-icon">{{ lens.icon }}</span>
+          <span class="material-icons lens-icon" aria-hidden="true">{{ lens.icon }}</span>
           <span class="lens-label">{{ lens.label }}</span>
         </button>
       }

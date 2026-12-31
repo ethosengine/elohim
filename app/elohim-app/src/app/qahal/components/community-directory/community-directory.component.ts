@@ -163,14 +163,14 @@ interface ListResponse<T> {
       h1 {
         font-size: 1.75rem;
         margin: 0 0 1.5rem 0;
-        color: var(--text-primary, #1a1a1a);
+        color: var(--el-text-strong);
       }
 
       .tabs {
         display: flex;
         gap: 0.25rem;
         margin-bottom: 1.5rem;
-        border-bottom: 2px solid var(--border, #e5e5e5);
+        border-bottom: 2px solid var(--el-border);
         padding-bottom: 0;
       }
 
@@ -181,7 +181,7 @@ interface ListResponse<T> {
         cursor: pointer;
         font-size: 0.875rem;
         font-weight: 500;
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
         border-bottom: 2px solid transparent;
         margin-bottom: -2px;
         transition:
@@ -191,12 +191,12 @@ interface ListResponse<T> {
       }
 
       .tab:hover {
-        color: var(--text-primary, #1a1a1a);
+        color: var(--el-text-strong);
       }
 
       .tab.active {
-        color: var(--primary, #6366f1);
-        border-bottom-color: var(--primary, #6366f1);
+        color: var(--el-action);
+        border-bottom-color: var(--el-action);
       }
 
       .card-grid {
@@ -212,14 +212,14 @@ interface ListResponse<T> {
       .group-header {
         font-size: 1.125rem;
         margin: 0 0 0.75rem 0;
-        color: var(--text-primary, #1a1a1a);
+        color: var(--el-text-strong);
         padding-bottom: 0.375rem;
-        border-bottom: 1px solid var(--border, #e5e5e5);
+        border-bottom: 1px solid var(--el-border);
       }
 
       .group-description {
         font-size: 0.8125rem;
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
         margin: -0.375rem 0 0.75rem 0;
         line-height: 1.5;
       }
@@ -227,25 +227,14 @@ interface ListResponse<T> {
       .loading {
         text-align: center;
         padding: 3rem;
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
       }
 
       .empty {
         text-align: center;
-        color: var(--text-secondary, #666);
+        color: var(--el-text);
         grid-column: 1 / -1;
         padding: 2rem;
-      }
-
-      @media (prefers-color-scheme: dark) {
-        h1,
-        .group-header {
-          color: var(--text-primary, #f5f5f5);
-        }
-
-        .tab:hover {
-          color: var(--text-primary, #f5f5f5);
-        }
       }
     `,
   ],

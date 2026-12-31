@@ -74,9 +74,17 @@ export class CustodianMetricsApiService implements ICustodianMetrics {
     return firstValueFrom(this.http.get<CustodianAlert[]>(`${METRICS_URL}/alerts`));
   }
 
-  async getRecommendations(): Promise<CustodianRecommendation[]> {
+  /**
+   * The node keeps recommendations for one custodian at a time and has no list
+   * for everybody. Without a custodian there is nothing to ask for, so nothing
+   * is sent and the answer is empty.
+   */
+  async getRecommendations(custodianId?: string): Promise<CustodianRecommendation[]> {
+    if (!custodianId) return [];
     return firstValueFrom(
-      this.http.get<CustodianRecommendation[]>(`${METRICS_URL}/recommendations`)
+      this.http.get<CustodianRecommendation[]>(
+        `${METRICS_URL}/${encodeURIComponent(custodianId)}/recommendations`
+      )
     );
   }
 

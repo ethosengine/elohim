@@ -1,10 +1,19 @@
-import { CapabilityAwareElement } from 'elohim-core';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
 import { css, html, LitElement, nothing } from 'lit';
 import { property } from 'lit/decorators.js';
 
 import type { ContributorPresenceView } from '@elohim/storage-client';
 
 export type ContributorPresenceState = 'unclaimed' | 'stewarded' | 'claimed' | 'claiming';
+
+/** A different drawing for each state, so that colour never carries it alone. */
+const BADGE_ICONS = {
+  unclaimed: 'radio_button_unchecked',
+  claiming: 'pending',
+  claimed: 'check_circle',
+  stewarded: 'stewardship',
+  unknown: 'help',
+} as const satisfies Record<string, IconName>;
 
 /**
  * Derives a human-readable badge label from a `presenceState` string.
@@ -249,11 +258,6 @@ export class ElohimContributorCard extends CapabilityAwareElement(LitElement) {
       white-space: nowrap;
     }
 
-    /* Prefix marker — ensures state is never conveyed by color alone (a11y). */
-    [part='state-badge']::before {
-      content: attr(data-badge-marker);
-    }
-
     /* Stats row */
 
     [part='stats'] {
@@ -360,7 +364,6 @@ export class ElohimContributorCard extends CapabilityAwareElement(LitElement) {
 
     const p = this.presence;
     const badge = presenceStateBadge(p.presenceState);
-    const badgeMarker = this._badgeMarker(badge.variant);
     const initials = this._initials(p.displayName);
     const hasTypeGlyph = this.presenceType !== null;
 
@@ -386,7 +389,9 @@ export class ElohimContributorCard extends CapabilityAwareElement(LitElement) {
                     aria-label="${this.presenceType === 'organization' ? 'Organisation' : 'Person'}"
                   >
                     <slot name="presence-type-glyph">
-                      ${this.presenceType === 'organization' ? '◻' : '◉'}
+                      <elohim-icon
+                        name=${this.presenceType === 'organization' ? 'domain' : 'person'}
+                      ></elohim-icon>
                     </slot>
                   </span>
                 `
@@ -400,9 +405,9 @@ export class ElohimContributorCard extends CapabilityAwareElement(LitElement) {
           <span
             part="state-badge"
             data-variant="${badge.variant}"
-            data-badge-marker="${badgeMarker}"
             aria-label="Status: ${badge.label}"
           >
+            <elohim-icon name=${BADGE_ICONS[badge.variant]}></elohim-icon>
             ${badge.label}
           </span>
         </div>
@@ -457,21 +462,6 @@ export class ElohimContributorCard extends CapabilityAwareElement(LitElement) {
             `}
       </article>
     `;
-  }
-
-  private _badgeMarker(variant: string): string {
-    switch (variant) {
-      case 'unclaimed':
-        return '◇ ';
-      case 'stewarded':
-        return '◆ ';
-      case 'claimed':
-        return '● ';
-      case 'claiming':
-        return '◌ ';
-      default:
-        return '○ ';
-    }
   }
 
   private _initials(name: string): string {

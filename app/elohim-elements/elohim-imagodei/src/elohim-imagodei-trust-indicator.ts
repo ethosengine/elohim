@@ -1,4 +1,4 @@
-import { CapabilityAwareElement } from 'elohim-core';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
 import { css, html, LitElement } from 'lit';
 import { property } from 'lit/decorators.js';
 
@@ -115,11 +115,6 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
       );
     }
 
-    [part='glyph'] {
-      line-height: 1;
-      flex-shrink: 0;
-    }
-
     [part='flywheel-hint'] {
       font-size: var(--elohim-trust-hint-size, 0.75rem);
       opacity: 0.7;
@@ -150,7 +145,7 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
 
   override render() {
     const isDoorwayHost = this.trustMode === 'doorway-host';
-    const modeIcon = isDoorwayHost ? '⌂' : '◇'; // ⌂ or ◇
+    const modeIcon: IconName = isDoorwayHost ? 'door_front' : 'dns';
     const words = { ...TRUST_INDICATOR_STRINGS_EN, ...this.strings };
     const modeLabel = isDoorwayHost ? words.hostedLabel : words.ownNodeLabel;
     const showFlywheelHint = this.flywheelHint && isDoorwayHost;
@@ -165,7 +160,7 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
           : ''}"
         @click=${this._onTap}
       >
-        <span part="glyph" aria-hidden="true">${modeIcon}</span>
+        <elohim-icon part="glyph" name=${modeIcon}></elohim-icon>
         <span part="label">
           <strong>${modeLabel}</strong>
           ${this.authorityLabel}

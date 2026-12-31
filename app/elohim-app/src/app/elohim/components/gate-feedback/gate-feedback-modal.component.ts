@@ -11,6 +11,7 @@ import {
   inject,
   input,
   viewChild,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import { Observable } from 'rxjs';
@@ -44,6 +45,7 @@ const PLACEHOLDER_MAP: Record<string, string> = {
 @Component({
   selector: 'app-gate-feedback-modal',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [GateArtifactCardComponent],
   template: `
@@ -64,7 +66,7 @@ const PLACEHOLDER_MAP: Record<string, string> = {
             data-testid="feedback-modal-close"
             (click)="closed.emit()"
           >
-            &times;
+            <elohim-icon name="close"></elohim-icon>
           </button>
         </div>
         <app-gate-artifact-card

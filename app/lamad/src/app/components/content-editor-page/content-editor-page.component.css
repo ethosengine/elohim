@@ -1,8 +1,7 @@
 .editor-page {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  background: var(--background-color, #f5f5f5);
+  background: var(--el-ground);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -16,10 +15,10 @@
   justify-content: space-between;
   align-items: center;
   padding: 1rem 1.5rem;
-  background: var(--surface-color, #fff);
-  border-bottom: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface);
+  border-bottom: 1px solid var(--el-border);
   position: sticky;
-  top: 0;
+  top: var(--elohim-nav-block-size);
   z-index: 100;
 }
 
@@ -43,10 +42,10 @@
   gap: 0.5rem;
   padding: 0.5rem 1rem;
   background: transparent;
-  border: 1px solid var(--border-color, #ddd);
+  border: 1px solid var(--el-border);
   border-radius: 4px;
   font-size: 0.875rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   cursor: pointer;
   transition:
     background-color 0.2s,
@@ -54,9 +53,9 @@
 }
 
 .btn-back:hover {
-  background: var(--surface-secondary, #f5f5f5);
-  border-color: var(--primary-color, #2196f3);
-  color: var(--primary-color, #2196f3);
+  background: var(--el-surface-hover);
+  border-color: var(--el-action);
+  color: var(--el-action);
 }
 
 .btn-back .icon {
@@ -67,7 +66,7 @@
   margin: 0;
   font-size: 1.25rem;
   font-weight: 500;
-  color: var(--text-primary, #333);
+  color: var(--el-text-strong);
 }
 
 .status-saving {
@@ -75,8 +74,8 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.25rem 0.75rem;
-  background: var(--info-bg, #e3f2fd);
-  color: var(--info-color, #1976d2);
+  background: var(--el-info-soft);
+  color: var(--el-info);
   border-radius: 4px;
   font-size: 0.875rem;
 }
@@ -99,15 +98,15 @@
 }
 
 .message-success {
-  background: var(--success-bg, #e8f5e9);
-  color: var(--success-color, #2e7d32);
-  border: 1px solid var(--success-color, #2e7d32);
+  background: var(--el-success-soft);
+  color: var(--el-success);
+  border: 1px solid var(--el-success);
 }
 
 .message-error {
-  background: var(--error-bg, #ffebee);
-  color: var(--error-color, #c62828);
-  border: 1px solid var(--error-color, #c62828);
+  background: var(--el-error-soft);
+  color: var(--el-error);
+  border: 1px solid var(--el-error);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -125,9 +124,9 @@
 
 .editor-container {
   flex: 1;
-  background: var(--surface-color, #fff);
+  background: var(--el-surface);
   border-radius: 8px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
   overflow: hidden;
 }
 
@@ -146,7 +145,7 @@
   justify-content: center;
   padding: 4rem 2rem;
   text-align: center;
-  background: var(--surface-color, #fff);
+  background: var(--el-surface);
   border-radius: 8px;
   min-height: 400px;
 }
@@ -154,8 +153,8 @@
 .loading-spinner {
   width: 48px;
   height: 48px;
-  border: 4px solid var(--border-color, #ddd);
-  border-top-color: var(--primary-color, #2196f3);
+  border: 4px solid var(--el-border);
+  border-top-color: var(--el-action);
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 1rem;
@@ -170,13 +169,13 @@
 .error-state h2,
 .not-editable-state h2 {
   margin: 0 0 0.5rem;
-  color: var(--text-primary, #333);
+  color: var(--el-text-strong);
 }
 
 .error-state p,
 .not-editable-state p {
   margin: 0 0 1.5rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
   max-width: 400px;
 }
 
@@ -197,12 +196,12 @@
 }
 
 .btn-primary {
-  background: var(--primary-color, #2196f3);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
 }
 
 .btn-primary:hover {
-  background: var(--primary-dark, #1976d2);
+  background: var(--el-action-hover);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -216,10 +215,10 @@
   justify-content: space-between;
   align-items: center;
   padding: 0.75rem 1.5rem;
-  background: var(--surface-color, #fff);
-  border-top: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface);
+  border-top: 1px solid var(--el-border);
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .footer-info {
@@ -229,7 +228,7 @@
 
 .footer-hint {
   font-style: italic;
-  color: var(--text-tertiary, #525252);
+  color: var(--el-text-muted);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -272,21 +271,3 @@
 /* Dark Theme */
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-
-@media (prefers-color-scheme: dark) {
-  .editor-page {
-    --background-color: #121212;
-    --surface-color: #1e1e1e;
-    --surface-secondary: #252526;
-    --border-color: #3c3c3c;
-    --text-primary: #e0e0e0;
-    --text-secondary: #a0a0a0;
-    --text-tertiary: #666;
-    --success-bg: #1b3a1b;
-    --success-color: #66bb6a;
-    --error-bg: #3c1f1f;
-    --error-color: #ef5350;
-    --info-bg: #1a2733;
-    --info-color: #64b5f6;
-  }
-}

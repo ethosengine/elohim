@@ -1,22 +1,14 @@
 /**
  * Library B designed story — elohim-skeleton
  *
- * Binds the Elohim brand tokens to `<elohim-skeleton>` via story-decorator
- * overrides. The primitive itself is NEVER modified — binding happens above via
- * `--elohim-skeleton-*` CSS custom properties mapped to `--el-*` brand tokens.
+ * `<elohim-skeleton>` in the Elohim brand. The primitive itself is never modified.
  *
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — elohim-skeleton is a pure layout primitive with no ts-rs view
  *      dependency. Width/height/radius are set as attributes.
  *   2. Manifest vocabulary — none (skeleton carries no content type).
- *   3. Brand tokens — `--el-*` palette from design spec §14 declared inline
- *      as EL_TOKENS until the global graphos token stylesheet ships.
- *
- * Binding canvas:
- *   --elohim-skeleton-bg       → color-mix of --el-stone at low opacity on --el-cream
- *   --elohim-skeleton-shimmer  → --el-amber at 30% opacity (warm earth shimmer)
- *   --elohim-skeleton-radius   → --el-radius-sm (4px) for text lines;
- *                                 attr radius="50%" for avatar circles
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Contextual placements:
  *   - Household dashboard tile loading (avatar + two text lines)
@@ -30,63 +22,16 @@ import { html } from 'lit';
 import 'elohim-core/register';
 
 // ---------------------------------------------------------------------------
-// Brand token declaration
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
-/** Light mode — warm earth shimmer on Linen */
-const SKELETON_TOKENS_LIGHT = `
-  --elohim-skeleton-bg:      color-mix(in oklch, var(--el-stone) 12%, var(--el-cream));
-  --elohim-skeleton-shimmer: color-mix(in oklch, var(--el-amber) 30%, transparent);
-  --elohim-skeleton-radius:  var(--el-radius-sm);
-`;
-
-/** Dark mode — constellation night shimmer */
-const SKELETON_TOKENS_DARK = `
-  --elohim-skeleton-bg:      color-mix(in oklch, var(--el-starlight) 10%, var(--el-night));
-  --elohim-skeleton-shimmer: color-mix(in oklch, var(--el-amber) 20%, transparent);
-  --elohim-skeleton-radius:  var(--el-radius-sm);
-`;
-
-// ---------------------------------------------------------------------------
 // Decorator factories
 // ---------------------------------------------------------------------------
 
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
-        ${SKELETON_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
         max-inline-size: 480px;
       "
@@ -99,11 +44,10 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
-        ${SKELETON_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
         max-inline-size: 480px;
       "
@@ -164,7 +108,7 @@ export const HouseholdTileLoading: Story = {
         align-items: flex-start;
         gap: var(--el-space-sm);
         padding: var(--el-space-md);
-        background: var(--el-cream);
+        background: var(--el-ground);
         border-radius: var(--el-radius-md);
         box-shadow: var(--el-shadow-soft);
       "
@@ -205,7 +149,7 @@ export const LamadConceptCardLoading: Story = {
         flex-direction: column;
         gap: var(--el-space-sm);
         padding: var(--el-space-md);
-        background: var(--el-cream);
+        background: var(--el-ground);
         border-radius: var(--el-radius-md);
         box-shadow: var(--el-shadow-soft);
         max-inline-size: 380px;
@@ -249,7 +193,7 @@ export const ShefaBalanceSummaryLoading: Story = {
         align-items: flex-start;
         gap: var(--el-space-xs);
         padding: var(--el-space-md);
-        background: var(--el-cream);
+        background: var(--el-ground);
         border-radius: var(--el-radius-md);
         box-shadow: var(--el-shadow-soft);
       "
@@ -318,7 +262,7 @@ export const Dark: Story = {
     docs: {
       description: {
         story:
-          'Constellation dark theme — Deep Sky (#0F1A12) background, starlight-tinted skeleton ' +
+          'Constellation dark theme — Deep Sky background, starlight-tinted skeleton ' +
           'base, faint amber shimmer. The skeleton reads like a constellation chart: ' +
           'dim outlines waiting to be filled with light.',
       },
@@ -337,11 +281,10 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${SKELETON_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           max-inline-size: 480px;
         "

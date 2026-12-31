@@ -1,4 +1,11 @@
-import { Component, ChangeDetectionStrategy, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  ChangeDetectionStrategy,
+  inject,
+  signal,
+  viewChild,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 import { of } from 'rxjs';
 
@@ -11,6 +18,7 @@ import { ElohimMessageListComponent, type ChatMessage } from './elohim-message-l
 @Component({
   selector: 'app-elohim-sidebar',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [ElohimMessageListComponent, GateArtifactCardComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -21,7 +29,7 @@ import { ElohimMessageListComponent, type ChatMessage } from './elohim-message-l
         data-testid="sidebar-toggle"
         aria-label="Open elohim chat"
       >
-        &#10022;
+        <elohim-icon name="auto_awesome"></elohim-icon>
       </button>
     } @else {
       <div class="sidebar-panel" data-testid="sidebar-panel">
@@ -33,7 +41,7 @@ import { ElohimMessageListComponent, type ChatMessage } from './elohim-message-l
             data-testid="sidebar-close"
             aria-label="Close elohim chat"
           >
-            &times;
+            <elohim-icon name="close"></elohim-icon>
           </button>
         </header>
         <app-elohim-message-list [messages]="messages()" />

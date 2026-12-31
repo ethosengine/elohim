@@ -373,28 +373,15 @@ describe('GraphExplorerComponent', () => {
     expect(() => component.ngOnDestroy()).not.toThrow();
   });
 
-  it('should get correct node colors based on state', () => {
-    const proficientNode: ClusterNode = { ...mockChapterCluster, state: 'proficient' };
-    const inProgressNode: ClusterNode = { ...mockChapterCluster, state: 'in-progress' };
-    const recommendedNode: ClusterNode = { ...mockChapterCluster, state: 'recommended' };
-    const lockedNode: ClusterNode = { ...mockChapterCluster, state: 'locked' };
-    const unseenNode: ClusterNode = { ...mockChapterCluster, state: 'unseen' };
+  it('should tell every node state apart, in colours that follow the theme', () => {
+    const states = ['proficient', 'in-progress', 'recommended', 'review', 'locked'] as const;
+    const looks = states.map(state => {
+      const node: ClusterNode = { ...mockChapterCluster, state };
+      return [(component as any).getNodeColor(node), (component as any).getNodeStroke(node)];
+    });
 
-    expect((component as any).getNodeColor(proficientNode)).toBe('#fbbf24');
-    expect((component as any).getNodeColor(inProgressNode)).toBe('#facc15');
-    expect((component as any).getNodeColor(recommendedNode)).toBe('#22c55e');
-    expect((component as any).getNodeColor(lockedNode)).toBe('#475569');
-    expect((component as any).getNodeColor(unseenNode)).toBe('#64748b');
-  });
-
-  it('should get correct node stroke colors based on state', () => {
-    const proficientNode: ClusterNode = { ...mockChapterCluster, state: 'proficient' };
-    const lockedNode: ClusterNode = { ...mockChapterCluster, state: 'locked' };
-    const unseenNode: ClusterNode = { ...mockChapterCluster, state: 'unseen' };
-
-    expect((component as any).getNodeStroke(proficientNode)).toBe('#3b82f6');
-    expect((component as any).getNodeStroke(lockedNode)).toBe('#64748b');
-    expect((component as any).getNodeStroke(unseenNode)).toBe('#94a3b8');
+    expect(new Set(looks.map(String)).size).toBe(states.length);
+    for (const colour of looks.flat()) expect(colour).toMatch(/^var\(--el-[\w-]+\)$/);
   });
 
   describe('overview mode', () => {
@@ -624,19 +611,20 @@ describe('GraphExplorerComponent', () => {
   });
 
   describe('edge visualization', () => {
-    it('should get edge color based on type', () => {
-      expect((component as any).getEdgeColor({ type: 'NEXT' })).toBe('#6366f1');
-      expect((component as any).getEdgeColor({ type: 'CONTAINS' })).toBe('#22c55e');
-      expect((component as any).getEdgeColor({ type: 'PREREQ' })).toBe('#3b82f6');
-      expect((component as any).getEdgeColor({ type: 'RELATED' })).toBe('#8b5cf6');
+    it('should tell the kinds of edge apart, in colours that follow the theme', () => {
+      const colours = ['NEXT', 'CONTAINS', 'PREREQ', 'RELATED', 'UNKNOWN'].map(type =>
+        (component as any).getEdgeColor({ type })
+      );
+
+      expect(new Set(colours).size).toBe(colours.length);
+      for (const colour of colours) expect(colour).toMatch(/^var\(--el-[\w-]+\)$/);
     });
 
-    it('should get edge color for aggregated edges', () => {
-      const aggregatedEdge = { type: 'UNKNOWN', isAggregated: true };
-      expect((component as any).getEdgeColor(aggregatedEdge)).toBe('#6366f1');
-
-      const nonAggregatedEdge = { type: 'UNKNOWN', isAggregated: false };
-      expect((component as any).getEdgeColor(nonAggregatedEdge)).toBe('#475569');
+    it('should draw an aggregated edge as the path it stands for', () => {
+      const edge = { type: 'UNKNOWN', isAggregated: true };
+      expect((component as any).getEdgeColor(edge)).toBe(
+        (component as any).getEdgeColor({ type: 'NEXT' })
+      );
     });
 
     it('should get edge opacity based on type', () => {

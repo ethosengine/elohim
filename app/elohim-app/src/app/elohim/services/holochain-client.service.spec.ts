@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClientTesting, HttpTestingController } from '@angular/common/http/testing';
 
 import { CONNECTION_STRATEGY } from '../providers/connection-strategy.provider';
-import { HolochainClientService } from './holochain-client.service';
+import { HolochainClientService, NotHostedHereError } from './holochain-client.service';
 import { provideHttpClient } from '@angular/common/http';
 
 import type { ConnectionResult } from '@elohim/service/connection';
@@ -1002,5 +1002,42 @@ describe('HolochainClientService — signing-credential heal-and-retry', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('CapGrant not found');
     expect(appWs.callZome).toHaveBeenCalledTimes(1); // no heal, no retry — unchanged behavior
+  });
+
+  describe('one connection attempt for everyone', () => {
+    const refusal = { success: false, error: 'Chaperone connect failed (409): not-hosted-here' };
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      localStorage.removeItem('elohim-auth-token');
+    });
+
+    it('shares the attempt that is already under way', async () => {
+      strategy.connect.mockResolvedValue(connectedResult({ callZome: vi.fn() }));
+
+      await Promise.all([service.connect(), service.connect()]);
+
+      expect(strategy.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes "not hosted here" as final for this sign-in and does not call it an error', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      localStorage.setItem('elohim-auth-token', 'token-a');
+      strategy.connect.mockResolvedValue(refusal);
+
+      await expect(service.connect()).rejects.toBeInstanceOf(NotHostedHereError);
+      await expect(service.connect()).rejects.toBeInstanceOf(NotHostedHereError);
+
+      expect(strategy.connect).toHaveBeenCalledTimes(1);
+      expect(service.notHostedHere()).toBe(true);
+      expect(logged).not.toHaveBeenCalled();
+
+      // Somebody else signs in: their account may well be hosted here.
+      localStorage.setItem('elohim-auth-token', 'token-b');
+      strategy.connect.mockResolvedValue(connectedResult({ callZome: vi.fn() }));
+      await service.connect();
+      expect(service.notHostedHere()).toBe(false);
+      expect(service.isConnected()).toBe(true);
+    });
   });
 });

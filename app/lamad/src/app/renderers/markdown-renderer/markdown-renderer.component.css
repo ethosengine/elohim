@@ -21,11 +21,11 @@
   width: 3rem;
   height: 3rem;
   border-radius: 50%;
-  background: var(--lamad-accent-primary, #6366f1);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   border: none;
   cursor: pointer;
-  box-shadow: 0 4px 12px rgb(0 0 0 / 30%);
+  box-shadow: var(--el-shadow-soft);
   transition: all 0.2s ease;
   display: flex;
   align-items: center;
@@ -34,11 +34,11 @@
 
 .toc-toggle:hover {
   transform: scale(1.1);
-  background: var(--lamad-accent-secondary, #4f46e5);
+  background: var(--el-action-hover);
 }
 
 .toc-toggle.toc-open {
-  background: var(--lamad-text-secondary, #64748b);
+  background: var(--el-action-hover);
 }
 
 .toc-icon {
@@ -48,7 +48,7 @@
 .toc-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / 30%);
+  background: var(--el-scrim);
   z-index: 1000;
   cursor: pointer;
 }
@@ -59,13 +59,13 @@
   right: -320px;
   width: 300px;
   height: 100vh;
-  background: var(--lamad-bg-primary, #fff);
-  border-left: 1px solid var(--lamad-border, #d0d7de);
+  background: var(--el-ground);
+  border-left: 1px solid var(--el-border);
   padding: 1.5rem;
   overflow-y: auto;
   transition: right 0.3s ease;
   z-index: 1001;
-  box-shadow: -4px 0 16px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-medium);
 }
 
 .toc-sidebar.toc-visible {
@@ -78,9 +78,9 @@
   align-items: center;
   padding-bottom: 0.75rem;
   margin-bottom: 0.75rem;
-  border-bottom: 1px solid var(--lamad-border, #d0d7de);
+  border-bottom: 1px solid var(--el-border);
   font-weight: 600;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 .toc-close {
@@ -88,13 +88,13 @@
   border: none;
   font-size: 1.5rem;
   cursor: pointer;
-  color: var(--lamad-text-secondary, #4b5563);
+  color: var(--el-text);
   padding: 0;
   line-height: 1;
 }
 
 .toc-close:hover {
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 .toc-list {
@@ -110,7 +110,7 @@
 .toc-list a {
   display: block;
   padding: 0.375rem 0.5rem;
-  color: var(--lamad-text-secondary, #4b5563);
+  color: var(--el-text);
   text-decoration: none;
   font-size: 0.875rem;
   border-radius: 0.25rem;
@@ -119,13 +119,13 @@
 }
 
 .toc-list a:hover {
-  color: var(--lamad-accent-primary, #0969da);
-  background: var(--lamad-bg-secondary, #f6f8fa);
+  color: var(--el-action);
+  background: var(--el-surface-hover);
 }
 
 .toc-active a {
-  color: var(--lamad-accent-primary, #0969da);
-  background: var(--lamad-bg-tertiary, #ddf4ff);
+  color: var(--el-action);
+  background: var(--el-action-soft);
   font-weight: 500;
 }
 
@@ -162,13 +162,13 @@
 
   .markdown-wrapper:not(.embedded) .toc-sidebar {
     position: sticky;
-    top: 1rem;
+    top: calc(var(--elohim-nav-block-size) + 1rem);
     right: auto;
-    height: calc(100vh - 2rem);
+    height: calc(100dvh - var(--elohim-nav-block-size) - 2rem);
     flex-shrink: 0;
     box-shadow: none;
     border-left: none;
-    border-right: 1px solid var(--lamad-border, #d0d7de);
+    border-right: 1px solid var(--el-border);
     order: -1;
   }
 
@@ -191,12 +191,10 @@
   padding: 1rem;
   max-width: 75ch;
   margin: 0 auto;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif,
-    'Apple Color Emoji', 'Segoe UI Emoji';
-  font-size: 16px;
-  line-height: 1.5;
-  color: var(--lamad-text-primary, #1f2328);
+  font-family: var(--el-font-body);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+  color: var(--el-text-strong);
 
   /* Text Wrapping */
   overflow-wrap: break-word;
@@ -221,7 +219,7 @@
   margin: 0;
 
   /* Ensure text color is explicitly set for embedded mode */
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 /* Explicitly force TOC toggle and sidebar as overlay in embedded mode */
@@ -235,8 +233,8 @@
   right: -320px;
   height: 100vh;
   width: 300px;
-  box-shadow: -4px 0 16px rgb(0 0 0 / 10%);
-  border-left: 1px solid var(--lamad-border, #d0d7de);
+  box-shadow: var(--el-shadow-medium);
+  border-left: 1px solid var(--el-border);
   border-right: none;
   order: unset;
   z-index: 1100;
@@ -265,20 +263,20 @@
   margin-bottom: 16px;
   font-weight: 600;
   line-height: 1.25;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 :host ::ng-deep .markdown-content h1 {
   font-size: 2em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--lamad-border, #d0d7de);
+  border-bottom: 1px solid var(--el-border);
   margin-top: 0; /* No top margin for first header */
 }
 
 :host ::ng-deep .markdown-content h2 {
   font-size: 1.5em;
   padding-bottom: 0.3em;
-  border-bottom: 1px solid var(--lamad-border, #d0d7de);
+  border-bottom: 1px solid var(--el-border);
 }
 
 :host ::ng-deep .markdown-content h3 {
@@ -295,17 +293,17 @@
 
 :host ::ng-deep .markdown-content h6 {
   font-size: 0.85em;
-  color: var(--lamad-text-secondary, #4b5563);
+  color: var(--el-text);
 }
 
 :host ::ng-deep .markdown-content p {
   margin-top: 0;
   margin-bottom: 16px;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 :host ::ng-deep .markdown-content a {
-  color: var(--lamad-accent-primary, #0969da);
+  color: var(--el-action);
   text-decoration: none;
   background-color: transparent;
 }
@@ -316,8 +314,8 @@
 
 /* EPR protocol links — visually distinct from regular links */
 :host ::ng-deep .markdown-content a.epr-link-inline {
-  color: var(--lamad-accent-secondary, #4f46e5);
-  border-bottom: 1px dashed var(--lamad-accent-secondary, #4f46e5);
+  color: var(--el-accent-text);
+  border-bottom: 1px dashed var(--el-accent-text);
   text-decoration: none;
   cursor: pointer;
 }
@@ -334,14 +332,14 @@
 :host ::ng-deep .markdown-content .heading-anchor {
   position: relative;
   scroll-margin-top: 2rem;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 :host ::ng-deep .markdown-content .heading-anchor .anchor-link {
   position: absolute;
   left: -1.25em;
   opacity: 0%;
-  color: var(--lamad-text-tertiary, #656d76);
+  color: var(--el-text-muted);
   font-weight: 400;
   text-decoration: none;
   border: none;
@@ -354,7 +352,7 @@
 }
 
 :host ::ng-deep .markdown-content .heading-anchor .anchor-link:hover {
-  color: var(--lamad-accent-primary, #0969da);
+  color: var(--el-action);
   text-decoration: none;
 }
 
@@ -367,12 +365,12 @@
   margin-top: 0;
   margin-bottom: 16px;
   padding-left: 2em;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 :host ::ng-deep .markdown-content li {
   overflow-wrap: break-word;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 /* Spacing between list items if they contain blocks */
@@ -396,8 +394,8 @@
 
 :host ::ng-deep .markdown-content blockquote {
   padding: 0 1em;
-  color: var(--lamad-text-secondary, #4b5563);
-  border-left: 0.25em solid var(--lamad-border, #d0d7de);
+  color: var(--el-text);
+  border-left: 0.25em solid var(--el-border);
   margin: 0 0 16px;
 }
 
@@ -417,8 +415,7 @@
 :host ::ng-deep .markdown-content code,
 :host ::ng-deep .markdown-content kbd,
 :host ::ng-deep .markdown-content samp {
-  font-family:
-    ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  font-family: var(--el-font-mono);
   font-size: 85%;
 }
 
@@ -427,9 +424,9 @@
   margin: 0;
   font-size: 85%;
   white-space: break-spaces;
-  background-color: var(--lamad-bg-tertiary, rgb(175 184 193 / 20%));
+  background-color: var(--el-surface-3);
   border-radius: 6px;
-  color: var(--lamad-text-primary, #1f2328);
+  color: var(--el-text-strong);
 }
 
 /* Code blocks */
@@ -438,7 +435,7 @@
   overflow: auto;
   font-size: 85%;
   line-height: 1.45;
-  background-color: #1e293b; /* Dark slate for contrast */
+  background-color: var(--el-surface); /* Dark slate for contrast */
   border-radius: 6px;
   margin-top: 0;
   margin-bottom: 16px;
@@ -454,7 +451,7 @@
   overflow-wrap: normal;
   background-color: transparent;
   border: 0;
-  color: #e2e8f0;
+  color: var(--el-text);
   font-size: 100%;
   white-space: pre;
 }
@@ -492,21 +489,21 @@
 :host ::ng-deep .markdown-content th,
 :host ::ng-deep .markdown-content td {
   padding: 6px 13px;
-  border: 1px solid var(--lamad-border, #d0d7de);
+  border: 1px solid var(--el-border);
 }
 
 :host ::ng-deep .markdown-content th {
   font-weight: 600;
-  background-color: var(--lamad-bg-secondary, #f6f8fa);
+  background-color: var(--el-surface);
 }
 
 :host ::ng-deep .markdown-content tr {
-  background-color: var(--lamad-bg-primary, #fff);
-  border-top: 1px solid var(--lamad-border, #d0d7de);
+  background-color: var(--el-ground);
+  border-top: 1px solid var(--el-border);
 }
 
 :host ::ng-deep .markdown-content tr:nth-child(2n) {
-  background-color: var(--lamad-bg-secondary, #f6f8fa);
+  background-color: var(--el-surface);
 }
 
 /* =============================================================================
@@ -517,7 +514,7 @@
   height: 0.25em;
   padding: 0;
   margin: 24px 0;
-  background-color: var(--lamad-border, #d0d7de);
+  background-color: var(--el-border);
   border: 0;
 }
 
@@ -528,7 +525,7 @@
 :host ::ng-deep .markdown-content img {
   max-width: 100%;
   box-sizing: content-box;
-  background-color: var(--lamad-bg-primary, #fff);
+  background-color: var(--el-ground);
 }
 
 /* =============================================================================
@@ -543,11 +540,11 @@
   width: 3rem;
   height: 3rem;
   border-radius: 50%;
-  background: var(--lamad-bg-secondary, #f6f8fa);
-  color: var(--lamad-text-primary, #1f2328);
-  border: 1px solid var(--lamad-border, #d0d7de);
+  background: var(--el-surface);
+  color: var(--el-text-strong);
+  border: 1px solid var(--el-border);
   cursor: pointer;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
   transition: all 0.2s ease;
   font-size: 1.25rem;
   display: flex;
@@ -557,8 +554,8 @@
 
 .back-to-top:hover {
   transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
-  background: white;
+  box-shadow: var(--el-shadow-soft);
+  background: var(--el-surface-hover);
 }
 
 /* =============================================================================
@@ -569,41 +566,6 @@
    Only use media queries for non-variable properties like border-color.
    See claude.md "Lessons Learned" for details.
    ============================================================================= */
-
-@media (prefers-color-scheme: dark) {
-  .toc-sidebar {
-    border-color: #30363d;
-  }
-
-  .toc-header {
-    border-bottom-color: #30363d;
-  }
-
-  /* Non-color properties only - let CSS variables handle colors */
-}
-
-/* Dark mode for innerHTML content (::ng-deep) - border colors only */
-@media (prefers-color-scheme: dark) {
-  :host ::ng-deep .markdown-content h1,
-  :host ::ng-deep .markdown-content h2 {
-    border-bottom-color: #21262d;
-  }
-
-  :host ::ng-deep .markdown-content blockquote {
-    border-left-color: #30363d;
-  }
-
-  :host ::ng-deep .markdown-content table th,
-  :host ::ng-deep .markdown-content table td {
-    border-color: #30363d;
-  }
-
-  :host ::ng-deep .markdown-content hr {
-    background-color: #30363d;
-  }
-
-  /* Note: Colors handled by CSS variables, only border/separator colors here */
-}
 
 /* =============================================================================
    Responsive Breakpoints
@@ -760,7 +722,7 @@
 
   .markdown-wrapper.embedded.toc-gutter .toc-sidebar {
     position: sticky !important;
-    top: 4rem;
+    top: calc(var(--elohim-nav-block-size) + 4rem);
     right: auto;
     order: -1;
     flex: 0 0 calc(var(--markdown-toc-gutter, 14rem) - 1.5rem);
@@ -768,7 +730,7 @@
     margin-left: calc(-1 * var(--markdown-toc-gutter, 14rem));
     margin-right: 1.5rem;
     height: auto;
-    max-height: calc(100vh - 5rem);
+    max-height: calc(100dvh - var(--elohim-nav-block-size) - 5rem);
     padding: 0;
     background: transparent;
     box-shadow: none;
@@ -780,9 +742,7 @@
   .markdown-wrapper.embedded.toc-gutter .toc-header {
     font-size: 0.6875rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--lamad-text-tertiary, #80868b);
+    color: var(--el-text-muted);
   }
 
   .markdown-wrapper.embedded.toc-gutter .toc-list a {

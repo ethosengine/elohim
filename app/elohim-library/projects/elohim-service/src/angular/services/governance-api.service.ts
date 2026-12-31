@@ -2,12 +2,21 @@
  * GovernanceApiService — Thin HTTP client for governance endpoints.
  *
  * Calls doorway `/api/v1/governance/*` endpoints, implementing IGovernance.
+ *
+ * What a caller can rely on:
+ * - A read that fails rejects with the HTTP error, so "could not load" is never
+ *   mistaken for "there is none". Reading one record answers null only when the
+ *   node says there is no such record (404).
+ * - A call that names a person rejects with NotSignedInError, and sends nothing,
+ *   when the id is a placeholder or a visitor's session id.
  */
 
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { firstValueFrom, of } from 'rxjs';
+import { firstValueFrom, of, throwError, type Observable } from 'rxjs';
 import { catchError } from 'rxjs/operators';
+
+import { isPersonId, requirePersonId } from './person-id';
 
 import type { IGovernance } from '../interfaces/governance.interface';
 import type {
@@ -46,6 +55,11 @@ import type {
   MechanismSelectionView,
 } from '@elohim/storage-client/generated';
 
+/** "There is no such record" is an answer; every other failure is the caller's to handle. */
+function noneWhenNotFound(error: HttpErrorResponse): Observable<null> {
+  return error.status === 404 ? of(null) : throwError(() => error);
+}
+
 @Injectable({ providedIn: 'root' })
 export class GovernanceApiService implements IGovernance {
   private readonly http = inject(HttpClient);
@@ -58,21 +72,19 @@ export class GovernanceApiService implements IGovernance {
       this.http
         .get<GovernanceStateView>('/api/v1/governance/state', {
           params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
+            entityType,
+            entityId,
           },
         })
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async queryGovernanceStates(entityType: string): Promise<GovernanceStateView[]> {
     return firstValueFrom(
-      this.http
-        .get<GovernanceStateView[]>('/api/v1/governance/states', {
-          params: { entityType: encodeURIComponent(entityType) },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<GovernanceStateView[]>('/api/v1/governance/states', {
+        params: { entityType },
+      })
     );
   }
 
@@ -80,24 +92,19 @@ export class GovernanceApiService implements IGovernance {
     return firstValueFrom(
       this.http
         .get<ChallengeView>(`/api/v1/governance/challenges/${encodeURIComponent(id)}`)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async queryChallenges(contentId: string): Promise<ChallengeView[]> {
-    // Wire contract (elohim-storage api/governance.rs): the list route takes
-    // `entityType` + `entityId` and 400s on anything else — `contentId` was
-    // never a parameter, so every content view logged a console 400 and the
-    // catchError below silently emptied the list. A content id is the
-    // `content` entity type; the empty-string "all challenges" call has no
-    // wire form on this route (the server rejects a missing entity), so it
-    // keeps returning [] via catchError as before.
+    // The list route takes `entityType` + `entityId` and refuses anything else, so
+    // a content id is sent as the `content` entity. It has no form for "every
+    // challenge": asking without an id would only be refused, so it is not sent.
+    if (!contentId) throw new Error('Challenges can only be listed for one thing at a time.');
     return firstValueFrom(
-      this.http
-        .get<ChallengeView[]>('/api/v1/governance/challenges', {
-          params: { entityType: 'content', entityId: encodeURIComponent(contentId) },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<ChallengeView[]>('/api/v1/governance/challenges', {
+        params: { entityType: 'content', entityId: contentId },
+      })
     );
   }
 
@@ -105,19 +112,17 @@ export class GovernanceApiService implements IGovernance {
     return firstValueFrom(
       this.http
         .get<ProposalView>(`/api/v1/governance/proposals/${encodeURIComponent(id)}`)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async queryProposals(contentId: string, status?: string): Promise<ProposalView[]> {
-    const params: Record<string, string> = { contentId: encodeURIComponent(contentId) };
+    const params: Record<string, string> = { contentId };
     if (status) {
-      params['status'] = encodeURIComponent(status);
+      params['status'] = status;
     }
     return firstValueFrom(
-      this.http
-        .get<ProposalView[]>('/api/v1/governance/proposals', { params })
-        .pipe(catchError(() => of([])))
+      this.http.get<ProposalView[]>('/api/v1/governance/proposals', { params })
     );
   }
 
@@ -125,17 +130,15 @@ export class GovernanceApiService implements IGovernance {
     return firstValueFrom(
       this.http
         .get<PrecedentView>(`/api/v1/governance/precedents/${encodeURIComponent(id)}`)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async queryPrecedents(contentId: string): Promise<PrecedentView[]> {
     return firstValueFrom(
-      this.http
-        .get<PrecedentView[]>('/api/v1/governance/precedents', {
-          params: { contentId: encodeURIComponent(contentId) },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<PrecedentView[]>('/api/v1/governance/precedents', {
+        params: { contentId },
+      })
     );
   }
 
@@ -143,25 +146,25 @@ export class GovernanceApiService implements IGovernance {
     return firstValueFrom(
       this.http
         .get<DiscussionView>(`/api/v1/governance/discussions/${encodeURIComponent(id)}`)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async queryDiscussions(contentId: string): Promise<DiscussionView[]> {
     return firstValueFrom(
-      this.http
-        .get<DiscussionView[]>('/api/v1/governance/discussions', {
-          params: { contentId: encodeURIComponent(contentId) },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<DiscussionView[]>('/api/v1/governance/discussions', {
+        params: { contentId },
+      })
     );
   }
 
   async createProposal(input: CreateProposalInputView): Promise<ProposalView> {
+    requirePersonId(input.proposerPresenceId);
     return firstValueFrom(this.http.post<ProposalView>('/api/v1/governance/proposals', input));
   }
 
   async castVote(proposalId: string, input: CastVoteInputView): Promise<VoteView> {
+    requirePersonId(input.humanId);
     return firstValueFrom(
       this.http.post<VoteView>(
         `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/votes`,
@@ -172,17 +175,19 @@ export class GovernanceApiService implements IGovernance {
 
   async getVotes(proposalId: string): Promise<VoteView[]> {
     return firstValueFrom(
-      this.http
-        .get<VoteView[]>(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/votes`)
-        .pipe(catchError(() => of([])))
+      this.http.get<VoteView[]>(
+        `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/votes`
+      )
     );
   }
 
   async createDiscussion(input: CreateDiscussionInputView): Promise<DiscussionView> {
+    requirePersonId(input.authorPresenceId);
     return firstValueFrom(this.http.post<DiscussionView>('/api/v1/governance/discussions', input));
   }
 
   async postMessage(discussionId: string, input: PostMessageInputView): Promise<DiscussionView> {
+    requirePersonId(input.authorPresenceId);
     return firstValueFrom(
       this.http.post<DiscussionView>(
         `/api/v1/governance/discussions/${encodeURIComponent(discussionId)}/messages`,
@@ -195,11 +200,9 @@ export class GovernanceApiService implements IGovernance {
 
   async getProposalOptions(proposalId: string): Promise<ProposalOptionView[]> {
     return firstValueFrom(
-      this.http
-        .get<
-          ProposalOptionView[]
-        >(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/options`)
-        .pipe(catchError(() => of([])))
+      this.http.get<ProposalOptionView[]>(
+        `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/options`
+      )
     );
   }
 
@@ -221,6 +224,7 @@ export class GovernanceApiService implements IGovernance {
     proposalId: string,
     ballot: CastRankedVoteInputView
   ): Promise<RankedVoteView[]> {
+    requirePersonId(ballot.humanId);
     return firstValueFrom(
       this.http.post<RankedVoteView[]>(
         `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/ranked-votes`,
@@ -231,11 +235,9 @@ export class GovernanceApiService implements IGovernance {
 
   async getRankedVotes(proposalId: string): Promise<RankedVoteView[]> {
     return firstValueFrom(
-      this.http
-        .get<
-          RankedVoteView[]
-        >(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/ranked-votes`)
-        .pipe(catchError(() => of([])))
+      this.http.get<RankedVoteView[]>(
+        `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/ranked-votes`
+      )
     );
   }
 
@@ -252,30 +254,20 @@ export class GovernanceApiService implements IGovernance {
   // --- Governance Signals ---
 
   async recordSignal(signal: RecordSignalInputView): Promise<GovernanceSignalView> {
+    requirePersonId(signal.humanId);
     return firstValueFrom(
       this.http.post<GovernanceSignalView>('/api/v1/governance/signals', signal)
     );
   }
 
   async getSignalAggregate(entityType: string, entityId: string): Promise<SignalAggregateView> {
-    const emptyAggregate: SignalAggregateView = {
-      entityType,
-      entityId,
-      totalSignals: BigInt(0),
-      byType: {},
-      byValue: {},
-      uniqueParticipants: BigInt(0),
-      consensusStrength: 0,
-    };
     return firstValueFrom(
-      this.http
-        .get<SignalAggregateView>('/api/v1/governance/signals/aggregate', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of(emptyAggregate)))
+      this.http.get<SignalAggregateView>('/api/v1/governance/signals/aggregate', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
@@ -285,6 +277,10 @@ export class GovernanceApiService implements IGovernance {
   // Replaces the client-side SignalAccumulationService.getAccumulationStatus().
   // The substrate computes status flags by joining FeedbackSignal aggregates
   // with the standing-policy Manifest thresholds. No client-side arithmetic.
+  //
+  // The node computes it, but no doorway serves the route (it is missing from the
+  // node's route registry), so asking is a 404 on every page. It is not asked.
+  // `policyManifestCid: null` says this is not a reading: nothing has been counted.
   // Route: GET /api/v1/governance/{entityType}/{entityId}/accumulation
   // ---------------------------------------------------------------------------
 
@@ -305,13 +301,7 @@ export class GovernanceApiService implements IGovernance {
       policyManifestCid: null,
       computedAt: new Date().toISOString(),
     };
-    return firstValueFrom(
-      this.http
-        .get<AccumulationStatusView>(
-          `/api/v1/governance/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}/accumulation`
-        )
-        .pipe(catchError(() => of(emptyStatus)))
-    );
+    return emptyStatus;
   }
 
   // ---------------------------------------------------------------------------
@@ -321,6 +311,10 @@ export class GovernanceApiService implements IGovernance {
   // The substrate computes the ladder level by joining GovernanceState ×
   // Content.contentType × active Proposal? with the mechanism_ladder declared
   // in the pillar-projection Manifest. No client-side switch statement.
+  //
+  // Not asked, for the same reason as the accumulation above. The answer is what
+  // is open to everyone before any policy applies: reactions, and nothing more.
+  // `policyManifestCid: null` says no policy was read.
   // Route: GET /api/v1/governance/{entityType}/{entityId}/mechanism
   // ---------------------------------------------------------------------------
 
@@ -342,31 +336,24 @@ export class GovernanceApiService implements IGovernance {
       policyManifestCid: null,
       computedAt: new Date().toISOString(),
     };
-    return firstValueFrom(
-      this.http
-        .get<MechanismSelectionView>(
-          `/api/v1/governance/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}/mechanism`
-        )
-        .pipe(catchError(() => of(defaultSelection)))
-    );
+    return defaultSelection;
   }
 
   async getSignals(entityType: string, entityId: string): Promise<GovernanceSignalView[]> {
     return firstValueFrom(
-      this.http
-        .get<GovernanceSignalView[]>('/api/v1/governance/signals', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<GovernanceSignalView[]>('/api/v1/governance/signals', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
   // --- Challenges & Appeals ---
 
   async fileChallenge(input: FileChallengeInputView): Promise<ChallengeView> {
+    requirePersonId(input.challengerId);
     return firstValueFrom(this.http.post<ChallengeView>('/api/v1/governance/challenges', input));
   }
 
@@ -390,14 +377,12 @@ export class GovernanceApiService implements IGovernance {
 
   async getChallengesForEntity(entityType: string, entityId: string): Promise<ChallengeView[]> {
     return firstValueFrom(
-      this.http
-        .get<ChallengeView[]>('/api/v1/governance/challenges', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<ChallengeView[]>('/api/v1/governance/challenges', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
@@ -405,23 +390,20 @@ export class GovernanceApiService implements IGovernance {
     return firstValueFrom(
       this.http
         .get<ChallengeView>(`/api/v1/governance/challenges/${encodeURIComponent(id)}`)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async getAppeals(challengeId: string): Promise<AppealView[]> {
     return firstValueFrom(
-      this.http
-        .get<
-          AppealView[]
-        >(`/api/v1/governance/challenges/${encodeURIComponent(challengeId)}/appeals`)
-        .pipe(catchError(() => of([])))
+      this.http.get<AppealView[]>(`/api/v1/governance/appeals/${encodeURIComponent(challengeId)}`)
     );
   }
 
   // --- Sensemaking ---
 
   async submitStatement(input: CreateStatementInputView): Promise<StatementView> {
+    requirePersonId(input.humanId);
     return firstValueFrom(
       this.http.post<StatementView>('/api/v1/governance/sensemaking/statements', input)
     );
@@ -431,6 +413,7 @@ export class GovernanceApiService implements IGovernance {
     statementId: string,
     input: VoteOnStatementInputView
   ): Promise<StatementVoteView> {
+    requirePersonId(input.humanId);
     return firstValueFrom(
       this.http.post<StatementVoteView>(
         `/api/v1/governance/sensemaking/statements/${encodeURIComponent(statementId)}/vote`,
@@ -441,67 +424,52 @@ export class GovernanceApiService implements IGovernance {
 
   async getStatements(entityType: string, entityId: string): Promise<StatementView[]> {
     return firstValueFrom(
-      this.http
-        .get<StatementView[]>('/api/v1/governance/sensemaking/statements', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<StatementView[]>('/api/v1/governance/sensemaking/statements', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
   async getStatementVotes(entityType: string, entityId: string): Promise<StatementVoteView[]> {
     return firstValueFrom(
-      this.http
-        .get<StatementVoteView[]>('/api/v1/governance/sensemaking/votes', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of([])))
+      this.http.get<StatementVoteView[]>('/api/v1/governance/sensemaking/votes', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
   async getClusters(entityType: string, entityId: string): Promise<SensemakingResultView> {
-    const emptyResult: SensemakingResultView = {
-      entityType,
-      entityId,
-      clusters: [],
-      bridgingStatements: [],
-      divisiveStatements: [],
-      statementMetrics: [],
-      participantPositions: [],
-      totalParticipants: 0,
-      totalStatements: 0,
-    };
     return firstValueFrom(
-      this.http
-        .get<SensemakingResultView>('/api/v1/governance/sensemaking/clusters', {
-          params: {
-            entityType: encodeURIComponent(entityType),
-            entityId: encodeURIComponent(entityId),
-          },
-        })
-        .pipe(catchError(() => of(emptyResult)))
+      this.http.get<SensemakingResultView>('/api/v1/governance/sensemaking/clusters', {
+        params: {
+          entityType,
+          entityId,
+        },
+      })
     );
   }
 
   // --- Governance Dispositions ---
 
   async getDisposition(humanId: string): Promise<GovernanceDispositionView | null> {
+    requirePersonId(humanId);
     return firstValueFrom(
       this.http
         .get<GovernanceDispositionView>(
           `/api/v1/governance/dispositions/${encodeURIComponent(humanId)}`
         )
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(noneWhenNotFound))
     );
   }
 
   async computeDisposition(humanId: string): Promise<GovernanceDispositionView> {
+    requirePersonId(humanId);
     return firstValueFrom(
       this.http.post<GovernanceDispositionView>(
         `/api/v1/governance/dispositions/${encodeURIComponent(humanId)}/compute`,
@@ -514,6 +482,7 @@ export class GovernanceApiService implements IGovernance {
     humanId: string,
     overrides: UpdateDispositionInputView
   ): Promise<GovernanceDispositionView> {
+    requirePersonId(humanId);
     return firstValueFrom(
       this.http.put<GovernanceDispositionView>(
         `/api/v1/governance/dispositions/${encodeURIComponent(humanId)}`,
@@ -528,6 +497,7 @@ export class GovernanceApiService implements IGovernance {
     proposalId: string,
     ballot: CastRankedVoteInputView
   ): Promise<RankedVoteView[]> {
+    requirePersonId(ballot.humanId);
     return firstValueFrom(
       this.http.post<RankedVoteView[]>(
         `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/proxy-votes`,
@@ -553,20 +523,16 @@ export class GovernanceApiService implements IGovernance {
     mechanismLevel: number;
     participationType: 'reaction' | 'graduated-feedback' | 'vote' | 'block';
   }): Promise<void> {
-    await firstValueFrom(
-      this.http
-        .post('/api/v1/mishpat/recognition/participation', intent)
-        .pipe(catchError(() => of(null)))
-    );
+    requirePersonId(intent.humanId);
+    await firstValueFrom(this.http.post('/api/v1/mishpat/recognition/participation', intent));
   }
 
   async getProxyVotes(proposalId: string): Promise<RankedVoteView[]> {
+    if (!isPersonId(proposalId)) throw new Error('Votes cast for you are listed per proposal.');
     return firstValueFrom(
-      this.http
-        .get<
-          RankedVoteView[]
-        >(`/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/proxy-votes`)
-        .pipe(catchError(() => of([])))
+      this.http.get<RankedVoteView[]>(
+        `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/proxy-votes`
+      )
     );
   }
 
@@ -574,6 +540,7 @@ export class GovernanceApiService implements IGovernance {
     proposalId: string,
     ballot: CastRankedVoteInputView
   ): Promise<RankedVoteView[]> {
+    requirePersonId(ballot.humanId);
     return firstValueFrom(
       this.http.post<RankedVoteView[]>(
         `/api/v1/governance/proposals/${encodeURIComponent(proposalId)}/override-proxy`,

@@ -21,7 +21,7 @@
 
     <!-- Empty state -->
     <div class="empty-state" *ngIf="participants.length === 0">
-      <span class="empty-icon">🗺️</span>
+      <span class="empty-icon"><elohim-icon name="map"></elohim-icon></span>
       <p>No opinion data yet</p>
       <span class="empty-hint">Votes will appear as a map of perspectives</span>
     </div>
@@ -32,7 +32,7 @@
     <!-- Consensus Statements -->
     <div class="statement-section consensus-section" *ngIf="consensusStatements.length > 0">
       <h4 class="section-title">
-        <span class="section-icon">🤝</span>
+        <span class="section-icon"><elohim-icon name="commitment"></elohim-icon></span>
         Consensus Statements
         <span class="section-badge">{{ consensusStatements.length }}</span>
       </h4>
@@ -45,7 +45,10 @@
           (click)="selectStatement(statement)"
         >
           <span class="statement-text">{{ statement.text }}</span>
-          <span class="statement-indicator">✓ High Agreement</span>
+          <span class="statement-indicator">
+            <elohim-icon name="check"></elohim-icon>
+            High Agreement
+          </span>
         </button>
       </div>
     </div>
@@ -53,7 +56,7 @@
     <!-- Divisive Statements -->
     <div class="statement-section divisive-section" *ngIf="divisiveStatements.length > 0">
       <h4 class="section-title">
-        <span class="section-icon">⚡</span>
+        <span class="section-icon"><elohim-icon name="bolt"></elohim-icon></span>
         Divisive Statements
         <span class="section-badge">{{ divisiveStatements.length }}</span>
       </h4>
@@ -68,7 +71,10 @@
           (click)="selectStatement(statement)"
         >
           <span class="statement-text">{{ statement.text }}</span>
-          <span class="statement-indicator">↔ Mixed Views</span>
+          <span class="statement-indicator">
+            <elohim-icon name="sync_alt"></elohim-icon>
+            Mixed Views
+          </span>
         </button>
       </div>
     </div>
@@ -81,7 +87,7 @@
       <h4 class="cluster-name">{{ selectedCluster.label }}</h4>
       <span class="cluster-size">{{ selectedCluster.memberCount }} participants</span>
       <button type="button" class="close-btn" (click)="selectedCluster = null" aria-label="Close">
-        ×
+        <elohim-icon name="close"></elohim-icon>
       </button>
     </div>
   </div>
@@ -89,7 +95,7 @@
   <!-- Your Position -->
   <div class="your-position" *ngIf="currentUserPosition">
     <div class="position-header">
-      <span class="position-icon">📍</span>
+      <span class="position-icon"><elohim-icon name="place"></elohim-icon></span>
       <span class="position-label">Your Position</span>
     </div>
     <div class="position-details">

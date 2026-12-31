@@ -107,7 +107,7 @@ import { StorageApiService } from '@app/elohim/services/storage-api.service';
         border-radius: var(--radius-md, 8px);
         cursor: pointer;
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         transition: all 0.15s ease;
         margin-top: 1rem;
       }

@@ -1,13 +1,13 @@
-import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
   CUSTOM_ELEMENTS_SCHEMA,
+  computed,
+  inject,
   OnInit,
   OnDestroy,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { RouterOutlet, Router, NavigationEnd } from '@angular/router';
 
 // @coverage: 52.9% (2026-02-24)
@@ -17,7 +17,10 @@ import { filter, takeUntil } from 'rxjs/operators';
 import { Subject } from 'rxjs';
 
 import 'elohim-core/register';
-import type { ElohimContextAppConfig } from 'elohim-core';
+import { OBSERVATION_BEARER } from '@elohim/rea-runtime';
+import { ELOHIM_IDENTITY_ROUTES, ELOHIM_PLACES } from 'elohim-core';
+
+import { LAMAD_IDENTITY, type ILamadIdentity } from '../../interfaces/cross-pillar.interface';
 
 import { DataLoaderService } from '../../services/data-loader.service';
 
@@ -28,7 +31,7 @@ import { SyncProgressComponent } from '../sync-progress/sync-progress.component'
 @Component({
   selector: 'app-lamad-layout',
   standalone: true,
-  imports: [CommonModule, RouterOutlet, FormsModule, SyncProgressComponent],
+  imports: [RouterOutlet, SyncProgressComponent],
   schemas: [CUSTOM_ELEMENTS_SCHEMA],
   templateUrl: './lamad-layout.component.html',
   styleUrls: ['./lamad-layout.component.css'],
@@ -39,55 +42,32 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
   isReady = false;
   isHomePage = false;
 
-  /** Host-supplied navigator config (§12.3: routing lives in the host, not the primitive). */
-  readonly navigatorApps: ElohimContextAppConfig[] = [
-    {
-      id: 'lamad',
-      name: 'Lamad',
-      icon: '📚',
-      route: '/lamad', // route-literal-ok: navigator app-config route declaration (host routing config, not a minted content link)
-      tagline: 'Learning & Content',
-      available: true,
-    },
-    {
-      id: 'community',
-      name: 'Qahal',
-      icon: '👥',
-      route: '/community',
-      tagline: 'Community & Governance',
-      available: true,
-    },
-    {
-      id: 'shefa',
-      name: 'Shefa',
-      icon: '✨',
-      route: '/shefa',
-      tagline: 'Economics of Flourishing',
-      available: true,
-    },
-    {
-      id: 'avodah',
-      name: 'Avodah',
-      icon: '🔨',
-      route: '/avodah',
-      tagline: 'Work & Stewardship',
-      available: true,
-    },
-    {
-      id: 'map',
-      name: 'Map',
-      icon: '🌍',
-      route: '/map',
-      tagline: 'Living Places',
-      available: true,
-    },
-  ];
+  /** Whether the page now showing brings its own main landmark (the step player, the editor). */
+  pageHasOwnMain = false;
 
-  readonly navigatorIdentityRoutes = {
-    profile: '/identity/profile',
-    login: '/identity/login',
-    register: '/identity/register',
-  } as const;
+  /** The shared list of places: the same one every other bundle shows. */
+  readonly navigatorApps = [...ELOHIM_PLACES];
+  readonly navigatorIdentityRoutes = ELOHIM_IDENTITY_ROUTES;
+
+  /**
+   * Who is signed in. The app binds this token to its identity service, which
+   * can also sign the person out; the narrow contract does not name that yet.
+   */
+  readonly identity: ILamadIdentity & { logout?: () => Promise<void> } = inject(LAMAD_IDENTITY);
+
+  /** The signed-in person's session, shared with the shell; none when nobody is signed in. */
+  private readonly sessionToken = inject(OBSERVATION_BEARER, {
+    optional: true,
+  });
+
+  /**
+   * Not `identity.isAuthenticated()`: that is true for a visitor's browsing
+   * session as well. Nor the mode alone: it needs a conductor, and this bundle
+   * often has none, so a signed-in person would be asked to sign in again.
+   */
+  readonly signedIn = computed(
+    () => !!this.sessionToken?.() || ['hosted', 'steward'].includes(this.identity.mode())
+  );
 
   private readonly destroy$ = new Subject<void>();
 
@@ -123,10 +103,10 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
         takeUntil(this.destroy$)
       )
       .subscribe(() => {
-        this.checkIfHomePage();
+        this.readAddress();
       });
 
-    this.checkIfHomePage();
+    this.readAddress();
   }
 
   ngOnDestroy(): void {
@@ -134,7 +114,8 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  private checkIfHomePage(): void {
+  private readAddress(): void {
+    this.pageHasOwnMain = /^\/(path\/[^/]+\/step\/|resource\/[^/]+\/edit)/.test(this.router.url);
     // router.url is already base-stripped (bundle served with <base href="/lamad/">), // route-literal-ok: doc comment describing base-href stripping
     // so the home route is the bare '/'. Tolerate a trailing query string and the
     // empty string the Router reports before the first navigation commits.
@@ -150,6 +131,7 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
   onNavigatorNavigate(event: Event): void {
     const route = (event as CustomEvent<{ route?: string }>).detail?.route;
     if (!route) return;
+    event.preventDefault(); // this host routes it; the browser must not follow the link too
     // lint-route-literals requires its annotation on the same line as the literal,
     // and the line is over the print width — keep prettier off it.
     // prettier-ignore
@@ -158,5 +140,16 @@ export class LamadLayoutComponent implements OnInit, OnDestroy {
     } else {
       globalThis.location.assign(route);
     }
+  }
+
+  /** The search box also fires the browser's own `search` event, which has no detail. */
+  onNavigatorSearch(event: Event): void {
+    const query = (event as CustomEvent<{ query?: string } | null>).detail?.query;
+    if (query) void this.router.navigate(['/search'], { queryParams: { q: query } });
+  }
+
+  async onNavigatorLogout(): Promise<void> {
+    await this.identity.logout?.();
+    globalThis.location.assign('/');
   }
 }

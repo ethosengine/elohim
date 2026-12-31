@@ -1,5 +1,13 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular/core';
+import {
+  Component,
+  OnInit,
+  OnDestroy,
+  inject,
+  signal,
+  computed,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 // @coverage: 26.7% (2026-02-24)
 
@@ -42,6 +50,7 @@ interface ShefaRecommendation {
 @Component({
   selector: 'app-shefa-dashboard',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, NetworkHealthTabComponent, SignalsCardComponent],
   templateUrl: './shefa-dashboard.component.html',
   styleUrl: './shefa-dashboard.component.css',
@@ -227,7 +236,7 @@ export class ShefaDashboardComponent implements OnInit, OnDestroy {
   }
 
   getAlertIcon(severity: string): string {
-    return severity === 'critical' ? '⚠️' : '⚠';
+    return severity === 'critical' ? 'report' : 'warning';
   }
 
   setActiveTab(tab: 'network-health' | 'overview' | 'custodians' | 'alerts' | 'performance'): void {

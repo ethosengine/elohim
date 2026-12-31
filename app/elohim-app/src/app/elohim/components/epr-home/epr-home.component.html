@@ -1,21 +1,21 @@
 @switch (status()) {
   @case ('loading') {
-    <main class="epr-home" data-testid="epr-home-loading" aria-busy="true">
+    <div class="epr-home" data-testid="epr-home-loading" aria-busy="true">
       <p class="epr-home__status">Reaching for this…</p>
-    </main>
+    </div>
   }
 
   @case ('error') {
-    <main class="epr-home" data-testid="epr-home-error" role="alert">
+    <div class="epr-home" data-testid="epr-home-error" role="alert">
       <h1 class="epr-home__title">Something went wrong reaching this</h1>
       <p class="epr-home__status">
         <code class="epr-home__mono">{{ resourceId() }}</code>
       </p>
-    </main>
+    </div>
   }
 
   @case ('not-found') {
-    <main class="epr-home epr-home--gate" data-testid="epr-home-gate">
+    <div class="epr-home epr-home--gate" data-testid="epr-home-gate">
       <p class="epr-home__eyebrow epr-home__eyebrow--warm">Out of reach from this doorway</p>
       <h1 class="epr-home__title">We can't reach this one from here</h1>
       <p class="epr-home__lede">
@@ -47,12 +47,12 @@
         Another doorway may be able to reach the same address
         <code class="epr-home__mono">{{ address() }}</code>
       </p>
-    </main>
+    </div>
   }
 
   @case ('loaded') {
     @if (atom(); as a) {
-      <main class="epr-home" data-testid="epr-home">
+      <div class="epr-home" data-testid="epr-home">
         @if (focused()) {
           <div class="epr-home__focus-bar">
             <button
@@ -73,7 +73,8 @@
             (click)="onArrival($event, from.href)"
             data-testid="epr-home-arrival"
           >
-            ‹ {{ from.label }}
+            <elohim-icon name="chevron_left"></elohim-icon>
+            {{ from.label }}
           </a>
         }
         <header
@@ -141,7 +142,8 @@
                 [href]="l.href"
                 data-testid="epr-home-open-in-bundle"
               >
-                Open in {{ l.bundleName }} ↗
+                Open in {{ l.bundleName }}
+                <elohim-icon name="open_in_new"></elohim-icon>
               </a>
             } @else if (!focused()) {
               <button
@@ -168,7 +170,8 @@
                   [href]="l.href"
                   data-testid="epr-home-focal-open"
                 >
-                  Open in {{ l.bundleName }} ↗
+                  Open in {{ l.bundleName }}
+                  <elohim-icon name="open_in_new"></elohim-icon>
                 </a>
               </div>
             } @else {
@@ -247,7 +250,8 @@
                       [href]="l.href"
                       data-testid="epr-home-focal-open"
                     >
-                      Open in {{ l.bundleName }} ↗
+                      Open in {{ l.bundleName }}
+                      <elohim-icon name="open_in_new"></elohim-icon>
                     </a>
                   </div>
                 } @else {
@@ -337,7 +341,7 @@
           <span>This address works on any doorway that can reach it</span>
           <code class="epr-home__mono">{{ address() }}</code>
         </footer>
-      </main>
+      </div>
     }
   }
 }

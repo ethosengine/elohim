@@ -6,7 +6,7 @@
  */
 
 import { CommonModule } from '@angular/common';
-import { Component, inject, computed } from '@angular/core';
+import { Component, inject, computed, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 38.1% (2026-02-24)
 
@@ -15,6 +15,7 @@ import { HealthCheckService, HealthState } from '../../services/health-check.ser
 @Component({
   selector: 'app-health-indicator',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './health-indicator.component.html',
   styleUrls: ['./health-indicator.component.css'],
@@ -63,11 +64,11 @@ export class HealthIndicatorComponent {
   getStatusIcon(status: HealthState): string {
     switch (status) {
       case 'healthy':
-        return '✓';
+        return 'check_circle';
       case 'degraded':
         return '!';
       case 'unhealthy':
-        return '✕';
+        return 'cancel';
       default:
         return '?';
     }

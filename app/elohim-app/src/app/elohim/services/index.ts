@@ -24,6 +24,8 @@ export { LearnerBackendApiService } from './learner-backend-api.service';
 
 // Agent & Trust
 export { AgentService } from './agent.service';
+export { SignedInPersonService } from './signed-in-person.service';
+export type { SignedInPerson } from './signed-in-person.service';
 export { ElohimAgentService } from './elohim-agent.service';
 // TrustBadgeService twin retired (attestation-consolidation Phase-2a) — no rendering
 // consumer; the live trust-badge service lives in the lamad bundle.

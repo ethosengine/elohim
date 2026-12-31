@@ -5,6 +5,7 @@ import {
   Output,
   input,
   signal,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import { GateFeedbackModalComponent, type FeedbackType } from './gate-feedback-modal.component';
@@ -26,6 +27,7 @@ const MENU_ITEMS: MenuItem[] = [
 @Component({
   selector: 'app-gate-feedback-trigger',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [GateFeedbackModalComponent],
   template: `
@@ -36,7 +38,7 @@ const MENU_ITEMS: MenuItem[] = [
         aria-label="Governance feedback"
         (click)="toggleMenu()"
       >
-        &#x22EE;
+        <elohim-icon name="more_vert"></elohim-icon>
       </button>
 
       @if (menuOpen()) {

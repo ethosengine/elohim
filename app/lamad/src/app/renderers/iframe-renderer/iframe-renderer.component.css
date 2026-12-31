@@ -84,5 +84,5 @@
 
 .fallback-link:hover {
   background: var(--primary-color, #007bff);
-  color: white;
+  color: var(--el-on-action);
 }

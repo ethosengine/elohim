@@ -1,30 +1,11 @@
 /* Hero component styles */
 .hero {
   position: relative;
-  height: 100dvh; /* Dynamic viewport height for mobile browsers */
+  height: calc(100dvh - var(--elohim-nav-block-size)); /* the first screen, below the bar */
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-}
-
-.hero::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  background: var(--space-black);
-  z-index: -10;
-}
-
-/* Space to atmosphere transition */
-.space-atmosphere-transition {
-  position: relative;
-  height: 200px;
-  background: linear-gradient(180deg, var(--space-black) 0%, transparent 100%);
-  z-index: 0;
 }
 
 .hero-content {
@@ -68,43 +49,22 @@
   max-width: 400px;
   width: 100%;
   height: auto;
-  filter: drop-shadow(0 0 20px rgb(255 255 255 / 30%));
+  filter: drop-shadow(0 0 20px var(--el-border-strong));
 }
 
 .hero-content h1 {
-  font-family: 'Noto Sans', sans-serif;
-  font-optical-sizing: auto;
-  font-weight: 500;
-  font-style: normal;
-  font-variation-settings: 'wdth' 100;
-  font-size: 3rem;
-  color: #fff;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  font-size: clamp(2.25rem, 6vw, 3.5rem);
+  color: var(--el-text-strong);
   margin: 0.75rem 0;
-  text-shadow:
-    0 2px 4px rgb(0 0 0 / 30%),
-    0 0 8px rgb(255 255 255 / 30%);
   cursor: pointer;
-  transition: all 0.3s ease;
-}
-
-.hero-content h1:hover {
-  color: rgb(255 255 255 / 100%);
-  text-shadow: 0 0 20px rgb(255 255 255 / 50%);
 }
 
 .hero-subtitle {
-  font-family: 'Noto Sans', sans-serif;
-  font-optical-sizing: auto;
-  font-weight: 200;
-  font-style: normal;
-  font-variation-settings: 'wdth' 100;
+  font-family: var(--el-font-body);
   font-size: 1.5rem;
-  color: rgb(255 255 255 / 90%);
+  color: var(--el-text-strong);
   line-height: 1.6;
   margin: 0 0 2rem;
-  text-shadow: 0 2px 4px rgb(0 0 0 / 30%);
 }
 
 /* Button styles */
@@ -112,29 +72,23 @@
 .back-to-logo-button,
 .deep-dive-button,
 .intro-video-button {
-  background: rgb(0 0 0 / 40%);
-  border: 2px solid rgb(255 255 255 / 50%);
-  color: white;
+  background: var(--el-surface);
+  border: 1px solid var(--el-border-control);
+  color: var(--el-text-strong);
   padding: 12px 24px;
-  font-family: 'Noto Sans', sans-serif;
+  font-family: var(--el-font-ui);
   font-size: 1rem;
-  font-weight: 400;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  border-radius: 8px;
+  font-weight: 500;
+  border-radius: var(--el-radius-md);
   cursor: pointer;
-  transition: all 0.3s ease;
-  backdrop-filter: blur(10px);
+  transition: background-color var(--el-duration-normal) var(--el-ease-default);
 }
 
 .listen-button:hover,
 .back-to-logo-button:hover,
 .deep-dive-button:hover,
 .intro-video-button:hover {
-  background: rgb(0 0 0 / 60%);
-  border-color: rgb(255 255 255 / 70%);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 20px rgb(255 255 255 / 20%);
+  background: var(--el-surface-hover);
 }
 
 /* Landing CTA cluster: primary journey link + secondary vision video */
@@ -193,13 +147,10 @@
 
 /* Video subtitle */
 .video-subtitle {
-  font-family: 'Noto Sans', sans-serif;
-  font-size: 0.9rem;
-  color: rgb(255 255 255 / 70%);
+  font-size: 1rem;
+  color: var(--el-text-strong);
   margin: 0.75rem 0 0;
   text-align: center;
-  font-weight: 300;
-  letter-spacing: 0.02em;
 }
 
 /* Video button container */
@@ -235,12 +186,8 @@
 .scroll-indicator svg {
   width: 2rem;
   height: 2rem;
-  fill: rgb(255 255 255 / 70%);
+  fill: var(--el-text-strong);
   transition: fill 0.3s ease;
-}
-
-.scroll-indicator:hover svg {
-  fill: rgb(255 255 255 / 100%);
 }
 
 @keyframes bounce {
@@ -269,7 +216,7 @@
   height: 0;
   overflow: hidden;
   border-radius: 12px;
-  box-shadow: 0 8px 32px rgb(0 0 0 / 40%);
+  box-shadow: var(--el-shadow-medium);
 }
 
 /* Desktop specific adjustments */
@@ -314,11 +261,6 @@
     max-width: 300px;
   }
 
-  .hero-content h1 {
-    font-size: 2rem;
-    letter-spacing: 0.05em;
-  }
-
   .hero-subtitle {
     font-size: 1.2rem;
     margin-bottom: 1.5rem;
@@ -347,117 +289,4 @@
   .video-buttons {
     gap: 0.75rem;
   }
-}
-
-/* Light mode - all scenarios consolidated */
-@media (prefers-color-scheme: light) {
-  :is(body, body[data-theme='device']) .hero::before {
-    background: var(--space-black);
-  }
-
-  :is(body, body[data-theme='device']) .hero-logo {
-    filter: drop-shadow(0 0 20px rgb(0 0 0 / 20%));
-  }
-
-  :is(body, body[data-theme='device']) .hero-content h1 {
-    color: #1a1a1a !important;
-    text-shadow:
-      0 2px 4px #fff8,
-      0 0 8px #0001;
-  }
-
-  :is(body, body[data-theme='device']) .hero-content h1:hover {
-    color: #000e !important;
-    text-shadow: 0 0 20px #0003;
-  }
-
-  :is(body, body[data-theme='device']) .hero-subtitle {
-    color: #1a1a1ae6 !important;
-    text-shadow: 0 2px 4px #fff8;
-  }
-
-  :is(body, body[data-theme='device']) .video-subtitle {
-    color: #1a1a1ab3 !important;
-  }
-
-  :is(body, body[data-theme='device'])
-    :is(.listen-button, .back-to-logo-button, .deep-dive-button, .intro-video-button) {
-    background: #fffd !important;
-    border: 2px solid #0004 !important;
-    color: #1a1a1a !important;
-  }
-
-  :is(body, body[data-theme='device'])
-    :is(.listen-button, .back-to-logo-button, .deep-dive-button, .intro-video-button):hover {
-    background: #ffff !important;
-    border-color: #0006 !important;
-    box-shadow: 0 4px 20px #0002;
-  }
-
-  :is(body, body[data-theme='device']) .scroll-indicator svg {
-    fill: #1a1a1ab3;
-  }
-
-  :is(body, body[data-theme='device']) .scroll-indicator:hover svg {
-    fill: #1a1a1a;
-  }
-
-  :is(body, body[data-theme='device']) .hero-video {
-    box-shadow: 0 8px 32px #0003;
-  }
-}
-
-body[data-theme='light'] .hero::before {
-  background: var(--space-black);
-}
-
-body[data-theme='light'] .hero-logo {
-  filter: drop-shadow(0 0 20px rgb(0 0 0 / 20%));
-}
-
-body[data-theme='light'] .hero-content h1 {
-  color: #1a1a1a !important;
-  text-shadow:
-    0 2px 4px #fff8,
-    0 0 8px #0001;
-}
-
-body[data-theme='light'] .hero-content h1:hover {
-  color: #000e !important;
-  text-shadow: 0 0 20px #0003;
-}
-
-body[data-theme='light'] .hero-subtitle {
-  color: #1a1a1ae6 !important;
-  text-shadow: 0 2px 4px #fff8;
-}
-
-body[data-theme='light'] .video-subtitle {
-  color: #1a1a1ab3 !important;
-}
-
-body[data-theme='light']
-  :is(.listen-button, .back-to-logo-button, .deep-dive-button, .intro-video-button) {
-  background: #fffd !important;
-  border: 2px solid #0004 !important;
-  color: #1a1a1a !important;
-}
-
-body[data-theme='light']
-  :is(.listen-button, .back-to-logo-button, .deep-dive-button, .intro-video-button):hover {
-  background: #ffff !important;
-  border-color: #0006 !important;
-  box-shadow: 0 4px 20px #0002;
-}
-
-body[data-theme='light'] .scroll-indicator svg {
-  fill: #1a1a1ab3;
-}
-
-body[data-theme='light'] .scroll-indicator:hover svg {
-  fill: #1a1a1a;
-}
-
-body[data-theme='light'] .hero-video {
-  box-shadow: 0 8px 32px #0003;
 }

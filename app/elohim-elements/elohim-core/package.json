@@ -26,6 +26,11 @@
       "import": "./dist/register.js",
       "types": "./dist/register.d.ts"
     },
+    "./icons": {
+      "import": "./dist/icons.js",
+      "types": "./dist/icons/icon-names.d.ts"
+    },
+    "./icons.css": "./icons/elohim-icons.css",
     "./testing": {
       "import": "./dist/testing/index.js",
       "types": "./dist/testing/index.d.ts"
@@ -37,6 +42,7 @@
   },
   "files": [
     "dist",
+    "icons",
     "*.scss",
     "README.md"
   ],

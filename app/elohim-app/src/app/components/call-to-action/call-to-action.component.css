@@ -23,7 +23,7 @@
 
 .cta-subnote {
   font-size: 1rem;
-  opacity: 0.85;
+  color: var(--el-text);
   margin-bottom: 1.5rem;
 }
 
@@ -33,12 +33,12 @@
 
 .ai-onramp {
   font-size: 0.95rem;
-  opacity: 0.8;
+  color: var(--el-text);
   margin-top: 1.5rem;
 }
 
 .ai-onramp-link {
-  color: var(--tech-glow, #7fcbee);
+  color: var(--el-link);
   text-decoration: underline;
 }
 

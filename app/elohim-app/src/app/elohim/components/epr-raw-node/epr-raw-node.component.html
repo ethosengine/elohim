@@ -1,12 +1,12 @@
 @switch (status()) {
   @case ('loading') {
-    <main class="epr-raw" data-testid="epr-raw-loading" aria-busy="true">
+    <div class="epr-raw" data-testid="epr-raw-loading" aria-busy="true">
       <p class="epr-raw__status">Loading EPR…</p>
-    </main>
+    </div>
   }
 
   @case ('not-found') {
-    <main class="epr-raw" data-testid="epr-raw-not-found">
+    <div class="epr-raw" data-testid="epr-raw-not-found">
       <h1 class="epr-raw__title">We can't reach this one from here</h1>
       <p class="epr-raw__status">
         We couldn't find
@@ -14,27 +14,29 @@
         from here. It may be mistyped, or held somewhere this doorway can't ask.
       </p>
       <a class="epr-raw__link" routerLink="/">Home</a>
-    </main>
+    </div>
   }
 
   @case ('error') {
-    <main class="epr-raw" data-testid="epr-raw-error" role="alert">
+    <div class="epr-raw" data-testid="epr-raw-error" role="alert">
       <h1 class="epr-raw__title">Could not load EPR</h1>
       <p class="epr-raw__status">
         Something went wrong fetching
         <code class="epr-raw__code">{{ resourceId }}</code>
       </p>
       <a class="epr-raw__link" [routerLink]="['/epr', resourceId]" data-testid="epr-raw-back">
-        ‹ Back to the page
+        <elohim-icon name="chevron_left"></elohim-icon>
+        Back to the page
       </a>
-    </main>
+    </div>
   }
 
   @case ('loaded') {
     @if (node(); as n) {
-      <main class="epr-raw" data-testid="epr-raw-node">
+      <div class="epr-raw" data-testid="epr-raw-node">
         <a class="epr-raw__link" [routerLink]="['/epr', n.id]" data-testid="epr-raw-back">
-          ‹ {{ n.title || 'Back to the page' }}
+          <elohim-icon name="chevron_left"></elohim-icon>
+          {{ n.title || 'Back to the page' }}
         </a>
         <h1 class="epr-raw__title">Raw node</h1>
         <p class="epr-raw__subtitle">
@@ -178,7 +180,7 @@
             <p class="epr-raw__muted">No metadata recorded.</p>
           }
         </section>
-      </main>
+      </div>
     }
   }
 }

@@ -1,4 +1,9 @@
+import type { Route } from '@angular/router';
+
 import { routes } from './app.routes';
+
+/** The records at their own address, inside the shared top bar. */
+const records = (): Route[] => routes.find(r => r.path === 'epr')?.children ?? [];
 
 describe('App Routes', () => {
   it('should have routes defined', () => {
@@ -30,13 +35,13 @@ describe('App Routes', () => {
 
   it('should have correct number of routes', () => {
     // home, community, shefa, identity, account, doorway, avodah,
-    // auth/callback, deliver/:slug, resource/:resourceId, epr/:resourceId,
-    // epr/:resourceId/raw, debug, dev/doc-sync, map, resolve, and 404 catch-all
-    expect(routes.length).toBe(17);
+    // auth/callback, deliver/:slug, resource/:resourceId, epr (a record and its
+    // raw node), debug, dev/doc-sync, map, resolve, and 404 catch-all
+    expect(routes.length).toBe(16);
   });
 
   it('should have the universal epr/:resourceId route (§12.6 Slice 2)', () => {
-    const eprRoute = routes.find(r => r.path === 'epr/:resourceId');
+    const eprRoute = records().find(r => r.path === ':resourceId');
     expect(eprRoute).toBeDefined();
     expect(eprRoute?.loadComponent).toBeDefined();
     expect(eprRoute?.data?.['protocolContent']).toBe(true);
@@ -51,12 +56,12 @@ describe('App Routes', () => {
   });
 
   it('should have the raw-node inspector route epr/:resourceId/raw (§12.6 Slice 0)', () => {
-    const rawRoute = routes.find(r => r.path === 'epr/:resourceId/raw');
+    const rawRoute = records().find(r => r.path === ':resourceId/raw');
     expect(rawRoute).toBeDefined();
     expect(rawRoute?.loadComponent).toBeDefined();
     // Above the ** catch-all so the inspector path actually resolves.
     const catchAllIndex = routes.findIndex(r => r.path === '**');
-    const rawIndex = routes.findIndex(r => r.path === 'epr/:resourceId/raw');
+    const rawIndex = routes.findIndex(r => r.path === 'epr');
     expect(rawIndex).toBeLessThan(catchAllIndex);
   });
 

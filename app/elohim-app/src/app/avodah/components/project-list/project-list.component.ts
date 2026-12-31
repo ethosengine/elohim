@@ -1,4 +1,4 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { Component, OnInit, inject, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { Router } from '@angular/router';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -9,6 +9,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
 @Component({
   selector: 'app-project-list',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [],
   template: `
     <div class="projects-shell">
@@ -49,21 +50,24 @@ import { AvodahApiService } from '../../services/avodah-api.service';
                 (click)="navigate(project, 'board')"
                 data-testid="btn-board"
               >
-                ▦ Board
+                <elohim-icon name="view_kanban"></elohim-icon>
+                Board
               </button>
               <button
                 class="action-btn"
                 (click)="navigate(project, 'backlog')"
                 data-testid="btn-backlog"
               >
-                ≡ Backlog
+                <elohim-icon name="format_list_bulleted"></elohim-icon>
+                Backlog
               </button>
               <button
                 class="action-btn"
                 (click)="navigate(project, 'tasks')"
                 data-testid="btn-tasks"
               >
-                ↺ Tasks
+                <elohim-icon name="autorenew"></elohim-icon>
+                Tasks
               </button>
             </div>
           </div>
@@ -91,7 +95,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
       }
       .btn-new {
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
         border: none;
         border-radius: 8px;
         padding: 0.5rem 1.25rem;

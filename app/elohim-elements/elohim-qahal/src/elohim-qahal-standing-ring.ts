@@ -9,12 +9,15 @@ const TIERS: BloomTier[] = ['remember', 'understand', 'apply', 'analyze', 'evalu
 /**
  * Standing ring — Bloom-tier dots indicating capability tier at a glance.
  *
- * Renders six dots (●●●○○○-style) showing the cumulative tier at the current Bloom level.
+ * Renders six dots, filled as far as the tier reached, showing the cumulative tier at the current Bloom level.
  * Used in member-ring drill-downs and standing-inspector panels.
  *
  * @element elohim-qahal-standing-ring
  *
  * @prop {BloomTier} bloomTier - The tier to render (remember | understand | apply | analyze | evaluate | create)
+ *
+ * @csspart dot - One tier
+ * @csspart reached - A tier at or below the current one
  *
  * @capabilityMaxLens standard
  * @capabilityThemes light, dark
@@ -33,10 +36,23 @@ export class ElohimQahalStandingRing extends CapabilityAwareElement(LitElement) 
     }
 
     [role='img'] {
-      font-family: monospace;
-      letter-spacing: -0.1em;
-      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.125em;
       color: var(--elohim-color-fg-2, #555);
+    }
+
+    /* A reached tier is a dot that is all border, so forced colours keep it filled. */
+    [part~='dot'] {
+      box-sizing: border-box;
+      inline-size: 0.5em;
+      block-size: 0.5em;
+      border: 1px solid currentColor;
+      border-radius: 50%;
+    }
+
+    [part~='reached'] {
+      border-width: 0.25em;
     }
   `;
 
@@ -46,11 +62,13 @@ export class ElohimQahalStandingRing extends CapabilityAwareElement(LitElement) 
   override render() {
     const found = TIERS.indexOf(this.bloomTier);
     const idx = found === -1 ? 1 : found + 1;
-    const filled = '●'.repeat(idx);
-    const empty = '○'.repeat(6 - idx);
     return html`
       <span role="img" aria-label="Bloom tier: ${this.bloomTier} (${idx} of 6)">
-        ${filled}${empty}
+        ${TIERS.map(
+          (_, i) => html`
+            <span part=${i < idx ? 'dot reached' : 'dot'}></span>
+          `
+        )}
       </span>
     `;
   }

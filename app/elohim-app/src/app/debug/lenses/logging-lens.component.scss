@@ -17,7 +17,7 @@
 }
 .level-btn.active {
   background: var(--color-accent, #6a8);
-  color: #fff;
+  color: var(--el-on-action);
 }
 .rust-levels {
   opacity: 0.7;

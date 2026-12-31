@@ -228,7 +228,7 @@ import type { RecordSignalInputView, GovernanceSignalView } from '@elohim/storag
         border: none;
         border-radius: 0.25rem;
         background: var(--primary-color, #2196f3);
-        color: #fff;
+        color: var(--el-on-action);
         cursor: pointer;
         font-size: 0.875rem;
       }

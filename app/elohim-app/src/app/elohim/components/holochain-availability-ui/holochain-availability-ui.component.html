@@ -3,7 +3,9 @@
   <div class="banner-container">
     <!-- Icon and status -->
     <div class="status-section">
-      <span [class]="'banner-icon icon-' + bannerClass()">{{ bannerIcon() }}</span>
+      <span [class]="'banner-icon icon-' + bannerClass()">
+        <elohim-icon [attr.name]="bannerIcon()"></elohim-icon>
+      </span>
       <div class="status-text">
         <div class="status-message">{{ statusMessage() }}</div>
         <div class="degradation-message" *ngIf="degradationMessage()">
@@ -30,7 +32,7 @@
         (click)="dismissBanner()"
         title="Dismiss this banner"
       >
-        ✕
+        <elohim-icon name="close"></elohim-icon>
       </button>
     </div>
   </div>
@@ -44,7 +46,7 @@
         <h4>Available in Offline Mode</h4>
         <ul class="available-features">
           <li *ngFor="let feature of getAvailableFeatures()">
-            <span class="feature-icon">✓</span>
+            <span class="feature-icon"><elohim-icon name="check"></elohim-icon></span>
             {{ feature }}
           </li>
         </ul>
@@ -54,7 +56,7 @@
         <h4>Unavailable (Connection Required)</h4>
         <ul class="degraded-features">
           <li *ngFor="let feature of getDegradedFeatures()">
-            <span class="feature-icon">⊗</span>
+            <span class="feature-icon"><elohim-icon name="cancel"></elohim-icon></span>
             {{ feature }}
           </li>
         </ul>

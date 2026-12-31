@@ -18,9 +18,9 @@ import { Session, type CurrentUserView } from './session/session.js';
  * @cssprop --elohim-omnibar-fg     - Override foreground (default: inherit)
  * @cssprop --elohim-omnibar-border - Override bottom border color
  *
- * @csspart brand     - The brand mark span
+ * @csspart brand     - The brand link home
  * @csspart user      - The user area (name or sign-in link)
- * @csspart user-name - The authenticated user's humanId (present only when signed in)
+ * @csspart user-name - Link to the signed-in person's profile (present only when signed in)
  * @csspart end       - The inline-end cluster (controls + user area)
  *
  * @attr show-theme-toggle - Opt-in: render <elohim-theme-toggle> in the end cluster
@@ -55,7 +55,9 @@ export class ElohimDefaultOmnibar extends LitElement {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding-block: 0.5rem;
+      box-sizing: border-box;
+      min-block-size: 3.5rem;
+      padding-block: 0;
       padding-inline: 1rem;
       background: var(--elohim-omnibar-bg, color-mix(in oklch, Canvas 92%, currentColor));
       color: var(--elohim-omnibar-fg, inherit);
@@ -69,11 +71,7 @@ export class ElohimDefaultOmnibar extends LitElement {
 
     .brand {
       font-weight: 600;
-    }
-
-    .user {
-      font-size: 0.875rem;
-      opacity: 0.8;
+      text-decoration: none;
     }
 
     .end {
@@ -83,18 +81,22 @@ export class ElohimDefaultOmnibar extends LitElement {
     }
 
     a {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 44px;
       color: inherit;
+      text-underline-offset: 0.2em;
+    }
+
+    a:focus-visible {
+      outline: 2px solid currentcolor;
+      outline-offset: 2px;
     }
 
     @media (forced-colors: active) {
       :host {
         background: Canvas;
         border-block-end-color: ButtonText;
-      }
-
-      .user {
-        color: CanvasText;
-        opacity: 1;
       }
 
       a {
@@ -131,7 +133,7 @@ export class ElohimDefaultOmnibar extends LitElement {
 
   override render() {
     return html`
-      <span class="brand" part="brand">elohim.host</span>
+      <a class="brand" part="brand" href="/">elohim.host</a>
       <span class="end" part="end">
         ${this.showLangPicker
           ? html`
@@ -146,11 +148,12 @@ export class ElohimDefaultOmnibar extends LitElement {
         <span class="user" part="user">
           ${this._user
             ? html`
-                <span part="user-name">${this._user.humanId}</span>
+                <!-- The session cookie carries an id, not a name; an id is never shown to a person. -->
+                <a part="user-name" href="/identity/profile">Your profile</a>
               `
             : html`
                 <!-- The app resolver delegates to the doorway portal and restores this page through OAuth. -->
-                <a href=${this.signInHref}>sign in</a>
+                <a href=${this.signInHref}>Sign in</a>
               `}
         </span>
       </span>

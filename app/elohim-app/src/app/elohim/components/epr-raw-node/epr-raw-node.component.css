@@ -6,7 +6,7 @@
 
 .epr-raw {
   max-width: 760px;
-  margin: calc(56px + var(--omni-inset-top, 0px)) auto 24px;
+  margin: 24px auto;
   padding: 24px 24px 48px;
   background: var(--el-surface);
   color: var(--el-text-strong);

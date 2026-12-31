@@ -211,13 +211,13 @@ export class HealthCheckService implements OnDestroy {
 
     switch (status.status) {
       case 'healthy':
-        return { icon: '●', label: 'All systems operational', color: 'green' };
+        return { icon: 'check_circle', label: 'All systems operational', color: 'green' };
       case 'degraded':
-        return { icon: '◐', label: 'Some services degraded', color: 'yellow' };
+        return { icon: 'warning', label: 'Some services degraded', color: 'yellow' };
       case 'unhealthy':
-        return { icon: '○', label: 'System issues detected', color: 'red' };
+        return { icon: 'error', label: 'System issues detected', color: 'red' };
       default:
-        return { icon: '?', label: 'Checking...', color: 'gray' };
+        return { icon: 'pending', label: 'Checking...', color: 'gray' };
     }
   }
 

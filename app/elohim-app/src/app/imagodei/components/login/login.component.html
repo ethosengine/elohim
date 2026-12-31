@@ -1,34 +1,107 @@
 <elohim-imagodei-portal-shell
   #shell
-  [attr.step]="step"
-  [attr.flywheel-hint]="flywheelHint ? '' : null"
-  [authority]="authority"
+  [attr.step]="step() === 'login' ? 'login' : 'resolve'"
+  [authority]="authority()"
 >
-  @if (step === 'resolve') {
-    <elohim-imagodei-federated-resolver
-      #resolver
-      slot="primary"
-      [attr.remember-key]="authIdentifierKey"
-      (resolved)="onResolved($event)"
-      (resolve-error)="onResolveError($event)"
-    >
-      <span slot="help-text">
-        Enter your federated identifier — for example, matthew&#64;alpha.elohim.host. We'll send you
-        to your own doorway to sign in.
-      </span>
-    </elohim-imagodei-federated-resolver>
-  }
+  <div slot="header" class="chrome">
+    <a class="home" routerLink="/">Elohim home</a>
+    @if (authority(); as doorway) {
+      <elohim-imagodei-trust-indicator
+        [attr.trust-mode]="doorway.trustMode"
+        [attr.authority-label]="doorway.authority.label"
+      ></elohim-imagodei-trust-indicator>
+    }
+  </div>
 
-  @if (step === 'login') {
-    <p slot="primary" class="handoff-note" role="status" data-testid="portal-handoff">
-      Taking you to your doorway to sign in…
-    </p>
-  }
+  <div slot="primary" class="panel" id="main-content" tabindex="-1">
+    <h1>{{ heading() }}</h1>
 
-  @if (errorMessage) {
-    <div slot="error-region" role="alert" class="error-region">
-      {{ errorMessage }}
-      <a routerLink="/identity/recovery">recover account</a>
-    </div>
-  }
+    @if (errorMessage()) {
+      <p class="problem" role="alert">{{ errorMessage() }}</p>
+    }
+
+    @switch (step()) {
+      @case ('login') {
+        <p role="status" data-testid="portal-handoff">
+          @if (creating()) {
+            Taking you to your doorway to create your account…
+          } @else {
+            Taking you to your doorway to sign in…
+          }
+        </p>
+      }
+
+      @case ('resume') {
+        <p>
+          You are not signed in yet. Your doorway keeps your password, so that is where you finish.
+        </p>
+        <div class="actions">
+          <button
+            type="button"
+            class="primary"
+            data-testid="resume-handoff"
+            (click)="resumeHandoff()"
+          >
+            Continue to {{ provenDoorway()?.name }}
+          </button>
+          <button type="button" (click)="useAnotherDoorway()">Use a different doorway</button>
+        </div>
+      }
+
+      @default {
+        @if (creating()) {
+          <p>
+            A doorway keeps your account and looks after your data. Choose one, and you will create
+            your account there.
+          </p>
+          <div class="actions">
+            @for (doorway of openDoorways; track doorway.url) {
+              <button
+                type="button"
+                class="primary"
+                data-testid="choose-doorway"
+                (click)="chooseDoorway(doorway.url)"
+              >
+                {{ doorway.name }}
+                <span class="detail">Run by {{ doorway.operator }}</span>
+              </button>
+            }
+          </div>
+          <h2>Another doorway</h2>
+        } @else {
+          <p>Your doorway keeps your account. Tell us which one, and you will sign in there.</p>
+        }
+
+        <elohim-imagodei-federated-resolver
+          #resolver
+          [attr.remember-key]="authIdentifierKey"
+          (resolved)="onResolved($event)"
+          (resolve-error)="onResolveError($event)"
+        >
+          <span slot="help-text">
+            @if (creating()) {
+              Type the name you would like, then &#64; and the doorway, like
+              ruth&#64;alpha.elohim.host.
+            } @else {
+              Your address looks like matthew&#64;alpha.elohim.host. The part after the &#64; is
+              your doorway.
+            }
+          </span>
+        </elohim-imagodei-federated-resolver>
+      }
+    }
+
+    @if (step() !== 'login') {
+      <p class="aside">
+        @if (creating()) {
+          Already have an account?
+          <a routerLink="/identity/login" [queryParams]="returnParams()">Sign in</a>
+        } @else {
+          New here?
+          <a routerLink="/identity/register" [queryParams]="returnParams()">Create an account</a>
+          <a routerLink="/identity/recover">Can't get into your account?</a>
+        }
+      </p>
+    }
+  </div>
 </elohim-imagodei-portal-shell>

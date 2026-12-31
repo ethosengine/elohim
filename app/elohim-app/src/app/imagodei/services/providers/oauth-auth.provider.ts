@@ -31,6 +31,7 @@ import {
   type AuthFailure,
 } from '../../models/auth.model';
 import { DoorwayRegistryService } from '../doorway-registry.service';
+import { safeReturnUrl } from '../return-address';
 
 // =============================================================================
 // OAuth Types
@@ -74,6 +75,9 @@ interface OAuthErrorResponse {
 
 // Storage key for OAuth state
 const OAUTH_STATE_KEY = 'elohim-oauth-state';
+
+/** How long a person may take at the doorway before they have to start again. */
+const OAUTH_FLOW_TTL_MS = 10 * 60 * 1000;
 
 // Storage key for return URL (separate from CSRF state)
 const OAUTH_RETURN_URL_KEY = 'elohim-oauth-return-url';
@@ -234,7 +238,7 @@ export class OAuthAuthProvider implements AuthProvider {
 
     // Check if state is expired (10 minutes)
     const stateAge = Date.now() - storedState.timestamp;
-    if (stateAge > 10 * 60 * 1000) {
+    if (stateAge > OAUTH_FLOW_TTL_MS) {
       // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
       sessionStorage.removeItem(OAUTH_STATE_KEY);
       return {
@@ -325,14 +329,30 @@ export class OAuthAuthProvider implements AuthProvider {
   }
 
   /**
-   * Store the intended return URL before an OAuth redirect.
-   * Uses a dedicated sessionStorage key separate from the CSRF state.
+   * Remember where the person was going before they leave for the doorway.
+   *
+   * Uses a dedicated sessionStorage key separate from the CSRF state. An
+   * address that is unsafe, or just the front page, clears an older one, so a
+   * second sign-in never lands where the first was going.
    */
   storeReturnUrl(url: string): void {
-    if (url && url !== '/') {
+    const address = safeReturnUrl(url);
+    if (address && address !== '/') {
       // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
-      sessionStorage.setItem(OAUTH_RETURN_URL_KEY, url);
+      sessionStorage.setItem(OAUTH_RETURN_URL_KEY, address);
+    } else {
+      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
+      sessionStorage.removeItem(OAUTH_RETURN_URL_KEY);
     }
+  }
+
+  /**
+   * The remembered address, left in place for another try. Checked again on the
+   * way out: storage is writable by anything running on this origin.
+   */
+  peekReturnUrl(): string | null {
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
+    return safeReturnUrl(sessionStorage.getItem(OAUTH_RETURN_URL_KEY));
   }
 
   /**
@@ -340,13 +360,29 @@ export class OAuthAuthProvider implements AuthProvider {
    * Returns null if no return URL was stored.
    */
   consumeReturnUrl(): string | null {
+    const url = this.peekReturnUrl();
     // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
-    const url = sessionStorage.getItem(OAUTH_RETURN_URL_KEY);
-    if (url) {
-      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only oauth surface, never SSR-rendered
-      sessionStorage.removeItem(OAUTH_RETURN_URL_KEY);
-    }
+    sessionStorage.removeItem(OAUTH_RETURN_URL_KEY);
     return url;
+  }
+
+  /**
+   * Whether this person left for a doorway and came back without finishing.
+   *
+   * The state written on the way out is removed when a sign-in completes, so
+   * finding it still here means they turned back. Sending them straight out
+   * again would trap them. An attempt too old to finish no longer counts.
+   */
+  hasUnfinishedFlow(): boolean {
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- SSR-safe: throws without a browser, answered by the catch
+      const stored = sessionStorage.getItem(OAUTH_STATE_KEY);
+      if (!stored) return false;
+      const { timestamp } = JSON.parse(stored) as OAuthState;
+      return Date.now() - timestamp <= OAUTH_FLOW_TTL_MS;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -454,7 +490,7 @@ export class OAuthAuthProvider implements AuthProvider {
     url.searchParams.delete('code');
     url.searchParams.delete('state');
     url.searchParams.delete('error');
-    url.searchParams.delete('errorDescription');
+    url.searchParams.delete('error_description');
 
     // Replace current URL without navigation
     globalThis.history.replaceState({}, '', url.toString());

@@ -6,7 +6,7 @@
         class="step-indicator"
         [attr.aria-current]="stage.stage === agencyInfo().stage ? 'step' : null"
       >
-        <span class="material-icons step-icon">{{ stage.icon }}</span>
+        <span class="material-icons step-icon" aria-hidden="true">{{ stage.icon }}</span>
       </div>
       <span class="step-label">{{ stage.label }}</span>
     </div>
@@ -19,7 +19,7 @@
 <!-- Agency Stage Card -->
 <div class="agency-stage-card">
   <div class="stage-header">
-    <span class="material-icons stage-icon">{{ agencyInfo().icon }}</span>
+    <span class="material-icons stage-icon" aria-hidden="true">{{ agencyInfo().icon }}</span>
     <div class="stage-info">
       <span class="stage-badge" [ngClass]="getStageBadgeClass()">{{ agencyInfo().label }}</span>
       <span class="stage-tagline">{{ agencyInfo().tagline }}</span>
@@ -37,7 +37,7 @@
       <ul>
         @for (benefit of agencyInfo().benefits; track benefit) {
           <li>
-            <span class="material-icons benefit-icon">check_circle</span>
+            <span class="material-icons benefit-icon" aria-hidden="true">check_circle</span>
             {{ benefit }}
           </li>
         }
@@ -48,7 +48,7 @@
       <ul>
         @for (limitation of agencyInfo().limitations; track limitation) {
           <li>
-            <span class="material-icons limitation-icon">info</span>
+            <span class="material-icons limitation-icon" aria-hidden="true">info</span>
             {{ limitation }}
           </li>
         }
@@ -78,7 +78,7 @@
     @if (isGraduationEligible()) {
       @if (graduationStatus() === 'confirmed') {
         <div class="graduation-success">
-          <span class="material-icons">verified</span>
+          <span class="material-icons" aria-hidden="true">verified</span>
           <div>
             <strong>Stewardship confirmed!</strong>
             <p>Your keys are now on your device. The doorway conductor has been retired.</p>
@@ -102,7 +102,7 @@
           </div>
           @if (graduationError()) {
             <div class="error-banner" role="alert">
-              <span class="error-icon">&#x2715;</span>
+              <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
               <span>{{ graduationError() }}</span>
             </div>
           }

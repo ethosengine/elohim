@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, inject, computed, signal } from '@angular/core';
+import { Component, inject, computed, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 30.2% (2026-02-24)
 
@@ -25,6 +25,7 @@ import { HolochainClientService } from '../../services/holochain-client.service'
 @Component({
   selector: 'app-holochain-availability-ui',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './holochain-availability-ui.component.html',
   styleUrl: './holochain-availability-ui.component.css',
@@ -104,10 +105,10 @@ export class HolochainAvailabilityUiComponent {
   });
 
   readonly bannerIcon = computed(() => {
-    if (this.isConnected()) return '✓';
-    if (this.isConnecting()) return '⟳';
-    if (this.isError()) return '⚠';
-    return '⊗';
+    if (this.isConnected()) return 'check_circle';
+    if (this.isConnecting()) return 'sync';
+    if (this.isError()) return 'warning';
+    return 'cloud_off';
   });
 
   // Note: ngOnInit/ngOnDestroy intentionally not implemented

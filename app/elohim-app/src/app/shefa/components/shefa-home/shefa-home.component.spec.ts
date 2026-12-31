@@ -467,15 +467,15 @@ describe('ShefaHomeComponent', () => {
 
     describe('getActionIcon', () => {
       it('should return icon for "use"', () => {
-        expect(component.getActionIcon('use')).toBe('👁');
+        expect(component.getActionIcon('use')).toBe('visibility');
       });
 
       it('should return icon for "produce"', () => {
-        expect(component.getActionIcon('produce')).toBe('✨');
+        expect(component.getActionIcon('produce')).toBe('provision');
       });
 
       it('should return default icon for unknown action', () => {
-        expect(component.getActionIcon('unknown')).toBe('●');
+        expect(component.getActionIcon('unknown')).toBe('circle');
       });
     });
 

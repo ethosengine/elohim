@@ -3,8 +3,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 500px;
-  background: var(--surface-color, #fff);
-  border: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   overflow: hidden;
 }
@@ -24,8 +24,8 @@
   justify-content: space-between;
   align-items: center;
   padding: 0.75rem 1rem;
-  background: var(--surface-secondary, #f5f5f5);
-  border-bottom: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface-2);
+  border-bottom: 1px solid var(--el-border);
 }
 
 .toolbar-left {
@@ -36,16 +36,15 @@
 
 .format-badge {
   padding: 0.25rem 0.5rem;
-  background: var(--primary-color, #2196f3);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   border-radius: 4px;
   font-size: 0.75rem;
   font-weight: 500;
-  text-transform: uppercase;
 }
 
 .dirty-indicator {
-  color: var(--warning-color, #ff9800);
+  color: var(--el-caution);
   font-size: 1.25rem;
   font-weight: bold;
 }
@@ -79,21 +78,21 @@
 }
 
 .btn-primary {
-  background: var(--primary-color, #2196f3);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--primary-dark, #1976d2);
+  background: var(--el-action-hover);
 }
 
 .btn-secondary {
-  background: var(--secondary-color, #757575);
-  color: white;
+  background: var(--el-surface-3);
+  color: var(--el-text-strong);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--secondary-dark, #616161);
+  background: var(--el-surface-hover);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -105,13 +104,13 @@
 .validation-errors,
 .save-error {
   padding: 0.75rem 1rem;
-  background: var(--error-bg, #ffebee);
-  border-bottom: 1px solid var(--error-color, #f44336);
+  background: var(--el-error-soft);
+  border-bottom: 1px solid var(--el-error);
 }
 
 .validation-errors .error,
 .save-error {
-  color: var(--error-color, #f44336);
+  color: var(--el-error);
   font-size: 0.875rem;
 }
 
@@ -123,7 +122,7 @@
 
 .metadata-section {
   padding: 1rem;
-  border-bottom: 1px solid var(--border-color, #ddd);
+  border-bottom: 1px solid var(--el-border);
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -138,14 +137,12 @@
 .form-group label {
   font-size: 0.75rem;
   font-weight: 500;
-  color: var(--text-secondary, #666);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--el-text);
 }
 
 .form-input {
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border-color, #ddd);
+  border: 1px solid var(--el-border-control);
   border-radius: 4px;
   font-size: 0.9375rem;
   font-family: inherit;
@@ -155,12 +152,12 @@
 }
 
 .form-input:focus {
-  border-color: var(--primary-color, #2196f3);
-  box-shadow: 0 0 0 2px rgb(33 150 243 / 20%);
+  border-color: var(--el-action);
+  box-shadow: 0 0 0 2px var(--el-action-line);
 }
 
 .form-input:disabled {
-  background: var(--surface-secondary, #f5f5f5);
+  background: var(--el-surface-2);
   cursor: not-allowed;
 }
 
@@ -171,7 +168,7 @@
 
 .input-hint {
   font-size: 0.75rem;
-  color: var(--text-tertiary, #525252);
+  color: var(--el-text-muted);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -192,37 +189,35 @@
 .content-section label {
   font-size: 0.75rem;
   font-weight: 500;
-  color: var(--text-secondary, #666);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  color: var(--el-text);
   margin-bottom: 0.5rem;
 }
 
 .editor-wrapper {
   flex: 1;
   display: flex;
-  border: 1px solid var(--border-color, #ddd);
+  border: 1px solid var(--el-border);
   border-radius: 4px;
   overflow: hidden;
-  background: var(--code-bg, #fafafa);
+  background: var(--el-surface-2);
 }
 
 .line-numbers {
   display: flex;
   flex-direction: column;
   padding: 0.75rem 0.5rem;
-  background: var(--surface-secondary, #f0f0f0);
-  border-right: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface-2);
+  border-right: 1px solid var(--el-border);
   text-align: right;
   user-select: none;
   min-width: 3rem;
 }
 
 .line-number {
-  font-family: 'SF Mono', Monaco, Inconsolata, 'Fira Code', monospace;
+  font-family: var(--el-font-mono);
   font-size: 0.8125rem;
   line-height: 1.5;
-  color: var(--text-tertiary, #525252);
+  color: var(--el-text-muted);
 }
 
 .content-textarea {
@@ -230,11 +225,11 @@
   padding: 0.75rem;
   border: none;
   resize: none;
-  font-family: 'SF Mono', Monaco, Inconsolata, 'Fira Code', monospace;
+  font-family: var(--el-font-mono);
   font-size: 0.875rem;
   line-height: 1.5;
   background: transparent;
-  color: var(--text-primary, #333);
+  color: var(--el-text-strong);
   tab-size: 2;
 }
 
@@ -247,7 +242,7 @@
 }
 
 .content-textarea::placeholder {
-  color: var(--text-tertiary, #525252);
+  color: var(--el-text-muted);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
@@ -261,10 +256,10 @@
   justify-content: space-between;
   align-items: center;
   padding: 0.5rem 1rem;
-  background: var(--surface-secondary, #f5f5f5);
-  border-top: 1px solid var(--border-color, #ddd);
+  background: var(--el-surface-2);
+  border-top: 1px solid var(--el-border);
   font-size: 0.75rem;
-  color: var(--text-secondary, #666);
+  color: var(--el-text);
 }
 
 .footer-stats {
@@ -280,8 +275,8 @@
 
 .footer-hint kbd {
   padding: 0.125rem 0.375rem;
-  background: var(--surface-color, #fff);
-  border: 1px solid var(--border-color, #ccc);
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 3px;
   font-family: inherit;
   font-size: 0.6875rem;
@@ -327,22 +322,3 @@
 /* Dark Theme Support */
 
 /* ═══════════════════════════════════════════════════════════════════════════ */
-
-@media (prefers-color-scheme: dark) {
-  .code-editor {
-    --surface-color: #1e1e1e;
-    --surface-secondary: #252526;
-    --border-color: #3c3c3c;
-    --text-primary: #d4d4d4;
-    --text-secondary: #858585;
-    --text-tertiary: #5a5a5a;
-    --code-bg: #1e1e1e;
-    --error-bg: #3c1f1f;
-    --error-color: #f48771;
-  }
-
-  .form-input {
-    background: var(--surface-color);
-    color: var(--text-primary);
-  }
-}

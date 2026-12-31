@@ -74,6 +74,20 @@ describe('<elohim-page-chrome>', () => {
     expect(defaultBar!.hasAttribute('hidden')).to.be.false;
   });
 
+  it('adds no bar and no main landmark when the app inside brings its own', async () => {
+    const el = await fixture(html`
+      <elohim-page-chrome own-bar>
+        <header>the app's bar</header>
+        <main>the app's page</main>
+      </elohim-page-chrome>
+    `);
+    // Counted, because chai hangs the browser when it has to print an element it did not expect.
+    expect(el.shadowRoot!.querySelectorAll('elohim-default-omnibar')).to.have.lengthOf(0);
+    expect(el.shadowRoot!.querySelectorAll('main')).to.have.lengthOf(0);
+    const slot = el.shadowRoot!.querySelector('slot')!;
+    expect(slot.assignedElements()).to.have.lengthOf(2);
+  });
+
   it('exposes omnibar-host and main parts', async () => {
     const el = await fixture(html`
       <elohim-page-chrome></elohim-page-chrome>
@@ -176,7 +190,7 @@ describe('<elohim-default-omnibar>', () => {
     `);
     const link = el.shadowRoot!.querySelector('a[href^="/identity/login?"]');
     expect(link).to.exist;
-    expect(link!.textContent!.trim()).to.equal('sign in');
+    expect(link!.textContent!.trim()).to.equal('Sign in');
   });
 
   it('returns to the current same-origin course page after the existing OAuth login', async () => {
@@ -190,7 +204,7 @@ describe('<elohim-default-omnibar>', () => {
       const el = await fixture(html`
         <elohim-default-omnibar></elohim-default-omnibar>
       `);
-      const link = el.shadowRoot!.querySelector('a')!;
+      const link = el.shadowRoot!.querySelector<HTMLAnchorElement>('[part="user"] a')!;
       const login = new URL(link.href);
       expect(login.origin).to.equal(globalThis.location.origin);
       expect(login.pathname).to.equal('/identity/login');
@@ -202,7 +216,7 @@ describe('<elohim-default-omnibar>', () => {
     }
   });
 
-  it('renders the user humanId when session cookie is present', async () => {
+  it('leads a signed-in person to their profile, never showing their internal id', async () => {
     document.cookie = `elohim_session=${encodeURIComponent(
       JSON.stringify({ humanId: 'matthew', capabilities: [], reach: 'authenticated' })
     )}; path=/`;
@@ -211,7 +225,8 @@ describe('<elohim-default-omnibar>', () => {
     `);
     const userNameEl = el.shadowRoot!.querySelector('[part="user-name"]');
     expect(userNameEl).to.exist;
-    expect(userNameEl!.textContent!.trim()).to.equal('matthew');
+    expect(userNameEl!.getAttribute('href')).to.equal('/identity/profile');
+    expect(el.shadowRoot!.textContent).to.not.contain('matthew');
   });
 
   it('does not render a sign-in link when authenticated', async () => {

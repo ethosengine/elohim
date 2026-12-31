@@ -1,9 +1,9 @@
 /* Signals Card — follows shefa-dashboard.component.css palette */
 
 .signals-card {
-  background: white;
+  background: var(--el-surface);
   border-radius: 12px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
   padding: 20px 24px;
   display: flex;
   flex-direction: column;
@@ -18,18 +18,18 @@
       margin: 0;
       font-size: 15px;
       font-weight: 600;
-      color: #333;
+      color: var(--el-text-strong);
     }
 
     .subline {
       font-size: 13px;
-      color: #767676;
+      color: var(--el-text);
     }
   }
 
   .empty {
     font-size: 14px;
-    color: #767676;
+    color: var(--el-text);
     padding: 8px 0;
   }
 }
@@ -42,7 +42,7 @@
   padding: 10px 12px;
   border-radius: 8px;
   font-size: 14px;
-  color: #333;
+  color: var(--el-text-strong);
 
   strong {
     font-size: 18px;
@@ -53,22 +53,22 @@
 
   small {
     font-size: 12px;
-    color: #767676;
+    color: var(--el-text);
     margin-top: 2px;
   }
 }
 
 .signal-peers-unavailable {
-  background: #fff3cd;
-  border-left: 4px solid #ffc107;
+  background: var(--el-caution-soft);
+  border-left: 4px solid var(--el-caution);
 }
 
 .signal-contracts-short {
-  background: #fde8e8;
-  border-left: 4px solid #dc3545;
+  background: var(--el-error-soft);
+  border-left: 4px solid var(--el-error);
 }
 
 .signal-under-committed {
-  background: #e8f4fd;
-  border-left: 4px solid #17a2b8;
+  background: var(--el-info-soft);
+  border-left: 4px solid var(--el-info);
 }

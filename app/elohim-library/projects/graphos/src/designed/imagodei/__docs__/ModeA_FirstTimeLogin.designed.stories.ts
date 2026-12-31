@@ -14,8 +14,8 @@
  *      elohim-imagodei (typed output of spec §5.1).
  *   2. Manifest vocabulary — imagodei domain; returnTo is the fair-exchange
  *      lamad concept path.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14) until the
- *      global stylesheet ships; bound at story-decorator level only.
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Library B boundary: NEVER modifies any primitive's CSS, JSDoc, or tag name.
  * Brand binding happens via declared CSS custom properties in story
@@ -43,34 +43,6 @@ import type {
 // Inline because no global stylesheet seeds them into storybook today.
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 // Portal frame — shared by both themes. The block padding sets the column at
 // the optical centre (about a third down a desktop window) instead of pinning
 // it to the top edge; inline padding is 48px on desktop, the spec's 24px floor
@@ -79,26 +51,16 @@ const PORTAL_FRAME = `
   --elohim-portal-max-inline-size: 448px;
   --elohim-portal-padding:         clamp(24px, 16vh, 160px) clamp(24px, 5vw, 48px);
   --elohim-portal-panel-padding:   clamp(16px, 4.5vw, 40px);
-  --elohim-portal-panel-radius:    var(--el-radius-lg);
-  --elohim-portal-grid-gap:        var(--el-space-md);
-  --elohim-portal-footer-size:     0.875rem;
 `;
 
 // Portal-shell binding — light mode (Linen surface, Deep Sky text)
 const PORTAL_TOKENS_LIGHT = `
   ${PORTAL_FRAME}
-  --elohim-portal-bg:       var(--el-cream);
-  --elohim-portal-fg:       var(--el-night);
-  --elohim-portal-panel-bg: var(--el-linen);
 `;
 
 // Trust-indicator binding — host accent is Harvest Gold
 const TRUST_TOKENS_LIGHT = `
   --elohim-trust-bg:           transparent;
-  --elohim-trust-fg:           var(--el-stone);
-  --elohim-trust-host-accent:  var(--el-amber);
-  --elohim-trust-peer-accent:  var(--el-sky);
-  --elohim-trust-radius:       var(--el-radius-sm);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
@@ -109,40 +71,21 @@ const TRUST_TOKENS_LIGHT = `
 // renders with no border at all.
 const RESOLVER_TOKENS_LIGHT = `
   --elohim-resolver-bg:         transparent;
-  --elohim-resolver-fg:         var(--el-night);
-  --elohim-resolver-gap:        var(--el-space-sm);
-  --elohim-resolver-label-size: 0.9375rem;
-  --elohim-input-border:        rgba(107, 97, 87, 0.55);
-  --elohim-input-focus-ring:    var(--el-green-deep);
-  --elohim-input-error-fg:      #8E4A37;
 `;
 
 // Dark-mode token bag — constellation register
 const PORTAL_TOKENS_DARK = `
   ${PORTAL_FRAME}
-  --elohim-portal-bg:       var(--el-night);
-  --elohim-portal-fg:       var(--el-starlight);
-  --elohim-portal-panel-bg: #162019;
 `;
 
 const TRUST_TOKENS_DARK = `
-  --elohim-trust-bg:           rgba(232, 228, 217, 0.07);
-  --elohim-trust-fg:           var(--el-starlight);
-  --elohim-trust-host-accent:  var(--el-amber);
-  --elohim-trust-peer-accent:  var(--el-sky);
-  --elohim-trust-radius:       var(--el-radius-sm);
+  --elohim-trust-bg:           color-mix(in srgb, var(--el-starlight) 7%, transparent);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
 `;
 
 const RESOLVER_TOKENS_DARK = `
   --elohim-resolver-bg:         transparent;
-  --elohim-resolver-fg:         var(--el-starlight);
-  --elohim-resolver-gap:        var(--el-space-sm);
-  --elohim-resolver-label-size: 0.9375rem;
-  --elohim-input-border:        rgba(232, 228, 217, 0.4);
-  --elohim-input-focus-ring:    var(--el-amber);
-  --elohim-input-error-fg:      #D99A85;
 `;
 
 /**
@@ -171,15 +114,15 @@ const SIGN_IN_CSS = html`
     }
 
     .el-signin--light elohim-imagodei-federated-resolver::part(submit) {
-      background: var(--el-green-deep);
-      border-color: var(--el-green-deep);
-      color: var(--el-linen);
+      background: var(--el-action);
+      border-color: var(--el-action);
+      color: var(--el-on-action);
     }
 
     .el-signin--dark elohim-imagodei-federated-resolver::part(submit) {
-      background: var(--el-green-light);
-      border-color: var(--el-green-light);
-      color: var(--el-night);
+      background: var(--el-action);
+      border-color: var(--el-action);
+      color: var(--el-on-action);
     }
 
     .el-signin elohim-imagodei-federated-resolver::part(submit):disabled {
@@ -189,7 +132,6 @@ const SIGN_IN_CSS = html`
     .el-signin elohim-imagodei-federated-resolver::part(help) {
       font-size: 0.875rem;
       line-height: 1.5;
-      opacity: 0.8;
     }
 
     .el-signin--light elohim-imagodei-portal-shell::part(primary-region) {
@@ -197,7 +139,7 @@ const SIGN_IN_CSS = html`
     }
 
     .el-signin--dark elohim-imagodei-portal-shell::part(primary-region) {
-      box-shadow: 0 0 0 1px rgba(232, 228, 217, 0.06);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--el-starlight) 6%, transparent);
     }
 
     .el-signin .el-signin__welcome {
@@ -269,15 +211,15 @@ function lightDecorator(story: () => unknown) {
     ${SIGN_IN_CSS}
     <div
       class="el-signin el-signin--light"
+      data-theme="light"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_LIGHT}
         ${TRUST_TOKENS_LIGHT}
         ${RESOLVER_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-night);
+        color: var(--el-text-strong);
       "
     >
       ${story()}
@@ -290,16 +232,15 @@ function darkDecorator(story: () => unknown) {
     ${SIGN_IN_CSS}
     <div
       class="el-signin el-signin--dark"
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
         ${PORTAL_TOKENS_DARK}
         ${TRUST_TOKENS_DARK}
         ${RESOLVER_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         min-block-size: 100vh;
-        color: var(--el-starlight);
-        color-scheme: dark;
+        color: var(--el-text);
       "
     >
       ${story()}
@@ -406,7 +347,7 @@ The placeholder is a pattern, not a plausible address, so an empty field never l
 **Brand binding:** Linen panel on a Linen table with the warm paper shadow, Deep Sky text,
 Harvest Gold trust accent. DM Sans for the doing; serif for the sentence a person reads.
 
-Library B — primitive untouched; tokens bound via story decorator, parts styled from above.
+Library B — primitive untouched; tokens from projects/graphos/tokens, parts styled from above.
         `.trim(),
       },
     },
@@ -469,9 +410,9 @@ export const Dark: Story = {
     docs: {
       description: {
         story:
-          'Dark / constellation register. Deep Sky background (#0F1A12 — carries the green ' +
+          'Dark / constellation register. Deep Sky background (it carries the green ' +
           'undertone of growing things, not the cold black of outer space). Starlight text ' +
-          '(#E8E4D9 — warm, not pure white). Continue fills with New Growth so the one action ' +
+          '(warm, not pure white). Continue fills with New Growth so the one action ' +
           'still reads first; Harvest Gold holds the trust-indicator and the focus ring.',
       },
     },
@@ -503,15 +444,15 @@ export const Hebrew: Story = {
         dir="rtl"
         lang="he"
         class="el-signin el-signin--light"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           ${TRUST_TOKENS_LIGHT}
           ${RESOLVER_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}
@@ -564,7 +505,7 @@ export const UnknownHost: Story = {
         story:
           'Resolve-error state — the doorway cannot find the address. ' +
           'Enter an address and submit; the resolver returns an error. ' +
-          'The error part uses a deepened Terracotta (#8E4A37 light, #D99A85 dark) — earthy ' +
+          'The error part uses a deepened Terracotta — earthy ' +
           'caution at a readable contrast, never aggressive red. The protocol has no ' +
           '"danger red." The household is pointed to the neighbor who invited them.',
       },

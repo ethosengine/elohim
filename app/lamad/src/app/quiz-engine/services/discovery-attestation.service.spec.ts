@@ -1434,7 +1434,7 @@ describe('DiscoveryAttestationService', () => {
     });
 
     it('should return fallback icon for getCategoryIcon with unknown category', () => {
-      expect(getCategoryIcon('civic')).toBe('🔍');
+      expect(getCategoryIcon('civic')).toBe('psychology');
     });
 
     it('should not auto-feature unknown frameworks', () => {

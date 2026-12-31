@@ -1,7 +1,7 @@
 <div class="interview-container">
   <!-- Header -->
   <div class="interview-header">
-    <span class="material-icons header-icon">record_voice_over</span>
+    <span class="material-icons header-icon" aria-hidden="true">record_voice_over</span>
     <h1>Recovery Interviews</h1>
     <p class="subtitle">Help verify identity recovery requests</p>
   </div>
@@ -9,7 +9,7 @@
   <!-- Error Display -->
   @if (error()) {
     <div class="error-banner" role="alert">
-      <span class="material-icons">error_outline</span>
+      <span class="material-icons" aria-hidden="true">error_outline</span>
       <span>{{ error() }}</span>
       <button type="button" class="dismiss-btn" (click)="clearError()">Dismiss</button>
     </div>
@@ -23,10 +23,13 @@
         <button
           type="button"
           class="refresh-btn"
+          aria-label="Refresh pending requests"
           (click)="loadPendingRequests()"
           [disabled]="isLoading()"
         >
-          <span class="material-icons" [class.spinning]="isLoading()">refresh</span>
+          <span class="material-icons" [class.spinning]="isLoading()" aria-hidden="true">
+            refresh
+          </span>
         </button>
       </div>
 
@@ -39,7 +42,7 @@
 
       @if (!isLoading() && pendingRequests().length === 0) {
         <div class="empty-state">
-          <span class="material-icons">inbox</span>
+          <span class="material-icons" aria-hidden="true">inbox</span>
           <h3>No Pending Requests</h3>
           <p>There are no recovery requests needing interviews right now.</p>
         </div>
@@ -74,11 +77,11 @@
 
               <div class="request-meta">
                 <span class="meta-item">
-                  <span class="material-icons">schedule</span>
+                  <span class="material-icons" aria-hidden="true">schedule</span>
                   Expires in {{ request.expiresIn | number: '1.0-0' }} hours
                 </span>
                 <span class="meta-item">
-                  <span class="material-icons">event</span>
+                  <span class="material-icons" aria-hidden="true">event</span>
                   {{ request.createdAt | date: 'short' }}
                 </span>
               </div>
@@ -86,7 +89,7 @@
               <div class="request-actions">
                 @if (request.alreadyAttested) {
                   <span class="already-attested-label">
-                    <span class="material-icons">check</span>
+                    <span class="material-icons" aria-hidden="true">check</span>
                     Already Attested
                   </span>
                 } @else {
@@ -96,7 +99,7 @@
                     (click)="startInterview(request.requestId)"
                     [disabled]="isLoading()"
                   >
-                    <span class="material-icons">play_arrow</span>
+                    <span class="material-icons" aria-hidden="true">play_arrow</span>
                     Start Interview
                   </button>
                 }
@@ -121,7 +124,9 @@
       @if (getCurrentQuestion(); as question) {
         <div class="question-card">
           <div class="question-type">
-            <span class="material-icons">{{ getQuestionTypeDisplay(question.type).icon }}</span>
+            <span class="material-icons" aria-hidden="true">
+              {{ getQuestionTypeDisplay(question.type).icon }}
+            </span>
             <span>{{ getQuestionTypeDisplay(question.type).label }}</span>
           </div>
 
@@ -129,7 +134,7 @@
 
           @if (question.expectedContext) {
             <p class="question-context">
-              <span class="material-icons">lightbulb</span>
+              <span class="material-icons" aria-hidden="true">lightbulb</span>
               {{ question.expectedContext }}
             </p>
           }
@@ -152,7 +157,7 @@
               (click)="previousQuestion()"
               [disabled]="currentQuestionIndex() === 0"
             >
-              <span class="material-icons">arrow_back</span>
+              <span class="material-icons" aria-hidden="true">arrow_back</span>
               Previous
             </button>
             <button
@@ -165,7 +170,7 @@
                 Finish Interview
               } @else {
                 Next Question
-                <span class="material-icons">arrow_forward</span>
+                <span class="material-icons" aria-hidden="true">arrow_forward</span>
               }
             </button>
           </div>
@@ -173,7 +178,7 @@
       }
 
       <button type="button" class="abandon-btn" (click)="abandonInterview()">
-        <span class="material-icons">close</span>
+        <span class="material-icons" aria-hidden="true">close</span>
         Abandon Interview
       </button>
     </div>
@@ -191,21 +196,21 @@
       <div class="decision-selector">
         <label class="decision-option" [class.selected]="decision === 'affirm'">
           <input type="radio" name="decision" value="affirm" [(ngModel)]="decision" />
-          <span class="material-icons">check_circle</span>
+          <span class="material-icons" aria-hidden="true">check_circle</span>
           <span class="decision-label">Affirm</span>
           <span class="decision-description">I believe this is the legitimate identity owner</span>
         </label>
 
         <label class="decision-option" [class.selected]="decision === 'deny'">
           <input type="radio" name="decision" value="deny" [(ngModel)]="decision" />
-          <span class="material-icons">cancel</span>
+          <span class="material-icons" aria-hidden="true">cancel</span>
           <span class="decision-label">Deny</span>
           <span class="decision-description">I do not believe this is the legitimate owner</span>
         </label>
 
         <label class="decision-option" [class.selected]="decision === 'abstain'">
           <input type="radio" name="decision" value="abstain" [(ngModel)]="decision" />
-          <span class="material-icons">remove_circle</span>
+          <span class="material-icons" aria-hidden="true">remove_circle</span>
           <span class="decision-label">Abstain</span>
           <span class="decision-description">I cannot make a determination</span>
         </label>
@@ -242,7 +247,7 @@
       <!-- Submit Buttons -->
       <div class="attestation-actions">
         <button type="button" class="btn btn-secondary" (click)="viewMode.set('interview')">
-          <span class="material-icons">arrow_back</span>
+          <span class="material-icons" aria-hidden="true">arrow_back</span>
           Back to Interview
         </button>
         <button

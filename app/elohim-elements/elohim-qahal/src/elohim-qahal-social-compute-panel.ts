@@ -1,4 +1,4 @@
-import { CapabilityAwareElement } from 'elohim-core';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
 import { css, html, LitElement } from 'lit';
 import { property } from 'lit/decorators.js';
 
@@ -31,10 +31,10 @@ export interface ComputeTopology {
   };
 }
 
-const HEALTH_ICON: Record<ComputeHubStatus['status'], string> = {
-  healthy: '●',
-  degraded: '◐',
-  down: '○',
+const HEALTH_ICON: Record<ComputeHubStatus['status'], IconName> = {
+  healthy: 'check_circle',
+  degraded: 'warning',
+  down: 'cancel',
 };
 
 /**
@@ -236,7 +236,9 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     return html`
       <li class="steward-item">
         <div class="steward-row">
-          <span class="health-marker" data-health=${s.health} aria-label=${s.health}>${icon}</span>
+          <span class="health-marker" data-health=${s.health} role="img" aria-label=${s.health}>
+            <elohim-icon name=${icon}></elohim-icon>
+          </span>
           <span class="steward-name">${s.stewardName}</span>
           <span class="steward-meta">${s.percent}% · last sync: ${s.lastSync}</span>
         </div>
@@ -258,9 +260,9 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
     const activeCount = stewardsForUs.filter(s => s.health === 'healthy').length;
     const totalCount = stewardsForUs.length;
     const allActive = totalCount > 0 && activeCount === totalCount;
-    const activeRatio = `(${activeCount}-of-${totalCount} active${allActive ? ' ✓' : ''})`;
 
-    const readyLabel = recoveryReadiness.ready ? '✓ ready' : '⚠ not ready';
+    const readyLabel = recoveryReadiness.ready ? 'ready' : 'not ready';
+    const readyIcon: IconName = recoveryReadiness.ready ? 'check' : 'warning';
     const readyClass = recoveryReadiness.ready ? 'readiness-ready' : 'readiness-not-ready';
 
     return html`
@@ -271,8 +273,8 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
           <h3>Our hub · ${qahalId}</h3>
           <div class="hub-status">
             status:
-            <span class="health" data-health=${selfHub.status} aria-label=${selfHub.status}>
-              ${selfIcon}
+            <span class="health" data-health=${selfHub.status}>
+              <elohim-icon name=${selfIcon}></elohim-icon>
             </span>
             ${selfHub.status} · ${selfHub.allocatedGB} GB allocated · last-seen: ${selfHub.lastSeen}
           </div>
@@ -281,7 +283,14 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
         <section>
           <h3>
             Compute-stewards FOR us
-            <span class="active-ratio">${activeRatio}</span>
+            <span class="active-ratio">
+              (${activeCount}-of-${totalCount}
+              active${allActive
+                ? html`
+                    <elohim-icon name="check"></elohim-icon>
+                  `
+                : ''})
+            </span>
           </h3>
           ${stewardsForUs.length === 0
             ? ''
@@ -313,7 +322,10 @@ export class ElohimQahalSocialComputePanel extends CapabilityAwareElement(LitEle
         <section class="recovery">
           <div class="readiness">
             Recovery readiness:
-            <span class=${readyClass}>${readyLabel}</span>
+            <span class=${readyClass}>
+              <elohim-icon name=${readyIcon}></elohim-icon>
+              ${readyLabel}
+            </span>
             · Shamir threshold: ${recoveryReadiness.shamirThreshold}
           </div>
           <ul class="drill-list">

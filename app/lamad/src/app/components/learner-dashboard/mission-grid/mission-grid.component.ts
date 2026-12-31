@@ -35,9 +35,9 @@ import type { DashboardPathEntry } from '../../../models/learner-mastery-profile
         grid-column: 1 / -1;
         padding: 3rem 1.5rem;
         text-align: center;
-        background: var(--bg-secondary, #f9fafb);
+        background: var(--el-surface-2);
         border-radius: 0.5rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .empty-state p {

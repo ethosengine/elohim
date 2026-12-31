@@ -779,7 +779,7 @@ describe('ContentViewerComponent', () => {
       tick();
     }));
 
-    it('should return empty string when no node', () => {
+    it('should return no icon when no node', () => {
       component.node = null;
       expect(component.getContentTypeDisplay()).toBe('');
     });
@@ -807,19 +807,19 @@ describe('ContentViewerComponent', () => {
       tick();
     }));
 
-    it('should return empty string when no node', () => {
+    it('should return no icon when no node', () => {
       component.node = null;
-      expect(component.getContentTypeIcon()).toBe('');
+      expect(component.getContentTypeIcon()).toBeUndefined();
     });
 
     it('should return icon for known types', () => {
       component.node = { ...mockContentNode, contentType: 'epic' };
-      expect(component.getContentTypeIcon()).toBe('📖');
+      expect(component.getContentTypeIcon()).toBe('auto_stories');
     });
 
     it('should return default icon for unknown types', () => {
       component.node = { ...mockContentNode, contentType: 'unknown' as any };
-      expect(component.getContentTypeIcon()).toBe('📄');
+      expect(component.getContentTypeIcon()).toBe('description');
     });
   });
 
@@ -1115,13 +1115,13 @@ describe('ContentViewerComponent', () => {
 
     it('should get governance status icon', () => {
       component.governanceState = { status: 'elohim-reviewed' } as any;
-      expect(component.getGovernanceStatusIcon()).toBe('✓');
+      expect(component.getGovernanceStatusIcon()).toBe('verified');
 
       component.governanceState = { status: 'challenged' } as any;
-      expect(component.getGovernanceStatusIcon()).toBe('⚠️');
+      expect(component.getGovernanceStatusIcon()).toBe('warning');
 
       component.governanceState = null;
-      expect(component.getGovernanceStatusIcon()).toBe('❓');
+      expect(component.getGovernanceStatusIcon()).toBe('help');
     });
 
     it('should get SLA status for challenge', () => {

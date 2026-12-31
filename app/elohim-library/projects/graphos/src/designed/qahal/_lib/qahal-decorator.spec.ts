@@ -1,54 +1,45 @@
-import { describe, expect, it } from 'vitest';
 import { html, render, type TemplateResult } from 'lit';
+import { describe, expect, it } from 'vitest';
+
 import {
-  qahalLightDecorator,
   qahalDarkDecorator,
   qahalHighContrastDecorator,
+  qahalLightDecorator,
 } from './qahal-decorator';
 
-function renderDecoratorToDom(decoratorFn: (story: () => TemplateResult) => TemplateResult) {
-  const wrapper = decoratorFn(() => html`<elohim-qahal-test-child></elohim-qahal-test-child>`);
+type Decorator = (story: () => unknown) => TemplateResult;
+
+function wrapperOf(decorator: Decorator): HTMLElement {
   const host = document.createElement('div');
-  render(wrapper, host);
-  return host;
+  render(
+    decorator(
+      () => html`
+        <p>The Hardin Street life group</p>
+      `
+    ),
+    host
+  );
+  return host.querySelector<HTMLElement>('div')!;
 }
 
-describe('qahal-decorator', () => {
-  describe('qahalLightDecorator', () => {
-    it('emits a wrapper div with the EL_TOKENS brand block', () => {
-      const host = renderDecoratorToDom(qahalLightDecorator);
-      const wrapperStyle = host.querySelector('div')?.getAttribute('style') ?? '';
-      expect(wrapperStyle).toContain('--el-cream');
-      expect(wrapperStyle).toContain('--el-stone');
-      expect(wrapperStyle).toContain('--el-green-deep');
-    });
-
-    it("renders the user's story content inside the wrapper", () => {
-      const host = renderDecoratorToDom(qahalLightDecorator);
-      expect(host.querySelector('elohim-qahal-test-child')).toBeTruthy();
-    });
-
-    it('sets the wrapper background to cream (light mode)', () => {
-      const host = renderDecoratorToDom(qahalLightDecorator);
-      const wrapperStyle = host.querySelector('div')?.getAttribute('style') ?? '';
-      expect(wrapperStyle).toMatch(/background:\s*var\(--el-cream\)/);
-    });
+describe('qahal decorators', () => {
+  it.each([
+    ['light', qahalLightDecorator],
+    ['dark', qahalDarkDecorator],
+    ['light', qahalHighContrastDecorator],
+  ] as const)('stands the story in the %s theme', (theme, decorator) => {
+    const wrapper = wrapperOf(decorator);
+    expect(wrapper.dataset['theme']).toBe(theme);
+    expect(wrapper.textContent).toContain('The Hardin Street life group');
   });
 
-  describe('qahalDarkDecorator', () => {
-    it('sets the wrapper background to night (dark mode)', () => {
-      const host = renderDecoratorToDom(qahalDarkDecorator);
-      const wrapperStyle = host.querySelector('div')?.getAttribute('style') ?? '';
-      expect(wrapperStyle).toMatch(/background:\s*var\(--el-night\)/);
-    });
-  });
-
-  describe('qahalHighContrastDecorator', () => {
-    it('emits explicit border + night-on-cream for max contrast', () => {
-      const host = renderDecoratorToDom(qahalHighContrastDecorator);
-      const wrapperStyle = host.querySelector('div')?.getAttribute('style') ?? '';
-      expect(wrapperStyle).toContain('--el-night');
-      expect(wrapperStyle).toMatch(/--elohim-qahal-.+-border:\s*2px solid/);
-    });
+  it.each([
+    ['light', qahalLightDecorator],
+    ['dark', qahalDarkDecorator],
+    ['high contrast', qahalHighContrastDecorator],
+  ] as const)('restates no brand value of its own in %s', (_name, decorator) => {
+    const style = wrapperOf(decorator).getAttribute('style') ?? '';
+    expect(style).not.toMatch(/--el-[\w-]+\s*:/);
+    expect(style).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(/i);
   });
 });

@@ -25,7 +25,7 @@
           title="View by learning path structure"
           data-testid="graph-view-hierarchy"
         >
-          <span class="icon">&#9672;</span>
+          <span class="icon"><elohim-icon name="graph_1"></elohim-icon></span>
           Hierarchy
         </button>
         <button
@@ -36,7 +36,7 @@
           title="View flat overview"
           data-testid="graph-view-overview"
         >
-          <span class="icon">&#9679;</span>
+          <span class="icon"><elohim-icon name="circle"></elohim-icon></span>
           Overview
         </button>
       </div>
@@ -49,7 +49,7 @@
           title="Return to path"
           data-testid="graph-return-to-path"
         >
-          <span class="icon">&#8592;</span>
+          <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
           Return to Path
         </button>
       }
@@ -60,7 +60,7 @@
         title="Reset zoom"
         data-testid="graph-reset-zoom"
       >
-        <span class="icon">&#8634;</span>
+        <span class="icon"><elohim-icon name="refresh"></elohim-icon></span>
         Reset
       </button>
       <button
@@ -70,7 +70,7 @@
         title="Back to paths"
         data-testid="graph-back-to-paths"
       >
-        <span class="icon">&#8592;</span>
+        <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
         Paths
       </button>
     </div>
@@ -159,7 +159,7 @@
           <!-- Child count indicator -->
           @if (node && node.childClusterIds.length > 0) {
             <p class="cluster-children">
-              <span class="children-icon">&#9662;</span>
+              <span class="children-icon"><elohim-icon name="expand_more"></elohim-icon></span>
               {{ node.childClusterIds.length }}
               {{
                 node.clusterType === 'chapter'
@@ -175,7 +175,7 @@
 
       @if (node?.state === 'locked') {
         <div class="tooltip-locked">
-          <span class="lock-icon">🔒</span>
+          <span class="lock-icon"><elohim-icon name="private"></elohim-icon></span>
           Complete the Manifesto first to unlock
         </div>
       }

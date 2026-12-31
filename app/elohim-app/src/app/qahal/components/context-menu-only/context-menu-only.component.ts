@@ -1,4 +1,4 @@
-import { Component, input, output } from '@angular/core';
+import { Component, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 /**
  * ContextMenuOnlyComponent - Level 0 Governance Surface
@@ -15,6 +15,7 @@ import { Component, input, output } from '@angular/core';
 @Component({
   selector: 'app-context-menu-only',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <div class="context-menu-wrapper">
       <button
@@ -25,7 +26,9 @@ import { Component, input, output } from '@angular/core';
         aria-haspopup="true"
         aria-label="Content actions"
       >
-        <span class="kebab-icon" aria-hidden="true">&#8942;</span>
+        <span class="kebab-icon" aria-hidden="true">
+          <elohim-icon name="more_vert"></elohim-icon>
+        </span>
       </button>
 
       @if (isOpen) {
@@ -34,7 +37,9 @@ import { Component, input, output } from '@angular/core';
           @for (action of actions; track action.id) {
             <li role="none">
               <button class="menu-item" type="button" role="menuitem" (click)="onAction(action)">
-                <span class="menu-icon" aria-hidden="true">{{ action.icon }}</span>
+                <span class="menu-icon" aria-hidden="true">
+                  <elohim-icon [attr.name]="action.icon"></elohim-icon>
+                </span>
                 <div class="menu-text">
                   <span class="menu-label">{{ action.label }}</span>
                   <span class="menu-description">{{ action.description }}</span>
@@ -195,19 +200,19 @@ export class ContextMenuOnlyComponent {
   readonly actions: MenuAction[] = [
     {
       id: 'flag',
-      icon: '\u{1F6A9}',
+      icon: 'flag',
       label: 'Flag',
       description: 'Report this content for review',
     },
     {
       id: 'challenge',
-      icon: '\u{2696}',
+      icon: 'governance',
       label: 'Challenge',
       description: 'File a governance challenge',
     },
     {
       id: 'open-feedback',
-      icon: '\u{1F4AC}',
+      icon: 'conversation',
       label: 'Open Feedback',
       description: 'Provide unstructured feedback',
     },

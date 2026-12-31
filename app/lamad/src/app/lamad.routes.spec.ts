@@ -1,3 +1,7 @@
+import type { Route } from '@angular/router';
+
+import { ELOHIM_IDENTITY_ROUTES, ELOHIM_PLACES } from 'elohim-core';
+
 import { LAMAD_ROUTES } from './lamad.routes';
 
 describe('Lamad Routes', () => {
@@ -52,5 +56,32 @@ describe('Lamad Routes', () => {
     const children = LAMAD_ROUTES[0].children;
     const searchRoute = children?.find(r => r.path === 'search');
     expect(searchRoute).toBeDefined();
+  });
+});
+
+/** Every route that puts a page on the screen, with the address it answers to. */
+function pages(routes: readonly Route[], base = ''): { path: string; route: Route }[] {
+  return routes.flatMap(route => {
+    const path = [base, route.path].filter(Boolean).join('/');
+    if (route.children) return pages(route.children, path);
+    return route.loadComponent ? [{ path, route }] : [];
+  });
+}
+
+describe('lamad route titles', () => {
+  it('gives every page a title of its own, in the shared pattern', () => {
+    const titles = pages(LAMAD_ROUTES).map(({ route }) => route.title as string);
+    expect(titles.length).toBeGreaterThan(8);
+    for (const title of titles) expect(title).toMatch(/^Lamad(: .+)? \| Elohim Protocol$/);
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
+  it('answers every address the shared header sends to this bundle', () => {
+    const own = pages(LAMAD_ROUTES).map(({ path }) => path);
+    const sent = [...ELOHIM_PLACES.map(p => p.route), ...Object.values(ELOHIM_IDENTITY_ROUTES)]
+      .filter(route => /^\/lamad(\/|$)/.test(route)) // route-literal-ok: own-bundle prefix detection
+      .map(route => route.slice('/lamad/'.length)); // route-literal-ok: base-href strip length
+    expect(sent.length).toBeGreaterThan(1);
+    expect(sent.filter(path => !own.includes(path))).toEqual([]);
   });
 });

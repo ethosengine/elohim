@@ -3,17 +3,136 @@
   min-block-size: 100vh;
 }
 
-/* Error region slot — minimal positioning only; visual styling lives in the Lit shell */
-.error-region {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.875rem;
+elohim-imagodei-portal-shell {
+  --elohim-portal-max-inline-size: 448px;
+  --elohim-portal-padding: clamp(4rem, 12vh, 8rem) var(--el-space-md) var(--el-space-lg);
+  --elohim-portal-panel-padding: clamp(1rem, 4.5vw, 2.5rem);
+  --elohim-portal-panel-radius: var(--el-radius-md);
 }
 
-/* Hand-off notice while the browser leaves for the doorway's own portal */
-.handoff-note {
+.chrome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--el-space-xs) var(--el-space-md);
+  inline-size: 100%;
+}
+
+.home {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+}
+
+.panel {
+  display: grid;
+  gap: var(--el-space-md);
+}
+
+.panel:focus {
+  outline: none;
+}
+
+h1,
+h2,
+p {
   margin: 0;
+}
+
+h1 {
+  font-family: var(--el-font-display);
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+h2 {
+  font-family: var(--el-font-display);
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+p {
+  line-height: 1.6;
+}
+
+a {
+  color: var(--el-link);
+  text-underline-offset: 0.2em;
+}
+
+.problem {
+  padding: var(--el-space-sm);
+  border: 1px solid var(--el-error-line);
+  border-radius: var(--el-radius-sm);
+  background: var(--el-error-soft);
+  color: var(--el-error);
+}
+
+.actions {
+  display: grid;
+  gap: var(--el-space-xs);
+}
+
+button,
+elohim-imagodei-federated-resolver::part(submit) {
+  min-block-size: 2.75rem;
+  padding: 0.625rem 1rem;
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-md);
+  background: var(--el-surface);
+  color: var(--el-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.primary,
+elohim-imagodei-federated-resolver::part(submit) {
+  border-color: var(--el-action);
+  background: var(--el-action);
+  color: var(--el-on-action);
+}
+
+button.primary:hover,
+elohim-imagodei-federated-resolver::part(submit):hover {
+  background: var(--el-action-hover);
+}
+
+elohim-imagodei-federated-resolver::part(submit):disabled {
+  border-color: var(--el-border-control);
+  background: transparent;
+  color: var(--el-text-muted);
+  opacity: 1;
+  cursor: default;
+}
+
+elohim-imagodei-federated-resolver::part(input) {
+  min-block-size: 2.75rem;
+  border-radius: var(--el-radius-sm);
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: 2px;
+}
+
+.detail {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.aside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--el-space-2xs) var(--el-space-xs);
   font-size: 0.9375rem;
-  text-align: center;
+}
+
+.aside a {
+  display: inline-block;
+  min-block-size: 1.5rem;
 }

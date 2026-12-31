@@ -15,17 +15,31 @@
   <!-- Messages -->
   @if (error()) {
     <div class="error-banner" role="alert">
-      <span class="icon">&#9888;</span>
+      <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
       <span class="message">{{ error() }}</span>
-      <button type="button" class="dismiss-btn" (click)="clearMessages()">&times;</button>
+      <button
+        type="button"
+        class="dismiss-btn"
+        aria-label="Dismiss message"
+        (click)="clearMessages()"
+      >
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </div>
   }
 
   @if (successMessage()) {
     <div class="success-banner">
-      <span class="icon">&#10003;</span>
+      <span class="icon"><elohim-icon name="check"></elohim-icon></span>
       <output class="message">{{ successMessage() }}</output>
-      <button type="button" class="dismiss-btn" (click)="clearMessages()">&times;</button>
+      <button
+        type="button"
+        class="dismiss-btn"
+        aria-label="Dismiss message"
+        (click)="clearMessages()"
+      >
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </div>
   }
 
@@ -68,7 +82,7 @@
               </span>
             </div>
             @if (!last) {
-              <span class="chain-arrow">&#8594;</span>
+              <span class="chain-arrow"><elohim-icon name="arrow_forward"></elohim-icon></span>
             }
           }
         </div>
@@ -88,7 +102,7 @@
         [class.active]="activeTab() === 'content'"
         (click)="setActiveTab('content')"
       >
-        <span class="icon">🚫</span>
+        <span class="icon"><elohim-icon name="block"></elohim-icon></span>
         Content
       </button>
       <button
@@ -97,7 +111,7 @@
         [class.active]="activeTab() === 'time'"
         (click)="setActiveTab('time')"
       >
-        <span class="icon">⏰</span>
+        <span class="icon"><elohim-icon name="schedule"></elohim-icon></span>
         Time
       </button>
       <button
@@ -106,7 +120,7 @@
         [class.active]="activeTab() === 'features'"
         (click)="setActiveTab('features')"
       >
-        <span class="icon">🔒</span>
+        <span class="icon"><elohim-icon name="private"></elohim-icon></span>
         Features
       </button>
       @if (canViewMonitoring()) {
@@ -116,7 +130,7 @@
           [class.active]="activeTab() === 'monitoring'"
           (click)="setActiveTab('monitoring')"
         >
-          <span class="icon">👁</span>
+          <span class="icon"><elohim-icon name="visibility"></elohim-icon></span>
           Monitoring
         </button>
       }
@@ -327,7 +341,7 @@
                       (click)="removeTimeWindow(i)"
                       title="Remove window"
                     >
-                      &times;
+                      <elohim-icon name="close"></elohim-icon>
                     </button>
                   }
                 </div>
@@ -385,7 +399,10 @@
 
           <!-- Inalienable Rights Notice -->
           <div class="inalienable-notice">
-            <h4>🔒 Protected Features</h4>
+            <h4>
+              <elohim-icon name="private"></elohim-icon>
+              Protected Features
+            </h4>
             <p>
               These features can
               <strong>never</strong>
@@ -408,7 +425,7 @@
 
           @if (!canEditMonitoring()) {
             <div class="view-only-notice">
-              <span class="icon">👁</span>
+              <span class="icon"><elohim-icon name="visibility"></elohim-icon></span>
               <p>
                 As a
                 <strong>guide</strong>

@@ -2,15 +2,30 @@ import { inject } from '@angular/core';
 import { Router, Routes } from '@angular/router';
 
 import { legacyResourceRedirect } from './elohim/components/epr-home/legacy-resource-redirect';
+import { pageTitle } from './elohim/utils/page-title';
 
 // @coverage: 8.3% (2026-03-03)
+
+/** The shared top bar, for pages whose place has no layout of its own. */
+const placeLayout = async () =>
+  import('./elohim/components/elohim-navigator/place-layout.component').then(
+    m => m.PlaceLayoutComponent
+  );
 
 export const routes: Routes = [
   {
     path: '',
-    loadComponent: async () =>
-      import('./components/home/home.component').then(m => m.HomeComponent),
-    data: { protocolContent: true, fallbackCid: 'elohim-host-landing' },
+    pathMatch: 'full',
+    loadComponent: placeLayout,
+    children: [
+      {
+        path: '',
+        loadComponent: async () =>
+          import('./components/home/home.component').then(m => m.HomeComponent),
+        title: 'elohim.host - Digital Infrastructure for Human Flourishing',
+        data: { protocolContent: true, fallbackCid: 'elohim-host-landing' },
+      },
+    ],
   },
   {
     path: 'community',
@@ -43,7 +58,7 @@ export const routes: Routes = [
       import('./imagodei/components/auth-callback/auth-callback.component').then(
         m => m.AuthCallbackComponent
       ),
-    title: 'Signing In...',
+    ...pageTitle('Signing you in'),
   },
   // Full-page content delivery with protocol omnibar (no app chrome)
   {
@@ -52,9 +67,7 @@ export const routes: Routes = [
       import('./elohim/components/content-delivery/content-delivery.component').then(
         m => m.ContentDeliveryComponent
       ),
-    data: {
-      title: 'Content',
-    },
+    ...pageTitle('Content'),
   },
   // Legacy resource URL. Durable /resource/{id} links exist in the wild; the atom
   // home at the universal address below subsumed the resource viewer (spec
@@ -73,34 +86,46 @@ export const routes: Routes = [
   // 2026-09-02-epr-atom-home-shell-component-design). Reachable-but-unclaimed
   // atoms render here; the doorway serves this bundle for any /epr/* path.
   {
-    path: 'epr/:resourceId',
-    loadComponent: async () =>
-      import('./elohim/components/epr-home/epr-home.component').then(m => m.EprHomeComponent),
-    data: { protocolContent: true },
-  },
-  // Raw-node inspector (§12.6 Slice 0) — shows the EPR AS AN ATOM (its own
-  // fields/provenance), distinct from the rich pillar viewer above. Doorway
-  // serves the shell for /epr/{id}/raw (landed separately). Three segments, so
-  // it cannot cross-match the two-segment epr/:resourceId route regardless of
-  // order; the only ordering constraint is that BOTH stay above the ** catch-all
-  // (they do). Same resourceId param name.
-  {
-    path: 'epr/:resourceId/raw',
-    loadComponent: async () =>
-      import('./elohim/components/epr-raw-node/epr-raw-node.component').then(
-        m => m.EprRawNodeComponent
-      ),
-    data: { protocolContent: true },
-    title: 'Raw node',
+    path: 'epr',
+    loadComponent: placeLayout,
+    children: [
+      {
+        path: ':resourceId',
+        loadComponent: async () =>
+          import('./elohim/components/epr-home/epr-home.component').then(m => m.EprHomeComponent),
+        ...pageTitle('Record', { protocolContent: true }),
+      },
+      // Raw-node inspector (§12.6 Slice 0) — shows the EPR AS AN ATOM (its own
+      // fields/provenance), distinct from the rich pillar viewer above. Doorway
+      // serves the shell for /epr/{id}/raw (landed separately). One segment more,
+      // so it cannot cross-match the route above regardless of order; the only
+      // ordering constraint is that both stay above the ** catch-all (they do).
+      // Same resourceId param name.
+      {
+        path: ':resourceId/raw',
+        loadComponent: async () =>
+          import('./elohim/components/epr-raw-node/epr-raw-node.component').then(
+            m => m.EprRawNodeComponent
+          ),
+        ...pageTitle('Raw node', { protocolContent: true }),
+      },
+    ],
   },
   // Hidden-but-accessible debug surface (chrome://flags model). Always resolves
   // by URL; the nav entry is gated by DebugModeService. No guard — it reads only
   // already-public endpoints, so gating the route would protect nothing.
   {
     path: 'debug',
-    loadComponent: async () =>
-      import('./debug/debug-shell.component').then(m => m.DebugShellComponent),
-    title: 'Protocol Debug',
+    loadComponent: placeLayout,
+    data: { place: 'debug' },
+    children: [
+      {
+        path: '',
+        loadComponent: async () =>
+          import('./debug/debug-shell.component').then(m => m.DebugShellComponent),
+        ...pageTitle('Diagnostics'),
+      },
+    ],
   },
   // Dev-only doc-sync harness — un-tree-shakes ContentDocSyncService and is the
   // look-rail render target for the Automerge content-sync browser leg.
@@ -111,15 +136,23 @@ export const routes: Routes = [
       import('./elohim/components/dev/doc-sync-harness.component').then(
         m => m.DocSyncHarnessComponent
       ),
-    title: 'Doc-sync harness',
+    ...pageTitle('Doc-sync harness'),
   },
   // Spatial map — cross-pillar geospatial view (Places, resources, governance)
   {
     path: 'map',
-    loadComponent: async () =>
-      import('./elohim/components/spatial-map/spatial-map.component').then(
-        m => m.SpatialMapComponent
-      ),
+    loadComponent: placeLayout,
+    data: { place: 'map' },
+    children: [
+      {
+        path: '',
+        loadComponent: async () =>
+          import('./elohim/components/spatial-map/spatial-map.component').then(
+            m => m.SpatialMapComponent
+          ),
+        ...pageTitle('Map'),
+      },
+    ],
   },
   // EPR protocol handler redirect (web+epr:// links from outside the app)
   {
@@ -128,11 +161,19 @@ export const routes: Routes = [
       import('./elohim/components/epr-resolve-redirect/epr-resolve-redirect.component').then(
         m => m.EprResolveRedirectComponent
       ),
+    ...pageTitle('Opening a link'),
   },
   // 404 catch-all - must be last
   {
     path: '**',
-    loadComponent: async () =>
-      import('./components/not-found/not-found.component').then(m => m.NotFoundComponent),
+    loadComponent: placeLayout,
+    children: [
+      {
+        path: '',
+        loadComponent: async () =>
+          import('./components/not-found/not-found.component').then(m => m.NotFoundComponent),
+        ...pageTitle('Page not found'),
+      },
+    ],
   },
 ];

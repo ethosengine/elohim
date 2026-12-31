@@ -3,12 +3,13 @@ import { Injectable, inject, signal } from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
-import { AgentService } from '@app/elohim/services/agent.service';
+import { SignedInPersonService } from '@app/elohim/services/signed-in-person.service';
 
 import { VIEWER_HUB_QUERY } from '@elohim/storage-client/graphql';
 
 import { environment } from '../../../environments/environment';
 
+import { pollQuietly } from './poll-quietly';
 import { adaptHubResponse } from './topology-graphql.adapter';
 
 import type { MyClusterView } from '@app/generated/my-cluster-view';
@@ -21,32 +22,35 @@ import type {
 @Injectable({ providedIn: 'root' })
 export class ClusterService {
   private readonly http = inject(HttpClient);
-  private readonly agentService = inject(AgentService);
+  private readonly signedIn = inject(SignedInPersonService);
 
   readonly cluster = signal<MyClusterView | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** The last failure itself. Pass it to `failureKind` to choose the words for the page. */
+  readonly failure = signal<unknown>(null);
 
   async getMyCluster(): Promise<MyClusterView> {
     this.loading.set(true);
     this.error.set(null);
+    this.failure.set(null);
     try {
+      const agentCid = this.signedIn.require().humanId;
       const view = environment.features?.useGraphqlTopology
-        ? await this.fetchViaGraphql()
+        ? await this.fetchViaGraphql(agentCid)
         : await firstValueFrom(this.http.get<MyClusterView>('/api/v1/cluster'));
       this.cluster.set(view);
       return view;
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'unknown';
-      this.error.set(msg);
+      this.failure.set(e);
+      this.error.set(e instanceof Error ? e.message : 'Could not load your devices.');
       throw e;
     } finally {
       this.loading.set(false);
     }
   }
 
-  private async fetchViaGraphql(): Promise<MyClusterView> {
-    const agentCid = this.agentService.getCurrentAgentId();
+  private async fetchViaGraphql(agentCid: string): Promise<MyClusterView> {
     const variables: ViewerQueryVariables = { agentCid };
     const envelope = await firstValueFrom(
       this.http.post<GraphQLEnvelope<ViewerHubResponse>>('/api/v1/graphql', {
@@ -63,10 +67,8 @@ export class ClusterService {
     return adaptHubResponse(envelope.data);
   }
 
+  /** Refresh every `intervalMs`, waiting longer after a failure. Returns the stop function. */
   startPolling(intervalMs = 5000): () => void {
-    const id = setInterval(() => {
-      void this.getMyCluster();
-    }, intervalMs);
-    return () => clearInterval(id);
+    return pollQuietly(() => this.getMyCluster(), intervalMs);
   }
 }

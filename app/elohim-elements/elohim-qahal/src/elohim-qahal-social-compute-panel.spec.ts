@@ -1,5 +1,6 @@
 import { expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
+import { iconGlyph } from 'elohim-core/icons';
 import {
   clearMediaQueries,
   measureLuminanceChanges,
@@ -88,11 +89,18 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     const degradedMarker = el.shadowRoot!.querySelector('.health-marker[data-health="degraded"]');
     const downMarker = el.shadowRoot!.querySelector('.health-marker[data-health="down"]');
     expect(healthyMarker).to.exist;
-    expect(healthyMarker!.textContent!.trim()).to.equal('●');
     expect(degradedMarker).to.exist;
-    expect(degradedMarker!.textContent!.trim()).to.equal('◐');
     expect(downMarker).to.exist;
-    expect(downMarker!.textContent!.trim()).to.equal('○');
+    // Told apart by shape and by name, not by colour alone.
+    const markers = [healthyMarker!, degradedMarker!, downMarker!];
+    const drawings = markers.map(m => iconGlyph(m.querySelector('elohim-icon')?.name));
+    expect(drawings).to.not.include(undefined);
+    expect(new Set(drawings).size).to.equal(3);
+    expect(markers.map(m => m.getAttribute('aria-label'))).to.deep.equal([
+      'healthy',
+      'degraded',
+      'down',
+    ]);
   });
 
   it('renders weStewardFor as reciprocal-trust list', async () => {
@@ -121,7 +129,7 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     expect(text).to.include('2/3');
   });
 
-  it('renders ready=true as "✓ ready"', async () => {
+  it('says when recovery is ready', async () => {
     const el = await fixture<ElohimQahalSocialComputePanel>(html`
       <elohim-qahal-social-compute-panel
         .topology=${SAMPLE_TOPOLOGY}
@@ -129,10 +137,10 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     `);
     const readiness = el.shadowRoot!.querySelector('.readiness');
     expect(readiness).to.exist;
-    expect(readiness!.textContent).to.include('✓ ready');
+    expect(readiness!.textContent).to.match(/readiness:\s+ready/);
   });
 
-  it('renders ready=false as "⚠ not ready"', async () => {
+  it('says when recovery is not ready', async () => {
     const notReadyTopology: ComputeTopology = {
       ...SAMPLE_TOPOLOGY,
       recoveryReadiness: { ...SAMPLE_TOPOLOGY.recoveryReadiness, ready: false },
@@ -144,7 +152,7 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     `);
     const readiness = el.shadowRoot!.querySelector('.readiness');
     expect(readiness).to.exist;
-    expect(readiness!.textContent).to.include('⚠ not ready');
+    expect(readiness!.textContent).to.match(/readiness:\s+not ready/);
   });
 
   it('renders active-ratio header with checkmark only when all stewards are healthy', async () => {
@@ -156,8 +164,8 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     `);
     const ratio = el.shadowRoot!.querySelector('.active-ratio');
     expect(ratio).to.exist;
-    expect(ratio!.textContent).to.include('1-of-3 active');
-    expect(ratio!.textContent).to.not.include('✓');
+    expect(ratio!.textContent).to.match(/1-of-3\s+active/);
+    expect(ratio!.querySelector('elohim-icon')).to.equal(null);
 
     // All-healthy topology should include checkmark
     const allHealthy: ComputeTopology = {
@@ -171,8 +179,8 @@ describe('<elohim-qahal-social-compute-panel>', () => {
     `);
     const ratio2 = el2.shadowRoot!.querySelector('.active-ratio');
     expect(ratio2).to.exist;
-    expect(ratio2!.textContent).to.include('3-of-3 active');
-    expect(ratio2!.textContent).to.include('✓');
+    expect(ratio2!.textContent).to.match(/3-of-3\s+active/);
+    expect(ratio2!.querySelector('elohim-icon')?.name).to.equal('check');
   });
 
   it('renders empty stewardsForUs without crash — header present, no list items', async () => {

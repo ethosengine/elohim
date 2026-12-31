@@ -14,7 +14,7 @@
     "stop": "pkill -f 'ng serve' 2>/dev/null && echo 'Stopped Angular dev server' || echo 'Angular dev server not running'",
     "start:staging": "ng serve --configuration=staging",
     "build": "ng build",
-    "lint": "eslint src --ext .ts,.html && node ../scripts/lint-route-literals.mjs src && node ../scripts/lint-ssr-entry.mjs . && node ../scripts/lint-workspace-imports.mjs .",
+    "lint": "eslint src --ext .ts,.html && node ../scripts/lint-route-literals.mjs src && node ../scripts/lint-ssr-entry.mjs . && node ../scripts/lint-workspace-imports.mjs . && node ../scripts/lint-icons.mjs src ../lamad/src ../imagodei-portal/src ../elohim-elements && node ../scripts/lint-dead-tokens.mjs src ../elohim-library/projects ../elohim-elements && node ../scripts/lint-palette.mjs src",
     "lint:fix": "NODE_OPTIONS='--max-old-space-size=4096' eslint src --ext .ts,.html --fix",
     "lint:css": "stylelint 'src/**/*.{css,scss}'",
     "lint:css:fix": "stylelint 'src/**/*.{css,scss}' --fix",

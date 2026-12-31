@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject, input } from '@angular/core';
+import { CUSTOM_ELEMENTS_SCHEMA, Component, OnDestroy, OnInit, inject, input } from '@angular/core';
 
+import { REACTION_ICONS, type IconName } from 'elohim-core/icons';
 import { Subject, takeUntil } from 'rxjs';
 
 import {
@@ -41,6 +42,7 @@ import type { RecordSignalInputView, GovernanceSignalView } from '@elohim/storag
   selector: 'app-reaction-bar',
   standalone: true,
   imports: [CommonModule],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <div class="reaction-bar" [class.compact]="compact()" role="group" aria-label="Reactions">
       @for (reaction of availableReactions; track reaction.type) {
@@ -54,7 +56,7 @@ import type { RecordSignalInputView, GovernanceSignalView } from '@elohim/storag
           [title]="reaction.description"
           (click)="onReactionClick(reaction)"
         >
-          <span class="reaction-icon">{{ reaction.icon }}</span>
+          <elohim-icon class="reaction-icon" [attr.name]="reaction.icon"></elohim-icon>
           @if (!compact()) {
             <span class="reaction-label">{{ reaction.label }}</span>
           }
@@ -96,7 +98,8 @@ import type { RecordSignalInputView, GovernanceSignalView } from '@elohim/storag
                   [attr.data-testid]="'mediation-alt-' + alt"
                   (click)="onMediationResponse(false, alt)"
                 >
-                  {{ getReactionDisplay(alt)?.icon }} {{ getReactionDisplay(alt)?.label }}
+                  <elohim-icon [attr.name]="getReactionDisplay(alt)?.icon"></elohim-icon>
+                  {{ getReactionDisplay(alt)?.label }}
                 </button>
               }
             }
@@ -269,17 +272,7 @@ export class ReactionBarComponent implements OnInit, OnDestroy {
 
   private readonly destroy$ = new Subject<void>();
 
-  // Icons for reaction types
-  private readonly reactionIcons: Record<EmotionalReactionType, string> = {
-    moved: '\uD83D\uDCAB',
-    grateful: '\uD83D\uDE4F',
-    inspired: '\u2728',
-    hopeful: '\uD83C\uDF31',
-    grieving: '\uD83D\uDD4A\uFE0F',
-    challenged: '\uD83E\uDD14',
-    concerned: '\u26A0\uFE0F',
-    uncomfortable: '\uD83D\uDE1F',
-  };
+  private readonly reactionIcons: Record<EmotionalReactionType, IconName> = REACTION_ICONS;
 
   private readonly signalService = inject(GovernanceSignalService);
   private readonly governanceApi = inject(GovernanceApiService);
@@ -589,7 +582,7 @@ export class ReactionBarComponent implements OnInit, OnDestroy {
 
 interface ReactionDisplay {
   type: EmotionalReactionType;
-  icon: string;
+  icon: IconName;
   label: string;
   description: string;
   category: 'supportive' | 'critical';

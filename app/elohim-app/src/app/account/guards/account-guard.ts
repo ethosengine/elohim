@@ -1,56 +1,46 @@
 /**
  * Account Guard — protects all /account/* routes.
  *
- * Activation sequence:
- * 1. Consume ?session_token=xxx (doorway handoff) if present — delegates to HandoffService.
- * 2. Confirm the user is authenticated — delegates to AuthService.
- * 3. Refresh AccountView so child components render without waiting — delegates to AccountService.
- *
- * On any failure the guard redirects to /identity/login.
+ * 1. A doorway hand-off (?session_token=xxx) is exchanged first, and then the
+ *    page is opened again without it, so the token stays out of the address
+ *    bar, the browser history and any link copied from the page.
+ * 2. Someone who is not signed in goes to sign in, carrying the page they
+ *    asked for. The token never goes with them.
+ * 3. The account starts loading and the page opens at once. Waiting for it here
+ *    held a blank screen for as long as the server took; the page reads
+ *    AccountService.status() and says what is happening.
  */
 
 import { inject } from '@angular/core';
-import { type CanActivateFn, Router } from '@angular/router';
+import { type CanActivateFn, RedirectCommand, Router, type UrlTree } from '@angular/router';
 
 import { AuthService } from '@app/imagodei';
+import { safeReturnUrl } from '@app/imagodei/services/return-address';
 
 import { AccountService } from '../services/account.service';
 import { HandoffService } from '../services/handoff.service';
 
-export const accountGuard: CanActivateFn = async route => {
+export const accountGuard: CanActivateFn = async (route, state) => {
   const auth = inject(AuthService);
   const handoff = inject(HandoffService);
   const account = inject(AccountService);
   const router = inject(Router);
 
-  // ---------------------------------------------------------------------------
-  // Step 1: Consume handoff token if present (doorway → browser session exchange)
-  // ---------------------------------------------------------------------------
+  const page = safeReturnUrl(state.url) ?? '/account';
+  const signIn = (): UrlTree =>
+    router.createUrlTree(['/identity/login'], { queryParams: { returnUrl: page } });
+
   const sessionToken = route.queryParamMap.get('session_token');
   if (sessionToken) {
     // doorway_url is appended by the doorway redirect so the exchange call goes
-    // to the correct host. Falls back to empty string (exchange will fail and
-    // the guard will redirect to login, which is the safe path).
+    // to the correct host. Without it the exchange is asked of this origin.
     const doorwayUrl = route.queryParamMap.get('doorway_url') ?? '';
     const exchanged = await handoff.consumeHandoffToken(sessionToken, doorwayUrl);
-    if (!exchanged) {
-      await router.navigate(['/identity/login']);
-      return false;
-    }
+    return new RedirectCommand(exchanged ? router.parseUrl(page) : signIn(), { replaceUrl: true });
   }
 
-  // ---------------------------------------------------------------------------
-  // Step 2: Confirm authenticated
-  // ---------------------------------------------------------------------------
-  if (!auth.isAuthenticated()) {
-    await router.navigate(['/identity/login']);
-    return false;
-  }
+  if (!auth.stillSignedIn()) return signIn();
 
-  // ---------------------------------------------------------------------------
-  // Step 3: Pre-load AccountView so child routes render immediately
-  // ---------------------------------------------------------------------------
-  await account.refresh();
-
+  void account.refresh();
   return true;
 };

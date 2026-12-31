@@ -101,7 +101,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
         <!-- Points Breakdown -->
         <div class="section" *ngIf="triggerEntries().length > 0">
           <div class="section-header">
-            <span class="material-icons">star</span>
+            <span class="material-icons" aria-hidden="true">star</span>
             <h2>Points Breakdown</h2>
           </div>
           <div class="trigger-grid">
@@ -115,7 +115,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
         <!-- Mastery Summary -->
         <div class="section" *ngIf="masteryStats() as stats">
           <div class="section-header">
-            <span class="material-icons">school</span>
+            <span class="material-icons" aria-hidden="true">school</span>
             <h2>Mastery Progress</h2>
           </div>
           <div class="mastery-strip">
@@ -136,14 +136,14 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
 
         <!-- Activity Empty State -->
         <div class="empty-state" *ngIf="!pointsBalance() && !service.isLoading()">
-          <span class="material-icons empty-icon">emoji_events</span>
+          <span class="material-icons empty-icon" aria-hidden="true">emoji_events</span>
           <h2>Start Learning to Earn Points</h2>
           <p>
             Engage with content, practice assessments, and complete paths to earn participation
             points. Your learning activity fuels the network.
           </p>
           <a [attr.href]="lamadHref" class="action-link">
-            <span class="material-icons">arrow_forward</span>
+            <span class="material-icons" aria-hidden="true">arrow_forward</span>
             Explore Learning Paths
           </a>
         </div>
@@ -156,7 +156,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
         <!-- Upgrade Prompt (non-steward users) -->
         <div class="upgrade-prompt" *ngIf="!isSteward()">
           <div class="upgrade-icon-wrap">
-            <span class="material-icons upgrade-icon">rocket_launch</span>
+            <span class="material-icons upgrade-icon" aria-hidden="true">rocket_launch</span>
           </div>
           <h2>Become an App Steward</h2>
           <p class="upgrade-desc">
@@ -173,7 +173,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
               [class.next]="stage.stage === nextStage()"
               [class.past]="stage.order < currentStageOrder()"
             >
-              <span class="material-icons stage-icon">{{ stage.icon }}</span>
+              <span class="material-icons stage-icon" aria-hidden="true">{{ stage.icon }}</span>
               <span class="stage-label">{{ stage.label }}</span>
             </div>
           </div>
@@ -215,7 +215,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
             *ngIf="householdDevicesError() && !householdDevicesLoading()"
             data-testid="devices-error"
           >
-            <span class="material-icons">warning</span>
+            <span class="material-icons" aria-hidden="true">warning</span>
             {{ householdDevicesError() }}
             <button
               class="dismiss-btn"
@@ -252,7 +252,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
                 [attr.data-testid]="'device-' + entry.shape.nodeId"
               >
                 <div class="card-header">
-                  <span class="material-icons device-icon">
+                  <span class="material-icons device-icon" aria-hidden="true">
                     {{ getArchetypeIcon(entry.shape.deviceArchetypeId) }}
                   </span>
                   <div class="card-title">
@@ -274,7 +274,11 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
                   <div class="detail-row">
                     <span class="detail-label">Role</span>
                     <span class="detail-value">
-                      <span class="material-icons" style="font-size:0.9rem;vertical-align:middle">
+                      <span
+                        class="material-icons"
+                        style="font-size:0.9rem;vertical-align:middle"
+                        aria-hidden="true"
+                      >
                         {{ getRoleIcon(entry.shape.role) }}
                       </span>
                       {{ entry.shape.role }}
@@ -323,7 +327,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
               *ngIf="!householdDevices() || householdDevices()!.devices.length === 0"
               data-testid="devices-empty"
             >
-              <span class="material-icons empty-icon">devices</span>
+              <span class="material-icons empty-icon" aria-hidden="true">devices</span>
               <h2>No Devices Registered</h2>
               <p>
                 Devices appear here once an elohim-node publishes a NodeRegistration to the DHT. Run
@@ -331,7 +335,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
                 on your infrastructure to register a device.
               </p>
               <a routerLink="/imagodei/agency" class="action-link">
-                <span class="material-icons">arrow_forward</span>
+                <span class="material-icons" aria-hidden="true">arrow_forward</span>
                 View Agency Progression
               </a>
             </div>
@@ -341,7 +345,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
 
       <!-- Error Banner -->
       <div class="error-banner" *ngIf="service.error()">
-        <span class="material-icons">warning</span>
+        <span class="material-icons" aria-hidden="true">warning</span>
         {{ service.error() }}
         <button
           class="dismiss-btn"
@@ -400,7 +404,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
       .refresh-btn:hover:not(:disabled) {
         background: var(--lamad-accent-primary, #6366f1);
         border-color: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .refresh-btn:disabled {
@@ -631,7 +635,7 @@ import type { LamadPointTrigger } from '@app/lamad/models/learning-points.model'
         gap: 0.5rem;
         padding: 0.75rem 1.5rem;
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
         border: none;
         border-radius: 8px;
         font-size: 0.9375rem;

@@ -9,10 +9,8 @@
  * until the provenance query endpoint is built.
  */
 
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpHeaders } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-
-import { catchError } from 'rxjs/operators';
 
 import { firstValueFrom } from 'rxjs';
 
@@ -90,9 +88,7 @@ export class IdentityApiService implements IIdentityApi {
    *
    * `/api/v1/identity/*` is an identity-scoped read: the doorway resolves the
    * caller from this bearer's claims and tells storage who is asking. Without
-   * it the request is anonymous by construction and storage answers 401 —
-   * which is correct, and which every reader of this service was swallowing
-   * while the browser logged it as a console error. Read from the same token
+   * it the request is anonymous by construction and storage answers 401. Read from the same token
    * store AuthService hydrates from, so there is one source of session truth
    * and no service-level cycle back through AuthService.
    */
@@ -112,22 +108,24 @@ export class IdentityApiService implements IIdentityApi {
     return toSessionResult(response);
   }
 
+  /**
+   * The signed-in person's own profile. Null means there is none to show:
+   * nobody is signed in, or they have not made one yet. Any other failure
+   * rejects, so the caller can tell "no profile" from "could not ask".
+   */
   async getMyHuman(): Promise<HumanSessionResult | null> {
     const token = this.bearer();
-    // "Who am I?" is not a question an anonymous visitor can ask. Asking it
-    // anyway sent a credential-less request whose only possible answer was
-    // 401 — swallowed here, but logged by the browser on every page load.
+    // "Who am I?" is not a question an anonymous visitor can ask: the only
+    // possible answer is a 401 on every page load.
     if (!token) return null;
 
     try {
-      const response = await firstValueFrom(
-        this.http
-          .get<HumanApiResponse>(IDENTITY_ME, this.authHeaders(token))
-          .pipe(catchError(() => [null as unknown as HumanApiResponse]))
+      return toSessionResult(
+        await firstValueFrom(this.http.get<HumanApiResponse>(IDENTITY_ME, this.authHeaders(token)))
       );
-      return response ? toSessionResult(response) : null;
-    } catch {
-      return null;
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 404) return null;
+      throw error;
     }
   }
 

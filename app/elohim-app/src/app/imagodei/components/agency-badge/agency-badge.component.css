@@ -2,7 +2,7 @@
 
 .agency-section {
   padding: 0.75rem;
-  border-top: 1px solid var(--lamad-border);
+  border-top: 1px solid var(--el-border);
 }
 
 /* Header Row */
@@ -10,25 +10,30 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  cursor: pointer;
+  inline-size: 100%;
   padding: 0.5rem;
-  border-radius: 8px;
+  background: transparent;
+  border: 1px solid var(--el-border);
+  border-radius: var(--el-radius-md);
+  color: var(--el-text-strong);
+  text-align: start;
+  cursor: pointer;
   transition: background-color 0.2s;
 }
 
 .agency-header:hover {
-  background: var(--lamad-surface-hover);
+  background: var(--el-surface-hover);
 }
 
-.agency-header:focus {
-  outline: 2px solid var(--lamad-accent-primary);
+.agency-header:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 2px;
 }
 
 /* Stage Icon */
 .stage-icon {
   font-size: 1.5rem;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
 }
 
 /* Stage Badge */
@@ -37,28 +42,26 @@
   border-radius: 12px;
   font-size: 0.75rem;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
 }
 
 .stage-badge--visitor {
-  background: #e0e0e0;
-  color: #424242;
+  background: var(--el-surface-3);
+  color: var(--el-text);
 }
 
 .stage-badge--hosted {
-  background: #e3f2fd;
-  color: #1565c0;
+  background: var(--el-info-soft);
+  color: var(--el-info);
 }
 
 .stage-badge--app-user {
-  background: #e8f5e9;
-  color: #2e7d32;
+  background: var(--el-success-soft);
+  color: var(--el-success);
 }
 
 .stage-badge--node-operator {
-  background: #f3e5f5;
-  color: #7b1fa2;
+  background: var(--el-rest-soft);
+  color: var(--el-rest);
 }
 
 /* Status Indicator */
@@ -77,27 +80,25 @@
 }
 
 .status-dot--offline {
-  background: #9e9e9e;
+  background: var(--el-border-control);
 }
 
 .status-dot--connecting {
-  background: #ffc107;
+  background: var(--el-caution);
   animation: pulse 1.5s infinite;
 }
 
 .status-dot--connected {
-  background: #4caf50;
-  box-shadow: 0 0 6px rgb(76 175 80 / 50%);
+  background: var(--el-success);
 }
 
 .status-dot--syncing {
-  background: #2196f3;
+  background: var(--el-action);
   animation: pulse 1s infinite;
 }
 
 .status-dot--error {
-  background: #f44336;
-  box-shadow: 0 0 6px rgb(244 67 54 / 50%);
+  background: var(--el-error);
 }
 
 @keyframes pulse {
@@ -115,13 +116,13 @@
 
 .status-text {
   font-size: 0.75rem;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
 }
 
 /* Expand Arrow */
 .expand-arrow {
   font-size: 1.25rem;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
   transition: transform 0.3s;
 }
 
@@ -132,7 +133,7 @@
 /* Tagline */
 .stage-tagline {
   font-size: 0.875rem;
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
   margin: 0.25rem 0 0.75rem;
   padding-left: 0.5rem;
 }
@@ -142,7 +143,7 @@
   display: flex;
   gap: 1rem;
   padding: 0.5rem 0.75rem;
-  background: var(--lamad-surface);
+  background: var(--el-surface-2);
   border-radius: 8px;
   margin-bottom: 0.75rem;
 }
@@ -155,21 +156,19 @@
 
 .summary-label {
   font-size: 0.625rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
 }
 
 .summary-value {
   font-size: 0.875rem;
   font-weight: 500;
-  color: var(--lamad-text-primary);
+  color: var(--el-text-strong);
 }
 
 /* Expanded Details */
 .agency-details {
   padding: 0.75rem;
-  background: var(--lamad-surface);
+  background: var(--el-surface-2);
   border-radius: 8px;
   margin-bottom: 0.75rem;
   animation: slideDown 0.3s ease-out;
@@ -189,7 +188,7 @@
 
 .stage-description {
   font-size: 0.875rem;
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
   margin: 0 0 0.75rem;
   line-height: 1.5;
 }
@@ -200,7 +199,7 @@
   flex-direction: column;
   gap: 0.5rem;
   padding-top: 0.5rem;
-  border-top: 1px solid var(--lamad-border);
+  border-top: 1px solid var(--el-border);
 }
 
 .detail-row {
@@ -212,13 +211,13 @@
 
 .detail-label {
   font-size: 0.75rem;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
   flex-shrink: 0;
 }
 
 .detail-value {
   font-size: 0.75rem;
-  color: var(--lamad-text-primary);
+  color: var(--el-text-strong);
   text-align: right;
   display: flex;
   align-items: center;
@@ -226,7 +225,7 @@
 }
 
 .detail-value.monospace {
-  font-family: 'SF Mono', Monaco, Inconsolata, monospace;
+  font-family: var(--el-font-mono);
   word-break: break-all;
 }
 
@@ -237,7 +236,7 @@
   cursor: pointer;
   padding: 0.125rem;
   border-radius: 4px;
-  color: var(--lamad-text-muted);
+  color: var(--el-text-muted);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -247,8 +246,8 @@
 }
 
 .copy-btn:hover {
-  color: var(--lamad-accent-primary);
-  background: var(--lamad-surface-hover);
+  color: var(--el-action);
+  background: var(--el-surface-hover);
 }
 
 .copy-btn .material-icons {
@@ -261,9 +260,9 @@
   align-items: center;
   gap: 0.5rem;
   padding: 0.5rem;
-  background: rgb(244 67 54 / 10%);
+  background: var(--el-error-soft);
   border-radius: 6px;
-  color: #c62828;
+  color: var(--el-error);
   font-size: 0.875rem;
   margin-top: 0.5rem;
 }
@@ -281,8 +280,8 @@
   width: 100%;
   padding: 0.625rem;
   margin-top: 0.75rem;
-  background: var(--lamad-accent-primary);
-  color: white;
+  background: var(--el-action);
+  color: var(--el-on-action);
   border: none;
   border-radius: 8px;
   font-size: 0.875rem;
@@ -294,7 +293,7 @@
 }
 
 .reconnect-btn:hover:not(:disabled) {
-  background: var(--lamad-accent-primary-hover);
+  background: var(--el-action-hover);
   transform: translateY(-1px);
 }
 
@@ -319,10 +318,10 @@
   gap: 0.25rem;
   padding: 0.5rem 0.75rem;
   background: none;
-  border: 1px solid var(--lamad-border);
+  border: 1px solid var(--el-border);
   border-radius: 6px;
   font-size: 0.75rem;
-  color: var(--lamad-text-secondary);
+  color: var(--el-text);
   cursor: pointer;
   transition:
     background 0.2s,
@@ -330,8 +329,8 @@
 }
 
 .action-link:hover {
-  background: var(--lamad-surface-hover);
-  color: var(--lamad-text-primary);
+  background: var(--el-surface-hover);
+  color: var(--el-text-strong);
 }
 
 .action-link .material-icons {
@@ -343,19 +342,19 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.5rem 0.75rem;
-  background: var(--lamad-accent-primary);
+  background: var(--el-action);
   border: none;
   border-radius: 6px;
   font-size: 0.75rem;
   font-weight: 500;
-  color: white;
+  color: var(--el-on-action);
   cursor: pointer;
   transition: background 0.2s;
   margin-left: auto;
 }
 
 .action-upgrade:hover {
-  background: var(--lamad-accent-primary-hover);
+  background: var(--el-action-hover);
 }
 
 .action-upgrade .material-icons {

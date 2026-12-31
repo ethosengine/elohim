@@ -14,6 +14,7 @@ import {
   inject,
   ChangeDetectionStrategy,
   ChangeDetectorRef,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { Router } from '@angular/router';
@@ -60,6 +61,7 @@ const EPR_ANCHOR_SELECTOR = 'a[data-epr]';
 @Component({
   selector: 'app-markdown-renderer',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="markdown-wrapper" [class.embedded]="embedded" [class.toc-gutter]="tocGutter">
@@ -72,7 +74,7 @@ const EPR_ANCHOR_SELECTOR = 'a[data-epr]';
         title="Toggle Table of Contents"
         data-testid="markdown-toc-toggle"
       >
-        <span class="toc-icon">&#9776;</span>
+        <span class="toc-icon"><elohim-icon name="format_list_bulleted"></elohim-icon></span>
       </button>
 
       <!-- TOC Backdrop - click to dismiss -->
@@ -82,8 +84,13 @@ const EPR_ANCHOR_SELECTOR = 'a[data-epr]';
       <nav *ngIf="tocEntries.length > 0" class="toc-sidebar" [class.toc-visible]="tocVisible">
         <div class="toc-header">
           <span>Contents</span>
-          <button class="toc-close" (click)="toggleToc()" data-testid="markdown-toc-close">
-            &times;
+          <button
+            class="toc-close"
+            aria-label="Close contents"
+            (click)="toggleToc()"
+            data-testid="markdown-toc-close"
+          >
+            <elohim-icon name="close"></elohim-icon>
           </button>
         </div>
         <ul class="toc-list">
@@ -116,7 +123,7 @@ const EPR_ANCHOR_SELECTOR = 'a[data-epr]';
         title="Back to top"
         data-testid="markdown-back-to-top"
       >
-        &uarr;
+        <elohim-icon name="arrow_upward"></elohim-icon>
       </button>
     </div>
   `,
@@ -354,7 +361,9 @@ export class MarkdownRendererComponent implements OnChanges, AfterViewInit, OnDe
   ): { processedHtml: string; toc: TocEntry[] } {
     const match = /^\s*<h1\b[^>]*>([\s\S]*?)<\/h1>\s*/i.exec(processedHtml);
     if (!match) return { processedHtml, toc };
-    const heading = this.foldText(match[1].replaceAll(/<a\b[^>]*class="anchor-link"[^>]*>[\s\S]*?<\/a>/gi, ''));
+    const heading = this.foldText(
+      match[1].replaceAll(/<a\b[^>]*class="anchor-link"[^>]*>[\s\S]*?<\/a>/gi, '')
+    );
     const title = this.foldText(this.node?.title ?? '');
     if (!heading || heading !== title) return { processedHtml, toc };
     const idMatch = /\bid="([^"]+)"/.exec(match[0]);

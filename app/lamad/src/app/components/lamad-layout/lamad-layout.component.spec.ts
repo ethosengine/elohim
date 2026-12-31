@@ -1,4 +1,9 @@
-import { NgZone, provideZonelessChangeDetection, provideZoneChangeDetection } from '@angular/core';
+import {
+  NgZone,
+  signal,
+  provideZonelessChangeDetection,
+  provideZoneChangeDetection,
+} from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { LamadLayoutComponent } from './lamad-layout.component';
 import { SyncStatusService } from '../../services/sync-status.service';
@@ -6,6 +11,8 @@ import { provideRouter } from '@angular/router';
 import { Router } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { ELOHIM_CLIENT, GOVERNANCE } from '@elohim/service';
+import { OBSERVATION_BEARER } from '@elohim/rea-runtime';
+import { LAMAD_IDENTITY, type LamadIdentityMode } from '../../interfaces/cross-pillar.interface';
 import { LAMAD_STORAGE_CLIENT } from '../../interfaces/storage.interface';
 import { DataLoaderService } from '../../services/data-loader.service';
 import { RendererInitializerService } from '../../renderers/renderer-initializer.service';
@@ -23,13 +30,28 @@ describe('LamadLayoutComponent', () => {
     backpressure: vi.fn().mockReturnValue(Promise.resolve(0)),
   };
 
+  const sessionToken = signal<string | null>(null);
+
+  const mockIdentity = {
+    mode: signal<LamadIdentityMode>('session'),
+    displayName: signal('traveler'),
+    isAuthenticated: () => true, // also for a visitor: a browsing session counts
+    logout: vi.fn().mockResolvedValue(undefined),
+  };
+
   beforeEach(async () => {
+    mockIdentity.mode.set('session');
+    mockIdentity.displayName.set('traveler');
     await TestBed.configureTestingModule({
       imports: [LamadLayoutComponent],
       providers: [
         provideRouter([]),
         provideHttpClient(),
         { provide: ELOHIM_CLIENT, useValue: mockElohimClient },
+        { provide: LAMAD_IDENTITY, useValue: mockIdentity },
+        { provide: OBSERVATION_BEARER, useValue: sessionToken },
+        { provide: LAMAD_IDENTITY, useValue: mockIdentity },
+        { provide: OBSERVATION_BEARER, useValue: sessionToken },
         { provide: GOVERNANCE, useValue: {} },
         {
           provide: LAMAD_STORAGE_CLIENT,
@@ -123,6 +145,59 @@ describe('LamadLayoutComponent', () => {
   });
 
   // =========================================================================
+  // The shared bar, driven by this host
+  // =========================================================================
+
+  describe('shared bar', () => {
+    /** Render, let the element draw, and hand back its shadow tree. */
+    async function bar(): Promise<ShadowRoot> {
+      fixture.detectChanges();
+      const nav = (fixture.nativeElement as HTMLElement).querySelector('elohim-navigator')!;
+      await nav.updateComplete;
+      return nav.shadowRoot!;
+    }
+
+    it('offers sign-in to a visitor and none to someone signed in', async () => {
+      expect((await bar()).querySelector('[data-testid="nav-login-button"]')).not.toBeNull();
+
+      mockIdentity.mode.set('hosted');
+      mockIdentity.displayName.set('adam@alpha.elohim.host');
+      const root = await bar();
+      expect(root.querySelector('[data-testid="nav-login-button"]')).toBeNull();
+      expect(root.querySelector('[data-testid="profile-bubble"]')!.textContent!.trim()).toBe('A');
+    });
+
+    it('knows someone signed in who has no conductor, as in the shell', async () => {
+      sessionToken.set('a-session'); // the identity mode stays a visitor's
+      expect((await bar()).querySelector('[data-testid="nav-login-button"]')).toBeNull();
+    });
+
+    it('sends what is typed in the bar to the search page', async () => {
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const root = await bar();
+      const input = root.querySelector<HTMLInputElement>('[data-testid="nav-search-input"]')!;
+      input.value = 'shared table';
+      input.dispatchEvent(new Event('input'));
+      input.form!.requestSubmit();
+      expect(navigate).toHaveBeenCalledWith(['/search'], {
+        queryParams: { q: 'shared table' },
+      });
+    });
+
+    it('signs the person out and leaves for the home page', async () => {
+      const assign = vi.fn();
+      vi.stubGlobal('location', { ...globalThis.location, assign });
+      try {
+        await component.onNavigatorLogout();
+        expect(mockIdentity.logout).toHaveBeenCalled();
+        expect(assign).toHaveBeenCalledWith('/');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+  });
+
+  // =========================================================================
   // Readiness gate — OnPush subscribe-mutation regression (@regression)
   //
   // Angular 22 made OnPush the implicit change-detection default. This layout
@@ -160,6 +235,8 @@ describe('LamadLayoutComponent', () => {
             provideRouter([]),
             provideHttpClient(),
             { provide: ELOHIM_CLIENT, useValue: mockElohimClient },
+            { provide: LAMAD_IDENTITY, useValue: mockIdentity },
+            { provide: OBSERVATION_BEARER, useValue: sessionToken },
             { provide: GOVERNANCE, useValue: {} },
             {
               provide: LAMAD_STORAGE_CLIENT,
@@ -185,7 +262,12 @@ describe('LamadLayoutComponent', () => {
                 fetch: () =>
                   of({
                     connectedPeers: 1,
-                    replication: { completed: 1, pending: 0, failed: 0, caughtUp: true },
+                    replication: {
+                      completed: 1,
+                      pending: 0,
+                      failed: 0,
+                      caughtUp: true,
+                    },
                   }),
               },
             },

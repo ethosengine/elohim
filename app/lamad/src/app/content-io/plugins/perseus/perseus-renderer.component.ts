@@ -12,6 +12,7 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 22.9% (2026-02-24)
@@ -104,6 +105,7 @@ const QUIZ_MODE_PRESETS: Record<QuizMode, QuizModeConfig> = {
 @Component({
   selector: 'app-perseus-renderer',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, PerseusWrapperComponent],
   template: `
     <div class="perseus-renderer">
@@ -140,7 +142,7 @@ const QUIZ_MODE_PRESETS: Record<QuizMode, QuizModeConfig> = {
           [class.incorrect]="lastResult && !lastResult.correct"
         >
           <span class="feedback-icon">
-            {{ lastResult?.correct ? '✓' : '✗' }}
+            <elohim-icon [attr.name]="lastResult?.correct ? 'check' : 'close'"></elohim-icon>
           </span>
           <span class="feedback-text">
             {{ lastResult?.correct ? 'Correct!' : 'Not quite. Try again!' }}
@@ -307,7 +309,7 @@ const QUIZ_MODE_PRESETS: Record<QuizMode, QuizModeConfig> = {
 
       .btn-primary {
         background: var(--primary-color, #1976d2);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .btn-primary:hover:not(:disabled) {

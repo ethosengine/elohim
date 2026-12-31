@@ -1,5 +1,5 @@
 import { css, html, LitElement } from 'lit';
-import { state } from 'lit/decorators.js';
+import { property, state } from 'lit/decorators.js';
 
 import { installEprLinkInterceptor } from './navigation/epr-link-interceptor.js';
 
@@ -7,9 +7,13 @@ import { installEprLinkInterceptor } from './navigation/epr-link-interceptor.js'
  * <elohim-page-chrome> — the bundle's root wrapper. Provides a slotted
  * omnibar contract: bundles that have their own toolbar place it in
  * slot="omnibar"; bundles that don't get <elohim-default-omnibar>
- * automatically.
+ * automatically. A bundle whose app renders its bar deep inside its own tree
+ * (where it cannot be slotted) says so with `own-bar`: then no default bar is
+ * added, and the app's own <main> is the page's one main landmark.
  *
  * @element elohim-page-chrome
+ *
+ * @attr {boolean} own-bar - The app inside brings its own top bar and main landmark
  *
  * @slot omnibar - The omnibar surface; defaults to <elohim-default-omnibar>
  * @slot         - Default slot for page content
@@ -32,6 +36,8 @@ import { installEprLinkInterceptor } from './navigation/epr-link-interceptor.js'
  * Auto-installs the EPR link interceptor (cross-bundle anchor handling) on connect.
  */
 export class ElohimPageChrome extends LitElement {
+  @property({ type: Boolean, attribute: 'own-bar' }) ownBar = false;
+
   @state() private hasSlottedOmnibar = false;
 
   private _uninstallInterceptor?: () => void;
@@ -66,7 +72,7 @@ export class ElohimPageChrome extends LitElement {
       z-index: var(--elohim-chrome-omnibar-z, 10);
     }
 
-    main {
+    [part='main'] {
       flex: 1;
     }
 
@@ -78,6 +84,11 @@ export class ElohimPageChrome extends LitElement {
   `;
 
   override render() {
+    if (this.ownBar) {
+      return html`
+        <div part="main"><slot></slot></div>
+      `;
+    }
     return html`
       <div class="omnibar-host" part="omnibar-host">
         <slot name="omnibar" @slotchange=${this._onOmnibarSlotChange}></slot>

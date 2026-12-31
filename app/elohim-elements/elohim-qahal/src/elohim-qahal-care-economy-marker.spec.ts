@@ -1,5 +1,6 @@
 import { elementUpdated, expect, fixture, html } from '@open-wc/testing';
 import axe from 'axe-core';
+import { iconGlyph } from 'elohim-core/icons';
 import {
   clearMediaQueries,
   measureLuminanceChanges,
@@ -10,6 +11,10 @@ import {
 import './register.js';
 import { ElohimQahalCareEconomyMarker as ElohimQahalCareEconomyMarkerClass } from './elohim-qahal-care-economy-marker.js';
 import type { ElohimQahalCareEconomyMarker } from './elohim-qahal-care-economy-marker.js';
+
+/** The drawing the element shows, or undefined when it shows none the icon face has. */
+const drawing = (el: Element, within = 'elohim-icon') =>
+  iconGlyph(el.shadowRoot!.querySelector(within)?.getAttribute('name'));
 
 describe('<elohim-qahal-care-economy-marker>', () => {
   it('renders kind="care" with positive token count', async () => {
@@ -28,23 +33,19 @@ describe('<elohim-qahal-care-economy-marker>', () => {
     }
   });
 
-  it('renders the correct icon for each kind', async () => {
-    const cases: [string, string][] = [
-      ['care', '✨'],
-      ['presence', '👁'],
-      ['repair', '🛠'],
-      ['growth', '🌱'],
-      ['time', '⏰'],
-    ];
-    for (const [kind, icon] of cases) {
+  it('draws a different icon for each kind', async () => {
+    const drawings = new Set();
+    for (const kind of ['care', 'presence', 'repair', 'growth', 'time']) {
       const el = await fixture(html`
         <elohim-qahal-care-economy-marker
           kind=${kind}
           tokens="1"
         ></elohim-qahal-care-economy-marker>
       `);
-      expect(el.shadowRoot!.textContent).to.include(icon);
+      expect(drawing(el), kind).to.be.a('string');
+      drawings.add(drawing(el));
     }
+    expect(drawings.size).to.equal(5);
   });
 
   it('aria-label is exact: "<kind> contribution, <tokens> tokens"', async () => {
@@ -96,10 +97,11 @@ describe('<elohim-qahal-care-economy-marker>', () => {
     const el = await fixture<ElohimQahalCareEconomyMarker>(html`
       <elohim-qahal-care-economy-marker kind="care" tokens="2"></elohim-qahal-care-economy-marker>
     `);
-    expect(el.shadowRoot!.textContent).to.include('✨');
+    const care = drawing(el);
     el.kind = 'growth';
     await elementUpdated(el);
-    expect(el.shadowRoot!.textContent).to.include('🌱');
+    expect(el.shadowRoot!.textContent).to.include('growth');
+    expect(drawing(el)).to.be.a('string').and.not.equal(care);
   });
 
   it('reflects kind attribute on host when kind property changes', async () => {

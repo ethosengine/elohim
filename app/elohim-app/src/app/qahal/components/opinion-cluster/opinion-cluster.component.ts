@@ -12,6 +12,7 @@ import {
   ViewChild,
   inject,
   ChangeDetectionStrategy,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 import { from } from 'rxjs';
@@ -52,6 +53,7 @@ import type {
 @Component({
   selector: 'app-opinion-cluster',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   templateUrl: './opinion-cluster.component.html',
   // OnPush-unsafe: canvas event listeners + subscribe mutation outside change detection — see backlog-onpush-eager-debt-inventory
@@ -81,6 +83,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
 
   // Canvas state
   private ctx: CanvasRenderingContext2D | null = null;
+  private ink = 'gray';
   private readonly animationFrame: number | null = null;
   private hoverParticipant: ParticipantPosition | null = null;
   protected selectedCluster: OpinionCluster | null = null;
@@ -414,9 +417,9 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
     // Clear
     ctx.clearRect(0, 0, width, height);
 
-    // Background
-    ctx.fillStyle = getComputedStyle(canvas).getPropertyValue('--surface-secondary') || '#f5f5f5';
-    ctx.fillRect(0, 0, width, height);
+    // The container paints the ground. A canvas cannot read light-dark(), so take the page's
+    // text colour as the browser resolved it: the lines and words then suit either theme.
+    this.ink = getComputedStyle(canvas).color || 'gray';
 
     // Draw grid
     this.drawGrid(ctx, width, height);
@@ -443,7 +446,9 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
     const centerX = width / 2;
     const centerY = height / 2;
 
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.1)';
+    ctx.save();
+    ctx.globalAlpha = 0.1;
+    ctx.strokeStyle = this.ink;
     ctx.lineWidth = 1;
 
     // Horizontal lines
@@ -463,7 +468,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
     }
 
     // Center axes
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.globalAlpha = 0.3;
     ctx.lineWidth = 2;
 
     // Horizontal center
@@ -477,6 +482,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
     ctx.moveTo(centerX, this.padding);
     ctx.lineTo(centerX, height - this.padding);
     ctx.stroke();
+    ctx.restore();
   }
 
   /**
@@ -522,7 +528,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
 
       if (p.isCurrentUser) {
         // Current user - highlighted
-        ctx.fillStyle = '#2c3e50';
+        ctx.fillStyle = this.ink;
         ctx.fill();
         ctx.strokeStyle = '#f39c12';
         ctx.lineWidth = 3;
@@ -531,7 +537,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
         // Hovered
         ctx.fillStyle = color;
         ctx.fill();
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = this.ink;
         ctx.lineWidth = 2;
         ctx.stroke();
       } else {
@@ -550,7 +556,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
         height
       );
       ctx.font = 'bold 11px system-ui, sans-serif';
-      ctx.fillStyle = '#2c3e50';
+      ctx.fillStyle = this.ink;
       ctx.textAlign = 'center';
       ctx.fillText('You', pos.x, pos.y - 16);
     }
@@ -561,7 +567,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
    */
   private drawLabels(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     ctx.font = '11px system-ui, sans-serif';
-    ctx.fillStyle = '#666';
+    ctx.fillStyle = this.ink;
 
     // X-axis labels (PCA axes represent emergent opinion dimensions, not political labels)
     ctx.textAlign = 'center';
@@ -585,7 +591,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
     const legendY = this.padding;
 
     ctx.font = 'bold 11px system-ui, sans-serif';
-    ctx.fillStyle = '#333';
+    ctx.fillStyle = this.ink;
     ctx.textAlign = 'left';
     ctx.fillText('Opinion Groups', legendX, legendY);
 
@@ -599,7 +605,7 @@ export class OpinionClusterComponent implements OnInit, OnChanges, AfterViewInit
 
       // Label
       ctx.font = '10px system-ui, sans-serif';
-      ctx.fillStyle = '#666';
+      ctx.fillStyle = this.ink;
       ctx.fillText(`${cluster.label} (${cluster.memberCount})`, legendX + 16, y);
 
       y += 16;

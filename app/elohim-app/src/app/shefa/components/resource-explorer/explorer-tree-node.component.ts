@@ -1,4 +1,12 @@
-import { Component, forwardRef, input, output, signal, inject } from '@angular/core';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  Component,
+  forwardRef,
+  input,
+  output,
+  signal,
+  inject,
+} from '@angular/core';
 
 import { LensRegistryService } from '@app/elohim/services/lens-registry.service';
 
@@ -8,6 +16,7 @@ import type { ExplorerNode } from '@app/shefa/models';
   selector: 'app-explorer-tree-node',
   standalone: true,
   imports: [forwardRef(() => ExplorerTreeNodeComponent)],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   template: `
     <div
       class="tree-node"
@@ -18,13 +27,17 @@ import type { ExplorerNode } from '@app/shefa/models';
     >
       <button type="button" class="tree-node-btn" (click)="onNodeClick()">
         @if (node().childIds.length > 0 || node().nodeType === 'folder') {
-          <span class="material-icons expand-icon" [class.expanded]="isExpanded()">
+          <span
+            class="material-icons expand-icon"
+            [class.expanded]="isExpanded()"
+            aria-hidden="true"
+          >
             chevron_right
           </span>
         } @else {
           <span class="expand-spacer"></span>
         }
-        <span class="material-icons node-icon">{{ node().icon || 'folder' }}</span>
+        <elohim-icon class="node-icon" [attr.name]="node().icon || 'folder'"></elohim-icon>
         <span class="node-label">{{ node().title }}</span>
         @if (node().itemCount > 0) {
           <span class="node-count">{{ node().itemCount }}</span>
@@ -90,8 +103,7 @@ import type { ExplorerNode } from '@app/shefa/models';
     }
 
     .node-icon {
-      font-size: 1rem;
-      flex-shrink: 0;
+      --elohim-icon-size: 1rem;
       opacity: 0.7;
     }
 

@@ -7,6 +7,7 @@ import {
   Output,
   computed,
   signal,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 /**
@@ -32,6 +33,7 @@ import {
 @Component({
   selector: 'app-pin-progress',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="pin-progress" data-testid="pin-progress">
@@ -52,7 +54,10 @@ import {
           </button>
         }
         @if (caughtUpSig() === true) {
-          <span data-testid="pin-progress-caught-up" class="done">✓ serving</span>
+          <span data-testid="pin-progress-caught-up" class="done">
+            <elohim-icon name="check"></elohim-icon>
+            serving
+          </span>
         }
       }
       @if (!isCaughtUp()) {

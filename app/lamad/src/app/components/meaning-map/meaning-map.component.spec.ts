@@ -234,13 +234,13 @@ describe('MeaningMapComponent', () => {
 
   describe('getContentTypeIcon', () => {
     it('should return icons for known types', () => {
-      expect(component.getContentTypeIcon('epic')).toBe('📖');
-      expect(component.getContentTypeIcon('feature')).toBe('⚙️');
-      expect(component.getContentTypeIcon('scenario')).toBe('✓');
+      expect(component.getContentTypeIcon('epic')).toBe('auto_stories');
+      expect(component.getContentTypeIcon('feature')).toBe('checklist');
+      expect(component.getContentTypeIcon('scenario')).toBe('checklist');
     });
 
     it('should return default icon for unknown types', () => {
-      expect(component.getContentTypeIcon('unknown')).toBe('•');
+      expect(component.getContentTypeIcon('unknown')).toBe('description');
     });
   });
 

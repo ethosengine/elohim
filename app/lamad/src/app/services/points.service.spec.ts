@@ -1,4 +1,10 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+
+import { firstValueFrom } from 'rxjs';
+
+import { LearnerBackendApiService } from './learner-backend-api.service';
 import { PointsService } from './points.service';
 import { LEARNER_BACKEND } from '../interfaces/learner-backend.interface';
 import { vi } from 'vitest';
@@ -110,6 +116,25 @@ describe('PointsService', () => {
           done();
         }, 100);
       }));
+  });
+
+  it('says points are unavailable, and asks the network nothing, while no node counts them', async () => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: LEARNER_BACKEND, useClass: LearnerBackendApiService },
+      ],
+    });
+    const points = TestBed.inject(PointsService);
+
+    expect(await firstValueFrom(points.unavailable$)).toBe(false);
+    points.refreshBalance();
+    expect(await firstValueFrom(points.loadHistory())).toEqual([]);
+
+    expect(await firstValueFrom(points.unavailable$)).toBe(true);
+    TestBed.inject(HttpTestingController).expectNone(() => true);
   });
 
   describe('getBalanceSync()', () => {

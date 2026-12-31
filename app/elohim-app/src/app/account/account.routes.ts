@@ -13,6 +13,8 @@
 
 import { Routes } from '@angular/router';
 
+import { pageTitle } from '@app/elohim/utils/page-title';
+
 import { accountGuard } from './guards/account-guard';
 
 export const ACCOUNT_ROUTES: Routes = [
@@ -31,6 +33,7 @@ export const ACCOUNT_ROUTES: Routes = [
           import('./components/security-signin-pane/security-signin-pane.component').then(
             m => m.SecuritySigninPaneComponent
           ),
+        ...pageTitle('Account: Security and sign-in'),
       },
       {
         path: 'personal-info',
@@ -38,6 +41,7 @@ export const ACCOUNT_ROUTES: Routes = [
           import('./components/personal-info-pane/personal-info-pane.component').then(
             m => m.PersonalInfoPaneComponent
           ),
+        ...pageTitle('Account: Personal info'),
       },
       {
         path: 'data-privacy',
@@ -45,6 +49,7 @@ export const ACCOUNT_ROUTES: Routes = [
           import('./components/data-privacy-pane/data-privacy-pane.component').then(
             m => m.DataPrivacyPaneComponent
           ),
+        ...pageTitle('Account: Data and privacy'),
       },
       {
         path: 'people-sharing',
@@ -52,6 +57,7 @@ export const ACCOUNT_ROUTES: Routes = [
           import('./components/people-sharing-pane/people-sharing-pane.component').then(
             m => m.PeopleSharingPaneComponent
           ),
+        ...pageTitle('Account: People and sharing'),
       },
       {
         path: 'third-party-apps',
@@ -59,6 +65,7 @@ export const ACCOUNT_ROUTES: Routes = [
           import('./components/third-party-apps-pane/third-party-apps-pane.component').then(
             m => m.ThirdPartyAppsPaneComponent
           ),
+        ...pageTitle('Account: Third-party apps'),
       },
     ],
   },

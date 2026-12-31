@@ -353,7 +353,7 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
         data-testid="feedback-trigger-btn"
         @click=${this.toggleMenu}
       >
-        &#x22EE;
+        <elohim-icon name="more_vert"></elohim-icon>
       </button>
 
       ${this.menuOpen
@@ -432,7 +432,7 @@ export class ElohimGateFeedbackTrigger extends CapabilityAwareElement(LitElement
               data-testid="feedback-modal-close"
               @click=${this.closeModal}
             >
-              &times;
+              <elohim-icon name="close"></elohim-icon>
             </button>
           </div>
           <textarea

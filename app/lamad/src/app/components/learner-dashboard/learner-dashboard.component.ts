@@ -10,6 +10,7 @@ import { LAMAD_AGENT, type ILamadAgent } from '../../interfaces/agent.interface'
 
 import {
   getMasteryColor,
+  MASTERY_ACCENT_COLORS,
   getMasteryIcon,
   getMasteryLabel,
 } from '../../models/mastery-visualization';
@@ -85,6 +86,8 @@ export class LearnerDashboardComponent implements OnInit, OnDestroy {
 
   // Expose visualization helpers to template
   readonly getMasteryColor = getMasteryColor;
+  /** Solid fills: the soft badge tints vanish on the bar's own track. */
+  readonly masteryBarColors = MASTERY_ACCENT_COLORS;
   readonly getMasteryIcon = getMasteryIcon;
   readonly getMasteryLabel = getMasteryLabel;
 

@@ -14,7 +14,7 @@
     <div class="profile-info">
       <h1 class="profile-name">{{ displayName() }}</h1>
       <div class="profile-badge" [ngClass]="'badge-' + identityMode()">
-        <span class="badge-icon">{{ modeBadgeIcon() }}</span>
+        <span class="badge-icon"><elohim-icon [attr.name]="modeBadgeIcon()"></elohim-icon></span>
         <span class="badge-text">{{ modeBadgeText() }}</span>
       </div>
     </div>
@@ -25,7 +25,7 @@
         class="btn-link identity-link"
         data-testid="profile-identity-link"
       >
-        <span class="btn-icon">account_circle</span>
+        <elohim-icon class="btn-icon" name="account_circle"></elohim-icon>
         ImagoDeI Profile
       </a>
       <button
@@ -34,7 +34,7 @@
         (click)="goToIdentityProfile()"
         data-testid="profile-edit"
       >
-        <span class="btn-icon">settings</span>
+        <elohim-icon class="btn-icon" name="settings"></elohim-icon>
         Edit Profile
       </button>
     </div>
@@ -44,7 +44,7 @@
   @if (!isNetworkAuthenticated()) {
     <div class="upgrade-banner">
       <div class="upgrade-content">
-        <span class="upgrade-icon">cloud_sync</span>
+        <elohim-icon class="upgrade-icon" name="cloud_sync"></elohim-icon>
         <div class="upgrade-text">
           <strong>Your progress is stored locally</strong>
           <p>Install the Elohim app to save your progress permanently and sync across devices.</p>
@@ -103,7 +103,7 @@
             @if (resumePoint.type === 'continue_path') {
               <div class="resume-card resume-card--continue">
                 <div class="resume-icon-wrapper">
-                  <span class="material-icons resume-icon">play_circle</span>
+                  <span class="material-icons resume-icon" aria-hidden="true">play_circle</span>
                 </div>
                 <div class="resume-content">
                   <span class="resume-label">Continue Your Journey</span>
@@ -116,13 +116,13 @@
                   data-testid="profile-resume-continue"
                 >
                   <span>Continue</span>
-                  <span class="material-icons">arrow_forward</span>
+                  <span class="material-icons" aria-hidden="true">arrow_forward</span>
                 </a>
               </div>
             } @else {
               <div class="resume-card resume-card--explore">
                 <div class="resume-icon-wrapper resume-icon-wrapper--explore">
-                  <span class="material-icons resume-icon">explore</span>
+                  <span class="material-icons resume-icon" aria-hidden="true">explore</span>
                 </div>
                 <div class="resume-content">
                   <span class="resume-label">Start Exploring</span>
@@ -135,7 +135,7 @@
                   data-testid="profile-resume-browse"
                 >
                   <span>Browse Paths</span>
-                  <span class="material-icons">arrow_forward</span>
+                  <span class="material-icons" aria-hidden="true">arrow_forward</span>
                 </a>
               </div>
             }
@@ -179,7 +179,7 @@
             <h2 class="section-title">Learning Economy</h2>
             <div class="stats-grid">
               <div class="stat-card stat-card--xp">
-                <span class="material-icons stat-card-icon">school</span>
+                <span class="material-icons stat-card-icon" aria-hidden="true">school</span>
                 <span class="stat-value">{{ learnerProfile.totalXP | number }}</span>
                 <span class="stat-label">Total XP</span>
               </div>
@@ -187,6 +187,7 @@
                 <span
                   class="material-icons stat-card-icon"
                   [class.streak-active]="learnerProfile.streak.todayActive"
+                  aria-hidden="true"
                 >
                   local_fire_department
                 </span>
@@ -197,6 +198,7 @@
                 <span
                   class="material-icons stat-card-icon"
                   [style.color]="learnerProfile.learnerLevel.color"
+                  aria-hidden="true"
                 >
                   {{ learnerProfile.learnerLevel.icon }}
                 </span>
@@ -206,7 +208,7 @@
             </div>
             <a routerLink="/me" class="dashboard-link" data-testid="profile-dashboard-link">
               View Full Dashboard
-              <span class="material-icons">arrow_forward</span>
+              <span class="material-icons" aria-hidden="true">arrow_forward</span>
             </a>
           </section>
         }
@@ -256,11 +258,12 @@
             <div class="activity-list">
               @for (activity of activityHistory.slice(-5).reverse(); track activity.timestamp) {
                 <div class="activity-item">
-                  <span class="activity-icon material-icons">
+                  <span class="activity-icon material-icons" aria-hidden="true">
                     {{ getActivityIcon(activity.type) }}
                   </span>
                   <span class="activity-text">
-                    {{ getActivityLabel(activity.type) }}: {{ activity.resourceId }}
+                    {{ getActivityLabel(activity.type) }}:
+                    {{ activity.resourceId }}
                   </span>
                   <span class="activity-time">{{ formatTimestamp(activity.timestamp) }}</span>
                 </div>
@@ -289,7 +292,7 @@
             pathsOverview.suggested.length === 0)
         ) {
           <div class="empty-state">
-            <span class="empty-icon material-icons">route</span>
+            <span class="empty-icon material-icons" aria-hidden="true">route</span>
             <h3>No paths started yet</h3>
             <p>Start a learning path to track your progress here.</p>
             <a routerLink="/" class="btn-primary" data-testid="profile-browse-paths">
@@ -301,7 +304,10 @@
           @if (pathsOverview.inProgress.length > 0) {
             <section class="paths-section">
               <div class="paths-section-header">
-                <span class="material-icons paths-section-icon paths-section-icon--progress">
+                <span
+                  class="material-icons paths-section-icon paths-section-icon--progress"
+                  aria-hidden="true"
+                >
                   schedule
                 </span>
                 <h3 class="paths-section-title">In Progress</h3>
@@ -335,7 +341,7 @@
                       data-testid="profile-path-continue"
                     >
                       Continue
-                      <span class="material-icons">arrow_forward</span>
+                      <span class="material-icons" aria-hidden="true">arrow_forward</span>
                     </a>
                   </div>
                 }
@@ -347,7 +353,10 @@
           @if (pathsOverview.completed.length > 0) {
             <section class="paths-section">
               <div class="paths-section-header">
-                <span class="material-icons paths-section-icon paths-section-icon--completed">
+                <span
+                  class="material-icons paths-section-icon paths-section-icon--completed"
+                  aria-hidden="true"
+                >
                   emoji_events
                 </span>
                 <h3 class="paths-section-title">Completed</h3>
@@ -358,7 +367,7 @@
                   <div class="path-card path-card--completed">
                     <div class="path-card-header">
                       <span class="completion-badge">
-                        <span class="material-icons">verified</span>
+                        <span class="material-icons" aria-hidden="true">verified</span>
                         Completed
                       </span>
                     </div>
@@ -366,12 +375,12 @@
                     <p class="path-card-description">{{ path.description }}</p>
                     <div class="path-card-meta">
                       <span class="meta-item">
-                        <span class="material-icons">check_circle</span>
+                        <span class="material-icons" aria-hidden="true">check_circle</span>
                         {{ path.totalSteps }} steps
                       </span>
                       @if (path.attestationsGranted?.length) {
                         <span class="meta-item attestation">
-                          <span class="material-icons">workspace_premium</span>
+                          <span class="material-icons" aria-hidden="true">workspace_premium</span>
                           {{ path.attestationsGranted?.length }} attestation{{
                             path.attestationsGranted?.length !== 1 ? 's' : ''
                           }}
@@ -384,7 +393,7 @@
                       data-testid="profile-path-review"
                     >
                       Review
-                      <span class="material-icons">visibility</span>
+                      <span class="material-icons" aria-hidden="true">visibility</span>
                     </a>
                   </div>
                 }
@@ -396,7 +405,10 @@
           @if (pathsOverview.suggested.length > 0) {
             <section class="paths-section">
               <div class="paths-section-header">
-                <span class="material-icons paths-section-icon paths-section-icon--suggested">
+                <span
+                  class="material-icons paths-section-icon paths-section-icon--suggested"
+                  aria-hidden="true"
+                >
                   auto_awesome
                 </span>
                 <h3 class="paths-section-title">Suggested for You</h3>
@@ -413,7 +425,7 @@
                     <p class="path-card-description">{{ path.description }}</p>
                     <div class="path-card-meta">
                       <span class="meta-item">
-                        <span class="material-icons">format_list_numbered</span>
+                        <span class="material-icons" aria-hidden="true">format_list_numbered</span>
                         {{ path.totalSteps }} steps
                       </span>
                     </div>
@@ -423,7 +435,7 @@
                       data-testid="profile-path-start"
                     >
                       Start Path
-                      <span class="material-icons">arrow_forward</span>
+                      <span class="material-icons" aria-hidden="true">arrow_forward</span>
                     </a>
                   </div>
                 }
@@ -440,7 +452,7 @@
         <!-- Timeline Header -->
         <div class="timeline-header">
           <h3 class="timeline-title">
-            <span class="material-icons">auto_stories</span>
+            <span class="material-icons" aria-hidden="true">auto_stories</span>
             Your Learning Journey
           </h3>
           <p class="timeline-subtitle">Milestones and progress on your path to mastery</p>
@@ -448,7 +460,7 @@
 
         @if (timelineEvents.length === 0) {
           <div class="empty-state">
-            <span class="empty-icon material-icons">timeline</span>
+            <span class="empty-icon material-icons" aria-hidden="true">timeline</span>
             <h3>Your journey begins here</h3>
             <p>Start exploring content to see your learning timeline.</p>
             <a routerLink="/" class="btn-primary" data-testid="profile-start-exploring">
@@ -467,7 +479,9 @@
                   class="timeline-event-marker"
                   [style.background]="getTimelineEventColor(event.significance)"
                 >
-                  <span class="material-icons">{{ getTimelineEventIcon(event.type) }}</span>
+                  <span class="material-icons" aria-hidden="true">
+                    {{ getTimelineEventIcon(event.type) }}
+                  </span>
                 </div>
                 <div class="timeline-event-content">
                   <div class="timeline-event-header">
@@ -477,7 +491,9 @@
                     </span>
                   </div>
                   @if (event.description) {
-                    <p class="timeline-event-description">{{ event.description }}</p>
+                    <p class="timeline-event-description">
+                      {{ event.description }}
+                    </p>
                   }
                   @if (event.resourceId) {
                     @if (event.resourceType === 'path') {
@@ -487,7 +503,7 @@
                         data-testid="timeline-event-link"
                       >
                         View {{ event.resourceType }}
-                        <span class="material-icons">open_in_new</span>
+                        <span class="material-icons" aria-hidden="true">open_in_new</span>
                       </a>
                     } @else {
                       <a
@@ -496,7 +512,7 @@
                         data-testid="timeline-event-link"
                       >
                         View {{ event.resourceType }}
-                        <span class="material-icons">open_in_new</span>
+                        <span class="material-icons" aria-hidden="true">open_in_new</span>
                       </a>
                     }
                   }
@@ -561,13 +577,17 @@
               @for (activity of filteredActivities; track activity.timestamp) {
                 <div class="timeline-item">
                   <div class="timeline-marker">
-                    <span class="material-icons">{{ getActivityIcon(activity.type) }}</span>
+                    <span class="material-icons" aria-hidden="true">
+                      {{ getActivityIcon(activity.type) }}
+                    </span>
                   </div>
                   <div class="timeline-content">
                     <span class="timeline-action">{{ getActivityLabel(activity.type) }}</span>
                     <span class="timeline-resource">{{ activity.resourceId }}</span>
                   </div>
-                  <div class="timeline-time">{{ formatTimestamp(activity.timestamp) }}</div>
+                  <div class="timeline-time">
+                    {{ formatTimestamp(activity.timestamp) }}
+                  </div>
                 </div>
               }
             </div>

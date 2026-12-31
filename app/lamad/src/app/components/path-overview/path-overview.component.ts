@@ -7,6 +7,7 @@ import {
   OnDestroy,
   inject,
   signal,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 
@@ -222,6 +223,7 @@ interface ChapterDisplay {
 @Component({
   selector: 'app-path-overview',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RecommendationListComponent],
   templateUrl: './path-overview.component.html',
   styleUrls: ['./path-overview.component.css'],
@@ -588,10 +590,10 @@ export class PathOverviewComponent implements OnInit, OnDestroy {
   getMasteryTierIcon(tier: MasteryTier): string {
     const icons: Record<MasteryTier, string> = {
       unseen: '',
-      seen: '👁',
-      practiced: '✏️',
-      applied: '🎯',
-      mastered: '⭐',
+      seen: 'visibility',
+      practiced: 'edit',
+      applied: 'task_alt',
+      mastered: 'star',
     };
     return icons[tier] ?? '';
   }

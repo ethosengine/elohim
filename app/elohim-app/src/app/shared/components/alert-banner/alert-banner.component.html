@@ -26,7 +26,9 @@
         ></ng-container>
       </ng-container>
       <ng-template #defaultIcon>
-        <span class="alert-icon">{{ getIcon(primaryAlert!) }}</span>
+        <span class="alert-icon">
+          <elohim-icon [attr.name]="getIcon(primaryAlert!)"></elohim-icon>
+        </span>
       </ng-template>
 
       <!-- Content -->
@@ -62,7 +64,7 @@
               [class]="getActionClass(action)"
               [attr.aria-label]="action.ariaLabel"
             >
-              <span *ngIf="action.icon">{{ action.icon }}</span>
+              <elohim-icon *ngIf="action.icon" [attr.name]="action.icon"></elohim-icon>
               {{ action.label }}
             </a>
             <button
@@ -72,7 +74,7 @@
               (click)="onActionClick(primaryAlert!, action, $event)"
               [attr.aria-label]="action.ariaLabel"
             >
-              <span *ngIf="action.icon">{{ action.icon }}</span>
+              <elohim-icon *ngIf="action.icon" [attr.name]="action.icon"></elohim-icon>
               {{ action.label }}
             </button>
           </ng-container>
@@ -87,7 +89,7 @@
           aria-label="Dismiss"
           data-testid="alert-banner-dismiss"
         >
-          ✕
+          <elohim-icon name="close"></elohim-icon>
         </button>
 
         <!-- Expand Button -->
@@ -99,7 +101,7 @@
           aria-label="Expand alerts"
           data-testid="alert-banner-expand"
         >
-          {{ isExpanded ? '▲' : '▼' }}
+          <elohim-icon [attr.name]="isExpanded ? 'expand_less' : 'expand_more'"></elohim-icon>
         </button>
       </div>
     </button>
@@ -112,7 +114,7 @@
           class="alert-item"
           [ngClass]="getSeverityClass(alert.severity)"
         >
-          <span class="item-icon">{{ getIcon(alert) }}</span>
+          <span class="item-icon"><elohim-icon [attr.name]="getIcon(alert)"></elohim-icon></span>
           <div class="item-content">
             <span class="item-title">{{ alert.title }}</span>
             <span class="item-message" *ngIf="alert.message">{{ alert.message }}</span>
@@ -134,7 +136,7 @@
               (click)="dismissAlert(alert, $event)"
               aria-label="Dismiss"
             >
-              ✕
+              <elohim-icon name="close"></elohim-icon>
             </button>
           </div>
         </div>
@@ -162,7 +164,7 @@
       role="alert"
     >
       <div class="card-header">
-        <span class="card-icon">{{ getIcon(alert) }}</span>
+        <span class="card-icon"><elohim-icon [attr.name]="getIcon(alert)"></elohim-icon></span>
         <div class="card-title-group">
           <h4 class="card-title">{{ alert.title }}</h4>
           <span class="card-subtitle" *ngIf="alert.subtitle">{{ alert.subtitle }}</span>
@@ -174,7 +176,7 @@
           (click)="dismissAlert(alert, $event)"
           aria-label="Dismiss"
         >
-          ✕
+          <elohim-icon name="close"></elohim-icon>
         </button>
       </div>
 
@@ -219,7 +221,7 @@
       [ngClass]="getSeverityClass(alert.severity)"
       role="alert"
     >
-      <span class="toast-icon">{{ getIcon(alert) }}</span>
+      <span class="toast-icon"><elohim-icon [attr.name]="getIcon(alert)"></elohim-icon></span>
       <div class="toast-content">
         <span class="toast-title">{{ alert.title }}</span>
         <span class="toast-message" *ngIf="alert.message">{{ alert.message }}</span>
@@ -231,7 +233,7 @@
         (click)="dismissAlert(alert, $event)"
         aria-label="Dismiss"
       >
-        ✕
+        <elohim-icon name="close"></elohim-icon>
       </button>
     </div>
   </div>
@@ -243,7 +245,9 @@
     [ngClass]="getSeverityClass(primaryAlert!.severity)"
     role="alert"
   >
-    <span class="inline-icon">{{ getIcon(primaryAlert!) }}</span>
+    <span class="inline-icon">
+      <elohim-icon [attr.name]="getIcon(primaryAlert!)"></elohim-icon>
+    </span>
     <div class="inline-content">
       <span class="inline-title">{{ primaryAlert!.title }}</span>
       <span class="inline-message" *ngIf="primaryAlert!.message">{{ primaryAlert!.message }}</span>
@@ -256,7 +260,7 @@
       aria-label="Dismiss"
       data-testid="alert-inline-dismiss"
     >
-      ✕
+      <elohim-icon name="close"></elohim-icon>
     </button>
   </div>
 </ng-container>

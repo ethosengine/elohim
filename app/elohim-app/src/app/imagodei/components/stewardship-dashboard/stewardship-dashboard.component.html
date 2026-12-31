@@ -6,7 +6,7 @@
       <p class="subtitle">Content you steward and recognition you've accumulated</p>
     </div>
     <button type="button" class="btn btn-secondary" (click)="refresh()" [disabled]="isLoading()">
-      <span class="material-icons">refresh</span>
+      <span class="material-icons" aria-hidden="true">refresh</span>
       Refresh
     </button>
   </div>
@@ -34,7 +34,7 @@
     <div class="stats-grid">
       <div class="stat-card">
         <div class="stat-icon">
-          <span class="material-icons">library_books</span>
+          <span class="material-icons" aria-hidden="true">library_books</span>
         </div>
         <div class="stat-content">
           <span class="stat-value">{{ contentCount() }}</span>
@@ -44,7 +44,7 @@
 
       <div class="stat-card">
         <div class="stat-icon recognition">
-          <span class="material-icons">star</span>
+          <span class="material-icons" aria-hidden="true">star</span>
         </div>
         <div class="stat-content">
           <span class="stat-value">{{ formatRecognition(totalRecognition()) }}</span>
@@ -54,7 +54,7 @@
 
       <div class="stat-card" [class.has-disputes]="disputeCount() > 0">
         <div class="stat-icon disputes">
-          <span class="material-icons">gavel</span>
+          <span class="material-icons" aria-hidden="true">gavel</span>
         </div>
         <div class="stat-content">
           <span class="stat-value">{{ disputeCount() }}</span>
@@ -74,7 +74,7 @@
 
       @if (!hasAllocations()) {
         <div class="empty-state">
-          <span class="material-icons empty-icon">inventory_2</span>
+          <span class="material-icons empty-icon" aria-hidden="true">inventory_2</span>
           <h3>No Stewardship Allocations Yet</h3>
           <p>You haven't been assigned as steward for any content yet.</p>
           <p class="hint">Stewardship is assigned when you create or contribute to content.</p>
@@ -132,11 +132,11 @@
                   class="btn-icon"
                   title="View content"
                 >
-                  <span class="material-icons">visibility</span>
+                  <span class="material-icons" aria-hidden="true">visibility</span>
                 </a>
                 @if (item.allocation.governanceState === 'disputed') {
                   <button type="button" class="btn-icon warning" title="View dispute">
-                    <span class="material-icons">warning</span>
+                    <span class="material-icons" aria-hidden="true">warning</span>
                   </button>
                 }
               </div>

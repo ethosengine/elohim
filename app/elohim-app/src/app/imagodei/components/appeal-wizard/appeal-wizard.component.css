@@ -129,13 +129,13 @@
 .step-indicator.active .step-number {
   background: var(--primary, #4f46e5);
   border-color: var(--primary, #4f46e5);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .step-indicator.completed .step-number {
   background: var(--success, #22c55e);
   border-color: var(--success, #22c55e);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .step-label {
@@ -511,7 +511,7 @@
 .nav-btn.primary {
   background: var(--primary, #4f46e5);
   border: 1px solid var(--primary, #4f46e5);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .nav-btn.primary:hover:not(:disabled) {

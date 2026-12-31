@@ -11,7 +11,10 @@
 
   <!-- Error state -->
   <div *ngIf="error && !isLoading" class="error-state">
-    <h2>⚠️ {{ error }}</h2>
+    <h2>
+      <elohim-icon name="warning"></elohim-icon>
+      {{ error }}
+    </h2>
     <button
       type="button"
       class="btn-primary"
@@ -33,7 +36,8 @@
           (click)="backToHome()"
           data-testid="viewer-back-home"
         >
-          ← Back to Lamad
+          <elohim-icon name="arrow_back"></elohim-icon>
+          Back to Lamad
         </button>
 
         <!-- Return to Path button (shown when viewing from a detour) -->
@@ -44,7 +48,9 @@
           (click)="returnToPath()"
           data-testid="viewer-return-to-path"
         >
-          ← Return to {{ pathContext?.pathTitle }}
+          <elohim-icon name="arrow_back"></elohim-icon>
+          Return to
+          {{ pathContext?.pathTitle }}
         </button>
 
         <!--
@@ -60,14 +66,17 @@
             [attr.href]="pillarMount.href"
             data-testid="epr-open-in-pillar"
           >
-            Open in {{ pillarMount.pillarName }} ↗
+            Open in {{ pillarMount.pillarName }}
+            <elohim-icon name="open_in_new"></elohim-icon>
           </a>
         }
       </div>
 
       <div class="header-main">
         <div class="content-type-badge">
-          <span class="type-icon">{{ getContentTypeIcon() }}</span>
+          <span class="type-icon">
+            <elohim-icon [attr.name]="getContentTypeIcon()"></elohim-icon>
+          </span>
           <span class="type-label">{{ getContentTypeDisplay() }}</span>
         </div>
 
@@ -84,7 +93,7 @@
             "
             data-testid="viewer-reach-badge"
           >
-            {{ getReachIcon() }}
+            <elohim-icon [attr.name]="getReachIcon()"></elohim-icon>
           </span>
           <!-- panelAlign="end": the icon trails the title line, so the
                fold-downs grow back INTO the viewport on phone widths. -->
@@ -109,10 +118,17 @@
 
         <div class="content-meta">
           <span *ngIf="getMetadataCategory()" class="meta-item">
-            📁 {{ getMetadataCategory() }}
+            <elohim-icon name="folder"></elohim-icon>
+            {{ getMetadataCategory() }}
           </span>
-          <span *ngIf="getMetadataAuthors()" class="meta-item">✍️ {{ getMetadataAuthors() }}</span>
-          <span *ngIf="getMetadataVersion()" class="meta-item">🏷️ v{{ getMetadataVersion() }}</span>
+          <span *ngIf="getMetadataAuthors()" class="meta-item">
+            <elohim-icon name="history_edu"></elohim-icon>
+            {{ getMetadataAuthors() }}
+          </span>
+          <span *ngIf="getMetadataVersion()" class="meta-item">
+            <elohim-icon name="label"></elohim-icon>
+            v{{ getMetadataVersion() }}
+          </span>
         </div>
 
         <div class="tags" *ngIf="node.tags.length > 0">
@@ -153,7 +169,8 @@
             class="btn-edit"
             data-testid="viewer-edit-link"
           >
-            ✏️ Edit
+            <elohim-icon name="edit"></elohim-icon>
+            Edit
           </a>
           <elohim-gate-feedback-trigger
             [attr.content-id]="node.id"
@@ -198,7 +215,8 @@
             [ngClass]="{ active: affinity >= 0.4 && affinity <= 0.6 }"
             data-testid="viewer-affinity-practicing"
           >
-            📚 Practicing
+            <elohim-icon name="learning"></elohim-icon>
+            Practicing
           </button>
           <button
             type="button"
@@ -207,7 +225,8 @@
             [ngClass]="{ active: affinity > 0.9 }"
             data-testid="viewer-affinity-mastered"
           >
-            ✅ Mastered
+            <elohim-icon name="check_circle"></elohim-icon>
+            Mastered
           </button>
         </div>
 
@@ -275,148 +294,161 @@
       <section *ngSwitchCase="'content'" class="content-tab-layout">
         <!-- Main content stream (flex:1; the pinned exploration rail sits beside it) -->
         <div class="content-tab-main">
-        <!-- Main content -->
-        <div class="content-body">
-          <!-- Dynamic renderer host - renders content via registered renderers -->
-          <ng-container #rendererHost></ng-container>
+          <!-- Main content -->
+          <div class="content-body">
+            <!-- Dynamic renderer host - renders content via registered renderers -->
+            <ng-container #rendererHost></ng-container>
 
-          <!-- Fallback: Plain text content (when no renderer registered) -->
-          <div
-            *ngIf="!hasRegisteredRenderer() && node.contentFormat === 'plaintext'"
-            class="plaintext-content"
-          >
-            <pre>{{ getStringContent(node.content) }}</pre>
-          </div>
-
-          <!-- Fallback: HTML content (when no renderer registered) -->
-          <div
-            *ngIf="!hasRegisteredRenderer() && node.contentFormat === 'html'"
-            class="html-content"
-            [innerHTML]="node.content"
-          ></div>
-
-          <!-- Fallback: Unknown format -->
-          <div
-            *ngIf="
-              !hasRegisteredRenderer() &&
-              node.contentFormat !== 'plaintext' &&
-              node.contentFormat !== 'html'
-            "
-            class="fallback-content"
-          >
-            <p class="fallback-notice">Content format: {{ node.contentFormat }}</p>
-            <pre>{{ getStringContent(node.content) }}</pre>
-          </div>
-        </div>
-
-        <!-- Contextual Feedback Section -->
-        <div class="feedback-section" *ngIf="showFeedbackSection && node">
-          <h2 class="feedback-section-title">📣 Share Your Feedback</h2>
-
-          <!-- Reaction Bar (Low Friction) — Lit primitive, Wave D -->
-          <div class="reaction-section">
-            <elohim-reaction-bar
-              [attr.entity-type]="'content'"
-              [attr.entity-id]="node.id"
-              [attr.show-counts]="true"
-            ></elohim-reaction-bar>
-          </div>
-
-          <!-- Graduated Feedback (Medium Friction) — Lit primitive, Wave D -->
-          <div class="graduated-section">
-            <elohim-graduated-feedback
-              [attr.entity-type]="'content'"
-              [attr.entity-id]="node.id"
-              [attr.context]="feedbackContext"
-              [attr.show-aggregates]="true"
-            ></elohim-graduated-feedback>
-          </div>
-
-          <!-- Signal Summary -->
-          <div class="signal-summary" *ngIf="aggregatedSignals" data-testid="viewer-signal-summary">
-            <ng-container *ngIf="aggregatedSignals.reactionCounts.total > 0; else emptySignals">
-              <div class="signal-metric">
-                <span class="metric-label">Community Sentiment</span>
-                <span
-                  class="metric-value"
-                  [ngClass]="{
-                    positive: aggregatedSignals.sentimentScore > 0.6,
-                    neutral:
-                      aggregatedSignals.sentimentScore >= 0.4 &&
-                      aggregatedSignals.sentimentScore <= 0.6,
-                    negative: aggregatedSignals.sentimentScore < 0.4,
-                  }"
-                >
-                  {{ aggregatedSignals.sentimentScore * 100 | number: '1.0-0' }}%
-                </span>
-              </div>
-              <div class="signal-metric" *ngIf="aggregatedSignals.effectivenessScore > 0">
-                <span class="metric-label">Effectiveness</span>
-                <span class="metric-value">
-                  {{ aggregatedSignals.effectivenessScore * 100 | number: '1.0-0' }}%
-                </span>
-              </div>
-              <div class="signal-metric">
-                <span class="metric-label">Consensus</span>
-                <span
-                  class="metric-value consensus-badge"
-                  [ngClass]="aggregatedSignals.consensusState.level"
-                >
-                  {{ aggregatedSignals.consensusState.level | titlecase }}
-                </span>
-              </div>
-            </ng-container>
-            <ng-template #emptySignals>
-              <div class="signal-empty" data-testid="viewer-signal-empty">
-                <span class="metric-label">
-                  {{ aggregatedSignals.reactionCounts.total }} signals from 0 participants
-                </span>
-              </div>
-            </ng-template>
-          </div>
-        </div>
-
-        <!-- Feedback Mechanism Gateway (governance at the point of content) — Lit primitive, Wave D -->
-        <!-- .selection and .accumulationStatus wired in wireGovernanceLitElements() -->
-        <elohim-feedback-mechanism-gateway
-          *ngIf="node"
-          [attr.entity-type]="'content'"
-          [attr.entity-id]="node.id"
-        ></elohim-feedback-mechanism-gateway>
-
-        <!-- Appears in Paths (Wikipedia-style back-links) -->
-        <div *ngIf="containingPaths.length > 0 || loadingPaths" class="paths-section">
-          <h2>📚 Appears in Learning Paths</h2>
-          <p class="paths-description">
-            This content is part of the following curated learning journeys:
-          </p>
-
-          <div *ngIf="loadingPaths" class="paths-loading">
-            <span class="spinner-small"></span>
-            Loading paths...
-          </div>
-
-          <div *ngIf="!loadingPaths && containingPaths.length > 0" class="paths-list">
-            <button
-              *ngFor="let pathRef of containingPaths"
-              class="path-card"
-              (click)="navigateToPath(pathRef.pathId, pathRef.stepIndex)"
-              type="button"
+            <!-- Fallback: Plain text content (when no renderer registered) -->
+            <div
+              *ngIf="!hasRegisteredRenderer() && node.contentFormat === 'plaintext'"
+              class="plaintext-content"
             >
-              <div class="path-header">
-                <span class="path-icon">🗺️</span>
-                <span class="path-title">{{ pathRef.pathTitle }}</span>
-              </div>
-              <div class="path-meta">
-                <span class="path-step">Step {{ pathRef.stepIndex + 1 }}</span>
-                <span class="path-action">View in context →</span>
-              </div>
-            </button>
-          </div>
-        </div>
+              <pre>{{ getStringContent(node.content) }}</pre>
+            </div>
 
-        <!-- Contributors / Inspired by (reverse-edge contributor presences) -->
-        <!--
+            <!-- Fallback: HTML content (when no renderer registered) -->
+            <div
+              *ngIf="!hasRegisteredRenderer() && node.contentFormat === 'html'"
+              class="html-content"
+              [innerHTML]="node.content"
+            ></div>
+
+            <!-- Fallback: Unknown format -->
+            <div
+              *ngIf="
+                !hasRegisteredRenderer() &&
+                node.contentFormat !== 'plaintext' &&
+                node.contentFormat !== 'html'
+              "
+              class="fallback-content"
+            >
+              <p class="fallback-notice">Content format: {{ node.contentFormat }}</p>
+              <pre>{{ getStringContent(node.content) }}</pre>
+            </div>
+          </div>
+
+          <!-- Contextual Feedback Section -->
+          <div class="feedback-section" *ngIf="showFeedbackSection && node">
+            <h2 class="feedback-section-title">
+              <elohim-icon name="campaign"></elohim-icon>
+              Share Your Feedback
+            </h2>
+
+            <!-- Reaction Bar (Low Friction) — Lit primitive, Wave D -->
+            <div class="reaction-section">
+              <elohim-reaction-bar
+                [attr.entity-type]="'content'"
+                [attr.entity-id]="node.id"
+                [attr.show-counts]="true"
+              ></elohim-reaction-bar>
+            </div>
+
+            <!-- Graduated Feedback (Medium Friction) — Lit primitive, Wave D -->
+            <div class="graduated-section">
+              <elohim-graduated-feedback
+                [attr.entity-type]="'content'"
+                [attr.entity-id]="node.id"
+                [attr.context]="feedbackContext"
+                [attr.show-aggregates]="true"
+              ></elohim-graduated-feedback>
+            </div>
+
+            <!-- Signal Summary -->
+            <div
+              class="signal-summary"
+              *ngIf="aggregatedSignals"
+              data-testid="viewer-signal-summary"
+            >
+              <ng-container *ngIf="aggregatedSignals.reactionCounts.total > 0; else emptySignals">
+                <div class="signal-metric">
+                  <span class="metric-label">Community Sentiment</span>
+                  <span
+                    class="metric-value"
+                    [ngClass]="{
+                      positive: aggregatedSignals.sentimentScore > 0.6,
+                      neutral:
+                        aggregatedSignals.sentimentScore >= 0.4 &&
+                        aggregatedSignals.sentimentScore <= 0.6,
+                      negative: aggregatedSignals.sentimentScore < 0.4,
+                    }"
+                  >
+                    {{ aggregatedSignals.sentimentScore * 100 | number: '1.0-0' }}%
+                  </span>
+                </div>
+                <div class="signal-metric" *ngIf="aggregatedSignals.effectivenessScore > 0">
+                  <span class="metric-label">Effectiveness</span>
+                  <span class="metric-value">
+                    {{ aggregatedSignals.effectivenessScore * 100 | number: '1.0-0' }}%
+                  </span>
+                </div>
+                <div class="signal-metric">
+                  <span class="metric-label">Consensus</span>
+                  <span
+                    class="metric-value consensus-badge"
+                    [ngClass]="aggregatedSignals.consensusState.level"
+                  >
+                    {{ aggregatedSignals.consensusState.level | titlecase }}
+                  </span>
+                </div>
+              </ng-container>
+              <ng-template #emptySignals>
+                <div class="signal-empty" data-testid="viewer-signal-empty">
+                  <span class="metric-label">
+                    {{ aggregatedSignals.reactionCounts.total }} signals from 0 participants
+                  </span>
+                </div>
+              </ng-template>
+            </div>
+          </div>
+
+          <!-- Feedback Mechanism Gateway (governance at the point of content) — Lit primitive, Wave D -->
+          <!-- .selection and .accumulationStatus wired in wireGovernanceLitElements() -->
+          <elohim-feedback-mechanism-gateway
+            *ngIf="node"
+            [attr.entity-type]="'content'"
+            [attr.entity-id]="node.id"
+          ></elohim-feedback-mechanism-gateway>
+
+          <!-- Appears in Paths (Wikipedia-style back-links) -->
+          <div *ngIf="containingPaths.length > 0 || loadingPaths" class="paths-section">
+            <h2>
+              <elohim-icon name="learning"></elohim-icon>
+              Appears in Learning Paths
+            </h2>
+            <p class="paths-description">
+              This content is part of the following curated learning journeys:
+            </p>
+
+            <div *ngIf="loadingPaths" class="paths-loading">
+              <span class="spinner-small"></span>
+              Loading paths...
+            </div>
+
+            <div *ngIf="!loadingPaths && containingPaths.length > 0" class="paths-list">
+              <button
+                *ngFor="let pathRef of containingPaths"
+                class="path-card"
+                (click)="navigateToPath(pathRef.pathId, pathRef.stepIndex)"
+                type="button"
+              >
+                <div class="path-header">
+                  <span class="path-icon"><elohim-icon name="map"></elohim-icon></span>
+                  <span class="path-title">{{ pathRef.pathTitle }}</span>
+                </div>
+                <div class="path-meta">
+                  <span class="path-step">Step {{ pathRef.stepIndex + 1 }}</span>
+                  <span class="path-action">
+                    View in context
+                    <elohim-icon name="arrow_forward"></elohim-icon>
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Contributors / Inspired by (reverse-edge contributor presences) -->
+          <!--
           "Who inspired/contributed to this." Rendered only when there are
           contributor presences established-via this content. Each presence binds
           to the <elohim-contributor-card> Lit element via its .presence property
@@ -424,44 +456,47 @@
           without an href, so contributor-select emits without native navigation;
           onContributorSelect is a no-op until the Sprint-2 profile route exists.
         -->
-        <section
-          *ngIf="contributorPresences.length > 0"
-          class="contributors-section"
-          data-testid="viewer-contributors-section"
-          aria-label="Contributors and inspirations"
-        >
-          <h2>🌱 Contributors / Inspired by</h2>
-          <p class="contributors-description">
-            People and works that inspired or contributed to this content:
-          </p>
-          <div class="contributors-list" data-testid="viewer-contributors-list">
-            <elohim-contributor-card
-              *ngFor="let presence of contributorPresences; trackBy: trackPresenceById"
-              [presence]="presence"
-              [attr.data-testid]="'viewer-contributor-card-' + presence.id"
-              (contributor-select)="onContributorSelect($event)"
-            ></elohim-contributor-card>
-          </div>
-        </section>
+          <section
+            *ngIf="contributorPresences.length > 0"
+            class="contributors-section"
+            data-testid="viewer-contributors-section"
+            aria-label="Contributors and inspirations"
+          >
+            <h2>
+              <elohim-icon name="stewardship"></elohim-icon>
+              Contributors / Inspired by
+            </h2>
+            <p class="contributors-description">
+              People and works that inspired or contributed to this content:
+            </p>
+            <div class="contributors-list" data-testid="viewer-contributors-list">
+              <elohim-contributor-card
+                *ngFor="let presence of contributorPresences; trackBy: trackPresenceById"
+                [presence]="presence"
+                [attr.data-testid]="'viewer-contributor-card-' + presence.id"
+                (contributor-select)="onContributorSelect($event)"
+              ></elohim-contributor-card>
+            </div>
+          </section>
 
-        <!-- EPR Relationships (protocol-level content relationships) -->
-        <!--
+          <!-- EPR Relationships (protocol-level content relationships) -->
+          <!--
           Real Angular component from the elohim pillar (app-epr-relationships-panel).
           The wrapper carries the legacy viewer-relationships-panel testid; the
           component itself emits the epr-relationships-panel / epr-rel-group /
           epr-relationship-card testids the epr-link-navigation a2o scenarios assert.
           aria-label gives the section an accessible name for assistive tech.
         -->
-        <div
-          *ngIf="eprRelationships.length > 0"
-          class="epr-relationships-region"
-          data-testid="viewer-relationships-panel"
-          aria-label="Related concepts"
-        >
-          <app-epr-relationships-panel
-            [relationships]="eprRelationships"
-          ></app-epr-relationships-panel>
-        </div>
+          <div
+            *ngIf="eprRelationships.length > 0"
+            class="epr-relationships-region"
+            data-testid="viewer-relationships-panel"
+            aria-label="Related concepts"
+          >
+            <app-epr-relationships-panel
+              [relationships]="eprRelationships"
+            ></app-epr-relationships-panel>
+          </div>
         </div>
 
         <!--
@@ -499,7 +534,9 @@
                 <span class="score-label">Trust Score</span>
               </div>
               <div class="trust-primary-badge">
-                <div class="badge-icon large">{{ trustBadge.primary.icon }}</div>
+                <div class="badge-icon large">
+                  <elohim-icon [attr.name]="trustBadge.primary.icon"></elohim-icon>
+                </div>
                 <div class="badge-details">
                   <h3>{{ trustBadge.primary.label }}</h3>
                   <p>{{ trustBadge.primary.description }}</p>
@@ -546,7 +583,8 @@
                   </span>
                 </div>
                 <div class="steward-recognition" *ngIf="alloc.recognitionAccumulated > 0">
-                  {{ alloc.recognitionAccumulated | number: '1.1-1' }} recognition
+                  {{ alloc.recognitionAccumulated | number: '1.1-1' }}
+                  recognition
                 </div>
                 <div class="steward-dispute" *ngIf="alloc.governanceState === 'disputed'">
                   Disputed{{ alloc.disputeReason ? ': ' + alloc.disputeReason : '' }}
@@ -557,10 +595,15 @@
 
           <!-- Warnings -->
           <div *ngIf="trustBadge.hasWarnings" class="trust-warnings">
-            <h3>⚠️ Content Warnings</h3>
+            <h3>
+              <elohim-icon name="warning"></elohim-icon>
+              Content Warnings
+            </h3>
             <div class="warning-list">
               <div *ngFor="let warning of trustBadge.warnings" class="warning-card">
-                <span class="warning-icon">{{ warning.icon }}</span>
+                <span class="warning-icon">
+                  <elohim-icon [attr.name]="warning.icon"></elohim-icon>
+                </span>
                 <div class="warning-content">
                   <h4>{{ warning.label }}</h4>
                   <p>{{ warning.description }}</p>
@@ -578,7 +621,9 @@
                 class="badge-card"
                 [ngClass]="'badge-' + badge.color"
               >
-                <div class="badge-icon">{{ badge.icon }}</div>
+                <div class="badge-icon">
+                  <elohim-icon [attr.name]="badge.icon"></elohim-icon>
+                </div>
                 <div class="badge-info">
                   <h4>{{ badge.label }}</h4>
                   <p>{{ badge.description }}</p>
@@ -601,7 +646,9 @@
                 [disabled]="!action.available"
                 (click)="handleAction(action)"
               >
-                <span class="action-icon">{{ action.icon }}</span>
+                <span class="action-icon">
+                  <elohim-icon [attr.name]="action.icon"></elohim-icon>
+                </span>
                 {{ action.label }}
               </button>
             </div>
@@ -623,7 +670,9 @@
             [ngClass]="'status-' + (governanceState?.status || 'unreviewed')"
           >
             <div class="status-header">
-              <span class="status-icon">{{ getGovernanceStatusIcon() }}</span>
+              <span class="status-icon">
+                <elohim-icon [attr.name]="getGovernanceStatusIcon()"></elohim-icon>
+              </span>
               <h3>{{ getGovernanceStatusLabel() }}</h3>
             </div>
             <div class="status-meta" *ngIf="governanceState">
@@ -649,7 +698,10 @@
 
           <!-- Challenges Section -->
           <div class="challenges-section">
-            <h3>⚖️ Challenges</h3>
+            <h3>
+              <elohim-icon name="governance"></elohim-icon>
+              Challenges
+            </h3>
 
             <div *ngIf="challenges.length === 0" class="empty-state">
               <p>No challenges filed against this content.</p>
@@ -681,7 +733,10 @@
 
           <!-- Discussions Section (Talk Page) -->
           <div class="discussions-section">
-            <h3>💬 Discussions</h3>
+            <h3>
+              <elohim-icon name="conversation"></elohim-icon>
+              Discussions
+            </h3>
 
             <div *ngIf="discussions.length === 0" class="empty-state">
               <p>No discussions about this content yet.</p>

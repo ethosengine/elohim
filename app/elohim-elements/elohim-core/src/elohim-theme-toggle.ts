@@ -22,7 +22,7 @@ import { getThemeStore, type ElohimTheme } from './theme/theme-store.js';
  *
  * @csspart button         - the toggle button
  * @csspart icon           - the sun/moon glyph
- * @csspart auto-indicator - the "A" badge shown in device (auto) mode
+ * @csspart auto-indicator - the "Auto" badge shown while the theme follows the device
  *
  * @capabilityMaxLens standard
  * @capabilityThemes light, dark
@@ -60,10 +60,10 @@ export class ElohimThemeToggle extends LitElement {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.15rem;
+      gap: 0.375rem;
       min-inline-size: 44px;
       min-block-size: 44px;
-      padding: 0.25rem;
+      padding: 0.5rem;
       background: var(--elohim-theme-toggle-bg, transparent);
       color: var(--elohim-theme-toggle-fg, inherit);
       border: 1px solid var(--elohim-theme-toggle-border, transparent);
@@ -73,15 +73,15 @@ export class ElohimThemeToggle extends LitElement {
     }
 
     button:focus-visible {
-      outline: 2px solid Highlight;
+      outline: 2px solid currentcolor;
       outline-offset: 2px;
     }
 
     [part='auto-indicator'] {
-      font-size: 0.6em;
-      font-weight: 700;
+      font-size: 0.75em;
+      font-weight: 600;
       padding-block: 0;
-      padding-inline: 0.3em;
+      padding-inline: 0.5em;
       border-radius: 999px;
       background: var(--elohim-theme-toggle-badge-bg, ButtonFace);
       color: var(--elohim-theme-toggle-badge-fg, ButtonText);
@@ -130,14 +130,15 @@ export class ElohimThemeToggle extends LitElement {
 
   override render() {
     const label = this._label();
+    const dark = this._store.effectiveTheme === 'dark';
     return html`
       <button part="button" type="button" aria-label=${label} title=${label} @click=${this._cycle}>
         <span part="icon" aria-hidden="true">
-          ${this._store.effectiveTheme === 'dark' ? '🌙' : '☀️'}
+          <elohim-icon name=${dark ? 'dark_mode' : 'light_mode'}></elohim-icon>
         </span>
         ${this._theme === 'device'
           ? html`
-              <span part="auto-indicator" aria-hidden="true">A</span>
+              <span part="auto-indicator" aria-hidden="true">${msg('Auto')}</span>
             `
           : nothing}
       </button>

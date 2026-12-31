@@ -1,7 +1,7 @@
 /**
  * Account Service — wraps GET /api/v1/account.
  *
- * Fetches the aggregate AccountView for the authenticated human and exposes it
+ * Fetches the aggregate AccountView for the signed-in human and exposes it
  * as reactive signals. Thin UI binding: it shapes what the account pillar
  * displays; domain truth lives in elohim-storage.
  */
@@ -11,18 +11,34 @@ import { Injectable, inject, signal, computed } from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
+import { AuthService } from '@app/imagodei';
+
+import { asSignedIn, failureOf, readFailureWords, type AccountFailure } from './account-request';
+
 import type { AccountServiceState } from '../models/account.model';
 import type { AccountView } from '@app/generated/account-view';
+
+/** What there is to say about the account right now. */
+export type AccountStatus = 'idle' | 'loading' | 'ready' | AccountFailure;
+
+interface State extends AccountServiceState {
+  status: AccountStatus;
+}
+
+const NOTHING_ASKED: State = { account: null, loading: false, error: null, status: 'idle' };
 
 @Injectable({ providedIn: 'root' })
 export class AccountService {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
 
-  private readonly state = signal<AccountServiceState>({
-    account: null,
-    loading: false,
-    error: null,
-  });
+  private readonly state = signal<State>(NOTHING_ASKED);
+
+  /** Whose account `state` holds, so one person never sees another's. */
+  private owner: string | null = null;
+
+  /** Numbers requests: only the newest may answer. */
+  private request = 0;
 
   // ---------------------------------------------------------------------------
   // Public signals (read-only projections)
@@ -30,7 +46,15 @@ export class AccountService {
 
   readonly account = computed(() => this.state().account);
   readonly loading = computed(() => this.state().loading);
+
+  /** A sentence for the person when the last request failed, otherwise null. */
   readonly error = computed(() => this.state().error);
+
+  /**
+   * Which state to show. After a failed refresh `account` still holds what was
+   * read before, if anything: null with a failure means unknown, never empty.
+   */
+  readonly status = computed(() => this.state().status);
 
   // ---------------------------------------------------------------------------
   // Actions
@@ -38,19 +62,35 @@ export class AccountService {
 
   /**
    * Refresh the AccountView from the backend.
-   * Called by the accountGuard on every route activation.
+   * Started by the accountGuard on every route activation.
+   *
+   * @returns whether the account was read. Never rejects; `status` and `error`
+   *   say what went wrong.
    */
-  async refresh(): Promise<void> {
-    this.state.update(s => ({ ...s, loading: true, error: null }));
+  async refresh(): Promise<boolean> {
+    const request = ++this.request;
+    const owner = this.auth.humanId();
+    const kept = owner === this.owner ? this.state().account : null;
+    this.owner = owner;
+    this.state.set({ account: kept, loading: true, error: null, status: 'loading' });
+
     try {
-      const account = await firstValueFrom(this.http.get<AccountView>('/api/v1/account'));
-      this.state.set({ account, loading: false, error: null });
+      const account = await firstValueFrom(
+        this.http.get<AccountView>('/api/v1/account', asSignedIn(this.auth))
+      );
+      if (request !== this.request) return false;
+      this.state.set({ account, loading: false, error: null, status: 'ready' });
+      return true;
     } catch (e) {
-      this.state.update(s => ({
-        ...s,
+      if (request !== this.request) return false;
+      const status = failureOf(e, this.auth);
+      this.state.set({
+        account: status === 'could-not-load' ? kept : null,
         loading: false,
-        error: e instanceof Error ? e.message : String(e),
-      }));
+        error: readFailureWords(e, this.auth),
+        status,
+      });
+      return false;
     }
   }
 
@@ -58,6 +98,8 @@ export class AccountService {
    * Clear cached account state (e.g., on logout).
    */
   clear(): void {
-    this.state.set({ account: null, loading: false, error: null });
+    this.request++;
+    this.owner = null;
+    this.state.set(NOTHING_ASKED);
   }
 }

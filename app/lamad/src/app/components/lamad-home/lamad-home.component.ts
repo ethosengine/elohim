@@ -6,6 +6,7 @@ import {
   OnInit,
   OnDestroy,
   Inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { Router, RouterModule } from '@angular/router';
 
@@ -46,6 +47,7 @@ import { PathService } from '../../services/path.service';
 @Component({
   selector: 'app-lamad-home',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './lamad-home.component.html',
   styleUrls: ['./lamad-home.component.css'],

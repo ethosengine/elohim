@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, input, output } from '@angular/core';
+import { Component, computed, inject, input, output, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import {
@@ -15,6 +15,7 @@ import { DoorwayRegistryService } from '../../../../services/doorway-registry.se
 @Component({
   selector: 'app-profile-agency-section',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, FormsModule],
   templateUrl: './profile-agency-section.component.html',
   styleUrls: ['./profile-agency-section.component.css'],

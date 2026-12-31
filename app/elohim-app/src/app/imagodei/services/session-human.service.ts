@@ -37,7 +37,7 @@ import {
  * - Content access control (visitor vs gated vs protected)
  * - Upgrade intent tracking (which upgrade stage the human is navigating)
  * - Profile metadata (displayName, bio, avatar, locale, interests)
- * - Migration helpers: prepareMigration(), markAsMigrated(), clearAfterMigration()
+ * - Migration helpers: prepareMigration(), settleOnAccount(), markAsMigrated(), clearAfterMigration()
  *
  * NOT this service's scope:
  * - Activity counting (nodesViewed, pathsStarted, etc.) → SessionHumanView substrate projection
@@ -438,6 +438,34 @@ export class SessionHumanService {
     this.sessionSubject.next({ ...session });
   }
 
+  /**
+   * What this visitor said about themselves is on `humanId`'s account now, so it
+   * is taken off the session and never offered to whoever signs in here next.
+   *
+   * The session keeps its id. Affinity, mastery and assessment results are kept
+   * on this device under that id and nowhere else, so a new one would lose them.
+   */
+  settleOnAccount(humanId: string): void {
+    const session = this.sessionSubject.value;
+    if (!session) return;
+    const settled: SessionHuman = {
+      ...session,
+      displayName: 'Traveler',
+      bio: undefined,
+      interests: undefined,
+      upgradeIntent: undefined,
+      sessionState: 'active',
+      isAnonymous: true,
+      accessLevel: 'visitor',
+      linkedAgentPubKey: undefined,
+      linkedHumanId: humanId,
+      linkedAt: new Date().toISOString(),
+    };
+    this.saveSession(settled);
+    this.sessionSubject.next(settled);
+  }
+
+  /** Forget this session and everything kept under it. */
   clearAfterMigration(): void {
     const session = this.sessionSubject.value;
     if (!session) return;

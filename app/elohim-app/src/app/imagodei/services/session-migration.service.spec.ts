@@ -5,7 +5,7 @@
  * at the doorway's own portal, and this service runs AFTER that, from the OAuth
  * callback. So these tests assert what a visitor session contributes to an
  * already-authenticated human — profile fields the portal could not know,
- * learning progress, and the retirement of the session itself.
+ * learning progress, and what becomes of the session itself.
  */
 
 import { TestBed } from '@angular/core/testing';
@@ -13,6 +13,7 @@ import { TestBed } from '@angular/core/testing';
 import { ContentMasteryService } from '@app/lamad/services/content-mastery.service';
 
 import { HolochainClientService } from '../../elohim/services/holochain-client.service';
+import { SignedInPersonService } from '../../elohim/services/signed-in-person.service';
 import type { SessionHuman } from '../models/session-human.model';
 
 import { SessionMigrationService } from './session-migration.service';
@@ -30,18 +31,16 @@ describe('SessionMigrationService', () => {
   let mockSessionHumanService: {
     getSession: ReturnType<typeof vi.fn>;
     prepareMigration: ReturnType<typeof vi.fn>;
-    clearAfterMigration: ReturnType<typeof vi.fn>;
-    markAsMigrated: ReturnType<typeof vi.fn>;
+    settleOnAccount: ReturnType<typeof vi.fn>;
     hasSession: ReturnType<typeof vi.fn>;
   };
   let mockIdentityService: {
-    humanId: ReturnType<typeof vi.fn>;
-    agentPubKey: ReturnType<typeof vi.fn>;
-    displayName: ReturnType<typeof vi.fn>;
-    profile: ReturnType<typeof vi.fn>;
+    getCurrentHuman: ReturnType<typeof vi.fn>;
+    error: ReturnType<typeof vi.fn>;
     updateProfile: ReturnType<typeof vi.fn>;
-    mode: ReturnType<typeof vi.fn>;
+    waitForAuthenticatedState: ReturnType<typeof vi.fn>;
   };
+  let mockSignedIn: { humanId: ReturnType<typeof vi.fn> };
   let mockContentMasteryService: { migrateToBackend: ReturnType<typeof vi.fn> };
 
   const mockSession: SessionHuman = {
@@ -94,20 +93,21 @@ describe('SessionMigrationService', () => {
     mockSessionHumanService = {
       getSession: vi.fn().mockReturnValue(mockSession),
       prepareMigration: vi.fn().mockReturnValue(mockMigrationPackage),
-      clearAfterMigration: vi.fn(),
-      markAsMigrated: vi.fn(),
+      settleOnAccount: vi.fn(),
       hasSession: vi.fn().mockReturnValue(true),
     };
 
     mockIdentityService = {
-      humanId: vi.fn().mockReturnValue('human-123'),
-      agentPubKey: vi.fn().mockReturnValue('agent-pub-key'),
       // The doorway defaulted the display name out of the identifier local part.
-      displayName: vi.fn().mockReturnValue('matthew'),
-      profile: vi.fn().mockReturnValue({ bio: null, affinities: [] }),
+      getCurrentHuman: vi
+        .fn()
+        .mockResolvedValue({ displayName: 'matthew', bio: null, affinities: [] }),
+      error: vi.fn().mockReturnValue(null),
       updateProfile: vi.fn().mockResolvedValue({}),
-      mode: vi.fn().mockReturnValue('hosted'),
+      waitForAuthenticatedState: vi.fn().mockResolvedValue(true),
     };
+
+    mockSignedIn = { humanId: vi.fn().mockReturnValue('human-123') };
 
     mockContentMasteryService = {
       migrateToBackend: vi.fn().mockResolvedValue({ success: true, migrated: 4 }),
@@ -119,6 +119,7 @@ describe('SessionMigrationService', () => {
         { provide: HolochainClientService, useValue: mockHolochainClient },
         { provide: SessionHumanService, useValue: mockSessionHumanService },
         { provide: IdentityService, useValue: mockIdentityService },
+        { provide: SignedInPersonService, useValue: mockSignedIn },
         { provide: ContentMasteryService, useValue: mockContentMasteryService },
       ],
     });
@@ -169,7 +170,7 @@ describe('SessionMigrationService', () => {
     });
 
     it('keeps a name the human actually chose at the portal', async () => {
-      mockIdentityService.displayName.mockReturnValue('Matthew of Alpha');
+      mockIdentityService.getCurrentHuman.mockResolvedValue({ displayName: 'Matthew of Alpha' });
 
       await service.applySessionToProfile('matthew@alpha.elohim.host');
 
@@ -190,11 +191,11 @@ describe('SessionMigrationService', () => {
     });
 
     it('never overwrites a bio or affinities the profile already holds', async () => {
-      mockIdentityService.profile.mockReturnValue({
+      mockIdentityService.getCurrentHuman.mockResolvedValue({
+        displayName: 'Matthew of Alpha',
         bio: 'Written at the portal',
         affinities: ['governance'],
       });
-      mockIdentityService.displayName.mockReturnValue('Matthew of Alpha');
 
       await service.applySessionToProfile('matthew@alpha.elohim.host');
 
@@ -214,14 +215,29 @@ describe('SessionMigrationService', () => {
       });
     });
 
-    it('links the session to the new identity, then clears it', async () => {
+    it('sends what the first person learned here to nobody who signs in later', async () => {
+      mockSessionHumanService.getSession.mockReturnValue({
+        ...mockSession,
+        linkedHumanId: 'human-first',
+      });
+
       await service.applySessionToProfile('matthew@alpha.elohim.host');
 
-      expect(mockSessionHumanService.markAsMigrated).toHaveBeenCalledWith(
-        'agent-pub-key',
-        'human-123'
-      );
-      expect(mockSessionHumanService.clearAfterMigration).toHaveBeenCalled();
+      expect(mockContentMasteryService.migrateToBackend).not.toHaveBeenCalled();
+      expect(mockHolochainClient.callZome).not.toHaveBeenCalled();
+    });
+
+    it('waits to know who signed in, so the visit is never attached to itself', async () => {
+      mockSignedIn.humanId.mockReturnValue(null);
+      mockIdentityService.waitForAuthenticatedState.mockImplementation(async () => {
+        mockSignedIn.humanId.mockReturnValue('human-123');
+        return true;
+      });
+
+      await expect(service.applySessionToProfile('matthew@localhost')).resolves.toMatchObject({
+        newHumanId: 'human-123',
+      });
+      expect(mockSessionHumanService.settleOnAccount).toHaveBeenCalledWith('human-123');
     });
 
     it('reports success with the authenticated human id', async () => {
@@ -233,13 +249,13 @@ describe('SessionMigrationService', () => {
     });
 
     it('refuses when nobody is signed in yet', async () => {
-      mockIdentityService.humanId.mockReturnValue(null);
+      mockSignedIn.humanId.mockReturnValue(null);
 
       const result = await service.applySessionToProfile('matthew@alpha.elohim.host');
 
       expect(result.success).toBe(false);
       expect(result.error).toContain('Not signed in');
-      expect(mockSessionHumanService.clearAfterMigration).not.toHaveBeenCalled();
+      expect(mockSessionHumanService.settleOnAccount).not.toHaveBeenCalled();
     });
 
     it('refuses when there is no visitor session', async () => {
@@ -259,7 +275,7 @@ describe('SessionMigrationService', () => {
       expect(result.success).toBe(false);
       expect(result.error).toContain('Holochain not connected');
       expect(service.status()).toBe('failed');
-      expect(mockSessionHumanService.clearAfterMigration).not.toHaveBeenCalled();
+      expect(mockSessionHumanService.settleOnAccount).not.toHaveBeenCalled();
     });
 
     it('resets state back to idle', async () => {

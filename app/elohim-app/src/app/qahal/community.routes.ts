@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 
+import { pageTitle } from '@app/elohim/utils/page-title';
 import { identityGuard } from '@app/imagodei/guards/identity.guard';
 
 /**
@@ -36,14 +37,12 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/community-home/community-home.component').then(
             m => m.CommunityHomeComponent
           ),
-        data: {
-          title: 'Community & Governance',
+        ...pageTitle('Community', {
           seo: {
-            title: 'Community',
             description:
               'Community coordination layer implementing consent-based relationships and collective governance.',
           },
-        },
+        }),
       },
       {
         path: 'directory',
@@ -51,9 +50,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/community-directory/community-directory.component').then(
             m => m.CommunityDirectoryComponent
           ),
-        data: {
-          title: 'Community Directory',
-        },
+        ...pageTitle('Community: Directory'),
       },
       {
         path: 'collective/:id',
@@ -61,7 +58,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/collective-detail/collective-detail.component').then(
             m => m.CollectiveDetailComponent
           ),
-        data: { title: 'Collective' },
+        ...pageTitle('Community: Collective'),
       },
       {
         path: 'governance/sensemaking',
@@ -69,7 +66,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/sensemaking-page/sensemaking-page.component').then(
             m => m.SensemakingPageComponent
           ),
-        data: { title: 'Community Sensemaking' },
+        ...pageTitle('Community: Sensemaking'),
       },
       {
         path: 'governance/challenges',
@@ -77,7 +74,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/challenge-list/challenge-list.component').then(
             m => m.ChallengeListComponent
           ),
-        data: { title: 'Governance Challenges' },
+        ...pageTitle('Community: Challenges'),
       },
       {
         path: 'governance/challenges/new',
@@ -86,7 +83,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/challenge-route/challenge-route.component').then(
             m => m.ChallengeRouteComponent
           ),
-        data: { title: 'File a Challenge' },
+        ...pageTitle('Community: File a challenge'),
       },
       {
         path: 'governance/challenges/:id',
@@ -94,7 +91,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/challenge-detail/challenge-detail.component').then(
             m => m.ChallengeDetailComponent
           ),
-        data: { title: 'Challenge Detail' },
+        ...pageTitle('Community: Challenge'),
       },
       {
         path: 'governance/disposition',
@@ -102,7 +99,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/governance-disposition/governance-disposition.component').then(
             m => m.GovernanceDispositionComponent
           ),
-        data: { title: 'Governance Profile' },
+        ...pageTitle('Community: Your governance profile'),
       },
       {
         path: 'governance/proxy-votes',
@@ -110,7 +107,7 @@ export const COMMUNITY_ROUTES: Routes = [
           import('./components/proxy-vote-list/proxy-vote-list.component').then(
             m => m.ProxyVoteListComponent
           ),
-        data: { title: 'Proxy Vote Notifications' },
+        ...pageTitle('Community: Votes cast for you'),
       },
     ],
   },

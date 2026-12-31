@@ -425,7 +425,10 @@
           {{ downloadLabel() }}
         </a>
       }
-      <a class="leg__link leg__ui" [href]="rawHref()">Raw node ›</a>
+      <a class="leg__link leg__ui" [href]="rawHref()">
+        Raw node
+        <elohim-icon name="chevron_right"></elohim-icon>
+      </a>
     </div>
     @if (isOpen('from')) {
       <div class="fold" id="epr-home-fold-from" data-testid="epr-home-fold-from">

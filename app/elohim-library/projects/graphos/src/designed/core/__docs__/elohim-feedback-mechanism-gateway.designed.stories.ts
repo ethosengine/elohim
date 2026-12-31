@@ -13,37 +13,6 @@ import 'elohim-core/register';
 import type { AccumulationStatus } from 'elohim-core';
 
 // ---------------------------------------------------------------------------
-// Brand tokens
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-ui:     'DM Sans', system-ui, sans-serif;
-`;
-
-const GATEWAY_TOKENS_LIGHT = `
-  --elohim-gateway-loading-color:      var(--el-stone);
-  --elohim-gateway-sensemaking-bg:     color-mix(in oklch, var(--el-amber) 15%, var(--el-cream));
-  --elohim-gateway-sensemaking-fg:     var(--el-green-deep);
-  --elohim-gateway-controversy-bg:     color-mix(in oklch, #B8664F 15%, var(--el-cream));
-  --elohim-gateway-controversy-fg:     #7a2020;
-`;
-
-const GATEWAY_TOKENS_DARK = `
-  --elohim-gateway-loading-color:      var(--el-starlight);
-  --elohim-gateway-sensemaking-bg:     color-mix(in oklch, var(--el-amber) 20%, var(--el-night));
-  --elohim-gateway-sensemaking-fg:     var(--el-amber);
-  --elohim-gateway-controversy-bg:     color-mix(in oklch, #B8664F 20%, var(--el-night));
-  --elohim-gateway-controversy-fg:     #fca5a5;
-`;
-
-// ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
@@ -64,7 +33,7 @@ const meta: Meta = {
       description: {
         component:
           'Library B — brand-bound view of `<elohim-feedback-mechanism-gateway>`. ' +
-          'Tokens bound via decorator; primitive not modified.',
+          'Colours come from projects/graphos/tokens; the story picks a theme.',
       },
     },
   },
@@ -77,9 +46,9 @@ export const Light: Story = {
   name: 'Light (Linen)',
   decorators: [
     story => html`
-      <div style="${EL_TOKENS}${GATEWAY_TOKENS_LIGHT}
+      <div data-theme="light" style="
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: 1.5rem;
       ">
         ${story()}
@@ -91,7 +60,7 @@ export const Light: Story = {
       .selection=${{ level: 1, renderTarget: 'angular' }}
       .accumulationStatus=${SENSEMAKING}
     >
-      <div slot="reactions" style="padding: 0.5rem; font-size: 0.875rem; color: var(--el-stone);">
+      <div slot="reactions" style="padding: 0.5rem; font-size: 0.875rem; color: var(--el-text);">
         [reactions slot]
       </div>
     </elohim-feedback-mechanism-gateway>
@@ -102,11 +71,10 @@ export const Dark: Story = {
   name: 'Dark (Night)',
   decorators: [
     story => html`
-      <div style="${EL_TOKENS}${GATEWAY_TOKENS_DARK}
+      <div data-theme="dark" style="
         font-family: var(--el-font-ui);
-        background: var(--el-night);
-        color: var(--el-starlight);
-        color-scheme: dark;
+        background: var(--el-ground);
+        color: var(--el-text);
         padding: 1.5rem;
       ">
         ${story()}
@@ -118,7 +86,7 @@ export const Dark: Story = {
       .selection=${{ level: 1, renderTarget: 'angular' }}
       .accumulationStatus=${SENSEMAKING}
     >
-      <div slot="reactions" style="padding: 0.5rem; font-size: 0.875rem; color: var(--el-starlight);">
+      <div slot="reactions" style="padding: 0.5rem; font-size: 0.875rem; color: var(--el-text);">
         [reactions slot]
       </div>
     </elohim-feedback-mechanism-gateway>

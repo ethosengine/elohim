@@ -312,7 +312,7 @@
 .submit-btn {
   padding: 0.75rem 2rem;
   background: var(--primary, #6c5ce7);
-  color: white;
+  color: var(--el-on-action);
   border: none;
   border-radius: 8px;
   font-size: 1rem;
@@ -345,7 +345,7 @@
   height: 48px;
   border-radius: 50%;
   background: var(--success, #27ae60);
-  color: white;
+  color: var(--el-on-action);
   display: flex;
   align-items: center;
   justify-content: center;

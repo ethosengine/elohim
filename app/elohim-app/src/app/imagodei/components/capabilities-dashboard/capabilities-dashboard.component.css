@@ -358,7 +358,7 @@
   border-radius: var(--radius-sm, 0.25rem);
   padding: var(--space-2, 0.5rem) var(--space-4, 1rem);
   font-size: 0.875rem;
-  color: white;
+  color: var(--el-on-action);
   cursor: pointer;
   transition: background 0.2s ease;
 }

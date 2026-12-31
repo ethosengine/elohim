@@ -18,7 +18,7 @@
     <!-- Success Message -->
     @if (successMessage()) {
       <output class="success-banner">
-        <span class="success-icon">✓</span>
+        <span class="success-icon"><elohim-icon name="check"></elohim-icon></span>
         <span>{{ successMessage() }}</span>
         <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
       </output>
@@ -27,7 +27,7 @@
     <!-- Error Display -->
     @if (error()) {
       <div class="error-banner" role="alert">
-        <span class="error-icon">✕</span>
+        <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
         <span>{{ error() }}</span>
         <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
       </div>
@@ -43,7 +43,7 @@
             (click)="closeCreateForm()"
             aria-label="Close dialog"
           >
-            ×
+            <elohim-icon name="close"></elohim-icon>
           </button>
           <h2 id="modal-title">Create Contributor Presence</h2>
           <p class="modal-subtitle">
@@ -167,7 +167,7 @@
     @if (!isLoading()) {
       @if (filteredPresences().length === 0) {
         <div class="empty-state">
-          <div class="empty-icon">👤</div>
+          <div class="empty-icon"><elohim-icon name="person"></elohim-icon></div>
           <p>No presences found</p>
           @if (filter() !== 'all') {
             <button type="button" class="btn btn-secondary" (click)="setFilter('all')">

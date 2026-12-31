@@ -1,5 +1,7 @@
 import { bootstrapApplication } from '@angular/platform-browser';
 
+import 'elohim-core/register'; // Side effect: defines <elohim-icon> and the other shared elements.
+
 import { AppComponent } from './app/app.component';
 import { appConfig } from './app/app.config';
 

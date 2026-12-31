@@ -16,35 +16,20 @@ import {
   DiscussionRecord,
   GovernanceStateRecord,
 } from './data-loader.service';
-import { SessionHumanService } from '@elohim/identity';
 import { GovernanceApiService } from '@elohim/service';
+
+import { NotSignedInError } from '../utils/person-id';
+
+import { SignedInPersonService } from './signed-in-person.service';
 import { vi, Mock } from 'vitest';
 
 describe('GovernanceService', () => {
   let service: GovernanceService;
   let dataLoaderMock: any;
-  let sessionMock: any;
+  let signedIn: typeof adam | null;
   let governanceApiMock: any;
 
-  const mockSession = {
-    sessionId: 'test-session-123',
-    displayName: 'Test User',
-    createdAt: new Date().toISOString(),
-    lastActiveAt: new Date().toISOString(),
-    stats: {
-      nodesViewed: 0,
-      nodesWithAffinity: 0,
-      pathsStarted: 0,
-      pathsCompleted: 0,
-      stepsCompleted: 0,
-      totalSessionTime: 0,
-      averageSessionLength: 0,
-      sessionCount: 1,
-    },
-    isAnonymous: true,
-    accessLevel: 'visitor' as const,
-    sessionState: 'active' as const,
-  } as any;
+  const adam = { humanId: 'human-adam', agentPubKey: null, displayName: 'Adam' };
 
   const mockChallenge: ChallengeRecord = {
     id: 'challenge-1',
@@ -129,11 +114,7 @@ describe('GovernanceService', () => {
       getDiscussionsForEntity: vi.fn(),
     };
 
-    // Mock SessionHumanService
-    sessionMock = {
-      getSessionId: vi.fn(),
-      getSession: vi.fn(),
-    };
+    signedIn = adam;
 
     // Mock GovernanceApiService
     governanceApiMock = {
@@ -174,14 +155,22 @@ describe('GovernanceService', () => {
     dataLoaderMock.getDiscussions.mockReturnValue(of([mockDiscussion]));
     dataLoaderMock.getDiscussionsForEntity.mockReturnValue(of([mockDiscussion]));
 
-    sessionMock.getSessionId.mockReturnValue('test-session-123');
-    sessionMock.getSession.mockReturnValue(mockSession);
-
     TestBed.configureTestingModule({
       providers: [
         GovernanceService,
         { provide: DataLoaderService, useValue: dataLoaderMock },
-        { provide: SessionHumanService, useValue: sessionMock },
+        {
+          provide: SignedInPersonService,
+          useValue: {
+            person: () => signedIn,
+            isSignedIn: () => signedIn !== null,
+            humanId: () => signedIn?.humanId ?? null,
+            require: () => {
+              if (!signedIn) throw new NotSignedInError();
+              return signedIn;
+            },
+          },
+        },
         { provide: GovernanceApiService, useValue: governanceApiMock },
       ],
     });
@@ -256,6 +245,29 @@ describe('GovernanceService', () => {
     it('should have clearCache method', () => {
       expect(service.clearCache).toBeDefined();
       expect(typeof service.clearCache).toBe('function');
+    });
+  });
+
+  describe('signed out', () => {
+    it('records nothing and says that nobody is signed in', async () => {
+      signedIn = null;
+      const writes = [
+        service.voteOnProposal({ proposalId: 'p-1', position: 'agree' }),
+        service.postMessage({ discussionId: 'd-1', content: 'Hello' }),
+        service.submitProposal({
+          title: 'A',
+          proposalType: 'sense-check',
+          description: 'B',
+          rationale: 'C',
+        } as ProposalSubmission),
+      ];
+
+      for (const write of writes) {
+        await expect(firstValueFrom<unknown>(write)).rejects.toBeInstanceOf(NotSignedInError);
+      }
+      expect(governanceApiMock.castVote).not.toHaveBeenCalled();
+      expect(governanceApiMock.postMessage).not.toHaveBeenCalled();
+      expect(governanceApiMock.createProposal).not.toHaveBeenCalled();
     });
   });
 
@@ -411,7 +423,7 @@ describe('GovernanceService', () => {
             {
               ...mockChallenge,
               challenger: {
-                agentId: 'test-session-123',
+                agentId: 'human-adam',
                 displayName: 'Me',
                 standing: 'community-member',
               },
@@ -430,7 +442,7 @@ describe('GovernanceService', () => {
 
         service.getMyChallenges().subscribe(challenges => {
           expect(challenges.length).toBe(1);
-          expect(challenges[0].challenger.agentId).toBe('test-session-123');
+          expect(challenges[0].challenger.agentId).toBe('human-adam');
           done();
         });
       }));
@@ -464,8 +476,8 @@ describe('GovernanceService', () => {
         };
 
         service.submitChallenge(submission).subscribe(challenge => {
-          expect(challenge.challenger.agentId).toBe('test-session-123');
-          expect(challenge.challenger.displayName).toBe('Test User');
+          expect(challenge.challenger.agentId).toBe('human-adam');
+          expect(challenge.challenger.displayName).toBe('Adam');
           done();
         });
       }));
@@ -559,7 +571,7 @@ describe('GovernanceService', () => {
       new Promise<void>(done => {
         dataLoaderMock.getProposals.mockReturnValue(
           of([
-            { ...mockProposal, proposer: { agentId: 'test-session-123', displayName: 'Me' } },
+            { ...mockProposal, proposer: { agentId: 'human-adam', displayName: 'Me' } },
             {
               ...mockProposal,
               id: 'proposal-2',
@@ -570,7 +582,7 @@ describe('GovernanceService', () => {
 
         service.getMyProposals().subscribe(proposals => {
           expect(proposals.length).toBe(1);
-          expect(proposals[0].proposer.agentId).toBe('test-session-123');
+          expect(proposals[0].proposer.agentId).toBe('human-adam');
           done();
         });
       }));
@@ -584,7 +596,7 @@ describe('GovernanceService', () => {
           title: 'New Proposal',
           proposalType: 'sense-check',
           body: 'Test proposal\n\n**Rationale:** To test',
-          proposerPresenceId: 'test-session-123',
+          proposerPresenceId: 'human-adam',
           contentId: '',
           status: 'voting',
           votesFor: 0,
@@ -609,14 +621,14 @@ describe('GovernanceService', () => {
         });
       }));
 
-    it('should set proposer from session', () =>
+    it('should set the signed-in person as proposer', () =>
       new Promise<void>(done => {
         governanceApiMock.createProposal.mockResolvedValue({
           id: 'proposal-new',
           title: 'New Proposal',
           proposalType: 'sense-check',
           body: 'desc\n\n**Rationale:** reason',
-          proposerPresenceId: 'test-session-123',
+          proposerPresenceId: 'human-adam',
           contentId: '',
           status: 'voting',
           votesFor: 0,
@@ -634,7 +646,7 @@ describe('GovernanceService', () => {
         };
 
         service.submitProposal(submission).subscribe(proposal => {
-          expect(proposal.proposer.agentId).toBe('test-session-123');
+          expect(proposal.proposer.agentId).toBe('human-adam');
           done();
         });
       }));
@@ -646,7 +658,7 @@ describe('GovernanceService', () => {
         governanceApiMock.castVote.mockResolvedValue({
           id: 'vote-1',
           proposalId: 'proposal-1',
-          humanId: 'test-session-123',
+          humanId: 'human-adam',
           position: 'agree',
           reason: 'Good proposal',
           createdAt: new Date().toISOString(),
@@ -664,7 +676,7 @@ describe('GovernanceService', () => {
           expect(governanceApiMock.castVote).toHaveBeenCalledWith(
             'proposal-1',
             expect.objectContaining({
-              humanId: 'test-session-123',
+              humanId: 'human-adam',
               position: 'agree',
             })
           );
@@ -672,7 +684,7 @@ describe('GovernanceService', () => {
         });
       }));
 
-    it('should handle API failure gracefully', async () => {
+    it('reports a vote that was not recorded', async () => {
       governanceApiMock.castVote.mockRejectedValue(new Error('API error'));
 
       const vote: Vote = {
@@ -680,8 +692,7 @@ describe('GovernanceService', () => {
         position: 'agree',
       };
 
-      const result = await firstValueFrom(service.voteOnProposal(vote));
-      expect(result).toBe(false);
+      await expect(firstValueFrom(service.voteOnProposal(vote))).rejects.toThrow('API error');
     });
   });
 
@@ -701,7 +712,7 @@ describe('GovernanceService', () => {
         {
           id: 'vote-1',
           proposalId: 'proposal-1',
-          humanId: 'test-session-123',
+          humanId: 'human-adam',
           position: 'agree',
           reason: null,
           createdAt: new Date().toISOString(),
@@ -856,7 +867,7 @@ describe('GovernanceService', () => {
         governanceApiMock.postMessage.mockResolvedValue({
           id: 'msg-new',
           contentId: 'discussion-1',
-          authorPresenceId: 'test-session-123',
+          authorPresenceId: 'human-adam',
           body: 'Great discussion',
           parentId: 'discussion-1',
           createdAt: new Date().toISOString(),
@@ -875,7 +886,7 @@ describe('GovernanceService', () => {
         });
       }));
 
-    it('should handle API failure gracefully', async () => {
+    it('reports a message that was not posted', async () => {
       governanceApiMock.postMessage.mockRejectedValue(new Error('API error'));
 
       const message: DiscussionMessage = {
@@ -883,8 +894,7 @@ describe('GovernanceService', () => {
         content: 'Great discussion',
       };
 
-      const result = await firstValueFrom(service.postMessage(message));
-      expect(result).toBe(false);
+      await expect(firstValueFrom(service.postMessage(message))).rejects.toThrow('API error');
     });
   });
 

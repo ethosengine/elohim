@@ -27,7 +27,7 @@ html {
    ============================================================================ */
 
 :focus-visible {
-  outline: 2px solid var(--lamad-accent-primary, #6366f1);
+  outline: 2px solid var(--el-focus-ring, Highlight);
   outline-offset: 2px;
 }
 
@@ -59,12 +59,12 @@ html {
   width: auto;
   height: auto;
   padding: 0.75rem 1.5rem;
-  background: var(--lamad-accent-primary, #6366f1);
-  color: white;
+  background: var(--el-action, ButtonFace);
+  color: var(--el-on-action, ButtonText);
   font-weight: 600;
-  border-radius: 0.5rem;
+  border-radius: var(--el-radius-md, 8px);
   text-decoration: none;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--el-shadow-medium, none);
 }
 
 /* Custom scrollbar */
@@ -73,28 +73,12 @@ html {
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--el-surface-2, transparent);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: linear-gradient(180deg, var(--primary), var(--secondary));
-  border-radius: 4px;
-}
-
-/* Light mode scrollbar */
-@media (prefers-color-scheme: light) {
-  ::-webkit-scrollbar-track {
-    background: rgba(0, 0, 0, 0.05);
-  }
-}
-
-/* Manual theme-toggle scrollbar overrides */
-body[data-theme='light'] ::-webkit-scrollbar-track {
-  background: rgba(0, 0, 0, 0.05);
-}
-
-body[data-theme='dark'] ::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--el-border-control, GrayText);
+  border-radius: var(--el-radius-sm, 4px);
 }
 
 /* ============================================================================
@@ -219,7 +203,7 @@ body[data-theme='dark'] ::-webkit-scrollbar-track {
   width: 100vw !important;
   height: 100vh !important;
   z-index: 1000;
-  background: var(--lamad-bg-primary, #ffffff);
+  background: var(--el-ground, Canvas);
   overflow: auto;
   transition: all 0.3s ease;
 }

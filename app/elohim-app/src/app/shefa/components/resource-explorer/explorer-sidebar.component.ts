@@ -27,7 +27,7 @@ import type { ExplorerNode, LensDefinition } from '@app/shefa/models';
 
         @if (tree().length === 0) {
           <div class="tree-empty">
-            <span class="material-icons empty-icon">account_tree</span>
+            <span class="material-icons empty-icon" aria-hidden="true">account_tree</span>
             <p class="empty-text">No resources</p>
           </div>
         }
@@ -40,7 +40,7 @@ import type { ExplorerNode, LensDefinition } from '@app/shefa/models';
         aria-label="Collapse sidebar"
         data-testid="explorer-sidebar-collapse"
       >
-        <span class="material-icons collapse-icon">chevron_left</span>
+        <span class="material-icons collapse-icon" aria-hidden="true">chevron_left</span>
       </button>
     </aside>
   `,

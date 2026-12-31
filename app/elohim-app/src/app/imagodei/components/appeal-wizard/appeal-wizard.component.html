@@ -8,9 +8,11 @@
   <!-- Error Banner -->
   @if (error()) {
     <div class="error-banner" role="alert">
-      <span class="icon">&#9888;</span>
+      <span class="icon"><elohim-icon name="warning"></elohim-icon></span>
       <span class="message">{{ error() }}</span>
-      <button type="button" class="dismiss-btn" (click)="clearError()">&times;</button>
+      <button type="button" class="dismiss-btn" aria-label="Dismiss message" (click)="clearError()">
+        <elohim-icon name="close"></elohim-icon>
+      </button>
     </div>
   }
 
@@ -81,9 +83,9 @@
                 <div class="option-header">
                   <span class="option-radio">
                     @if (appealType() === option.value) {
-                      &#9679;
+                      <elohim-icon name="radio_button_checked"></elohim-icon>
                     } @else {
-                      &#9675;
+                      <elohim-icon name="radio_button_unchecked"></elohim-icon>
                     }
                   </span>
                   <span class="option-label">{{ option.label }}</span>
@@ -233,7 +235,7 @@
           </div>
 
           <div class="review-notice">
-            <span class="icon">&#9432;</span>
+            <span class="icon"><elohim-icon name="info"></elohim-icon></span>
             <p>
               After submission, your appeal will be reviewed by the arbitration layer. You will
               receive notification of any decisions within 7 days. You can check the status of your
@@ -248,12 +250,12 @@
     <div class="wizard-nav">
       @if (currentStepIndex() > 0) {
         <button type="button" class="nav-btn secondary" (click)="previousStep()">
-          <span class="icon">&#8592;</span>
+          <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
           Back
         </button>
       } @else {
         <a routerLink="../capabilities" class="nav-btn secondary">
-          <span class="icon">&#8592;</span>
+          <span class="icon"><elohim-icon name="arrow_back"></elohim-icon></span>
           Cancel
         </a>
       }
@@ -266,7 +268,7 @@
           (click)="nextStep()"
         >
           Continue
-          <span class="icon">&#8594;</span>
+          <span class="icon"><elohim-icon name="arrow_forward"></elohim-icon></span>
         </button>
       } @else {
         <button

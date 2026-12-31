@@ -285,11 +285,11 @@ export const CLUSTER_LEVEL_CONFIG: Record<
     strokeColor: string;
   }
 > = {
-  0: { name: 'Path', baseRadius: 60, color: 'rgba(99, 102, 241, 0.3)', strokeColor: '#6366f1' },
-  1: { name: 'Chapter', baseRadius: 50, color: 'rgba(99, 102, 241, 0.2)', strokeColor: '#6366f1' },
-  2: { name: 'Module', baseRadius: 35, color: 'rgba(34, 197, 94, 0.2)', strokeColor: '#22c55e' },
-  3: { name: 'Section', baseRadius: 25, color: 'rgba(250, 204, 21, 0.2)', strokeColor: '#facc15' },
-  4: { name: 'Concept', baseRadius: 15, color: '#64748b', strokeColor: '#94a3b8' },
+  0: { name: 'Path', baseRadius: 60, color: 'var(--el-action-soft)', strokeColor: 'var(--el-action)' },
+  1: { name: 'Chapter', baseRadius: 50, color: 'var(--el-action-soft)', strokeColor: 'var(--el-action)' },
+  2: { name: 'Module', baseRadius: 35, color: 'var(--el-info-soft)', strokeColor: 'var(--el-info)' },
+  3: { name: 'Section', baseRadius: 25, color: 'var(--el-caution-soft)', strokeColor: 'var(--el-caution)' },
+  4: { name: 'Concept', baseRadius: 15, color: 'var(--el-surface-3)', strokeColor: 'var(--el-border-control)' },
 };
 
 /**

@@ -2,6 +2,8 @@
 // Each element registers its tag here so consumers can `import 'elohim-qahal/register'`
 // to make all custom elements available.
 
+import { ElohimIcon } from 'elohim-core';
+
 import { ElohimQahalAttestationsPanel } from './elohim-qahal-attestations-panel.js';
 import { ElohimQahalCapabilityTierChip } from './elohim-qahal-capability-tier-chip.js';
 import { ElohimQahalCareEconomyMarker } from './elohim-qahal-care-economy-marker.js';
@@ -25,6 +27,11 @@ import { ElohimQahalStandingInspectorPanel } from './elohim-qahal-standing-inspe
 import { ElohimQahalStandingRing } from './elohim-qahal-standing-ring.js';
 import { ElohimQahalMemorySafety } from './elohim-qahal-memory-safety.js';
 import { ElohimQahalStreamPanel } from './elohim-qahal-stream-panel.js';
+
+// The elements here draw their icons with <elohim-icon>.
+if (!customElements.get('elohim-icon')) {
+  customElements.define('elohim-icon', ElohimIcon);
+}
 
 if (!customElements.get('elohim-qahal-attestations-panel')) {
   customElements.define('elohim-qahal-attestations-panel', ElohimQahalAttestationsPanel);

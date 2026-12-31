@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -16,6 +16,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
 @Component({
   selector: 'app-story-detail',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [RouterLink],
   template: `
     <div class="detail-shell">
@@ -26,12 +27,13 @@ import { AvodahApiService } from '../../services/avodah-api.service';
             class="back-link"
             data-testid="back-to-board"
           >
-            &larr; Back to Board
+            <elohim-icon name="arrow_back"></elohim-icon>
+            Back to Board
           </a>
           <span class="project-ref">{{ projectTitle }}</span>
         </header>
 
-        <main class="detail-body">
+        <div class="detail-body">
           @if (editingTitle()) {
             <input
               class="title-input"
@@ -163,7 +165,9 @@ import { AvodahApiService } from '../../services/avodah-api.service';
               <ul class="attachment-list">
                 @for (att of attachments; track att.relationshipId) {
                   <li class="attachment-item">
-                    <span class="att-icon">{{ contentIcon(att.content.contentType) }}</span>
+                    <span class="att-icon">
+                      <elohim-icon [attr.name]="contentIcon(att.content.contentType)"></elohim-icon>
+                    </span>
                     <span class="att-title">{{ att.content.title }}</span>
                     <button
                       class="att-remove"
@@ -171,7 +175,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
                       data-testid="remove-attachment"
                       aria-label="Remove attachment"
                     >
-                      ✕
+                      <elohim-icon name="close"></elohim-icon>
                     </button>
                   </li>
                 }
@@ -198,7 +202,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
               </button>
             }
           </div>
-        </main>
+        </div>
       } @else {
         <div class="loading">Loading story...</div>
       }
@@ -441,7 +445,7 @@ export class StoryDetailComponent implements OnInit {
   }
 
   contentIcon(contentType: string): string {
-    return (CONTENT_TYPE_ICONS as Record<string, string>)[contentType] ?? '📄';
+    return (CONTENT_TYPE_ICONS as Record<string, string>)[contentType] ?? 'description';
   }
 
   formatDate(iso: string): string {

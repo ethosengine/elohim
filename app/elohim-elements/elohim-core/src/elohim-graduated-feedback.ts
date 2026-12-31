@@ -10,7 +10,6 @@ export type FeedbackContext = 'accuracy' | 'usefulness' | 'proposal' | 'clarity'
 export interface ScalePosition {
   index: number; // 0-1 normalized
   label: string;
-  color: string;
   requiresReasoning?: boolean;
 }
 
@@ -35,54 +34,68 @@ const DEFAULT_SCALES: FeedbackContextScales = {
   accuracy: {
     label: 'How accurate is this content?',
     positions: [
-      { index: 0, label: 'False', color: '#e74c3c' },
-      { index: 0.25, label: 'Inaccurate', color: '#e67e22' },
-      { index: 0.5, label: 'Uncertain', color: '#f1c40f' },
-      { index: 0.75, label: 'Mostly Accurate', color: '#2ecc71' },
-      { index: 1, label: 'Accurate', color: '#27ae60' },
+      { index: 0, label: 'False' },
+      { index: 0.25, label: 'Inaccurate' },
+      { index: 0.5, label: 'Uncertain' },
+      { index: 0.75, label: 'Mostly Accurate' },
+      { index: 1, label: 'Accurate' },
     ],
   },
   usefulness: {
     label: 'How useful did you find this content?',
     positions: [
-      { index: 0, label: 'Not Useful', color: '#95a5a6' },
-      { index: 0.25, label: 'Slightly Useful', color: '#bdc3c7' },
-      { index: 0.5, label: 'Useful', color: '#3498db' },
-      { index: 0.75, label: 'Very Useful', color: '#2980b9' },
-      { index: 1, label: 'Transformative', color: '#6c5ce7' },
+      { index: 0, label: 'Not Useful' },
+      { index: 0.25, label: 'Slightly Useful' },
+      { index: 0.5, label: 'Useful' },
+      { index: 0.75, label: 'Very Useful' },
+      { index: 1, label: 'Transformative' },
     ],
   },
   proposal: {
     label: 'What is your position on this proposal?',
     positions: [
-      { index: 0, label: 'Block', color: '#e74c3c', requiresReasoning: true },
-      { index: 0.25, label: 'Disagree', color: '#e67e22' },
-      { index: 0.5, label: 'Abstain', color: '#95a5a6' },
-      { index: 0.75, label: 'Agree', color: '#2ecc71' },
-      { index: 1, label: 'Strongly Agree', color: '#27ae60' },
+      { index: 0, label: 'Block', requiresReasoning: true },
+      { index: 0.25, label: 'Disagree' },
+      { index: 0.5, label: 'Abstain' },
+      { index: 0.75, label: 'Agree' },
+      { index: 1, label: 'Strongly Agree' },
     ],
   },
   clarity: {
     label: 'How clear was this content?',
     positions: [
-      { index: 0, label: 'Confusing', color: '#e74c3c' },
-      { index: 0.25, label: 'Unclear', color: '#e67e22' },
-      { index: 0.5, label: 'Adequate', color: '#f1c40f' },
-      { index: 0.75, label: 'Clear', color: '#2ecc71' },
-      { index: 1, label: 'Crystal Clear', color: '#27ae60' },
+      { index: 0, label: 'Confusing' },
+      { index: 0.25, label: 'Unclear' },
+      { index: 0.5, label: 'Adequate' },
+      { index: 0.75, label: 'Clear' },
+      { index: 1, label: 'Crystal Clear' },
     ],
   },
   relevance: {
     label: 'How relevant is this to your learning goals?',
     positions: [
-      { index: 0, label: 'Irrelevant', color: '#95a5a6' },
-      { index: 0.25, label: 'Tangential', color: '#bdc3c7' },
-      { index: 0.5, label: 'Related', color: '#3498db' },
-      { index: 0.75, label: 'Highly Relevant', color: '#2980b9' },
-      { index: 1, label: 'Essential', color: '#6c5ce7' },
+      { index: 0, label: 'Irrelevant' },
+      { index: 0.25, label: 'Tangential' },
+      { index: 0.5, label: 'Related' },
+      { index: 0.75, label: 'Highly Relevant' },
+      { index: 1, label: 'Essential' },
     ],
   },
 };
+
+/**
+ * One paint for each step of a scale, and the words that read on it. With nothing bound the
+ * steps deepen in the page's own ink, so the order shows and no colour takes a side; a brand
+ * gives them their hues through `--elohim-feedback-scale-*`.
+ */
+function stepPaint(index: number): { fill: string; words: string } {
+  const step = Math.round(index * 100);
+  const ink = Math.round(40 + index * 60);
+  return {
+    fill: `var(--elohim-feedback-scale-${step}, color-mix(in oklch, CanvasText ${ink}%, Canvas))`,
+    words: `var(--elohim-feedback-scale-${step}-fg, ${index === 0 ? 'CanvasText' : 'Canvas'})`,
+  };
+}
 
 /**
  * <elohim-graduated-feedback> — context-aware scaled feedback primitive.
@@ -125,9 +138,12 @@ const DEFAULT_SCALES: FeedbackContextScales = {
  * @cssprop --elohim-feedback-position-radius - Position button corner radius
  * @cssprop --elohim-feedback-position-active-bg - Selected position button background (uniform override; falls back to the per-slot scale color)
  * @cssprop --elohim-feedback-position-active-fg - Selected position button text color (uniform override; falls back to the per-slot fg)
- * @cssprop --elohim-feedback-scale-0 - Scale color for the 0 position (also -25/-50/-75/-100); drives resting border accent, selected bg, and distribution segments
+ * @cssprop --elohim-feedback-scale-0 - Scale color for the 0 position (also -25/-50/-75/-100); drives resting border accent, selected bg, and distribution segments. Unbound, the steps are shades of the text color
  * @cssprop --elohim-feedback-scale-0-fg - Readable text color paired with --elohim-feedback-scale-0 when selected (also -25/-50/-75/-100); bind these in pairs
  * @cssprop --elohim-feedback-accent - Intensity slider accent color
+ * @cssprop --elohim-feedback-input-bg - Reasoning field background
+ * @cssprop --elohim-feedback-input-fg - Reasoning field text color
+ * @cssprop --elohim-feedback-link-fg - "Add reasoning" text color
  *
  * @csspart container - The feedback container
  * @csspart label - The scale label heading
@@ -237,8 +253,8 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
       font: inherit;
       font-size: 0.875rem;
       resize: vertical;
-      background: Canvas;
-      color: CanvasText;
+      background: var(--elohim-feedback-input-bg, Canvas);
+      color: var(--elohim-feedback-input-fg, CanvasText);
       box-sizing: border-box;
     }
 
@@ -248,7 +264,7 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
       padding-inline: 0.5rem;
       border: none;
       background: transparent;
-      color: LinkText;
+      color: var(--elohim-feedback-link-fg, LinkText);
       cursor: pointer;
       font: inherit;
       font-size: 0.813rem;
@@ -388,32 +404,6 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
     return true;
   }
 
-  /**
-   * Luminance-picked readable fg for a SELECTED position's fixed scale hex.
-   * `CanvasText` was theme-blind here: dark-scheme white on the lighter scale
-   * hexes (e.g. usefulness blue #3498db) computed 3.15:1. The scale colors
-   * are element-owned semantics (not theme tokens), so the readable pair is
-   * derived, not bound. White passes 4.5:1 below L≈0.1833; black above.
-   */
-  private static readableOn(hex: string): string {
-    const n = Number.parseInt(hex.slice(1), 16);
-    const lin = (c: number): number => {
-      const s = c / 255;
-      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    };
-    const l = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-    return l > 0.1833 ? '#000000' : '#ffffff';
-  }
-
-  /**
-   * Stable theming slot for a normalized position index (0 → "0", 0.25 → "25",
-   * … 1 → "100") — keys the per-slot `--elohim-feedback-scale-*` override
-   * surface independently of context-specific labels.
-   */
-  private static slotKey(index: number): string {
-    return String(Math.round(index * 100));
-  }
-
   override render() {
     const scale = this.currentScale;
     const tabbableIndex = this.selectedPosition ?? scale.positions[0]?.index;
@@ -431,9 +421,7 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
         >
           ${scale.positions.map(position => {
             const selected = this.selectedPosition === position.index;
-            const slot = ElohimGraduatedFeedback.slotKey(position.index);
-            const scaleColor = `var(--elohim-feedback-scale-${slot}, ${position.color})`;
-            const selectedFg = `var(--elohim-feedback-position-active-fg, var(--elohim-feedback-scale-${slot}-fg, ${ElohimGraduatedFeedback.readableOn(position.color)}))`;
+            const { fill, words } = stepPaint(position.index);
             return html`
               <button
                 class="position-btn"
@@ -446,12 +434,12 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
                 data-position-index="${position.index}"
                 data-testid="position-${position.label.toLowerCase().replace(/\s+/g, '-')}"
                 style="
-                  border: var(--elohim-feedback-position-border, 2px solid ${scaleColor});
+                  border: var(--elohim-feedback-position-border, 2px solid ${fill});
                   background-color: ${selected
-                  ? `var(--elohim-feedback-position-active-bg, ${scaleColor})`
+                  ? `var(--elohim-feedback-position-active-bg, ${fill})`
                   : 'var(--elohim-feedback-position-bg, transparent)'};
                   color: ${selected
-                  ? selectedFg
+                  ? `var(--elohim-feedback-position-active-fg, ${words})`
                   : 'var(--elohim-feedback-position-fg, CanvasText)'};
                 "
                 @click=${() => this.selectPosition(position)}
@@ -583,11 +571,10 @@ export class ElohimGraduatedFeedback extends CapabilityAwareElement(LitElement) 
             const count = dist[position.label] ?? 0;
             const pct = total > 0 ? (count / total) * 100 : 0;
             if (pct === 0) return nothing;
-            const slot = ElohimGraduatedFeedback.slotKey(position.index);
             return html`
               <div
                 class="distribution-segment"
-                style="width: ${pct}%; background-color: var(--elohim-feedback-scale-${slot}, ${position.color});"
+                style="width: ${pct}%; background-color: ${stepPaint(position.index).fill};"
                 title="${position.label}: ${Math.round(pct)}%"
               ></div>
             `;

@@ -7,7 +7,7 @@
     "build": "ng build",
     "start": "ng serve",
     "test": "vitest run --config vite.config.ts",
-    "lint": "node ../scripts/lint-route-literals.mjs src && node ../scripts/lint-ssr-entry.mjs . && node ../scripts/lint-workspace-imports.mjs .",
+    "lint": "node ../scripts/lint-route-literals.mjs src && node ../scripts/lint-ssr-entry.mjs . && node ../scripts/lint-workspace-imports.mjs . && node ../scripts/lint-icons.mjs src && node ../scripts/lint-dead-tokens.mjs src && node ../scripts/lint-palette.mjs src",
     "start:alpha": "ng serve --proxy-config proxy.conf.alpha.mjs"
   },
   "dependencies": {
@@ -19,6 +19,10 @@
     "@angular/platform-server": "~22.2.7",
     "@angular/router": "^22.1.0",
     "@angular/ssr": "~22.2.8",
+    "@fontsource-variable/dm-sans": "^5.2.8",
+    "@fontsource-variable/fraunces": "^5.2.9",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/source-serif-4": "^5.2.9",
     "@noble/hashes": "^1.5.0",
     "@phosphor-icons/core": "*",
     "@types/d3": "*",

@@ -15,7 +15,8 @@ import { playwrightLauncher } from '@web/test-runner-playwright';
 // produces) to a virtual ESM shim that does exactly this. Scoped to axe-core;
 // no impact on other modules.
 const SHIM_URL = '/__elohim__/axe-core-shim.js';
-const AXE_RESOLVED_PATTERN = /[/\\]axe-core(?:@[^/\\]+)?[/\\]node_modules[/\\]axe-core[/\\]axe(?:\.min)?\.js$/;
+const AXE_RESOLVED_PATTERN =
+  /[/\\]axe-core(?:@[^/\\]+)?[/\\]node_modules[/\\]axe-core[/\\]axe(?:\.min)?\.js$/;
 
 function axeCoreShim() {
   return {
@@ -55,24 +56,27 @@ export default axe;
   };
 }
 
-// The theme-contrast gate injects the REAL token + binding sources as its
-// fixture (theme-authority spec §4.1: never a copied fixture that can drift).
-// Both files are plain CSS in .scss clothing (no SCSS syntax). The binding
-// file lives outside the wtr rootDir (app/lamad/src/), so serve both at
-// virtual URLs — same precedent as axeCoreShim's SHIM_URL.
+// The theme-contrast gate injects the REAL token artifact as its fixture
+// (theme-authority spec §4.1: never a copied fixture that can drift). It lives
+// outside the wtr rootDir, in graphos, so serve it at a virtual URL, same
+// precedent as axeCoreShim's SHIM_URL. index.css says which files it is made
+// of; the font packages it also names are left out, a contrast needs no face.
 const PKG_DIR = dirname(fileURLToPath(import.meta.url));
-const THEME_FIXTURE_FILES = {
-  '/__elohim__/tokens.css': resolve(PKG_DIR, 'tokens.scss'),
-  '/__elohim__/chrome-binding.css': resolve(PKG_DIR, '../../lamad/src/_chrome-binding.scss'),
-};
+const TOKENS_ENTRY = resolve(PKG_DIR, '../../elohim-library/projects/graphos/tokens/index.css');
+const TOKENS_URL = '/__elohim__/tokens.css';
+
+function withImports(file) {
+  return readFileSync(file, 'utf8').replace(/^@import '([^']+)';$/gm, (_, target) =>
+    target.startsWith('.') ? withImports(resolve(dirname(file), target)) : ''
+  );
+}
 
 function themeFixtureFiles() {
   return {
     name: 'theme-fixture-files',
     serve(context) {
-      const src = THEME_FIXTURE_FILES[context.path];
-      if (src) {
-        return { body: readFileSync(src, 'utf8'), type: 'css' };
+      if (context.path === TOKENS_URL) {
+        return { body: withImports(TOKENS_ENTRY), type: 'css' };
       }
       return undefined;
     },

@@ -2,12 +2,25 @@
    Lamad Layout - Content Context Wrapper
    ============================================================================ */
 
-.lamad-container {
-  min-height: 100vh;
+:host {
   display: flex;
   flex-direction: column;
-  background: linear-gradient(135deg, var(--lamad-bg-primary) 0%, var(--lamad-bg-secondary) 100%);
-  color: var(--lamad-text-secondary);
+  min-block-size: 100dvh;
+  background: var(--el-ground);
+  color: var(--el-text);
+}
+
+/* The bar keeps its height while the element is still on its way. */
+.bar:not(:defined) {
+  display: block;
+  min-block-size: var(--elohim-nav-block-size);
+  border-block-end: 1px solid var(--el-border);
+}
+
+.lamad-main:focus-visible,
+.loading-state:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
+  outline-offset: -2px;
 }
 
 /* Loading State */
@@ -22,10 +35,10 @@
 }
 
 .spinner {
-  width: 50px;
-  height: 50px;
-  border: 4px solid rgb(99 102 241 / 10%);
-  border-top-color: var(--lamad-accent-primary);
+  width: 3rem;
+  height: 3rem;
+  border: 3px solid var(--el-border);
+  border-top-color: var(--el-action);
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
@@ -64,32 +77,36 @@
 
 /* Footer */
 .lamad-footer {
-  background: var(--lamad-surface);
-  border-top: 1px solid var(--lamad-border);
-  padding: 1.5rem 2rem;
+  padding: var(--el-space-sm) var(--el-space-md);
+  border-top: 1px solid var(--el-border);
   text-align: center;
-  color: var(--lamad-text-muted);
   font-size: 0.875rem;
 }
 
+:host-context(body.focused-view-mode) .lamad-footer {
+  display: none;
+}
+
 .footer-link {
-  color: var(--lamad-text-secondary);
-  text-decoration: none;
-  transition: color 0.2s;
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  color: var(--el-link);
 }
 
 .footer-link:hover {
-  color: var(--lamad-accent-primary);
+  color: var(--el-link-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
 }
 
 /* Responsive */
 @media (width <= 768px) {
   .lamad-main {
     padding: 0;
-  }
-
-  .lamad-footer {
-    padding: 1rem;
-    font-size: 0.75rem;
   }
 }

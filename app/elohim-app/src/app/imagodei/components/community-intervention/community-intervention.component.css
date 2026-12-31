@@ -394,7 +394,7 @@
   background: var(--warning, #f59e0b);
   border: none;
   border-radius: var(--radius-md, 0.5rem);
-  color: white;
+  color: var(--el-on-action);
   font-size: 0.95rem;
   font-weight: 500;
   cursor: pointer;

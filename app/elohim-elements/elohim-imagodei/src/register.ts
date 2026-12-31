@@ -2,6 +2,8 @@
 // Each element registers its tag here so consumers can `import 'elohim-imagodei/register'`
 // to make all custom elements available.
 
+import { ElohimIcon } from 'elohim-core';
+
 import { ElohimImagodeiAttestorRow } from './elohim-imagodei-attestor-row.js';
 import { ElohimImagodeiDeviceConsentCard } from './elohim-imagodei-device-consent-card.js';
 import { ElohimImagodeiIntrospectionPanel } from './elohim-imagodei-introspection-panel.js';
@@ -10,6 +12,11 @@ import { ElohimImagodeiSettingControl } from './elohim-imagodei-setting-control.
 import { ElohimImagodeiSettingsPalette } from './elohim-imagodei-settings-palette.js';
 import { ElohimImagodeiStewardConfigureBanner } from './elohim-imagodei-steward-configure-banner.js';
 import { ElohimImagodeiTrustIndicator } from './elohim-imagodei-trust-indicator.js';
+
+// The elements here draw their icons with <elohim-icon>.
+if (!customElements.get('elohim-icon')) {
+  customElements.define('elohim-icon', ElohimIcon);
+}
 
 if (!customElements.get('elohim-imagodei-attestor-row')) {
   customElements.define('elohim-imagodei-attestor-row', ElohimImagodeiAttestorRow);

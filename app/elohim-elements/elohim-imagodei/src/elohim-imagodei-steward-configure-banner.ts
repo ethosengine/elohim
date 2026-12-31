@@ -48,12 +48,6 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
       margin-block-end: 0.5rem;
     }
 
-    .icon {
-      font-size: 1.125rem;
-      line-height: 1;
-      flex-shrink: 0;
-    }
-
     .title {
       font-size: 0.875rem;
       font-weight: 700;
@@ -107,7 +101,7 @@ export class ElohimImagodeiStewardConfigureBanner extends CapabilityAwareElement
           .stewardeeName}"
       >
         <div class="banner-header">
-          <span class="icon" aria-hidden="true">⚠</span>
+          <elohim-icon name="warning"></elohim-icon>
           <span class="title">Steward Configuration Mode</span>
         </div>
         <p class="message">

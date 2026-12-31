@@ -11,12 +11,22 @@ import './register.js';
 import { ElohimQahalStandingRing as ElohimQahalStandingRingClass } from './elohim-qahal-standing-ring.js';
 import type { ElohimQahalStandingRing } from './elohim-qahal-standing-ring.js';
 
+/** Dots that look filled (their borders meet), and all dots. */
+function dots(el: ElohimQahalStandingRing): [number, number] {
+  const all = [...el.shadowRoot!.querySelectorAll('[part~="dot"]')];
+  const filled = all.filter(dot => {
+    const { borderInlineStartWidth, inlineSize } = getComputedStyle(dot);
+    return Number.parseFloat(borderInlineStartWidth) * 2 >= Number.parseFloat(inlineSize);
+  });
+  return [filled.length, all.length];
+}
+
 describe('<elohim-qahal-standing-ring>', () => {
   it('renders with bloom-tier attribute', async () => {
     const el = await fixture<ElohimQahalStandingRing>(html`
       <elohim-qahal-standing-ring bloom-tier="apply"></elohim-qahal-standing-ring>
     `);
-    expect(el.shadowRoot!.textContent).to.match(/●●●○○○/);
+    expect(dots(el)).to.deep.equal([3, 6]);
   });
 
   it('supports six bloom tiers', async () => {
@@ -42,25 +52,23 @@ describe('<elohim-qahal-standing-ring>', () => {
     const el = await fixture<ElohimQahalStandingRing>(html`
       <elohim-qahal-standing-ring bloom-tier="mastery"></elohim-qahal-standing-ring>
     `);
-    const trimmed = (el.shadowRoot!.querySelector('[role="img"]')?.textContent ?? '').trim();
-    expect(trimmed).to.equal('●○○○○○');
+    expect(dots(el)).to.deep.equal([1, 6]);
   });
 
   it('renders correct filled/empty dot count for each tier', async () => {
-    const cases: [string, RegExp][] = [
-      ['remember', /^●○○○○○$/],
-      ['understand', /^●●○○○○$/],
-      ['apply', /^●●●○○○$/],
-      ['analyze', /^●●●●○○$/],
-      ['evaluate', /^●●●●●○$/],
-      ['create', /^●●●●●●$/],
+    const cases: [string, number][] = [
+      ['remember', 1],
+      ['understand', 2],
+      ['apply', 3],
+      ['analyze', 4],
+      ['evaluate', 5],
+      ['create', 6],
     ];
-    for (const [tier, pattern] of cases) {
+    for (const [tier, reached] of cases) {
       const el = await fixture<ElohimQahalStandingRing>(html`
         <elohim-qahal-standing-ring bloom-tier=${tier}></elohim-qahal-standing-ring>
       `);
-      const text = (el.shadowRoot!.querySelector('[role="img"]')?.textContent ?? '').trim();
-      expect(text, `tier=${tier}`).to.match(pattern);
+      expect(dots(el), `tier=${tier}`).to.deep.equal([reached, 6]);
     }
   });
 

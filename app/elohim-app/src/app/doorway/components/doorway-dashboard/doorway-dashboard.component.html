@@ -11,7 +11,7 @@
         {{ connectionState() | titlecase }}
       </span>
       <button type="button" class="refresh-btn" (click)="refresh()" [disabled]="loading()">
-        <span class="icon">&#8635;</span>
+        <span class="icon"><elohim-icon name="refresh"></elohim-icon></span>
         Refresh
       </button>
     </div>
@@ -286,7 +286,11 @@
                     Node ID
                     @if (sortField() === 'nodeId') {
                       <span class="sort-icon">
-                        {{ sortDirection() === 'asc' ? '&#9650;' : '&#9660;' }}
+                        <elohim-icon
+                          [attr.name]="
+                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
+                          "
+                        ></elohim-icon>
                       </span>
                     }
                   </button>
@@ -296,7 +300,11 @@
                     Status
                     @if (sortField() === 'status') {
                       <span class="sort-icon">
-                        {{ sortDirection() === 'asc' ? '&#9650;' : '&#9660;' }}
+                        <elohim-icon
+                          [attr.name]="
+                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
+                          "
+                        ></elohim-icon>
                       </span>
                     }
                   </button>
@@ -306,7 +314,11 @@
                     Tier
                     @if (sortField() === 'stewardTier') {
                       <span class="sort-icon">
-                        {{ sortDirection() === 'asc' ? '&#9650;' : '&#9660;' }}
+                        <elohim-icon
+                          [attr.name]="
+                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
+                          "
+                        ></elohim-icon>
                       </span>
                     }
                   </button>
@@ -316,7 +328,11 @@
                     Trust
                     @if (sortField() === 'trustScore') {
                       <span class="sort-icon">
-                        {{ sortDirection() === 'asc' ? '&#9650;' : '&#9660;' }}
+                        <elohim-icon
+                          [attr.name]="
+                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
+                          "
+                        ></elohim-icon>
                       </span>
                     }
                   </button>
@@ -326,7 +342,11 @@
                     Score
                     @if (sortField() === 'combinedScore') {
                       <span class="sort-icon">
-                        {{ sortDirection() === 'asc' ? '&#9650;' : '&#9660;' }}
+                        <elohim-icon
+                          [attr.name]="
+                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
+                          "
+                        ></elohim-icon>
                       </span>
                     }
                   </button>

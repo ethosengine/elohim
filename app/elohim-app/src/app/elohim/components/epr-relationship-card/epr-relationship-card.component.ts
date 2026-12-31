@@ -8,12 +8,14 @@ import {
   OnDestroy,
   SimpleChanges,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
 import { catchError, takeUntil } from 'rxjs/operators';
 
-import { Subject, forkJoin, of, from } from 'rxjs';
+import { reachIcon, type IconName } from 'elohim-core/icons';
+import { Subject, merge, of, from } from 'rxjs';
 
 import { ResilienceService, type ResilienceView } from '@app/lamad/services/resilience.service';
 
@@ -35,31 +37,26 @@ function typeLabel(type: string): string {
   return TYPE_LABELS[type] ?? type.charAt(0).toUpperCase() + type.slice(1).toLowerCase();
 }
 
-// ── Reach icons ───────────────────────────────────────────────────────────────
+// ── Words for a record that did not arrive ───────────────────────────────────
 
-function reachIcon(reach: string | undefined | null): string {
-  switch (reach) {
-    case 'commons':
-    case 'public':
-      return '◉';
-    case 'community':
-      return '◎';
-    case 'trusted':
-      return '◍';
-    case 'personal':
-    case 'private':
-      return '○';
+/** What the card says in place of a title. It never shows the record's id. */
+function untitledWords(state: EprHeadResolution['state']): string {
+  switch (state) {
+    case 'forbidden':
+      return 'Not shared with you';
+    case 'missing':
+      return 'Not here yet';
     default:
-      return '·';
+      return 'Could not load this one';
   }
 }
 
 // ── Resilience helpers ────────────────────────────────────────────────────────
 
-function resilienceIcon(stewardCount: number): string {
-  if (stewardCount >= 3) return '●';
-  if (stewardCount >= 1) return '◐';
-  return '○';
+function resilienceIcon(stewardCount: number): IconName {
+  if (stewardCount >= 3) return 'radio_button_checked';
+  if (stewardCount >= 1) return 'radio_button_partial';
+  return 'radio_button_unchecked';
 }
 
 /**
@@ -112,6 +109,7 @@ function resilienceTitle(resilience: ResilienceView): string {
 @Component({
   selector: 'app-epr-relationship-card',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule, NgTemplateOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
@@ -136,6 +134,15 @@ function resilienceTitle(resilience: ResilienceView): string {
         letter-spacing: 0.04em;
         color: var(--epr-card-type-color, var(--lamad-text-tertiary, #6b7280));
         margin-bottom: 2px;
+      }
+      /* Said to a screen reader in place of the title; the skeleton says it to the eye. */
+      .epr-rel-card__waiting {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
       }
       .epr-rel-card__title {
         font-size: 0.92rem;
@@ -193,19 +200,28 @@ function resilienceTitle(resilience: ResilienceView): string {
   template: `
     <ng-template #cardBody>
       <div class="epr-rel-card__type" data-testid="epr-rel-card-type">{{ label }}</div>
-      <div class="epr-rel-card__title" data-testid="epr-rel-card-title">{{ title }}</div>
+      <div class="epr-rel-card__title" data-testid="epr-rel-card-title">
+        @if (title === null) {
+          <elohim-skeleton width="70%" aria-hidden="true"></elohim-skeleton>
+          <span class="epr-rel-card__waiting">Loading</span>
+        } @else {
+          {{ title }}
+        }
+      </div>
       @if (description) {
         <div class="epr-rel-card__desc">{{ description }}</div>
       }
       <div class="epr-rel-card__meta">
-        <span
-          class="epr-rel-card__badge"
-          data-testid="epr-rel-card-reach"
-          [title]="reach ?? ''"
-          [attr.aria-label]="'Reach: ' + (reach ?? 'unknown')"
-        >
-          {{ reachIconValue }}
-        </span>
+        @if (reach) {
+          <span
+            class="epr-rel-card__badge"
+            data-testid="epr-rel-card-reach"
+            [title]="reach"
+            [attr.aria-label]="'Reach: ' + reach"
+          >
+            <elohim-icon [attr.name]="reachIconValue"></elohim-icon>
+          </span>
+        }
         @if (resilience) {
           <span
             class="epr-rel-card__badge"
@@ -217,7 +233,7 @@ function resilienceTitle(resilience: ResilienceView): string {
             data-testid="epr-rel-card-resilience"
             [title]="resilienceTitleValue"
           >
-            {{ resilienceIconValue }}
+            <elohim-icon [attr.name]="resilienceIconValue"></elohim-icon>
           </span>
           @if (distinctPeers > 0) {
             <span
@@ -226,7 +242,8 @@ function resilienceTitle(resilience: ResilienceView): string {
               [title]="'Distinct peers holding shards: ' + distinctPeers"
               [attr.aria-label]="distinctPeers + ' distinct peers'"
             >
-              ⛁ {{ distinctPeers }}
+              <elohim-icon name="database"></elohim-icon>
+              {{ distinctPeers }}
             </span>
           }
         }
@@ -246,15 +263,16 @@ export class EprRelationshipCardComponent implements OnChanges, OnDestroy {
 
   // ── State ──────────────────────────────────────────────────────────────────
 
-  title = '';
+  /** Null while the record is on its way: the card shows a placeholder, never the record's id. */
+  title: string | null = null;
   description: string | null = null;
   reach: string | null = null;
   route: string[] | null = null;
   href: string | null = null;
   label = '';
-  reachIconValue = '·';
+  reachIconValue: IconName | undefined;
   resilience: ResilienceView | null = null;
-  resilienceIconValue = '○';
+  resilienceIconValue: IconName = 'radio_button_unchecked';
   resilienceTitleValue = '';
   /** Distinct peers holding shards (ResilienceView.distribution.distinctPeers).
    *  Surfaced as a subtle count beside the resilience glyph; the template hides
@@ -295,61 +313,68 @@ export class EprRelationshipCardComponent implements OnChanges, OnDestroy {
   private reset(): void {
     const rel = this.relationship;
     this.label = typeLabel(rel.type);
-    this.title = rel.target;
+    this.title = null;
     this.route = null;
     this.href = `/epr/${encodeURIComponent(rel.target)}`; // route-literal-ok: pre-resolution universal /epr/{id} fallback href (resolver overwrites with the minted href on success), not a raw literal mint
     this.description = null;
     this.reach = null;
-    this.reachIconValue = '·';
+    this.reachIconValue = undefined;
     this.resilience = null;
-    this.resilienceIconValue = '○';
+    this.resilienceIconValue = 'radio_button_unchecked';
     this.resilienceTitleValue = '';
     this.distinctPeers = 0;
   }
 
   private resolveRelationship(): void {
     const target = this.relationship.target;
+    const replaced$ = merge(this.inputChange$, this.destroy$);
 
-    forkJoin({
-      // Head-first resolution via the ambient provider: title / description /
-      // reach come from the anonymous-safe EPR Head, so a reach-gated body
-      // (403/404) never blanks the card — it renders legibly from head alone.
-      head: from(this.resolution.resolveHead(target)).pipe(
-        catchError(() => of<EprHeadResolution>({ state: 'error' }))
-      ),
-      resilience: this.resilienceService
-        .getContentResilience(target)
-        .pipe(catchError(() => of(null))),
-    })
-      .pipe(takeUntil(this.inputChange$), takeUntil(this.destroy$))
-      .subscribe(({ head, resilience }) => {
-        // Only a fully `resolved` head lights the card face — unchanged from the
-        // prior `resolve()` semantics (degraded heads fall back to the target).
-        const preview = head.state === 'resolved' ? head.head : undefined;
-        if (preview) {
-          this.title = preview.title;
-          this.description = preview.description ?? null;
-          this.reach = preview.reach ?? null;
-          this.route = preview.route ?? null;
-          this.href = preview.href ?? `/epr/${encodeURIComponent(target)}`; // route-literal-ok: universal /epr/{id} fallback when the head carries no minted href, not a raw literal mint
-        } else {
-          this.title = target;
-          this.route = null;
-          this.href = `/epr/${encodeURIComponent(target)}`; // route-literal-ok: unresolved-target universal /epr/{id} fallback href (head not resolved), not a raw literal mint
-        }
+    // Head-first resolution via the ambient provider: title / description /
+    // reach come from the anonymous-safe EPR Head, so a reach-gated body
+    // (403/404) never blanks the card — it renders legibly from head alone.
+    // It is painted the moment it arrives; nothing here waits for resilience.
+    from(this.resolution.resolveHead(target))
+      .pipe(
+        catchError(() => of<EprHeadResolution>({ state: 'error' })),
+        takeUntil(replaced$)
+      )
+      .subscribe(head => this.showHead(head, target));
 
-        this.reachIconValue = reachIcon(this.reach);
+    this.resilienceService
+      .getContentResilience(target)
+      .pipe(
+        catchError(() => of(null)),
+        takeUntil(replaced$)
+      )
+      .subscribe(resilience => this.showResilience(resilience));
+  }
 
-        // Resilience is a strictly-optional enrichment: only a well-formed
-        // payload lights the steward badge; anything else leaves it hidden.
-        if (isRenderableResilience(resilience)) {
-          this.resilience = resilience;
-          this.resilienceIconValue = resilienceIcon(resilience.stewardship.stewardCount);
-          this.resilienceTitleValue = resilienceTitle(resilience);
-          this.distinctPeers = resilience.distribution.distinctPeers ?? 0;
-        }
+  private showHead(head: EprHeadResolution, target: string): void {
+    // Only a fully `resolved` head lights the card face. Without one the link
+    // from reset() stands, so the reader can still follow it.
+    const preview = head.state === 'resolved' ? head.head : undefined;
+    if (preview) {
+      this.title = preview.title;
+      this.description = preview.description ?? null;
+      this.reach = preview.reach ?? null;
+      this.route = preview.route ?? null;
+      this.href = preview.href ?? `/epr/${encodeURIComponent(target)}`; // route-literal-ok: universal /epr/{id} fallback when the head carries no minted href, not a raw literal mint
+      this.reachIconValue = reachIcon(this.reach);
+    } else {
+      this.title = untitledWords(head.state);
+    }
+    this.cdr.markForCheck();
+  }
 
-        this.cdr.markForCheck();
-      });
+  private showResilience(resilience: unknown): void {
+    // Resilience is a strictly-optional enrichment: only a well-formed
+    // payload lights the steward badge; anything else leaves it hidden.
+    if (!isRenderableResilience(resilience)) return;
+
+    this.resilience = resilience;
+    this.resilienceIconValue = resilienceIcon(resilience.stewardship.stewardCount);
+    this.resilienceTitleValue = resilienceTitle(resilience);
+    this.distinctPeers = resilience.distribution.distinctPeers ?? 0;
+    this.cdr.markForCheck();
   }
 }

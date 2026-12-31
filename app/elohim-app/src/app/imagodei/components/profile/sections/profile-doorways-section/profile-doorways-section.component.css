@@ -286,7 +286,7 @@
 
 .btn-primary {
   background: var(--primary-500, #3b82f6);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .btn-primary:not(:disabled):hover {

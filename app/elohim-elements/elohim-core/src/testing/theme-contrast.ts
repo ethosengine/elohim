@@ -6,9 +6,10 @@
  * Cells (theme-authority spec 2026-06-05 §4.1):
  *  - system-light / system-dark : blank-slate render inside a color-scheme
  *    wrapper; system-color defaults must pair correctly per scheme.
- *  - tokens-light / tokens-dark : the REAL tokens.scss + _chrome-binding.scss
- *    are injected (served by the wtr theme-fixture plugin — never copies) and
- *    documentElement[data-theme] is set, reproducing the production cascade.
+ *  - tokens-light / tokens-dark : the REAL graphos token artifact, everything
+ *    its index.css names, is injected (served by the wtr theme-fixture plugin —
+ *    never copies) and documentElement[data-theme] is set, reproducing the
+ *    production cascade.
  *
  * Assertions:
  *  - assertThemeContrast  : computed-style WCAG 1.4.3/1.4.11 walk (load-bearing)
@@ -46,19 +47,14 @@ export interface ContrastFinding {
   required: number;
 }
 
-const TOKEN_URLS = ['/__elohim__/tokens.css', '/__elohim__/chrome-binding.css'];
+const TOKENS_URL = '/__elohim__/tokens.css';
 let tokenCssCache: string | null = null;
 
 async function loadTokenCss(): Promise<string> {
   if (tokenCssCache === null) {
-    const parts = await Promise.all(
-      TOKEN_URLS.map(async u => {
-        const r = await fetch(u);
-        if (!r.ok) throw new Error(`theme-contrast: failed to fetch ${u}: ${r.status}`);
-        return r.text();
-      })
-    );
-    tokenCssCache = parts.join('\n');
+    const r = await fetch(TOKENS_URL);
+    if (!r.ok) throw new Error(`theme-contrast: failed to fetch ${TOKENS_URL}: ${r.status}`);
+    tokenCssCache = await r.text();
   }
   return tokenCssCache;
 }
@@ -109,8 +105,8 @@ export async function themeFixture<T extends Element>(
   // Opaque page context (axe + the bg walk both need an opaque base).
   // Tokens cells use the page-level pair the consuming app provides; system
   // cells use the honest UA pair under the requested scheme.
-  const pageBg = tokens ? 'var(--lamad-bg-primary)' : 'Canvas';
-  const pageFg = tokens ? 'var(--lamad-text-primary)' : 'CanvasText';
+  const pageBg = tokens ? 'var(--el-ground)' : 'Canvas';
+  const pageFg = tokens ? 'var(--el-text)' : 'CanvasText';
   const wrapper = await fixture<HTMLDivElement>(html`
     <div style="color-scheme: ${scheme}; background: ${pageBg}; color: ${pageFg}; padding: 8px;">
       ${template}

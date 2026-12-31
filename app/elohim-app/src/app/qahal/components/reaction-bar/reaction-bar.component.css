@@ -100,7 +100,7 @@
 
 .reaction-btn.active .reaction-count {
   background: var(--primary, #6c5ce7);
-  color: white;
+  color: var(--el-on-action);
 }
 
 /* Mediated Indicator */
@@ -314,7 +314,7 @@
 
 .alternative-btn:hover {
   background: var(--success, #1e8449);
-  color: white;
+  color: var(--el-on-action);
 }
 
 .alt-icon {
@@ -341,7 +341,7 @@
 
 .btn-reconsider {
   background: var(--success, #1e8449);
-  color: white;
+  color: var(--el-on-action);
   border: none;
 }
 

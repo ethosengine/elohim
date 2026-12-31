@@ -85,19 +85,17 @@ export class ElohimContextMenu extends LitElement {
     }
 
     /* OPT-IN anchored fold-down (same convention as elohim-hypercard-panel):
-       absent align keeps the static position existing consumers rely on. */
+     absent align keeps the static position existing consumers rely on. */
     :host([open][align]) {
       inset-block-start: calc(100% + 0.25rem);
     }
 
     :host([open][align='start']) {
-      inset-inline-start: 0;
-      inset-inline-end: auto;
+      inset-inline: 0 auto;
     }
 
     :host([open][align='end']) {
-      inset-inline-end: 0;
-      inset-inline-start: auto;
+      inset-inline: auto 0;
     }
 
     :host([hidden]) {
@@ -153,8 +151,9 @@ export class ElohimContextMenu extends LitElement {
       min-block-size: 44px;
       display: flex;
       align-items: center;
+
       /* Unbreakable tokens (content addresses) must wrap inside the
-         viewport-capped inline size, not push the box off-screen. */
+       viewport-capped inline size, not push the box off-screen. */
       overflow-wrap: anywhere;
     }
 

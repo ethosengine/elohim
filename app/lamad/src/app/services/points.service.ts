@@ -51,6 +51,7 @@ export class PointsService {
   private readonly balanceSubject = new BehaviorSubject<LearnerPointBalance | null>(null);
   private readonly historySubject = new BehaviorSubject<LamadPointEvent[]>([]);
   private readonly loadingSubject = new BehaviorSubject<boolean>(false);
+  private readonly unavailableSubject = new BehaviorSubject<boolean>(false);
 
   /** Current point balance */
   readonly balance$ = this.balanceSubject.asObservable();
@@ -60,6 +61,12 @@ export class PointsService {
 
   /** Loading state */
   readonly loading$ = this.loadingSubject.asObservable();
+
+  /**
+   * True once points could not be read. Until then a null balance means "not
+   * loaded"; after it, "we cannot say", which is not the same as zero points.
+   */
+  readonly unavailable$ = this.unavailableSubject.asObservable();
 
   /** Total points as observable */
   readonly totalPoints$ = this.balance$.pipe(map(balance => balance?.total_points ?? 0));
@@ -91,9 +98,11 @@ export class PointsService {
       .pipe(
         tap(output => {
           this.balanceSubject.next(output?.balance ?? null);
+          this.unavailableSubject.next(false);
           this.loadingSubject.next(false);
         }),
         catchError(_err => {
+          this.unavailableSubject.next(true);
           this.loadingSubject.next(false);
           return of(null);
         })
@@ -213,6 +222,7 @@ export class PointsService {
         this.historySubject.next(history);
       }),
       catchError(_err => {
+        this.unavailableSubject.next(true);
         return of([]);
       })
     );

@@ -37,7 +37,7 @@ import { Injectable, inject } from '@angular/core';
 
 import { catchError, map, tap, timeout } from 'rxjs/operators';
 
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, defer, forkJoin, of, throwError } from 'rxjs';
 
 import {
   HumanRelationshipView,
@@ -50,6 +50,7 @@ import {
 import { EventQuery } from '@app/elohim/models/economic-event.model';
 import { handleGateError } from '@app/elohim/services/gate-error.handler';
 import { GateService } from '@app/elohim/services/gate.service';
+import { CORE_MASTERY_LEVELS } from '@app/generated/schema-enums';
 import {
   HumanRelationshipQuery,
   CreateHumanRelationshipInput,
@@ -77,6 +78,9 @@ import {
   type CreateMasteryInput,
   type CreateEventInput,
 } from '../interfaces';
+import { type ReadAllOptions, readList, readWholeList } from '../utils/list-answer';
+import { requirePersonId } from '../utils/person-id';
+import { RequestFailure, failureStatus, isSettledAnswer } from '../utils/request-failure';
 import { resolveDoorwayUrl } from '../utils/runtime-doorway';
 
 import { LoggerService } from './logger.service';
@@ -116,6 +120,21 @@ export interface MasteryQuery {
   needsRefresh?: boolean;
   limit?: number;
   offset?: number;
+}
+
+/** How one list is read, and which of its rows the caller asked for. */
+interface ListOptions<T> extends ReadAllOptions {
+  limit?: number;
+  /**
+   * The rows the caller asked for. The node ignores a query parameter it does not
+   * know and answers with every row, so a list about one thing is checked here too.
+   */
+  keep?: (row: T) => boolean;
+  /**
+   * `keep` asks for something the node cannot. The whole list is read before
+   * `limit` and `offset` cut it, or rows beyond the first page would be missed.
+   */
+  narrowedHere?: boolean;
 }
 
 @Injectable({
@@ -163,7 +182,7 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
       );
   }
 
-  /** List content items with optional filters. */
+  /** List content items with optional filters. Without a `limit` it reads every page. */
   getContents(filters?: ContentFilters): Observable<ContentWithTagsView[]> {
     let params = new HttpParams().set('hAppId', this.hAppId);
 
@@ -171,13 +190,11 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
     if (filters?.tags?.length) params = params.set('tags', filters.tags.join(','));
     if (filters?.reach) params = params.set('reach', filters.reach);
     if (filters?.search) params = params.set('search', filters.search);
-    if (filters?.limit) params = params.set('limit', filters.limit.toString());
-    if (filters?.offset) params = params.set('offset', filters.offset.toString());
 
-    return this.http.get<ContentWithTagsView[]>(`${this.baseUrl}/db/content`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getContents', error))
-    );
+    return this.list<ContentWithTagsView>('getContents', '/db/content', params, {
+      ...filters,
+      filteredAfterPaging: true,
+    });
   }
 
   /** Create a new content node. Returns the created item with tags. */
@@ -198,33 +215,19 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
       );
   }
 
-  /** Get relationships for a content node, with joined content. */
+  /**
+   * The relationships that lead out of a content node. The node does not join the
+   * content they point at, so `source` and `target` are null: read it by `targetId`.
+   */
   getRelatedContent(id: string): Observable<RelationshipWithContentView[]> {
-    const params = new HttpParams()
-      .set('hAppId', this.hAppId)
-      .set('sourceId', id)
-      .set('includeContent', 'true');
-
-    return this.http
-      .get<RelationshipWithContentView[]>(`${this.baseUrl}/db/relationships`, { params })
-      .pipe(
-        timeout(this.defaultTimeoutMs),
-        catchError(error => this.handleError('getRelatedContent', error))
-      );
+    return this.getRelationships({ sourceId: id }).pipe(
+      map(edges => edges.map(edge => ({ source: null, target: null, ...edge })))
+    );
   }
 
   /** Get mastery state for a human on specific content. */
   getMastery(humanId: string, contentId: string): Observable<ContentMasteryView | null> {
-    const params = new HttpParams()
-      .set('hAppId', this.hAppId)
-      .set('humanId', humanId)
-      .set('contentId', contentId);
-
-    return this.http.get<ContentMasteryView[]>(`${this.baseUrl}/db/mastery`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      map(results => results[0] ?? null),
-      catchError(error => this.handleError('getMastery', error))
-    );
+    return this.getMasteryRecords({ humanId, contentId }).pipe(map(results => results[0] ?? null));
   }
 
   /** Get stewardship data for a content piece. */
@@ -247,37 +250,42 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   // ==========================================================================
 
   /**
-   * List content relationships with optional filters.
-   * Query params use camelCase.
+   * List content relationships with optional filters. Without a `limit` it reads every page.
+   *
+   * The node knows one content id and a direction, not `sourceId` and `targetId`,
+   * so they are asked for that way. An answer never holds an edge of another item.
+   * An item this person may not see fails as not permitted.
    */
-  getRelationships(query?: RelationshipFilters): Observable<RelationshipView[]> {
+  getRelationships(query: RelationshipFilters = {}): Observable<RelationshipView[]> {
+    const { sourceId, targetId, bidirectionalOnly } = query;
     let params = new HttpParams().set('hAppId', this.hAppId);
 
-    if (query?.sourceId) params = params.set('sourceId', query.sourceId);
-    if (query?.targetId) params = params.set('targetId', query.targetId);
-    if (query?.relationshipType) params = params.set('relationshipType', query.relationshipType);
-    if (query?.minConfidence) params = params.set('minConfidence', query.minConfidence.toString());
-    if (query?.inferenceSource) params = params.set('inferenceSource', query.inferenceSource);
-    if (query?.bidirectionalOnly) params = params.set('bidirectionalOnly', 'true');
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
+    if (sourceId !== undefined) {
+      params = params.set('contentId', sourceId).set('direction', 'outgoing');
+    } else if (targetId !== undefined) {
+      params = params.set('contentId', targetId).set('direction', 'incoming');
+    }
+    if (query.relationshipType) params = params.set('relationshipType', query.relationshipType);
+    if (query.minConfidence) params = params.set('minConfidence', query.minConfidence.toString());
+    if (query.inferenceSource) params = params.set('inferenceSource', query.inferenceSource);
 
-    return this.http.get<RelationshipView[]>(`${this.baseUrl}/db/relationships`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getRelationships', error))
-    );
+    return this.list<RelationshipView>('getRelationships', '/db/relationships', params, {
+      limit: query.limit,
+      offset: query.offset,
+      filteredAfterPaging: true,
+      keep: edge =>
+        (sourceId === undefined || edge.sourceId === sourceId) &&
+        (targetId === undefined || edge.targetId === targetId) &&
+        (!bidirectionalOnly || edge.isBidirectional),
+      narrowedHere: !!bidirectionalOnly || (sourceId !== undefined && targetId !== undefined),
+    });
   }
 
   /**
-   * Get relationships for a specific content node.
+   * The relationships that lead out of a content node.
    */
   getRelationshipsForContent(contentId: string): Observable<RelationshipView[]> {
-    return this.getRelationships({ sourceId: contentId }).pipe(
-      map(outgoing => {
-        // Also get incoming relationships in parallel (could optimize with separate endpoint)
-        return outgoing;
-      })
-    );
+    return this.getRelationships({ sourceId: contentId });
   }
 
   /**
@@ -319,28 +327,43 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   // ==========================================================================
 
   /**
-   * List human relationships with optional filters.
+   * List human relationships with optional filters. Without a `limit` it reads every page.
+   *
+   * The node can only ask "is this person on either side", so `partyAId` and
+   * `partyBId` are settled here. An answer that does not name both people fails.
    */
-  getHumanRelationships(query?: HumanRelationshipQuery): Observable<HumanRelationshipView[]> {
+  getHumanRelationships(query: HumanRelationshipQuery = {}): Observable<HumanRelationshipView[]> {
+    const { partyId, partyAId, partyBId } = query;
+    const bySide = partyAId !== undefined || partyBId !== undefined;
     let params = new HttpParams().set('hAppId', 'imagodei');
 
-    if (query?.partyId) params = params.set('partyId', query.partyId);
-    if (query?.partyAId) params = params.set('partyAId', query.partyAId);
-    if (query?.partyBId) params = params.set('partyBId', query.partyBId);
-    if (query?.relationshipType) params = params.set('relationshipType', query.relationshipType);
-    if (query?.minIntimacyLevel) params = params.set('minIntimacyLevel', query.minIntimacyLevel);
-    if (query?.fullyConsentedOnly) params = params.set('fullyConsentedOnly', 'true');
-    if (query?.custodyEnabledOnly) params = params.set('custodyEnabledOnly', 'true');
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
+    const person = partyId ?? partyAId ?? partyBId;
+    if (person !== undefined) params = params.set('partyId', person);
+    if (query.relationshipType) params = params.set('relationshipType', query.relationshipType);
+    if (query.minIntimacyLevel) params = params.set('minIntimacyLevel', query.minIntimacyLevel);
+    if (query.fullyConsentedOnly) params = params.set('mutualConsentOnly', 'true');
+    if (query.custodyEnabledOnly) params = params.set('custodyEnabledOnly', 'true');
 
-    return this.http
-      .get<HumanRelationshipViewBase[]>(`${this.baseUrl}/db/human-relationships`, { params })
-      .pipe(
-        timeout(this.defaultTimeoutMs),
-        map(views => withFullyConsentedFlags(views)),
-        catchError(error => this.handleError('getHumanRelationships', error))
+    const keep = (row: HumanRelationshipViewBase): boolean => {
+      if (typeof row.partyAId !== 'string' || typeof row.partyBId !== 'string') {
+        throw new Error('The answer does not name the two people in a relationship.');
+      }
+      return (
+        (partyAId === undefined || row.partyAId === partyAId) &&
+        (partyBId === undefined || row.partyBId === partyBId)
       );
+    };
+
+    return this.list<HumanRelationshipViewBase>(
+      'getHumanRelationships',
+      '/db/human-relationships',
+      params,
+      {
+        limit: query.limit,
+        offset: query.offset,
+        ...(bySide && { keep, narrowedHere: true }),
+      }
+    ).pipe(map(views => withFullyConsentedFlags(views)));
   }
 
   /**
@@ -378,7 +401,7 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   // ==========================================================================
 
   /**
-   * List contributor presences with optional filters.
+   * List contributor presences with optional filters. Without a `limit` it reads every page.
    */
   getContributorPresences(query?: PresenceQuery): Observable<ContributorPresenceView[]> {
     let params = new HttpParams().set('hAppId', this.hAppId);
@@ -388,16 +411,13 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
     if (query?.claimedAgentId) params = params.set('claimedAgentId', query.claimedAgentId);
     if (query?.minRecognitionScore)
       params = params.set('minRecognitionScore', query.minRecognitionScore.toString());
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
 
-    return this.http
-      .get<ContributorPresenceViewBase[]>(`${this.baseUrl}/db/presences`, { params })
-      .pipe(
-        timeout(this.defaultTimeoutMs),
-        map(views => withEstablishingContentIdsArray(views)),
-        catchError(error => this.handleError('getContributorPresences', error))
-      );
+    return this.list<ContributorPresenceViewBase>(
+      'getContributorPresences',
+      '/db/presences',
+      params,
+      query
+    ).pipe(map(views => withEstablishingContentIdsArray(views)));
   }
 
   /**
@@ -431,9 +451,9 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
    */
   getPresenceForContent(contentId: string): Observable<ContributorPresenceView[]> {
     const params = new HttpParams().set('establishingContent', contentId);
-    return this.http.get<ContributorPresenceViewBase[]>('/api/v1/presence', { params }).pipe(
+    return this.http.get<unknown>('/api/v1/presence', { params }).pipe(
       timeout(this.defaultTimeoutMs),
-      map(views => withEstablishingContentIdsArray(views)),
+      map(answer => withEstablishingContentIdsArray(readList<ContributorPresenceViewBase>(answer))),
       catchError(error => this.handleError('getPresenceForContent', error))
     );
   }
@@ -461,28 +481,67 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   // ==========================================================================
 
   /**
-   * List economic events with optional filters.
+   * List economic events with optional filters, newest first. Without a `limit` it
+   * reads every page. An `agentId` that names nobody fails with NotSignedInError and
+   * sends nothing. With no `agentRole` it answers what the person gave and received.
+   *
+   * `resourceTypes`, `processId` and the sort fields of EventQuery are not applied.
    */
-  getEconomicEvents(query?: EventQuery): Observable<EconomicEventView[]> {
-    let params = new HttpParams().set('hAppId', 'shefa');
+  getEconomicEvents(query: EventQuery = {}): Observable<EconomicEventView[]> {
+    const { agentId, agentRole, limit, offset = 0 } = query;
 
-    if (query?.agentId) {
-      params = params.set(query.agentRole === 'provider' ? 'provider' : 'receiver', query.agentId);
-    }
-    if (query?.actions?.length) params = params.set('action', query.actions.join(','));
-    if (query?.eventTypes?.length)
-      params = params.set('lamadEventType', query.eventTypes.join(','));
-    if (query?.contentId) params = params.set('contentId', query.contentId);
-    if (query?.pathId) params = params.set('pathId', query.pathId);
-    if (query?.from) params = params.set('from', query.from);
-    if (query?.to) params = params.set('to', query.to);
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
+    return this.asPerson(agentId, () => {
+      if (agentId === undefined) return this.eventsWhere({}, query);
+      if (agentRole === 'provider' || agentRole === 'receiver') {
+        return this.eventsWhere({ [agentRole]: agentId }, query);
+      }
 
-    return this.http.get<EconomicEventView[]>(`${this.baseUrl}/db/events`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getEconomicEvents', error))
-    );
+      // The node matches one side at a time, and a person can be on both sides of
+      // one event. Each side is read far enough to fill the page that was asked for.
+      const reach = { ...query, limit: limit ? offset + limit : undefined, offset: 0 };
+      return forkJoin([
+        this.eventsWhere({ provider: agentId }, reach),
+        this.eventsWhere({ receiver: agentId }, reach),
+      ]).pipe(
+        map(([given, received]) => {
+          const byId = new Map([...given, ...received].map(event => [event.id, event]));
+          return [...byId.values()]
+            .sort((a, b) => Date.parse(b.hasPointInTime) - Date.parse(a.hasPointInTime))
+            .slice(offset, limit ? offset + limit : undefined);
+        })
+      );
+    });
+  }
+
+  /** The events on one side of an exchange. The node matches one value for each filter. */
+  private eventsWhere(
+    side: { provider?: string; receiver?: string },
+    query: EventQuery
+  ): Observable<EconomicEventView[]> {
+    const { actions = [], eventTypes = [], states = [] } = query;
+    let params = new HttpParams({ fromObject: { hAppId: 'shefa', ...side } });
+
+    if (actions.length === 1) params = params.set('action', actions[0]);
+    if (eventTypes.length === 1) params = params.set('lamadEventType', eventTypes[0]);
+    if (states.length === 1) params = params.set('state', states[0]);
+    if (query.contentId) params = params.set('contentId', query.contentId);
+    if (query.pathId) params = params.set('pathId', query.pathId);
+    if (query.presenceId) params = params.set('contributorPresenceId', query.presenceId);
+    if (query.from) params = params.set('after', query.from);
+    if (query.to) params = params.set('before', query.to);
+
+    const among = (wanted: readonly string[], value: string | null) =>
+      wanted.length < 2 || (value !== null && wanted.includes(value));
+
+    return this.list<EconomicEventView>('getEconomicEvents', '/db/events', params, {
+      limit: query.limit,
+      offset: query.offset,
+      keep: event =>
+        among(actions, event.action) &&
+        among(eventTypes, event.lamadEventType) &&
+        among(states, event.state),
+      narrowedHere: [actions, eventTypes, states].some(wanted => wanted.length > 1),
+    });
   }
 
   /**
@@ -507,21 +566,25 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   // ==========================================================================
 
   /**
-   * List content mastery records with optional filters.
+   * List content mastery records with optional filters. Without a `limit` it reads every page.
+   * A `humanId` that names nobody fails with NotSignedInError and sends nothing.
+   * A `minLevel` outside the schema's levels fails too: the node would ignore it.
    */
   getMasteryRecords(query?: MasteryQuery): Observable<ContentMasteryView[]> {
     let params = new HttpParams().set('hAppId', this.hAppId);
 
     if (query?.humanId) params = params.set('humanId', query.humanId);
     if (query?.contentId) params = params.set('contentId', query.contentId);
-    if (query?.minLevel) params = params.set('minLevel', query.minLevel);
+    if (query?.minLevel) {
+      if (!(CORE_MASTERY_LEVELS as readonly string[]).includes(query.minLevel)) {
+        return throwError(() => new Error(`"${query.minLevel}" is not a mastery level.`));
+      }
+      params = params.set('minMasteryLevel', query.minLevel);
+    }
     if (query?.needsRefresh) params = params.set('needsRefresh', 'true');
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
 
-    return this.http.get<ContentMasteryView[]>(`${this.baseUrl}/db/mastery`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getMasteryRecords', error))
+    return this.asPerson(query?.humanId, () =>
+      this.list<ContentMasteryView>('getMasteryRecords', '/db/mastery', params, query)
     );
   }
 
@@ -529,9 +592,11 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
    * Get mastery for a specific human.
    */
   getMasteryForHuman(humanId: string): Observable<ContentMasteryView[]> {
-    return this.http.get<ContentMasteryView[]>(`${this.baseUrl}/db/mastery/human/${humanId}`).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getMasteryForHuman', error))
+    return this.asPerson(humanId, () =>
+      this.page<ContentMasteryView>(
+        'getMasteryForHuman',
+        `/db/mastery/human/${encodeURIComponent(humanId)}`
+      )
     );
   }
 
@@ -567,9 +632,11 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
       engagementType: input.engagementType ?? 'view',
     };
 
-    return this.http.post<ContentMasteryView>(`${this.baseUrl}/db/mastery`, body).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('upsertMastery', error))
+    return this.asPerson(input.humanId, () =>
+      this.http.post<ContentMasteryView>(`${this.baseUrl}/db/mastery`, body).pipe(
+        timeout(this.defaultTimeoutMs),
+        catchError(error => this.handleError('upsertMastery', error))
+      )
     );
   }
 
@@ -682,10 +749,12 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
       metadata: input.metadata ?? null,
     };
 
-    return this.http.post<EconomicEventView>(`${this.baseUrl}/db/events`, body).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('createEconomicEvent', error))
-    );
+    const create = () =>
+      this.http.post<EconomicEventView>(`${this.baseUrl}/db/events`, body).pipe(
+        timeout(this.defaultTimeoutMs),
+        catchError(error => this.handleError('createEconomicEvent', error))
+      );
+    return this.asPerson(input.provider, () => this.asPerson(input.receiver, create));
   }
 
   /**
@@ -709,9 +778,11 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
     metadata?: Record<string, unknown> | null;
     note?: string | null;
   }): Observable<EconomicEventView> {
-    return this.http.post<EconomicEventView>(`${this.baseUrl}/api/v1/lamad/events`, intent).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('emitLamadIntent', error))
+    return this.asPerson(intent.agentId, () =>
+      this.http.post<EconomicEventView>(`${this.baseUrl}/api/v1/lamad/events`, intent).pipe(
+        timeout(this.defaultTimeoutMs),
+        catchError(error => this.handleError('emitLamadIntent', error))
+      )
     );
   }
 
@@ -729,15 +800,13 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
     if (query?.stewardPresenceId) params = params.set('stewardPresenceId', query.stewardPresenceId);
     if (query?.governanceState) params = params.set('governanceState', query.governanceState);
     if (query?.activeOnly) params = params.set('activeOnly', 'true');
-    if (query?.limit) params = params.set('limit', query.limit.toString());
-    if (query?.offset) params = params.set('offset', query.offset.toString());
 
-    return this.http
-      .get<StewardshipAllocationView[]>(`${this.baseUrl}/db/allocations`, { params })
-      .pipe(
-        timeout(this.defaultTimeoutMs),
-        catchError(error => this.handleError('getStewardshipAllocations', error))
-      );
+    return this.list<StewardshipAllocationView>(
+      'getStewardshipAllocations',
+      '/db/allocations',
+      params,
+      query
+    );
   }
 
   /**
@@ -773,14 +842,10 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
    * Get all allocations for a steward.
    */
   getAllocationsForSteward(stewardPresenceId: string): Observable<StewardshipAllocationView[]> {
-    return this.http
-      .get<
-        StewardshipAllocationView[]
-      >(`${this.baseUrl}/db/allocations/steward/${stewardPresenceId}`)
-      .pipe(
-        timeout(this.defaultTimeoutMs),
-        catchError(error => this.handleError('getAllocationsForSteward', error))
-      );
+    return this.page<StewardshipAllocationView>(
+      'getAllocationsForSteward',
+      `/db/allocations/steward/${encodeURIComponent(stewardPresenceId)}`
+    );
   }
 
   /**
@@ -995,27 +1060,99 @@ export class StorageApiService implements IStorageApi, IStorageWriter {
   getComments(contentId: string): Observable<unknown[]> {
     const params = new HttpParams().set('contentId', contentId);
 
-    return this.http.get<unknown[]>(`${this.baseUrl}/api/v1/comments`, { params }).pipe(
-      timeout(this.defaultTimeoutMs),
-      catchError(error => this.handleError('getComments', error))
+    return this.page<unknown>('getComments', '/api/v1/comments', params);
+  }
+
+  // ==========================================================================
+  // Reading lists
+  // ==========================================================================
+
+  /** One page of a list, in either form the node writes it. */
+  private page<T>(operation: string, path: string, params?: HttpParams): Observable<T[]> {
+    return this.fetch(path, params).pipe(
+      map(answer => readList<T>(answer)),
+      catchError(error => this.handleError(operation, error))
     );
+  }
+
+  /**
+   * A list the caller either pages itself (it gave a `limit`: one page) or wants
+   * whole (it gave none: every page, however many there are).
+   */
+  private list<T>(
+    operation: string,
+    path: string,
+    params: HttpParams,
+    options: ListOptions<T> = {}
+  ): Observable<T[]> {
+    const { limit, offset = 0, filteredAfterPaging, keep, narrowedHere } = options;
+    const kept = (rows: T[]) => (keep ? rows.filter(keep) : rows);
+
+    let read: Observable<T[]>;
+    if (narrowedHere) {
+      read = this.whole<T>(path, params, { filteredAfterPaging }).pipe(
+        map(rows => kept(rows).slice(offset, limit ? offset + limit : undefined))
+      );
+    } else {
+      const from = offset ? params.set('offset', offset) : params;
+      read = limit
+        ? this.fetch(path, from.set('limit', limit)).pipe(map(answer => readList<T>(answer)))
+        : this.whole<T>(path, from, { offset, filteredAfterPaging });
+      read = read.pipe(map(kept));
+    }
+    return read.pipe(catchError(error => this.handleError(operation, error)));
+  }
+
+  private whole<T>(path: string, params: HttpParams, options: ReadAllOptions): Observable<T[]> {
+    return readWholeList<T>(
+      next =>
+        this.fetch(
+          path,
+          next ? params.set('limit', next.limit).set('offset', next.offset) : params
+        ),
+      options
+    );
+  }
+
+  private fetch(path: string, params?: HttpParams): Observable<unknown> {
+    return this.http
+      .get<unknown>(`${this.baseUrl}${path}`, { params })
+      .pipe(timeout(this.defaultTimeoutMs));
+  }
+
+  /**
+   * Make a call that names a person. A placeholder or a visitor's session id is
+   * refused here, before anything is sent. No id at all means the call is not
+   * about one person, and it goes ahead.
+   */
+  private asPerson<T>(id: string | null | undefined, call: () => Observable<T>): Observable<T> {
+    return defer(() => {
+      if (id !== undefined && id !== null) requirePersonId(id);
+      return call();
+    });
   }
 
   // ==========================================================================
   // Error Handling
   // ==========================================================================
 
+  /**
+   * Hand the failure to the caller with its status. A settled answer (not found,
+   * not permitted) is the node working as it should, so it is not an error in the log.
+   */
   private handleError(operation: string, error: unknown): Observable<never> {
-    const message = error instanceof Error ? error.message : String(error);
-    const status = (error as Record<string, unknown>)['status'];
-    const url = (error as Record<string, unknown>)['url'];
+    const { message, url } = (error ?? {}) as { message?: string; url?: string };
+    const status = failureStatus(error);
+    const context = { operation, status, url };
 
-    this.logger.error(`${operation} failed`, error instanceof Error ? error : undefined, {
-      operation,
-      status: status as number,
-      url: url as string,
-    });
+    if (isSettledAnswer(error)) {
+      this.logger.debug(`${operation} was answered ${status}`, context);
+    } else {
+      this.logger.error(`${operation} failed`, error instanceof Error ? error : undefined, context);
+    }
 
-    return throwError(() => new Error(`${operation} failed: ${message}`));
+    return throwError(
+      () => new RequestFailure(`${operation} failed: ${message ?? String(error)}`, status, error)
+    );
   }
 }

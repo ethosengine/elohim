@@ -24,6 +24,8 @@ import { type ResearchConsentScope } from '@app/lamad/models/knowledge-map.model
 
 import { getDisplayConfigByFramework } from '../instruments/instrument-registry';
 
+import { isIconName, type IconName } from 'elohim-core/icons';
+
 // @coverage: 100.0% (2026-02-24)
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -569,15 +571,23 @@ export function getFrameworkDisplayName(framework: DiscoveryFramework): string {
  * Get category icon.
  */
 export function getCategoryIcon(category: DiscoveryCategory): string {
-  const icons: Record<DiscoveryCategory, string> = {
-    personality: '🎭',
-    strengths: '💪',
-    values: '💎',
-    learning: '📚',
-    emotional: '💝',
-    relational: '🤝',
-    vocational: '💼',
-    spiritual: '✨',
+  const icons: Record<DiscoveryCategory, IconName> = {
+    personality: 'theater_comedy',
+    strengths: 'exercise',
+    values: 'diamond',
+    learning: 'learning',
+    emotional: 'care',
+    relational: 'group',
+    vocational: 'work',
+    spiritual: 'candle',
   };
-  return icons[category] || '🔍';
+  return icons[category] || 'psychology';
+}
+
+/**
+ * The icon for one dimension of a result. An authored instrument may carry an emoji of its own or
+ * a name the icon face lacks; those get a plain mark, never the raw text.
+ */
+export function subscaleIcon(authored: string | undefined): IconName {
+  return isIconName(authored) ? authored : 'circle';
 }

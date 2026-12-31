@@ -27,7 +27,9 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
                 class="timeline-marker"
                 [style.background-color]="getAccentColor(levelUp.toLevel)"
               >
-                <span class="material-icons">{{ getIcon(levelUp.toLevel) }}</span>
+                <span class="material-icons" aria-hidden="true">
+                  {{ getIcon(levelUp.toLevel) }}
+                </span>
               </div>
               <div class="timeline-content">
                 <div class="timeline-header">
@@ -38,7 +40,9 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
                   <span class="from-level" [style.color]="getAccentColor(levelUp.fromLevel)">
                     {{ levelUp.fromLevel }}
                   </span>
-                  <span class="material-icons change-arrow">{{ getChangeIcon() }}</span>
+                  <span class="material-icons change-arrow" aria-hidden="true">
+                    {{ getChangeIcon() }}
+                  </span>
                   <span class="to-level" [style.color]="getAccentColor(levelUp.toLevel)">
                     {{ levelUp.toLevel }}
                   </span>
@@ -58,8 +62,8 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
     `
       .level-up-timeline {
         padding: 1.5rem;
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #e5e7eb);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 0.5rem;
       }
 
@@ -67,7 +71,7 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
         font-size: 1.125rem;
         font-weight: 600;
         margin: 0 0 1.5rem 0;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .timeline-list {
@@ -80,7 +84,7 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
         display: flex;
         gap: 1rem;
         padding-bottom: 1rem;
-        border-bottom: 1px solid var(--border-color, #e5e7eb);
+        border-bottom: 1px solid var(--el-border);
       }
 
       .timeline-item:last-child {
@@ -96,7 +100,7 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
+        color: var(--el-on-action);
       }
 
       .timeline-marker .material-icons {
@@ -119,7 +123,7 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
       .content-id {
         font-size: 0.875rem;
         font-weight: 500;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -127,7 +131,7 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
 
       .timeline-date {
         font-size: 0.75rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
         flex-shrink: 0;
       }
 
@@ -146,15 +150,15 @@ import type { MasteryLevel } from '@elohim/service/angular/models/agent.model';
 
       .change-arrow {
         font-size: 1rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .empty-timeline {
         padding: 2rem 1rem;
         text-align: center;
-        background: var(--bg-secondary, #f9fafb);
+        background: var(--el-surface-2);
         border-radius: 0.375rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .empty-timeline p {

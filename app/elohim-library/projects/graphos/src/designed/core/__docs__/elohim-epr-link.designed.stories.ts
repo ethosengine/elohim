@@ -1,9 +1,7 @@
 /**
  * Library B designed story — elohim-epr-link
  *
- * Binds the Elohim brand tokens to `<elohim-epr-link>` via story-decorator
- * overrides. The primitive itself is NEVER modified — binding happens above via
- * `--elohim-link-*` CSS custom properties mapped to `--el-*` brand tokens.
+ * `<elohim-epr-link>` in the Elohim brand. The primitive itself is never modified.
  *
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — `EprLinkResolution` from `elohim-core` drives load level states.
@@ -11,11 +9,8 @@
  *   2. Manifest vocabulary — pillar names (lamad, shefa, qahal, imagodei) are
  *      the resolution `pillar` field values. Reach follows the manifest's
  *      defined reach vocabulary ('minimal', 'simple', 'standard', 'detail').
- *   3. Brand tokens — `--el-*` palette from design spec §14 declared inline.
- *
- * Binding canvas:
- *   --elohim-link-border    → --el-stone at 25% (light) / --el-starlight at 20% (dark)
- *   --elohim-link-hover-bg  → --el-amber at 8% (light) / --el-amber at 12% (dark)
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * The `<elohim-skeleton>` inside L1 and the `<elohim-mention-base>` inside L4
  * inherit the skeleton/mention brand tokens from the decorator container.
@@ -33,66 +28,6 @@ import { ref } from 'lit/directives/ref.js';
 
 import 'elohim-core/register';
 import type { EprLinkResolution } from 'elohim-core';
-
-// ---------------------------------------------------------------------------
-// Brand token declaration
-// ---------------------------------------------------------------------------
-
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-night-alt:   #1A1A2E;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
-/** Light mode — warm Linen chip, amber hover */
-const LINK_TOKENS_LIGHT = `
-  --elohim-link-border:   color-mix(in oklch, var(--el-stone) 25%, transparent);
-  --elohim-link-hover-bg: color-mix(in oklch, var(--el-amber) 8%, transparent);
-  --elohim-skeleton-bg:      color-mix(in oklch, var(--el-stone) 12%, var(--el-cream));
-  --elohim-skeleton-shimmer: color-mix(in oklch, var(--el-amber) 30%, transparent);
-  --elohim-skeleton-radius:  4px;
-  --elohim-mention-bg:           color-mix(in oklch, var(--el-stone) 8%, var(--el-cream));
-  --elohim-mention-fg:           var(--el-stone);
-  --elohim-mention-border:       color-mix(in oklch, var(--el-stone) 25%, transparent);
-  --elohim-mention-fallback-dot: var(--el-amber);
-  --elohim-mention-radius:       999px;
-`;
-
-/** Dark mode — constellation Indigo Night chip, amber hover */
-const LINK_TOKENS_DARK = `
-  --elohim-link-border:   color-mix(in oklch, var(--el-starlight) 20%, transparent);
-  --elohim-link-hover-bg: color-mix(in oklch, var(--el-amber) 12%, transparent);
-  --elohim-skeleton-bg:      color-mix(in oklch, var(--el-starlight) 10%, var(--el-night));
-  --elohim-skeleton-shimmer: color-mix(in oklch, var(--el-amber) 20%, transparent);
-  --elohim-skeleton-radius:  4px;
-  --elohim-mention-bg:           color-mix(in oklch, var(--el-starlight) 8%, var(--el-night-alt));
-  --elohim-mention-fg:           var(--el-starlight);
-  --elohim-mention-border:       color-mix(in oklch, var(--el-starlight) 20%, transparent);
-  --elohim-mention-fallback-dot: var(--el-amber);
-  --elohim-mention-radius:       999px;
-`;
 
 // ---------------------------------------------------------------------------
 // Test seam helpers (same pattern as Library A)
@@ -122,11 +57,10 @@ function withResolution(
 function lightDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="light"
       style="
-        ${EL_TOKENS}
-        ${LINK_TOKENS_LIGHT}
         font-family: var(--el-font-ui);
-        background: var(--el-cream);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
       "
     >
@@ -138,11 +72,10 @@ function lightDecorator(story: () => unknown) {
 function darkDecorator(story: () => unknown) {
   return html`
     <div
+      data-theme="dark"
       style="
-        ${EL_TOKENS}
-        ${LINK_TOKENS_DARK}
         font-family: var(--el-font-ui);
-        background: var(--el-night);
+        background: var(--el-ground);
         padding: var(--el-space-lg);
       "
     >
@@ -207,7 +140,7 @@ export const L1Skeleton: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -238,7 +171,7 @@ export const L2Resolved: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -272,7 +205,7 @@ export const L3Full: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -313,7 +246,7 @@ export const L4Unreachable: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -353,7 +286,7 @@ export const L4NoPreview: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >
@@ -390,7 +323,7 @@ export const LamadLessonConcept: Story = {
       style="
         max-inline-size: 640px;
         padding: var(--el-space-lg);
-        background: var(--el-cream);
+        background: var(--el-ground);
         border-radius: var(--el-radius-md);
         box-shadow: var(--el-shadow-soft);
       "
@@ -409,7 +342,7 @@ export const LamadLessonConcept: Story = {
           font-family: var(--el-font-body);
           font-size: 1rem;
           line-height: 1.75;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0 var(--el-space-sm);
         "
       >
@@ -432,7 +365,7 @@ export const LamadLessonConcept: Story = {
           font-family: var(--el-font-body);
           font-size: 1rem;
           line-height: 1.75;
-          color: var(--el-stone);
+          color: var(--el-text);
           margin-block: 0;
         "
       >
@@ -487,9 +420,9 @@ export const OfflineDarkFallback: Story = {
       style="
         max-inline-size: 640px;
         padding: var(--el-space-lg);
-        background: var(--el-night-alt);
+        background: var(--el-surface);
         border-radius: var(--el-radius-md);
-        border: 1px solid color-mix(in oklch, var(--el-starlight) 10%, transparent);
+        border: 1px solid var(--el-border);
       "
     >
       <h2
@@ -506,7 +439,7 @@ export const OfflineDarkFallback: Story = {
           font-family: var(--el-font-body);
           font-size: 1rem;
           line-height: 1.75;
-          color: var(--el-starlight);
+          color: var(--el-text);
           margin-block: 0;
         "
       >
@@ -547,11 +480,10 @@ export const ProgressiveStates: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${LINK_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
           display: flex;
           flex-direction: column;
@@ -565,19 +497,19 @@ export const ProgressiveStates: Story = {
   ],
   render: () => html`
     <div>
-      <p style="font-size: 0.75rem; color: var(--el-stone); margin-block: 0 4px; font-family: var(--el-font-ui); text-transform: uppercase; letter-spacing: 0.04em;">L1 — skeleton</p>
+      <p style="font-size: 0.75rem; color: var(--el-text); margin-block: 0 4px; font-family: var(--el-font-ui);">L1 — skeleton</p>
       <elohim-epr-link epr="epr:lamad-concept-fair-exchange"></elohim-epr-link>
     </div>
     <div>
-      <p style="font-size: 0.75rem; color: var(--el-stone); margin-block: 0 4px; font-family: var(--el-font-ui); text-transform: uppercase; letter-spacing: 0.04em;">L2 — EPR id</p>
+      <p style="font-size: 0.75rem; color: var(--el-text); margin-block: 0 4px; font-family: var(--el-font-ui);">L2 — EPR id</p>
       <elohim-epr-link epr="epr:lamad-concept-fair-exchange" ${ref(withResolution(2, {}))}></elohim-epr-link>
     </div>
     <div>
-      <p style="font-size: 0.75rem; color: var(--el-stone); margin-block: 0 4px; font-family: var(--el-font-ui); text-transform: uppercase; letter-spacing: 0.04em;">L3 — title resolved</p>
+      <p style="font-size: 0.75rem; color: var(--el-text); margin-block: 0 4px; font-family: var(--el-font-ui);">L3 — title resolved</p>
       <elohim-epr-link epr="epr:lamad-concept-fair-exchange" ${ref(withResolution(3, { title: 'fair-exchange', pillar: 'lamad', reach: 'standard' }))}></elohim-epr-link>
     </div>
     <div>
-      <p style="font-size: 0.75rem; color: var(--el-stone); margin-block: 0 4px; font-family: var(--el-font-ui); text-transform: uppercase; letter-spacing: 0.04em;">L4 — unreachable</p>
+      <p style="font-size: 0.75rem; color: var(--el-text); margin-block: 0 4px; font-family: var(--el-font-ui);">L4 — unreachable</p>
       <elohim-epr-link epr="epr:lamad-concept-fair-exchange" ${ref(withResolution(4, { unreachable: true, preview: { title: 'fair-exchange' } }))}></elohim-epr-link>
     </div>
   `,
@@ -603,7 +535,7 @@ export const Light: Story = {
   name: 'Light',
   decorators: [lightDecorator],
   render: () => html`
-    <p style="font-family: var(--el-font-body); font-size: 1rem; line-height: 2; color: var(--el-stone); max-inline-size: 560px;">
+    <p style="font-family: var(--el-font-body); font-size: 1rem; line-height: 2; color: var(--el-text); max-inline-size: 560px;">
       The lamad pathway begins with
       <elohim-epr-link
         epr="epr:lamad-concept-fair-exchange"
@@ -625,7 +557,7 @@ export const Dark: Story = {
   name: 'Dark',
   decorators: [darkDecorator],
   render: () => html`
-    <p style="font-family: var(--el-font-body); font-size: 1rem; line-height: 2; color: var(--el-starlight); max-inline-size: 560px;">
+    <p style="font-family: var(--el-font-body); font-size: 1rem; line-height: 2; color: var(--el-text); max-inline-size: 560px;">
       The lamad pathway begins with
       <elohim-epr-link
         epr="epr:lamad-concept-fair-exchange"
@@ -654,11 +586,10 @@ export const Hebrew: Story = {
       <div
         dir="rtl"
         lang="he"
+        data-theme="light"
         style="
-          ${EL_TOKENS}
-          ${LINK_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           padding: var(--el-space-lg);
         "
       >
@@ -672,7 +603,7 @@ export const Hebrew: Story = {
         font-family: var(--el-font-body);
         font-size: 1rem;
         line-height: 2;
-        color: var(--el-stone);
+        color: var(--el-text);
         max-inline-size: 560px;
       "
     >

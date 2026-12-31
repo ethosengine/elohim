@@ -9,7 +9,7 @@
 // swap to `import type { FeltStatusView } from '@elohim/storage-client';`
 // once the generated file exists.
 
-import { CapabilityAwareElement } from 'elohim-core';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
 import { css, html, LitElement, nothing } from 'lit';
 import { property } from 'lit/decorators.js';
 
@@ -409,16 +409,16 @@ export class ElohimQahalMemorySafety extends CapabilityAwareElement(LitElement) 
     }
   }
 
-  #badgeIndicator(reassurance: FeltStatusView['reassurance']): string {
+  #badgeIcon(reassurance: FeltStatusView['reassurance']): IconName {
     switch (reassurance) {
       case 'protected':
-        return '●';
+        return 'trust';
       case 'watching':
-        return '◐';
+        return 'visibility';
       case 'needs-help':
-        return '○';
+        return 'warning';
       case 'not-yet-seen':
-        return '?';
+        return 'help';
     }
   }
 
@@ -470,7 +470,7 @@ export class ElohimQahalMemorySafety extends CapabilityAwareElement(LitElement) 
         data-reassurance=${reassurance}
         aria-label="Reassurance: ${this.#badgeLabel(reassurance)}"
       >
-        <span aria-hidden="true">${this.#badgeIndicator(reassurance)}</span>
+        <elohim-icon name=${this.#badgeIcon(reassurance)}></elohim-icon>
         ${this.#badgeLabel(reassurance)}
       </span>
     `;

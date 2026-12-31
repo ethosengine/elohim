@@ -21,7 +21,9 @@
         [attr.href]="eprHref(event.contentId)"
         data-testid="attention-event"
       >
-        <span class="event-icon">{{ getEventIcon(event) }}</span>
+        <span class="event-icon">
+          <elohim-icon [attr.name]="getEventIcon(event)"></elohim-icon>
+        </span>
         <div class="event-details">
           <span class="event-label">{{ getEventLabel(event) }}</span>
           <span class="event-id">{{ event.contentId }}</span>

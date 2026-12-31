@@ -320,9 +320,11 @@ describe('AssessmentCompletionSummaryComponent', () => {
       expect(score.textContent).toContain('17 of 20 correct');
     });
 
-    it('should show target icon for passing', () => {
-      const icon = fixture.nativeElement.querySelector('[data-testid="completion-icon"]');
-      expect(icon.textContent.trim()).toBe('🎯');
+    it('should show a tick for passing', () => {
+      const icon = fixture.nativeElement.querySelector(
+        '[data-testid="completion-icon"] elohim-icon'
+      );
+      expect(icon.getAttribute('name')).toBe('check_circle');
     });
 
     it('should show "Keep Learning" for failing score', () => {
@@ -337,8 +339,10 @@ describe('AssessmentCompletionSummaryComponent', () => {
       host.passed.set(false);
       fixture.detectChanges();
 
-      const icon = fixture.nativeElement.querySelector('[data-testid="completion-icon"]');
-      expect(icon.textContent.trim()).toBe('📚');
+      const icon = fixture.nativeElement.querySelector(
+        '[data-testid="completion-icon"] elohim-icon'
+      );
+      expect(icon.getAttribute('name')).toBe('learning');
     });
 
     it('should apply passed class to result card', () => {
@@ -399,9 +403,11 @@ describe('AssessmentCompletionSummaryComponent', () => {
       expect(headline.textContent).toContain('Assessment Complete');
     });
 
-    it('should show sparkle icon', () => {
-      const icon = fixture.nativeElement.querySelector('[data-testid="completion-icon"]');
-      expect(icon.textContent.trim()).toBe('✨');
+    it('should show a tick', () => {
+      const icon = fixture.nativeElement.querySelector(
+        '[data-testid="completion-icon"] elohim-icon'
+      );
+      expect(icon.getAttribute('name')).toBe('check_circle');
     });
 
     it('should not record attestation', () => {

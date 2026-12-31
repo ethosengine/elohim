@@ -66,7 +66,7 @@ describe('AttentionFlowComponent', () => {
   });
 
   it('returns correct icon for content-view', () => {
-    expect(component.getEventIcon({ lamadEventType: 'content-view' } as any)).toBe('\u{1F441}');
+    expect(component.getEventIcon({ lamadEventType: 'content-view' } as any)).toBe('visibility');
   });
 
   it('returns correct label for content-complete', () => {

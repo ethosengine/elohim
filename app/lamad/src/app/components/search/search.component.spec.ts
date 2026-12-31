@@ -194,19 +194,19 @@ describe('SearchComponent', () => {
 
   describe('getNodeTypeIcon', () => {
     it('should return correct icon for epic', () => {
-      expect(component.getNodeTypeIcon('epic')).toBe('📖');
+      expect(component.getNodeTypeIcon('epic')).toBe('auto_stories');
     });
 
     it('should return correct icon for feature', () => {
-      expect(component.getNodeTypeIcon('feature')).toBe('⚡');
+      expect(component.getNodeTypeIcon('feature')).toBe('checklist');
     });
 
     it('should return correct icon for scenario', () => {
-      expect(component.getNodeTypeIcon('scenario')).toBe('✓');
+      expect(component.getNodeTypeIcon('scenario')).toBe('checklist');
     });
 
     it('should return default icon for unknown type', () => {
-      expect(component.getNodeTypeIcon('unknown')).toBe('📄');
+      expect(component.getNodeTypeIcon('unknown')).toBe('description');
     });
   });
 

@@ -17,7 +17,7 @@
  *
  * Edge vs walking split (auth-wire plan 2026-06-10, Task 2):
  * - EDGE (stays here): the AuthProvider registry + provider selection,
- *   refresh TIMER scheduling + isRefreshing guard, the AuthState signal,
+ *   refresh and expiry TIMERS, the end of a sign-in, the AuthState signal,
  *   and auth base-URL derivation (the client receives a plain origin —
  *   no connection-strategy logic enters the client)
  * - WALKING (delegated): the /auth/refresh HTTP call and all token
@@ -32,6 +32,11 @@
  * 1. Register providers on app initialization
  * 2. Call restoreSession() on app startup to recover existing auth
  * 3. Use login() / logout() for authentication flows
+ *
+ * A sign-in ends by itself: when its time is up and the doorway did not renew
+ * it, or when a server refuses it and the doorway will not renew it either.
+ * `isAuthenticated()` says what was last known; ask `stillSignedIn()` before
+ * letting someone in or sending them away.
  */
 
 import { Injectable, signal, computed, inject } from '@angular/core';
@@ -43,6 +48,7 @@ import { DoorwaySessionClient, DoorwaySessionError } from '@elohim/identity';
 import { workspaceDoorwayUrl } from '@workspace/runtime';
 
 import { environment } from '../../../environments/environment';
+import { resolveDoorwayUrl } from '../../elohim/utils/runtime-doorway';
 import {
   type AuthState,
   type AuthProvider,
@@ -73,6 +79,32 @@ const AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   'TOKEN_EXPIRED',
 ]);
 
+/** A sign-in is renewed this long before it runs out, or halfway through a shorter one. */
+const RENEW_BEFORE_MS = 5 * 60 * 1000;
+
+/** How long to wait before asking a doorway that did not answer to renew again. */
+const RENEW_RETRY_MS = 60 * 1000;
+
+/** A doorway that has just renewed a sign-in is not asked about it again for this long. */
+const VOUCHED_FOR_MS = 60 * 1000;
+
+/** How long the doorway may take to answer about a session. */
+const DOORWAY_TIMEOUT_MS = 10 * 1000;
+
+/** Browsers fire a longer timer at once. */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
+/** The http(s) origin of a ws(s) address, or the address itself when it does not parse. */
+function httpOrigin(address: string | undefined): string | undefined {
+  const http = address?.replace(/^ws/, 'http');
+  if (!http) return undefined;
+  try {
+    return new URL(http).origin;
+  } catch {
+    return http;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   // ==========================================================================
@@ -94,11 +126,17 @@ export class AuthService {
   /** Registered authentication providers */
   private readonly providers = new Map<AuthProviderType, AuthProvider>();
 
-  /** Token refresh timer */
+  /** Renews the sign-in before it runs out */
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Guard against re-entrant token refresh */
-  private isRefreshing = false;
+  /** Ends the sign-in when it has run out */
+  private endTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** The renewal under way, shared by everyone who asks for one */
+  private renewing: Promise<AuthResult> | null = null;
+
+  /** When the doorway last renewed this sign-in */
+  private renewedAt = 0;
 
   /** Doorway session client (wire walking); rebuilt when the baseUrl changes. */
   private sessionClient: DoorwaySessionClient | null = null;
@@ -262,15 +300,14 @@ export class AuthService {
       }
     }
 
-    // Clear timer
-    this.clearRefreshTimer();
+    this.clearTimers();
 
     // Clear the doorway's public browser projection through the same session
     // client before removing the bearer. HTTP failure must never trap a local
     // session or revoke the human, native key, or another device.
     if (this.token()) {
       try {
-        await this.getSessionClient(this.deriveAuthBaseUrl() ?? '').logout();
+        await this.getSessionClient(this.deriveAuthBaseUrl()).logout();
       } catch {
         // Local logout still completes when the doorway is unavailable.
       }
@@ -284,15 +321,21 @@ export class AuthService {
   }
 
   /**
-   * Refresh the current token.
+   * Ask the doorway to renew the current sign-in (`POST /auth/refresh`, walked
+   * by DoorwaySessionClient). It needs no registered provider: whoever signed
+   * the person in, the doorway renews the token it issued. Calls made while one
+   * is under way share its answer.
    *
-   * The provider capability gate stays at the service edge (provider
-   * selection); the HTTP walking itself is delegated to the composed
-   * DoorwaySessionClient (`POST /auth/refresh`, bearer from the token store).
-   *
-   * @returns New authentication result
+   * A refusal does not end the sign-in, which lasts until its own time is up.
    */
   async refreshToken(): Promise<AuthResult> {
+    this.renewing ??= this.renew().finally(() => {
+      this.renewing = null;
+    });
+    return this.renewing;
+  }
+
+  private async renew(): Promise<AuthResult> {
     const currentToken = this.token();
     const providerType = this.provider();
 
@@ -304,26 +347,15 @@ export class AuthService {
       };
     }
 
-    const provider = this.providers.get(providerType);
-    if (!provider?.refreshToken) {
-      return {
-        success: false,
-        error: 'Token refresh not supported',
-        code: 'NOT_ENABLED',
-      };
-    }
-
-    const baseUrl = this.deriveAuthBaseUrl();
-    if (!baseUrl) {
-      return {
-        success: false,
-        error: 'Holochain configuration not available',
-        code: 'NETWORK_ERROR',
-      };
-    }
-
     try {
-      const response = await this.getSessionClient(baseUrl).refresh();
+      const response = await this.getSessionClient(this.deriveAuthBaseUrl()).refresh();
+
+      if (this.token() !== currentToken) {
+        // They signed out, or someone else signed in, while the doorway was
+        // answering. The client has stored the answer; put back what is true.
+        this.storeCurrentSignIn();
+        return { success: false, error: 'This sign-in has ended', code: 'TOKEN_EXPIRED' };
+      }
 
       const result = {
         success: true as const,
@@ -335,11 +367,72 @@ export class AuthService {
         installedAppId: response.installedAppId,
       };
 
+      this.renewedAt = Date.now();
       this.handleAuthSuccess(result, providerType);
       return result;
     } catch (err) {
       return this.refreshFailure(err);
     }
+  }
+
+  // ==========================================================================
+  // The end of a sign-in
+  // ==========================================================================
+
+  /**
+   * Whether somebody is signed in at this moment. A sign-in whose time is up is
+   * ended here, because timers do not run while a device sleeps. Not for use in
+   * a computed or a template: read `isAuthenticated()` there.
+   */
+  stillSignedIn(): boolean {
+    const { isAuthenticated, expiresAt } = this.authSignal();
+    if (isAuthenticated && expiresAt && expiresAt.getTime() <= Date.now()) {
+      this.endSignIn();
+    }
+    return this.isAuthenticated();
+  }
+
+  /**
+   * A server answered 401 to a request made with `token`. One server's word is
+   * not enough: another doorway may simply not know this sign-in. So the
+   * doorway is asked to renew it, and when it does not, the sign-in is over.
+   * Resolves once that is settled, and never rejects.
+   */
+  async signInRefused(token: string): Promise<void> {
+    if (token !== this.token() || !this.stillSignedIn()) return;
+    if (Date.now() - this.renewedAt < VOUCHED_FOR_MS) return;
+
+    const renewed = await this.refreshToken();
+    if (!renewed.success && token === this.token()) this.endSignIn();
+  }
+
+  /**
+   * End the sign-in on this device, unless another tab has stored a newer one:
+   * then this tab takes that up.
+   */
+  private endSignIn(): void {
+    this.clearTimers();
+    const stored = this.sessionStore.get();
+    if (stored && stored.token !== this.token() && this.restoreSession()) return;
+    this.sessionStore.clear();
+    this.updateState(INITIAL_AUTH_STATE);
+  }
+
+  /** Make the stored sign-in agree with the one this service holds. */
+  private storeCurrentSignIn(): void {
+    const { isAuthenticated, token, provider, expiresAt, ...person } = this.authSignal();
+    if (!isAuthenticated || !token || !provider) {
+      this.sessionStore.clear();
+      return;
+    }
+    this.sessionStore.set({
+      token,
+      humanId: person.humanId ?? '',
+      agentPubKey: person.agentPubKey ?? '',
+      identifier: person.identifier ?? '',
+      expiresAt: expiresAt ? Math.floor(expiresAt.getTime() / 1000) : 0,
+    });
+    this.sessionStore.setProviderType(provider);
   }
 
   // ==========================================================================
@@ -358,7 +451,7 @@ export class AuthService {
   restoreSession(): boolean {
     try {
       const provider = this.sessionStore.getProviderType();
-      const client = this.getSessionClient(this.deriveAuthBaseUrl() ?? '');
+      const client = this.getSessionClient(this.deriveAuthBaseUrl());
       const stored = client.restoreSession();
 
       if (!stored || !provider) {
@@ -481,12 +574,10 @@ export class AuthService {
    * Doorway base URL for session walking. The service owns this derivation —
    * the client receives a plain origin (no strategy logic in the client).
    * Priority: PROVEN doorway selection > this workspace's doorway > environment
-   * authUrl > adminUrl. Bearer tokens ride this URL, so the environment is the
-   * default and a selection only overrides it with proof.
-   *
-   * @returns Base URL, or null when no configuration is available
+   * authUrl > the serving doorway > adminUrl. Bearer tokens ride this URL, so a
+   * selection only overrides the default with proof.
    */
-  private deriveAuthBaseUrl(): string | null {
+  private deriveAuthBaseUrl(): string {
     // A doorway selection overrides the environment ONLY when it carries proof:
     // `selectedUrl()` is null until DoorwayRegistryService has verified it.
     const doorwayUrl = this.doorwayRegistry.selectedUrl();
@@ -506,20 +597,11 @@ export class AuthService {
       return environment.holochain.authUrl;
     }
 
-    // Fall back to deriving from adminUrl (WS → HTTP)
-    const adminUrl = environment.holochain?.adminUrl;
-    if (!adminUrl) {
-      return null;
-    }
-
-    let httpUrl = adminUrl.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:');
-    try {
-      const parsed = new URL(httpUrl);
-      httpUrl = `${parsed.protocol}//${parsed.host}`;
-    } catch {
-      // If URL parsing fails, just use the converted URL
-    }
-    return httpUrl;
+    // Otherwise the doorway serving this page, as for every other request. A
+    // build names one doorway and is served by several: asking the named one
+    // about a sign-in another issued would send the bearer to a stranger, and
+    // be refused. A native shell serves no doorway, so there it is the named one.
+    return resolveDoorwayUrl(httpOrigin(environment.holochain?.adminUrl));
   }
 
   /**
@@ -532,7 +614,8 @@ export class AuthService {
       this.sessionClient = new DoorwaySessionClient({
         baseUrl,
         // Late-bound platform fetch (browser and SSR Node both provide it)
-        fetchImpl: async (input, init) => globalThis.fetch(input, init),
+        fetchImpl: async (input, init) =>
+          globalThis.fetch(input, { ...init, signal: AbortSignal.timeout(DOORWAY_TIMEOUT_MS) }),
         tokenStore: this.sessionStore,
       });
       this.sessionClientBaseUrl = baseUrl;
@@ -541,42 +624,35 @@ export class AuthService {
   }
 
   /**
-   * Schedule automatic token refresh.
+   * Renew the sign-in before `expiresAt`, and end it then if that did not work.
    */
   private scheduleRefresh(expiresAt: Date | null): void {
-    this.clearRefreshTimer();
+    this.clearTimers();
 
     if (!expiresAt) return;
 
-    // Refresh 5 minutes before expiry
-    const refreshTime = expiresAt.getTime() - Date.now() - 5 * 60 * 1000;
-
-    if (refreshTime <= 0) {
-      // Token already expiring soon - but guard against refresh loop
-      if (this.isRefreshing) {
-        return;
-      }
-
-      this.isRefreshing = true;
-      void this.refreshToken().finally(() => {
-        this.isRefreshing = false;
-      });
-      return;
-    }
-
-    this.refreshTimer = setTimeout(() => {
-      void this.refreshToken();
-    }, refreshTime);
+    const left = Math.max(0, expiresAt.getTime() - Date.now());
+    this.endTimer = setTimeout(() => this.stillSignedIn(), Math.min(left, LONGEST_TIMER_MS));
+    this.renewIn(left - Math.min(RENEW_BEFORE_MS, left / 2));
   }
 
-  /**
-   * Clear the refresh timer.
-   */
-  private clearRefreshTimer(): void {
-    if (this.refreshTimer) {
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = null;
-    }
+  private renewIn(delay: number): void {
+    this.refreshTimer = setTimeout(
+      () => {
+        void this.refreshToken().then(result => {
+          const unanswered = !result.success && result.code === 'NETWORK_ERROR';
+          if (unanswered && this.isAuthenticated()) this.renewIn(RENEW_RETRY_MS);
+        });
+      },
+      Math.min(delay, LONGEST_TIMER_MS)
+    );
+  }
+
+  private clearTimers(): void {
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    if (this.endTimer) clearTimeout(this.endTimer);
+    this.refreshTimer = null;
+    this.endTimer = null;
   }
 
   /**

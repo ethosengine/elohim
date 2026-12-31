@@ -1,15 +1,15 @@
-import { CapabilityAwareElement } from 'elohim-core';
-import { css, html, LitElement } from 'lit';
+import { CapabilityAwareElement, type IconName } from 'elohim-core';
+import { css, html, LitElement, nothing } from 'lit';
 import { property } from 'lit/decorators.js';
 
 export type CareEconomyKind = 'care' | 'presence' | 'repair' | 'growth' | 'time';
 
-const ICONS: Record<CareEconomyKind, string> = {
-  care: '✨',
-  presence: '👁',
-  repair: '🛠',
-  growth: '🌱',
-  time: '⏰',
+const ICONS: Record<CareEconomyKind, IconName> = {
+  care: 'care',
+  presence: 'visibility',
+  repair: 'work',
+  growth: 'stewardship',
+  time: 'schedule',
 };
 
 /**
@@ -48,10 +48,15 @@ export class ElohimQahalCareEconomyMarker extends CapabilityAwareElement(LitElem
   @property({ type: Number }) tokens = 1;
 
   override render() {
-    const icon = (ICONS as Record<string, string>)[this.kind] ?? '';
+    const icon = (ICONS as Record<string, IconName | undefined>)[this.kind];
     return html`
       <span aria-label="${this.kind} contribution, ${this.tokens} tokens">
-        ${icon} +${this.tokens} ${this.kind}
+        ${icon
+          ? html`
+              <elohim-icon name=${icon}></elohim-icon>
+            `
+          : nothing}
+        +${this.tokens} ${this.kind}
       </span>
     `;
   }

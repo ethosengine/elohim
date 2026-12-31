@@ -13,6 +13,8 @@ import type {
   BadgeColor,
 } from './trust-badge.model';
 
+import { REACH_ICONS } from 'elohim-core/icons';
+
 // @coverage: 100.0% (2026-02-24)
 
 export const ATTESTATION_BADGE_CONFIG: Record<
@@ -21,7 +23,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
 > = {
   'author-verified': {
     type: 'author',
-    icon: '✓',
+    icon: 'check',
     label: 'Verified Author',
     description: 'Author identity has been cryptographically verified',
     color: 'gray',
@@ -29,7 +31,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'steward-approved': {
     type: 'review',
-    icon: '🛡️',
+    icon: 'shield',
     label: 'Steward Approved',
     description: 'Reviewed and approved by a domain steward',
     color: 'green',
@@ -37,7 +39,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'community-endorsed': {
     type: 'community',
-    icon: '👥',
+    icon: 'community',
     label: 'Community Endorsed',
     description: 'Endorsed by community members',
     color: 'green',
@@ -45,7 +47,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'peer-reviewed': {
     type: 'review',
-    icon: '📋',
+    icon: 'contract',
     label: 'Peer Reviewed',
     description: 'Formally reviewed by qualified peers',
     color: 'blue',
@@ -53,7 +55,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'governance-ratified': {
     type: 'canonical',
-    icon: '⚖️',
+    icon: 'governance',
     label: 'Governance Ratified',
     description: 'Approved through formal governance process',
     color: 'gold',
@@ -61,7 +63,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'curriculum-canonical': {
     type: 'canonical',
-    icon: '📚',
+    icon: 'learning',
     label: 'Official Curriculum',
     description: 'Designated as official learning content',
     color: 'gold',
@@ -69,7 +71,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'safety-reviewed': {
     type: 'safety',
-    icon: '🔒',
+    icon: 'lock',
     label: 'Safety Reviewed',
     description: 'Checked for harmful content and constitutional alignment',
     color: 'blue',
@@ -77,7 +79,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'accuracy-verified': {
     type: 'review',
-    icon: '✔️',
+    icon: 'task_alt',
     label: 'Accuracy Verified',
     description: 'Factual accuracy has been validated',
     color: 'blue',
@@ -85,7 +87,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'accessibility-checked': {
     type: 'accessibility',
-    icon: '♿',
+    icon: 'accessible',
     label: 'Accessible',
     description: 'Meets accessibility standards',
     color: 'green',
@@ -93,7 +95,7 @@ export const ATTESTATION_BADGE_CONFIG: Record<
   },
   'license-cleared': {
     type: 'license',
-    icon: '©',
+    icon: 'contract',
     label: 'License Cleared',
     description: 'Intellectual property and licensing verified',
     color: 'gray',
@@ -106,49 +108,49 @@ export const REACH_BADGE_CONFIG: Record<
   { icon: string; label: string; color: BadgeColor; description: string }
 > = {
   private: {
-    icon: '🔐',
+    icon: REACH_ICONS.private,
     label: 'Private',
     color: 'gray',
     description: 'Only visible to the author',
   },
   invited: {
-    icon: '✉️',
+    icon: REACH_ICONS.invited,
     label: 'Invited',
     color: 'gray',
     description: 'Shared with specific people',
   },
   local: {
-    icon: '🏠',
+    icon: REACH_ICONS.local,
     label: 'Local',
     color: 'gray',
     description: 'Visible to household',
   },
   neighborhood: {
-    icon: '🏘️',
+    icon: REACH_ICONS.neighborhood,
     label: 'Neighborhood',
     color: 'gray',
     description: 'Visible to immediate area',
   },
   municipal: {
-    icon: '🏛️',
+    icon: REACH_ICONS.municipal,
     label: 'Municipal',
     color: 'green',
     description: 'Available to city/town',
   },
   bioregional: {
-    icon: '🌿',
+    icon: REACH_ICONS.bioregional,
     label: 'Bioregional',
     color: 'green',
     description: 'Available to watershed/ecosystem',
   },
   regional: {
-    icon: '🗺️',
+    icon: REACH_ICONS.regional,
     label: 'Regional',
     color: 'blue',
     description: 'Available to state/province',
   },
   commons: {
-    icon: '🌍',
+    icon: REACH_ICONS.commons,
     label: 'Commons',
     color: 'gold',
     description: 'Public - available to everyone',
@@ -158,35 +160,35 @@ export const REACH_BADGE_CONFIG: Record<
 export const WARNING_CONFIG: Record<BadgeWarning['type'], Omit<BadgeWarning, 'flaggedAt'>> = {
   disputed: {
     type: 'disputed',
-    icon: '⚠️',
+    icon: 'warning',
     label: 'Disputed',
     description: 'The accuracy or appropriateness of this content is being disputed',
     color: 'orange',
   },
   outdated: {
     type: 'outdated',
-    icon: '📅',
+    icon: 'event',
     label: 'Outdated',
     description: 'This content may be out of date',
     color: 'orange',
   },
   'under-review': {
     type: 'under-review',
-    icon: '🔍',
+    icon: 'search',
     label: 'Under Review',
     description: 'This content is currently being reviewed',
     color: 'orange',
   },
   'appeal-pending': {
     type: 'appeal-pending',
-    icon: '⏳',
+    icon: 'hourglass_top',
     label: 'Appeal Pending',
     description: 'A decision about this content is being appealed',
     color: 'orange',
   },
   'partial-revocation': {
     type: 'partial-revocation',
-    icon: '⚡',
+    icon: 'bolt',
     label: 'Partially Revoked',
     description: 'Some attestations for this content have been revoked',
     color: 'red',

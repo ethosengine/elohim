@@ -2,7 +2,10 @@
   <div class="profile-card">
     <!-- Header -->
     <div class="profile-header">
-      <button type="button" class="back-button" (click)="goBack()">← Back</button>
+      <button type="button" class="back-button" (click)="goBack()">
+        <elohim-icon name="arrow_back"></elohim-icon>
+        Back
+      </button>
       <h1>Your Profile</h1>
     </div>
 
@@ -17,7 +20,7 @@
     <!-- Success Message -->
     @if (successMessage()) {
       <output class="success-banner">
-        <span class="success-icon">✓</span>
+        <span class="success-icon"><elohim-icon name="check"></elohim-icon></span>
         <span>{{ successMessage() }}</span>
         <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
       </output>
@@ -26,7 +29,7 @@
     <!-- Error Display -->
     @if (error()) {
       <div class="error-banner" role="alert">
-        <span class="error-icon">✕</span>
+        <span class="error-icon"><elohim-icon name="close"></elohim-icon></span>
         <span>{{ error() }}</span>
         <button type="button" class="dismiss-btn" (click)="clearMessages()">Dismiss</button>
       </div>
@@ -56,7 +59,7 @@
             [attr.aria-selected]="activeTab() === 'identity'"
             (click)="selectTab('identity')"
           >
-            <span class="material-icons tab-icon">person</span>
+            <span class="material-icons tab-icon" aria-hidden="true">person</span>
             Identity
           </button>
           <button
@@ -67,7 +70,7 @@
             [attr.aria-selected]="activeTab() === 'network'"
             (click)="selectTab('network')"
           >
-            <span class="material-icons tab-icon">lan</span>
+            <span class="material-icons tab-icon" aria-hidden="true">lan</span>
             Network
           </button>
           <button
@@ -78,7 +81,7 @@
             [attr.aria-selected]="activeTab() === 'data'"
             (click)="selectTab('data')"
           >
-            <span class="material-icons tab-icon">shield</span>
+            <span class="material-icons tab-icon" aria-hidden="true">shield</span>
             Data & Privacy
           </button>
         </div>
@@ -109,7 +112,9 @@
                       "
                       data-testid="hex-badge"
                     >
-                      <span class="hex-badge__icon">{{ getDiscoveryCategoryIcon(result) }}</span>
+                      <span class="hex-badge__icon">
+                        <elohim-icon [attr.name]="getDiscoveryCategoryIcon(result)"></elohim-icon>
+                      </span>
                       <span class="hex-badge__label">{{ result.shortDisplay }}</span>
                     </button>
                   }
@@ -127,7 +132,7 @@
             } @else {
               @if (attestations().length === 0) {
                 <div class="empty-state-card">
-                  <span class="material-icons empty-state-icon">verified</span>
+                  <span class="material-icons empty-state-icon" aria-hidden="true">verified</span>
                   <p>Join the network to earn attestations and build your reputation.</p>
                   <a routerLink="/identity/register" class="btn btn-secondary">Join Network</a>
                 </div>
@@ -139,20 +144,20 @@
               <span class="section-title">Manage in Context</span>
               <div class="context-links">
                 <a routerLink="/shefa" class="context-link">
-                  <span class="context-icon material-icons">memory</span>
+                  <span class="context-icon material-icons" aria-hidden="true">memory</span>
                   <div class="context-info">
                     <strong>Compute & Nodes</strong>
                     <span>Manage your stewarded compute resources and infrastructure tokens</span>
                   </div>
-                  <span class="material-icons">chevron_right</span>
+                  <span class="material-icons" aria-hidden="true">chevron_right</span>
                 </a>
                 <a [attr.href]="lamadProfileHref" class="context-link">
-                  <span class="context-icon material-icons">school</span>
+                  <span class="context-icon material-icons" aria-hidden="true">school</span>
                   <div class="context-info">
                     <strong>Learning Profile</strong>
                     <span>View your learning paths, progress, and achievements</span>
                   </div>
-                  <span class="material-icons">chevron_right</span>
+                  <span class="material-icons" aria-hidden="true">chevron_right</span>
                 </a>
               </div>
             </div>
@@ -202,7 +207,7 @@
               />
             } @else {
               <div class="empty-state-card">
-                <span class="material-icons empty-state-icon">cloud_off</span>
+                <span class="material-icons empty-state-icon" aria-hidden="true">cloud_off</span>
                 <p>Connect to a doorway to view your network details and manage connections.</p>
                 <a routerLink="/identity/register" class="btn btn-secondary">Join Network</a>
               </div>

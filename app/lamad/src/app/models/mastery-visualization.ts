@@ -4,8 +4,9 @@
  * Visual representation of Bloom's Taxonomy mastery levels.
  * Used for UI components like mastery badges, progress grids, and charts.
  *
- * Color palette follows a natural progression:
- * - Gray (not started) → warm tones (learning) → green (gate) → cool tones (mastery)
+ * Colours are palette tokens (graphos/tokens/palette.css), so they follow the theme.
+ * The progression: stone (not started) → harvest gold (learning) → green (gate) →
+ * morning sky, then Sabbath plum (mastery). The icon and label say which level it is.
  *
  * The "apply" level is the attestation gate - visually highlighted in green
  * to indicate the threshold for participation privileges.
@@ -24,42 +25,42 @@ import type { MasteryLevel } from './content-mastery.model';
  * Used for badges, progress indicators, and chart fills.
  */
 export const MASTERY_COLORS: Record<MasteryLevel, string> = {
-  not_started: '#e0e0e0', // Gray - no progress
-  seen: '#fff3e0', // Light orange - just viewed
-  remember: '#ffe0b2', // Orange - can recall
-  understand: '#fff9c4', // Yellow - comprehends
-  apply: '#c8e6c9', // Green - GATE LEVEL (can apply)
-  analyze: '#b3e5fc', // Light blue - can analyze
-  evaluate: '#b2ebf2', // Cyan - can evaluate
-  create: '#e1bee7', // Purple - can create
+  not_started: 'var(--el-surface-3)',
+  seen: 'var(--el-caution-soft)',
+  remember: 'var(--el-caution-soft)',
+  understand: 'var(--el-caution-soft)',
+  apply: 'var(--el-success-soft)',
+  analyze: 'var(--el-info-soft)',
+  evaluate: 'var(--el-info-soft)',
+  create: 'var(--el-rest-soft)',
 };
 
 /**
  * Darker accent colors for borders and emphasis.
  */
 export const MASTERY_ACCENT_COLORS: Record<MasteryLevel, string> = {
-  not_started: '#9e9e9e',
-  seen: '#ffb74d',
-  remember: '#ff9800',
-  understand: '#ffc107',
-  apply: '#4caf50', // Green accent - gate level
-  analyze: '#03a9f4',
-  evaluate: '#00bcd4',
-  create: '#9c27b0',
+  not_started: 'var(--el-border-control)',
+  seen: 'var(--el-caution)',
+  remember: 'var(--el-caution)',
+  understand: 'var(--el-caution)',
+  apply: 'var(--el-success)',
+  analyze: 'var(--el-info)',
+  evaluate: 'var(--el-info)',
+  create: 'var(--el-rest)',
 };
 
 /**
  * Text colors for labels on mastery backgrounds.
  */
 export const MASTERY_TEXT_COLORS: Record<MasteryLevel, string> = {
-  not_started: '#616161',
-  seen: '#e65100',
-  remember: '#e65100',
-  understand: '#f57f17',
-  apply: '#1b5e20',
-  analyze: '#01579b',
-  evaluate: '#006064',
-  create: '#4a148c',
+  not_started: 'var(--el-text)',
+  seen: 'var(--el-caution)',
+  remember: 'var(--el-caution)',
+  understand: 'var(--el-caution)',
+  apply: 'var(--el-success)',
+  analyze: 'var(--el-info)',
+  evaluate: 'var(--el-info)',
+  create: 'var(--el-rest)',
 };
 
 // =============================================================================
@@ -181,9 +182,9 @@ export const MASTERY_CSS_CLASSES: Record<MasteryLevel, string> = {
  * Colors for freshness indicators.
  */
 export const FRESHNESS_COLORS = {
-  fresh: '#4caf50', // Green - recently engaged
-  stale: '#ff9800', // Orange - needs review
-  critical: '#f44336', // Red - needs relearning
+  fresh: 'var(--el-success)', // recently engaged
+  stale: 'var(--el-caution)', // needs review
+  critical: 'var(--el-error)', // needs relearning
 };
 
 /**
@@ -203,9 +204,9 @@ export const FRESHNESS_ICONS = {
  * Colors for level change indicators.
  */
 export const LEVEL_CHANGE_COLORS = {
-  up: '#4caf50', // Green - level up
-  down: '#f44336', // Red - level down
-  same: '#9e9e9e', // Gray - no change
+  up: 'var(--el-success)', // level up
+  down: 'var(--el-error)', // level down
+  same: 'var(--el-text-muted)', // no change
 };
 
 /**

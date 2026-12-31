@@ -7,3 +7,19 @@
 :host {
   display: block;
 }
+
+/* Shown only while there is no page yet. A page that opens at once never flashes it. */
+.first-page {
+  margin: 0;
+  padding: 20vh var(--el-space-md) 0;
+  color: var(--el-text);
+  font-family: var(--el-font-ui);
+  text-align: center;
+  animation: first-page-appears 0s 300ms both;
+}
+
+@keyframes first-page-appears {
+  from {
+    visibility: hidden;
+  }
+}

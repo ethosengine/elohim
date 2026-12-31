@@ -296,7 +296,7 @@ export class EprHomeLegsComponent {
     for (const move of READER_MOVES) {
       win.addEventListener(move, stop, { capture: true, passive: true });
     }
-    watcher.observe(this.host.nativeElement.closest('main') ?? this.host.nativeElement);
+    watcher.observe(this.host.nativeElement.closest('.epr-home') ?? this.host.nativeElement);
     return stop;
   }
 

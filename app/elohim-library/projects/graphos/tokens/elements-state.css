@@ -1,0 +1,98 @@
+/* graphos tokens: the structure elements, beyond one value per name
+ *
+ * binding.css gives <elohim-state-panel>, <elohim-page-header>, <elohim-card-grid> and
+ * <elohim-subnav> their palette values. This file holds what a value on :root cannot say:
+ * the tone of each state, which action is the main one, and how the slotted words sit
+ * before the elements upgrade (a server-rendered page, or a slow script).
+ */
+
+/* What you can do from a page's header: quiet by default. A page marks its one main action
+   with data-primary. */
+elohim-page-header {
+  --elohim-page-header-action-bg: var(--el-surface);
+  --elohim-page-header-action-fg: var(--el-text-strong);
+  --elohim-page-header-action-border: 1px solid var(--el-border-control);
+  --elohim-page-header-action-radius: var(--el-radius-md);
+}
+
+elohim-page-header > [slot='actions'][data-primary] {
+  --elohim-page-header-action-bg: var(--el-action);
+  --elohim-page-header-action-fg: var(--el-on-action);
+  --elohim-page-header-action-border: 1px solid transparent;
+}
+
+/* The mark takes the tone; the words stay in the reading colours. */
+elohim-state-panel[state='could-not-load'] {
+  --elohim-state-node: var(--el-clay);
+}
+
+elohim-state-panel[state='not-permitted'] {
+  --elohim-state-node: var(--el-rest);
+}
+
+elohim-state-panel[state='not-built'] {
+  --elohim-state-node: var(--el-border-control);
+}
+
+/* One main next step. "Try again" is it when a load failed; otherwise the first one given. */
+elohim-state-panel > [slot='action'] ~ [slot='action'],
+elohim-state-panel[state='could-not-load']:not([no-retry]) > [slot='action'],
+elohim-state-panel[compact] {
+  --elohim-state-action-bg: var(--el-surface);
+  --elohim-state-action-fg: var(--el-text-strong);
+  --elohim-state-action-border: 1px solid var(--el-border-control);
+}
+
+/* Before upgrade. The same arrangement, near enough that nothing jumps. */
+elohim-state-panel:not(:defined),
+elohim-page-header:not(:defined) {
+  display: block;
+}
+
+elohim-state-panel:not(:defined) {
+  padding: var(--el-space-xl) var(--el-space-md);
+  text-align: center;
+}
+
+elohim-state-panel[compact]:not(:defined) {
+  padding: var(--el-space-sm);
+  text-align: start;
+}
+
+elohim-page-header:not(:defined) {
+  padding-block-end: var(--el-space-lg);
+}
+
+elohim-card-grid:not(:defined) {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--elohim-card-grid-min, 16rem)), 1fr)
+  );
+  gap: var(--el-space-md);
+}
+
+/* Reading with nothing around it: the bar steps aside and takes no room. */
+html:has(> body.focused-view-mode) {
+  --elohim-nav-block-size: 0px;
+}
+
+body.focused-view-mode elohim-navigator {
+  display: none;
+}
+
+/* What a link jumps to lands below the bar, not under it. */
+html:has(elohim-navigator) {
+  scroll-padding-block-start: calc(var(--elohim-nav-block-size) + 1rem);
+}
+
+elohim-subnav:not(:defined) {
+  display: flex;
+  gap: var(--el-space-sm);
+  overflow-x: auto;
+}
+
+/* A small panel in a card lines up with the card's own words. */
+elohim-card-grid[surface] elohim-state-panel[compact] {
+  --elohim-state-compact-padding: 0;
+}

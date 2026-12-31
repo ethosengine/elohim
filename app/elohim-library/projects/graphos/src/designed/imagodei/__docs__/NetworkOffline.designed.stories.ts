@@ -5,7 +5,7 @@
  * is unavailable. The household cannot complete the portal flow.
  *
  * Design decisions:
- *   1. Trust-indicator is dimmed (opacity: 0.5) — it is still present (the household
+ *   1. Trust-indicator is quiet (its accent is faint) — it is still present (the household
  *      knows WHICH doorway they were trying to reach) but clearly inactive.
  *   2. Error region: "your doorway is having trouble..." — warm, not alarming.
  *   3. Retry button rendered in a disabled-during-cooldown state for the screenshot
@@ -19,7 +19,8 @@
  *   1. Types — AuthorityResolution from elohim-imagodei; authority partially resolved
  *      before connection dropped.
  *   2. Manifest vocabulary — imagodei domain; offline operational state.
- *   3. Brand tokens — inline EL_TOKENS bag (graphos design spec §14).
+ *   3. Brand tokens — projects/graphos/tokens, applied by .storybook/preview.ts.
+ *      The story picks a theme with data-theme.
  *
  * Library B boundary: NEVER modifies any primitive's CSS, JSDoc, or tag name.
  */
@@ -35,51 +36,17 @@ import type { AuthorityResolution } from 'elohim-imagodei';
 // Brand token declaration — graphos design spec §14
 // ---------------------------------------------------------------------------
 
-const EL_TOKENS = `
-  --el-green-deep:  #2D5F3B;
-  --el-green-light: #7FB069;
-  --el-amber:       #D4A03E;
-  --el-clay:        #B8664F;
-  --el-cream:       #F5F0E8;
-  --el-linen:       #FAF6EE;
-  --el-stone:       #6B6157;
-  --el-sky:         #7BAFCB;
-  --el-plum:        #6E4B6B;
-  --el-starlight:   #E8E4D9;
-  --el-night:       #0F1A12;
-  --el-font-display: 'Fraunces', Georgia, serif;
-  --el-font-body:    'Source Serif 4', Georgia, serif;
-  --el-font-ui:      'DM Sans', system-ui, sans-serif;
-  --el-font-mono:    'JetBrains Mono', monospace;
-  --el-space-xs:  8px;
-  --el-space-sm:  16px;
-  --el-space-md:  24px;
-  --el-space-lg:  32px;
-  --el-space-xl:  48px;
-  --el-radius-sm: 4px;
-  --el-radius-md: 8px;
-  --el-radius-lg: 16px;
-  --el-shadow-soft:   0 2px 8px rgba(107, 97, 87, 0.08);
-  --el-shadow-medium: 0 4px 16px rgba(107, 97, 87, 0.12);
-`;
-
 // Portal-shell tokens — light
 const PORTAL_TOKENS_LIGHT = `
-  --elohim-portal-bg:           var(--el-cream);
-  --elohim-portal-fg:           var(--el-night);
-  --elohim-portal-panel-bg:     var(--el-linen);
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
-// Trust-indicator — dimmed for offline state; host-accent at reduced opacity
+// Trust-indicator — quiet for offline state; both accents faint
 const TRUST_TOKENS_OFFLINE_LIGHT = `
-  --elohim-trust-bg:             rgba(107, 97, 87, 0.05);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-stone) 5%, transparent);
   --elohim-trust-fg:             var(--el-stone);
-  --elohim-trust-host-accent:    rgba(212, 160, 62, 0.45);
-  --elohim-trust-peer-accent:    rgba(123, 175, 203, 0.45);
+  --elohim-trust-host-accent:    color-mix(in srgb, var(--el-amber) 45%, transparent);
+  --elohim-trust-peer-accent:    color-mix(in srgb, var(--el-sky) 45%, transparent);
   --elohim-trust-radius:         var(--el-radius-sm);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
@@ -96,8 +63,8 @@ const ATTESTOR_TOKENS_OFFLINE_LIGHT = `
 
 // Error region (light)
 const ERROR_REGION_LIGHT = `
-  background: rgba(107, 97, 87, 0.05);
-  border: 1px solid rgba(107, 97, 87, 0.18);
+  background: color-mix(in srgb, var(--el-stone) 5%, transparent);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 24px;
   max-inline-size: 480px;
@@ -105,20 +72,14 @@ const ERROR_REGION_LIGHT = `
 
 // Dark mode
 const PORTAL_TOKENS_DARK = `
-  --elohim-portal-bg:           var(--el-night);
-  --elohim-portal-fg:           var(--el-starlight);
-  --elohim-portal-panel-bg:     #162019;
-  --elohim-portal-panel-radius: var(--el-radius-lg);
-  --elohim-portal-grid-gap:     var(--el-space-md);
   --elohim-portal-padding:      var(--el-space-xl);
-  --elohim-portal-footer-size:  0.8125rem;
 `;
 
 const TRUST_TOKENS_OFFLINE_DARK = `
-  --elohim-trust-bg:             rgba(232, 228, 217, 0.04);
-  --elohim-trust-fg:             rgba(232, 228, 217, 0.5);
-  --elohim-trust-host-accent:    rgba(212, 160, 62, 0.3);
-  --elohim-trust-peer-accent:    rgba(123, 175, 203, 0.3);
+  --elohim-trust-bg:             color-mix(in srgb, var(--el-starlight) 4%, transparent);
+  --elohim-trust-fg:             var(--el-text-muted);
+  --elohim-trust-host-accent:    color-mix(in srgb, var(--el-amber) 30%, transparent);
+  --elohim-trust-peer-accent:    color-mix(in srgb, var(--el-sky) 30%, transparent);
   --elohim-trust-radius:         var(--el-radius-sm);
   --elohim-trust-padding-block:  0.25rem;
   --elohim-trust-padding-inline: 0.625rem;
@@ -126,15 +87,15 @@ const TRUST_TOKENS_OFFLINE_DARK = `
 
 const ATTESTOR_TOKENS_OFFLINE_DARK = `
   --elohim-attestor-avatar-size:     32px;
-  --elohim-attestor-bg:              rgba(107, 97, 87, 0.4);
+  --elohim-attestor-bg:              color-mix(in srgb, var(--el-stone) 40%, transparent);
   --elohim-attestor-ring:            var(--el-night);
   --elohim-attestor-gap:             -6px;
   --elohim-attestor-overflow-opacity: 0.4;
 `;
 
 const ERROR_REGION_DARK = `
-  background: rgba(232, 228, 217, 0.03);
-  border: 1px solid rgba(232, 228, 217, 0.1);
+  background: color-mix(in srgb, var(--el-starlight) 3%, transparent);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 24px;
   max-inline-size: 480px;
@@ -176,8 +137,8 @@ Spec §4.2 network-offline surface. The connection to alpha.elohim.host dropped
 before the portal flow could complete. The household cannot proceed, but they
 know what happened and what to do.
 
-The trust-indicator is dimmed (opacity: 0.5 on the wrapping div) — the authority
-was identified, but the relationship is currently inactive. The dimming communicates
+The trust-indicator is quiet (its accent is faint, its words stay readable) — the authority
+was identified, but the relationship is currently inactive. The quiet communicates
 "we know who you were trying to reach" without claiming an active authority.
 
 The attestor-row is similarly muted — the witnesses are still named, but the
@@ -190,7 +151,7 @@ useful to check.
 
 Stillness is the Sabbath default. No spinner. The surface holds its form and waits.
 
-Library B — primitive untouched; brand tokens bound via story decorator.
+Library B — primitive untouched; tokens from projects/graphos/tokens.
         `.trim(),
       },
     },
@@ -209,13 +170,13 @@ export const Default: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}
@@ -227,12 +188,10 @@ export const Default: Story = {
       <elohim-imagodei-portal-shell
         .authority=${unreachableResolution}
       >
-        <!-- Trust-indicator dimmed via wrapper opacity -->
+        <!-- Trust-indicator, quiet: its tokens carry a faint accent -->
         <div slot="header" style="
           ${TRUST_TOKENS_OFFLINE_LIGHT}
           ${ATTESTOR_TOKENS_OFFLINE_LIGHT}
-          opacity: 0.5;
-          pointer-events: none;
           display: contents;
         ">
           <elohim-imagodei-trust-indicator
@@ -248,7 +207,7 @@ export const Default: Story = {
             font-family: var(--el-font-display);
             font-size: 1.125rem;
             font-weight: 500;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-sm);
             line-height: 1.35;
           ">
@@ -258,10 +217,9 @@ export const Default: Story = {
           <p style="
             font-family: var(--el-font-body);
             font-size: 0.9375rem;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-md);
             line-height: 1.65;
-            opacity: 0.85;
           ">
             alpha.elohim.host is not reachable right now. Your data is safe —
             this is a network connection issue, not a loss of your account.
@@ -299,10 +257,9 @@ export const Default: Story = {
               style="
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
-                color: var(--el-stone);
+                color: var(--el-text);
                 text-decoration: underline;
                 text-underline-offset: 2px;
-                opacity: 0.8;
               "
             >Check alpha.elohim.host status</a>
           </div>
@@ -310,7 +267,7 @@ export const Default: Story = {
 
         <span slot="footer">
           alpha.elohim.host &middot; commons &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.7;">identity recovery</a>
+          <a href="/identity/recovery" style="color: inherit;">identity recovery</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -319,7 +276,7 @@ export const Default: Story = {
     docs: {
       description: {
         story:
-          'Network-offline surface — §4.2. Trust-indicator wrapped in opacity: 0.5 — dimmed ' +
+          'Network-offline surface — §4.2. Trust-indicator with a faint accent — quiet ' +
           'but present. The household knows "we were trying to reach alpha.elohim.host." ' +
           'The retry button is in cooldown state: disabled, visually muted (stone background ' +
           'at 0.55 opacity). No spinner. The error copy is calm: "your data is safe — this ' +
@@ -338,14 +295,13 @@ export const Dark: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="dark"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_DARK}
           font-family: var(--el-font-ui);
-          background: var(--el-night);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-starlight);
-          color-scheme: dark;
+          color: var(--el-text);
         "
       >
         ${story()}
@@ -360,8 +316,6 @@ export const Dark: Story = {
         <div slot="header" style="
           ${TRUST_TOKENS_OFFLINE_DARK}
           ${ATTESTOR_TOKENS_OFFLINE_DARK}
-          opacity: 0.5;
-          pointer-events: none;
           display: contents;
         ">
           <elohim-imagodei-trust-indicator
@@ -377,8 +331,7 @@ export const Dark: Story = {
             font-family: var(--el-font-display);
             font-size: 1.125rem;
             font-weight: 500;
-            color: var(--el-starlight);
-            opacity: 0.75;
+            color: var(--el-text);
             margin-block: 0 var(--el-space-sm);
             line-height: 1.35;
           ">
@@ -388,8 +341,7 @@ export const Dark: Story = {
           <p style="
             font-family: var(--el-font-body);
             font-size: 0.9375rem;
-            color: var(--el-starlight);
-            opacity: 0.6;
+            color: var(--el-text);
             margin-block: 0 var(--el-space-md);
             line-height: 1.65;
           ">
@@ -408,9 +360,9 @@ export const Dark: Story = {
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
                 font-weight: 600;
-                color: rgba(232, 228, 217, 0.4);
-                background: rgba(107, 97, 87, 0.3);
-                border: 1px solid rgba(107, 97, 87, 0.4);
+                color: color-mix(in srgb, var(--el-starlight) 40%, transparent);
+                background: color-mix(in srgb, var(--el-stone) 30%, transparent);
+                border: 1px solid var(--el-border);
                 border-radius: var(--el-radius-md);
                 padding: 0.625rem 1.25rem;
                 cursor: not-allowed;
@@ -425,8 +377,7 @@ export const Dark: Story = {
               style="
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
-                color: var(--el-starlight);
-                opacity: 0.5;
+                color: var(--el-text);
                 text-decoration: underline;
                 text-underline-offset: 2px;
               "
@@ -436,7 +387,7 @@ export const Dark: Story = {
 
         <span slot="footer">
           alpha.elohim.host &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.4;">identity recovery</a>
+          <a href="/identity/recovery" style="color: inherit;">identity recovery</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -445,8 +396,8 @@ export const Dark: Story = {
     docs: {
       description: {
         story:
-          'Dark constellation register, offline. The opacity reduction on the trust-indicator ' +
-          '(0.5) is more dramatic against Deep Sky — the header region feels genuinely quiet, ' +
+          'Dark constellation register, offline. The faint accent on the trust-indicator ' +
+          'is more dramatic against Deep Sky — the header region feels genuinely quiet, ' +
           'as if the doorway has receded into the background. The error region is a barely-visible ' +
           'panel: presence without assertion. Stillness as the default state.',
       },
@@ -463,13 +414,13 @@ export const RetryAvailable: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}
@@ -484,8 +435,6 @@ export const RetryAvailable: Story = {
         <div slot="header" style="
           ${TRUST_TOKENS_OFFLINE_LIGHT}
           ${ATTESTOR_TOKENS_OFFLINE_LIGHT}
-          opacity: 0.5;
-          pointer-events: none;
           display: contents;
         ">
           <elohim-imagodei-trust-indicator
@@ -501,7 +450,7 @@ export const RetryAvailable: Story = {
             font-family: var(--el-font-display);
             font-size: 1.125rem;
             font-weight: 500;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-sm);
             line-height: 1.35;
           ">
@@ -511,10 +460,9 @@ export const RetryAvailable: Story = {
           <p style="
             font-family: var(--el-font-body);
             font-size: 0.9375rem;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-md);
             line-height: 1.65;
-            opacity: 0.85;
           ">
             alpha.elohim.host is not reachable right now. Your data is safe.
           </p>
@@ -531,8 +479,8 @@ export const RetryAvailable: Story = {
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
                 font-weight: 600;
-                color: var(--el-linen);
-                background: var(--el-green-deep);
+                color: var(--el-on-action);
+                background: var(--el-action);
                 border: none;
                 border-radius: var(--el-radius-md);
                 padding: 0.625rem 1.25rem;
@@ -548,10 +496,9 @@ export const RetryAvailable: Story = {
               style="
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
-                color: var(--el-stone);
+                color: var(--el-text);
                 text-decoration: underline;
                 text-underline-offset: 2px;
-                opacity: 0.8;
               "
             >Check alpha.elohim.host status</a>
           </div>
@@ -559,7 +506,7 @@ export const RetryAvailable: Story = {
 
         <span slot="footer">
           alpha.elohim.host &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.7;">identity recovery</a>
+          <a href="/identity/recovery" style="color: inherit;">identity recovery</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -570,7 +517,7 @@ export const RetryAvailable: Story = {
         story:
           'Retry-available state: the debounce cooldown has cleared. The button label changes ' +
           'from "Retry (cooling down…)" to "Try again"; the button becomes active (Vineyard green, ' +
-          'not the muted stone). The trust-indicator remains dimmed — the authority is still ' +
+          'not the muted stone). The trust-indicator remains quiet — the authority is still ' +
           'unresolved. One well-placed affordance, not a wall of buttons.',
       },
     },
@@ -586,13 +533,13 @@ export const PeerConductorOffline: Story = {
   decorators: [
     (story: () => unknown) => html`
       <div
+        data-theme="light"
         style="
-          ${EL_TOKENS}
           ${PORTAL_TOKENS_LIGHT}
           font-family: var(--el-font-ui);
-          background: var(--el-cream);
+          background: var(--el-ground);
           min-block-size: 100vh;
-          color: var(--el-night);
+          color: var(--el-text-strong);
         "
       >
         ${story()}
@@ -612,10 +559,10 @@ export const PeerConductorOffline: Story = {
     };
 
     const peerTrustOfflineTokens = `
-      --elohim-trust-bg:             rgba(123, 175, 203, 0.04);
+      --elohim-trust-bg:             color-mix(in srgb, var(--el-sky) 4%, transparent);
       --elohim-trust-fg:             var(--el-stone);
-      --elohim-trust-host-accent:    rgba(212, 160, 62, 0.45);
-      --elohim-trust-peer-accent:    rgba(123, 175, 203, 0.35);
+      --elohim-trust-host-accent:    color-mix(in srgb, var(--el-amber) 45%, transparent);
+      --elohim-trust-peer-accent:    color-mix(in srgb, var(--el-sky) 35%, transparent);
       --elohim-trust-radius:         var(--el-radius-sm);
       --elohim-trust-padding-block:  0.25rem;
       --elohim-trust-padding-inline: 0.625rem;
@@ -627,8 +574,6 @@ export const PeerConductorOffline: Story = {
       >
         <div slot="header" style="
           ${peerTrustOfflineTokens}
-          opacity: 0.5;
-          pointer-events: none;
           display: contents;
         ">
           <elohim-imagodei-trust-indicator
@@ -644,7 +589,7 @@ export const PeerConductorOffline: Story = {
             font-family: var(--el-font-display);
             font-size: 1.125rem;
             font-weight: 500;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-sm);
             line-height: 1.35;
           ">
@@ -654,10 +599,9 @@ export const PeerConductorOffline: Story = {
           <p style="
             font-family: var(--el-font-body);
             font-size: 0.9375rem;
-            color: var(--el-stone);
+            color: var(--el-text);
             margin-block: 0 var(--el-space-md);
             line-height: 1.65;
-            opacity: 0.85;
           ">
             The conductor process on this device is unreachable. It may have
             stopped or the port may be blocked. Your data is safe.
@@ -691,10 +635,9 @@ export const PeerConductorOffline: Story = {
               style="
                 font-family: var(--el-font-ui);
                 font-size: 0.9375rem;
-                color: var(--el-stone);
+                color: var(--el-text);
                 text-decoration: underline;
                 text-underline-offset: 2px;
-                opacity: 0.8;
               "
             >Get help from Susan, James, or Marta</a>
           </div>
@@ -702,7 +645,7 @@ export const PeerConductorOffline: Story = {
 
         <span slot="footer">
           Your device &middot;
-          <a href="/identity/recovery" style="color: inherit; opacity: 0.7;">identity recovery</a>
+          <a href="/identity/recovery" style="color: inherit;">identity recovery</a>
         </span>
       </elohim-imagodei-portal-shell>
     `;
@@ -712,7 +655,7 @@ export const PeerConductorOffline: Story = {
       description: {
         story:
           'Peer-conductor offline: the trust-indicator shows ◇ "your conductor on this device" ' +
-          'at 0.5 opacity. The error copy changes: "the conductor process on this device is ' +
+          'with a faint accent. The error copy changes: "the conductor process on this device is ' +
           'unreachable" — a more local explanation than the doorway-unreachable variant. ' +
           'The recovery link names the witnesses by first name: "Get help from Susan, James, ' +
           'or Marta." The same warm stillness, different infrastructure context.',

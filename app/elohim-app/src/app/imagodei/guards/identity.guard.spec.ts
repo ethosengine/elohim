@@ -8,6 +8,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, ActivatedRouteSnapshot, RouterStateSnapshot, UrlTree } from '@angular/router';
 
 import { identityGuard, sessionOrAuthGuard, attestationGuard } from './identity.guard';
+import { isNetworkMode } from '../models/identity.model';
 import { AuthService } from '../services/auth.service';
 import { IdentityService } from '../services/identity.service';
 import { SessionHumanService } from '../services/session-human.service';
@@ -32,10 +33,13 @@ describe('Identity Guards', () => {
       waitForAuthenticatedState: vi.fn(),
       mode: vi.fn(),
       attestations: vi.fn(),
+      isKnownWithoutSignIn: () =>
+        isNetworkMode(mockIdentityService.mode()) && mockIdentityService.isAuthenticated(),
     };
 
     mockAuthService = {
       isAuthenticated: vi.fn(),
+      stillSignedIn: () => mockAuthService.isAuthenticated(),
     };
 
     mockSessionHumanService = {
@@ -95,43 +99,17 @@ describe('Identity Guards', () => {
       });
     });
 
-    it('should wait for identity to settle when auth is valid but mode is session', async () => {
+    it('admits a person with a valid sign-in at once, however slow their connection is', () => {
       (mockIdentityService.mode as Mock).mockReturnValue('session');
       mockIdentityService.isAuthenticated.mockReturnValue(false);
       mockAuthService.isAuthenticated.mockReturnValue(true);
-      mockIdentityService.waitForAuthenticatedState.mockResolvedValue(true);
+      mockIdentityService.waitForAuthenticatedState.mockReturnValue(new Promise(() => {}));
 
-      const result = await TestBed.runInInjectionContext(() => identityGuard(mockRoute, mockState));
+      // Not a promise: the router draws nothing while a guard is pending.
+      const result = TestBed.runInInjectionContext(() => identityGuard(mockRoute, mockState));
 
       expect(result).toBe(true);
-      expect(mockIdentityService.waitForAuthenticatedState).toHaveBeenCalledWith(5000);
-    });
-
-    it('should redirect when auth is valid but identity fails to settle', async () => {
-      (mockIdentityService.mode as Mock).mockReturnValue('session');
-      mockIdentityService.isAuthenticated.mockReturnValue(false);
-      mockAuthService.isAuthenticated.mockReturnValue(true);
-      mockIdentityService.waitForAuthenticatedState.mockResolvedValue(false);
-
-      const mockUrlTree = {} as UrlTree;
-      mockRouter.createUrlTree.mockReturnValue(mockUrlTree);
-
-      const result = await TestBed.runInInjectionContext(() => identityGuard(mockRoute, mockState));
-
-      expect(result).toBe(mockUrlTree);
-      expect(mockIdentityService.waitForAuthenticatedState).toHaveBeenCalledWith(5000);
-      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/identity/login'], {
-        queryParams: { returnUrl: '/protected/resource' },
-      });
-    });
-
-    it('should not call waitForAuthenticatedState when already in network mode', async () => {
-      (mockIdentityService.mode as Mock).mockReturnValue('hosted');
-      mockIdentityService.isAuthenticated.mockReturnValue(true);
-
-      await TestBed.runInInjectionContext(() => identityGuard(mockRoute, mockState));
-
-      expect(mockIdentityService.waitForAuthenticatedState).not.toHaveBeenCalled();
+      expect(mockRouter.createUrlTree).not.toHaveBeenCalled();
     });
 
     it('should redirect when in visitor mode and not authenticated', async () => {
@@ -183,7 +161,9 @@ describe('Identity Guards', () => {
       const result = TestBed.runInInjectionContext(() => sessionOrAuthGuard(mockRoute, mockState));
 
       expect(result).toBe(mockUrlTree);
-      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/identity/login']);
+      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/identity/login'], {
+        queryParams: { returnUrl: '/protected/resource' },
+      });
     });
 
     it('should prefer network auth over session', () => {
@@ -237,6 +217,7 @@ describe('Identity Guards', () => {
     it('should redirect to login when in session mode', () => {
       (mockIdentityService.mode as Mock).mockReturnValue('session');
       mockIdentityService.isAuthenticated.mockReturnValue(true);
+      mockAuthService.isAuthenticated.mockReturnValue(false);
 
       const mockUrlTree = {} as UrlTree;
       mockRouter.createUrlTree.mockReturnValue(mockUrlTree);
@@ -247,7 +228,7 @@ describe('Identity Guards', () => {
       expect(result).toBe(mockUrlTree);
     });
 
-    it('should redirect to access-denied when missing attestation', () => {
+    it('should show what is open to them when missing attestation', () => {
       (mockIdentityService.mode as Mock).mockReturnValue('hosted');
       mockIdentityService.isAuthenticated.mockReturnValue(true);
       (mockIdentityService.attestations as Mock).mockReturnValue(['verified-human']);
@@ -259,12 +240,15 @@ describe('Identity Guards', () => {
       const result = TestBed.runInInjectionContext(() => guard(mockRoute, mockState));
 
       expect(result).toBe(mockUrlTree);
-      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/access-denied'], {
-        queryParams: {
-          required: 'content-creator',
-          returnUrl: '/protected/resource',
-        },
-      });
+      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(
+        ['/identity/stewardship/capabilities'],
+        {
+          queryParams: {
+            required: 'content-creator',
+            returnUrl: '/protected/resource',
+          },
+        }
+      );
     });
 
     it('should handle empty attestations list', () => {
@@ -279,12 +263,15 @@ describe('Identity Guards', () => {
       const result = TestBed.runInInjectionContext(() => guard(mockRoute, mockState));
 
       expect(result).toBe(mockUrlTree);
-      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(['/access-denied'], {
-        queryParams: {
-          required: 'content-creator',
-          returnUrl: '/protected/resource',
-        },
-      });
+      expect(mockRouter.createUrlTree).toHaveBeenCalledWith(
+        ['/identity/stewardship/capabilities'],
+        {
+          queryParams: {
+            required: 'content-creator',
+            returnUrl: '/protected/resource',
+          },
+        }
+      );
     });
 
     it('should create guard functions for different attestations', () => {

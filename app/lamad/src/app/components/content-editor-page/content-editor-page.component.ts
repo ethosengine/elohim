@@ -9,6 +9,7 @@ import {
   ComponentRef,
   inject,
   ChangeDetectionStrategy,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { ActivatedRoute, RouterModule } from '@angular/router';
 import { LAMAD_EPR_NAV, type ILamadEprNav } from '../../interfaces/cross-pillar.interface';
@@ -48,6 +49,7 @@ import { ContentNode } from '../../models/content-node.model';
 @Component({
   selector: 'app-content-editor-page',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './content-editor-page.component.html',
   // OnPush-unsafe: ngOnInit subscribe mutation — see backlog-onpush-eager-debt-inventory

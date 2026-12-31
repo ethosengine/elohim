@@ -45,7 +45,7 @@ const ROOT_BREADCRUMB: ExplorerBreadcrumb = { id: null, title: 'My Resources' };
         aria-label="Toggle resource tree"
         data-testid="explorer-sidebar-toggle"
       >
-        <span class="material-icons">menu</span>
+        <span class="material-icons" aria-hidden="true">menu</span>
       </button>
 
       <!-- Mobile backdrop -->
@@ -76,7 +76,7 @@ const ROOT_BREADCRUMB: ExplorerBreadcrumb = { id: null, title: 'My Resources' };
         aria-label="Expand sidebar"
         data-testid="explorer-sidebar-expand"
       >
-        <span class="material-icons">chevron_right</span>
+        <span class="material-icons" aria-hidden="true">chevron_right</span>
       </button>
 
       <!-- Main content -->

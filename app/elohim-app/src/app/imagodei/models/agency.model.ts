@@ -510,7 +510,7 @@ export function getAppUserDataResidency(): DataResidencyItem[] {
       description: 'Attestations, badges',
       location: 'dht',
       locationLabel: LOC_LABEL_DHT_NETWORK,
-      icon: 'user',
+      icon: 'badge',
       controlledBy: 'user',
       exportable: true,
       deletable: false,

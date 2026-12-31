@@ -11,6 +11,7 @@ import {
   signal,
   computed,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 48.8% (2026-02-24)
@@ -83,6 +84,7 @@ export interface InlineQuizCompletionEvent {
 @Component({
   selector: 'app-inline-quiz',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, SophiaWrapperComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -105,17 +107,16 @@ export interface InlineQuizCompletionEvent {
         (keydown.space)="toggleCollapsed()"
       >
         <div class="header-content">
-          <span class="quiz-icon" aria-hidden="true">{{ getHeaderIcon() }}</span>
+          <span class="quiz-icon" aria-hidden="true">
+            <elohim-icon [attr.name]="getHeaderIcon()"></elohim-icon>
+          </span>
           <h3 class="quiz-title">{{ getHeaderTitle() }}</h3>
           @if (streakAchieved()) {
             <span class="practiced-badge">Practiced!</span>
           }
         </div>
-        <span
-          class="collapse-btn"
-          aria-hidden="true"
-        >
-          {{ collapsed() ? '▼' : '▲' }}
+        <span class="collapse-btn" aria-hidden="true">
+          <elohim-icon [attr.name]="collapsed() ? 'expand_more' : 'expand_less'"></elohim-icon>
         </span>
       </header>
 
@@ -165,10 +166,14 @@ export interface InlineQuizCompletionEvent {
                   <div class="feedback-section" [class.correct]="lastWasCorrect()">
                     <div class="feedback-message">
                       @if (lastWasCorrect()) {
-                        <span class="feedback-icon correct">✓</span>
+                        <span class="feedback-icon correct">
+                          <elohim-icon name="check"></elohim-icon>
+                        </span>
                         <span>Correct!</span>
                       } @else {
-                        <span class="feedback-icon incorrect">✗</span>
+                        <span class="feedback-icon incorrect">
+                          <elohim-icon name="close"></elohim-icon>
+                        </span>
                         <span>Not quite. {{ streakBroken() ? 'Streak reset.' : '' }}</span>
                       }
                     </div>
@@ -196,7 +201,9 @@ export interface InlineQuizCompletionEvent {
           @if (celebrating()) {
             <div class="celebration-overlay">
               <div class="celebration-content">
-                <span class="celebration-icon">🎉</span>
+                <span class="celebration-icon">
+                  <elohim-icon name="auto_awesome"></elohim-icon>
+                </span>
                 <h4>Great job!</h4>
                 <p>You've mastered this concept.</p>
               </div>
@@ -270,7 +277,7 @@ export interface InlineQuizCompletionEvent {
         text-transform: uppercase;
         letter-spacing: 0.03em;
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
         border-radius: var(--radius-full, 999px);
       }
 
@@ -384,7 +391,7 @@ export interface InlineQuizCompletionEvent {
 
       .btn-check {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -437,12 +444,12 @@ export interface InlineQuizCompletionEvent {
 
       .feedback-icon.correct {
         background: var(--success, #34a853);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .feedback-icon.incorrect {
         background: var(--error, #ea4335);
-        color: white;
+        color: var(--el-on-action);
       }
 
       .feedback-section.correct .feedback-message {
@@ -588,9 +595,15 @@ export class InlineQuizComponent implements OnInit, OnDestroy {
   protected streakDots = computed(() => {
     const state = this.streakState();
     if (!state) {
-      return new Array<{ filled: boolean; current: boolean; incorrect: boolean }>(
-        this.targetStreak
-      ).fill({ filled: false, current: false, incorrect: false });
+      return new Array<{
+        filled: boolean;
+        current: boolean;
+        incorrect: boolean;
+      }>(this.targetStreak).fill({
+        filled: false,
+        current: false,
+        incorrect: false,
+      });
     }
 
     const progress = getStreakProgress(state);
@@ -608,7 +621,8 @@ export class InlineQuizComponent implements OnInit, OnDestroy {
   private readonly streakTracker = inject(StreakTrackerService);
   private readonly soundService = inject(QuizSoundService);
   private readonly poolService = inject(QuestionPoolService);
-  private readonly governanceSignalService = inject<ILamadGovernanceSignal>(LAMAD_GOVERNANCE_SIGNAL);
+  private readonly governanceSignalService =
+    inject<ILamadGovernanceSignal>(LAMAD_GOVERNANCE_SIGNAL);
   private readonly cdr = inject(ChangeDetectorRef);
 
   ngOnInit(): void {
@@ -728,9 +742,9 @@ export class InlineQuizComponent implements OnInit, OnDestroy {
    * Get header icon based on state.
    */
   getHeaderIcon(): string {
-    if (this.streakAchieved()) return '✓';
-    if (this.loading()) return '⏳';
-    return '📝';
+    if (this.streakAchieved()) return 'check_circle';
+    if (this.loading()) return 'hourglass_top';
+    return 'quiz';
   }
 
   /**

@@ -15,6 +15,8 @@ import { signal } from '@angular/core';
 import { of } from 'rxjs';
 import { vi } from 'vitest';
 
+import { EprNavService } from '@app/elohim/services/epr-nav.service';
+
 import { LoginComponent } from './login.component';
 import { AuthService } from '../../services/auth.service';
 import { DoorwayRegistryService } from '../../services/doorway-registry.service';
@@ -27,12 +29,14 @@ describe('LoginComponent (Lit wrapper)', () => {
   let mockAuthService: {
     hasProvider: ReturnType<typeof vi.fn>;
     registerProvider: ReturnType<typeof vi.fn>;
-    isAuthenticated: ReturnType<typeof vi.fn>;
+    stillSignedIn: ReturnType<typeof vi.fn>;
     login: ReturnType<typeof vi.fn>;
   };
   let mockOAuthProvider: {
     initiateLogin: ReturnType<typeof vi.fn>;
+    initiateRegistration: ReturnType<typeof vi.fn>;
     storeReturnUrl: ReturnType<typeof vi.fn>;
+    hasUnfinishedFlow: ReturnType<typeof vi.fn>;
     isFlowInProgress: ReturnType<typeof signal<boolean>>;
   };
   let mockDoorwayRegistry: {
@@ -43,19 +47,30 @@ describe('LoginComponent (Lit wrapper)', () => {
     hasSelection: ReturnType<typeof signal<boolean>>;
   };
   let mockActivatedRoute: { queryParams: ReturnType<typeof of> };
+  let nav: { navigate: ReturnType<typeof vi.fn> };
   let router: Router;
+
+  /** Open the page afresh, as a person arriving would. */
+  const open = (query: Record<string, string> = {}): ComponentFixture<LoginComponent> => {
+    mockActivatedRoute.queryParams = of(query);
+    const opened = TestBed.createComponent(LoginComponent);
+    opened.detectChanges();
+    return opened;
+  };
 
   beforeEach(async () => {
     mockAuthService = {
       hasProvider: vi.fn().mockReturnValue(false),
       registerProvider: vi.fn(),
-      isAuthenticated: vi.fn().mockReturnValue(false),
+      stillSignedIn: vi.fn().mockReturnValue(false),
       login: vi.fn().mockResolvedValue({ success: true }),
     };
 
     mockOAuthProvider = {
       initiateLogin: vi.fn(),
+      initiateRegistration: vi.fn(),
       storeReturnUrl: vi.fn(),
+      hasUnfinishedFlow: vi.fn().mockReturnValue(false),
       isFlowInProgress: signal(false),
     };
 
@@ -68,6 +83,7 @@ describe('LoginComponent (Lit wrapper)', () => {
     };
 
     mockActivatedRoute = { queryParams: of({}) };
+    nav = { navigate: vi.fn() };
 
     await TestBed.configureTestingModule({
       imports: [LoginComponent],
@@ -77,6 +93,7 @@ describe('LoginComponent (Lit wrapper)', () => {
         { provide: OAuthAuthProvider, useValue: mockOAuthProvider },
         { provide: DoorwayRegistryService, useValue: mockDoorwayRegistry },
         { provide: ActivatedRoute, useValue: mockActivatedRoute },
+        { provide: EprNavService, useValue: nav },
       ],
     }).compileComponents();
 
@@ -97,13 +114,13 @@ describe('LoginComponent (Lit wrapper)', () => {
   // ==========================================================================
 
   it('renders the portal-shell at the resolve step initially', () => {
-    expect(component.step).toBe('resolve');
+    expect(component.step()).toBe('resolve');
     const shell = fixture.nativeElement.querySelector('elohim-imagodei-portal-shell');
     expect(shell).toBeTruthy();
   });
 
   it('starts with no error message', () => {
-    expect(component.errorMessage).toBe('');
+    expect(component.errorMessage()).toBe('');
   });
 
   it('registers NO credential provider — the app is a relying party, not a portal', () => {
@@ -121,13 +138,18 @@ describe('LoginComponent (Lit wrapper)', () => {
     expect(fixture.nativeElement.querySelector('input[type="password"]')).toBeNull();
   });
 
-  it('redirects immediately when already authenticated', () => {
-    mockAuthService.isAuthenticated.mockReturnValue(true);
+  it.each([
+    ['a page of the other app', '/lamad/path/x?chapter=1#start', '/lamad/path/x?chapter=1#start'],
+    ['nowhere in particular', undefined, '/'],
+    ['another site', 'https://evil.example/', '/'],
+    ['another site behind a backslash', String.raw`/\evil.example`, '/'],
+  ])('takes someone already signed in back to %s', (_where, returnUrl, landing) => {
+    mockAuthService.stillSignedIn.mockReturnValue(true);
 
-    const newFixture = TestBed.createComponent(LoginComponent);
-    newFixture.componentInstance.ngOnInit();
+    open(returnUrl === undefined ? {} : { returnUrl });
 
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
+    expect(nav.navigate).toHaveBeenCalledWith(landing);
+    expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
   });
 
   it('pre-fills identifier from localStorage', () => {
@@ -136,7 +158,7 @@ describe('LoginComponent (Lit wrapper)', () => {
     const newFixture = TestBed.createComponent(LoginComponent);
     newFixture.componentInstance.ngOnInit();
 
-    expect(newFixture.componentInstance.identifier).toBe('matthew@alpha.elohim.host');
+    expect(newFixture.componentInstance.identifier()).toBe('matthew@alpha.elohim.host');
   });
 
   // ==========================================================================
@@ -153,8 +175,8 @@ describe('LoginComponent (Lit wrapper)', () => {
       })
     );
 
-    expect(component.step).toBe('login');
-    expect(component.identifier).toBe('matthew@alpha.elohim.host');
+    expect(component.step()).toBe('login');
+    expect(component.identifier()).toBe('matthew@alpha.elohim.host');
     // login_hint carries the identifier so the human does not retype it.
     expect(mockOAuthProvider.initiateLogin).toHaveBeenCalledWith(
       'https://alpha.elohim.host',
@@ -208,12 +230,12 @@ describe('LoginComponent (Lit wrapper)', () => {
     expect(mockDoorwayRegistry.selectProbedDoorwayUrl).not.toHaveBeenCalled();
     expect(mockDoorwayRegistry.selectDoorwayByUrl).not.toHaveBeenCalled();
     expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
-    expect(component.step).toBe('resolve');
-    expect(component.errorMessage).toBeTruthy();
+    expect(component.step()).toBe('resolve');
+    expect(component.errorMessage()).toBeTruthy();
   });
 
   it('clears errorMessage on a successful resolved event', () => {
-    component.errorMessage = 'stale error';
+    component.errorMessage.set('stale error');
 
     component.onResolved(
       new CustomEvent('resolved', {
@@ -224,25 +246,75 @@ describe('LoginComponent (Lit wrapper)', () => {
       })
     );
 
-    expect(component.errorMessage).toBe('');
+    expect(component.errorMessage()).toBe('');
   });
 
   // ==========================================================================
   // Step: resolve error
   // ==========================================================================
 
-  it('sets errorMessage on resolve-error event', () => {
+  it('keeps the form after a failed try, so the person can correct it', () => {
     component.onResolveError(
-      new CustomEvent('resolve-error', { detail: { reason: 'unknown-host' } })
+      new CustomEvent('resolve-error', { detail: { reason: 'We could not find a doorway' } })
     );
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
 
-    expect(component.errorMessage).toContain('unknown-host');
+    expect(el.querySelector('elohim-imagodei-federated-resolver')).not.toBeNull();
+    // The shell hides the form whenever this slot has content; the field says why itself.
+    expect(el.querySelector('[slot="error-region"]')).toBeNull();
+  });
+
+  describe('looking up the doorway in an address', () => {
+    const lookUp = async (
+      id: string
+    ): Promise<{ ok: boolean; doorwayUrl?: string; reason?: string }> => {
+      const field = (fixture.nativeElement as HTMLElement).querySelector(
+        'elohim-imagodei-federated-resolver'
+      ) as unknown as {
+        resolveIdentifier: (
+          id: string
+        ) => Promise<{ ok: boolean; doorwayUrl?: string; reason?: string }>;
+      };
+      return field.resolveIdentifier(id);
+    };
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('accepts a doorway this app has never seen, once that host answers as one', async () => {
+      const asked = vi.fn().mockResolvedValue({ ok: true });
+      vi.stubGlobal('fetch', asked);
+
+      await expect(lookUp('ruth@doorway.neighbors.example')).resolves.toEqual({
+        ok: true,
+        doorwayUrl: 'https://doorway.neighbors.example',
+      });
+      expect(asked.mock.calls[0]?.[0]).toBe(
+        'https://doorway.neighbors.example/.well-known/elohim-auth'
+      );
+    });
+
+    it('names the host it could not find, in words a person can act on', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ENOTFOUND')));
+
+      const answer = await lookUp('someone@nowhere.example');
+
+      expect(answer.ok).toBe(false);
+      expect(answer.reason).toContain('nowhere.example');
+      expect(answer.reason).toContain('after the @');
+    });
+
+    it('explains what an address looks like when there is no doorway in it', async () => {
+      const answer = await lookUp('ruth');
+      expect(answer.ok).toBe(false);
+      expect(answer.reason).toMatch(/name@/);
+    });
   });
 
   it('does not advance step on resolve error', () => {
     component.onResolveError(new CustomEvent('resolve-error', { detail: { reason: 'timeout' } }));
 
-    expect(component.step).toBe('resolve');
+    expect(component.step()).toBe('resolve');
   });
 
   // ==========================================================================
@@ -263,7 +335,7 @@ describe('LoginComponent (Lit wrapper)', () => {
       expect.stringContaining('/auth/callback'),
       undefined
     );
-    expect(newFixture.componentInstance.step).toBe('login');
+    expect(newFixture.componentInstance.step()).toBe('login');
   });
 
   it('carries a remembered identifier as the login hint on the init redirect', () => {
@@ -283,18 +355,37 @@ describe('LoginComponent (Lit wrapper)', () => {
     );
   });
 
-  it('does not redirect an already-authenticated human — it navigates them home', () => {
-    mockAuthService.isAuthenticated.mockReturnValue(true);
+  it('does not bounce a person who came back without signing in to the same doorway', () => {
     mockDoorwayRegistry.selectedUrl = signal('https://alpha.elohim.host') as ReturnType<
       typeof signal<null>
     >;
+    mockOAuthProvider.hasUnfinishedFlow.mockReturnValue(true);
     mockOAuthProvider.initiateLogin.mockClear();
 
-    const newFixture = TestBed.createComponent(LoginComponent);
-    newFixture.componentInstance.ngOnInit();
+    const back = open();
+    const el = back.nativeElement as HTMLElement;
 
     expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
-    expect(router.navigate).toHaveBeenCalledWith(['/']);
+    const go = el.querySelector<HTMLButtonElement>('[data-testid="resume-handoff"]')!;
+    expect(go.textContent).toContain('alpha.elohim.host');
+    go.click();
+    expect(mockOAuthProvider.initiateLogin).toHaveBeenCalled();
+  });
+
+  it('lets a person who came to create an account pick a doorway and create it there', () => {
+    const page = open({ create: '1', returnUrl: '/account/security' });
+    const el = page.nativeElement as HTMLElement;
+
+    expect(el.querySelector('h1')?.textContent).toContain('Create an account');
+    el.querySelector<HTMLButtonElement>('[data-testid="choose-doorway"]')!.click();
+
+    expect(mockOAuthProvider.initiateRegistration).toHaveBeenCalledWith(
+      expect.stringMatching(/^https:/),
+      expect.stringContaining('/auth/callback'),
+      undefined
+    );
+    expect(mockOAuthProvider.storeReturnUrl).toHaveBeenCalledWith('/account/security');
+    expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
   });
 
   // ==========================================================================
@@ -308,8 +399,9 @@ describe('LoginComponent (Lit wrapper)', () => {
 
     component.redirectToPortal('https://alpha.elohim.host', 'matthew@alpha.elohim.host');
 
-    expect(component.step).toBe('resolve');
-    expect(component.errorMessage).toContain('sessionStorage unavailable');
+    expect(component.step()).toBe('resolve');
+    expect(component.errorMessage()).toContain('could not send you');
+    expect(component.errorMessage()).not.toContain('sessionStorage');
   });
 
   // ==========================================================================
@@ -326,7 +418,7 @@ describe('LoginComponent (Lit wrapper)', () => {
     // 'credentials' was one of the 7 old LoginStep values.
     // The new Step type only allows 'resolve' | 'login'.
     const validSteps: string[] = ['resolve', 'login'];
-    expect(validSteps).toContain(component.step);
+    expect(validSteps).toContain(component.step());
   });
   // ==========================================================================
   // Authority pre-fetch — the trust chip on an ANONYMOUS sign-in page
@@ -340,7 +432,7 @@ describe('LoginComponent (Lit wrapper)', () => {
       (component as unknown as { _prefetchAuthority(): Promise<void> })._prefetchAuthority();
 
     beforeEach(() => {
-      component.authority = null;
+      component.authority.set(null);
       originalLocation = globalThis.location;
       Object.defineProperty(globalThis, 'location', {
         value: {
@@ -363,61 +455,44 @@ describe('LoginComponent (Lit wrapper)', () => {
     });
 
     const jsonResponse = (body: unknown) => ({ ok: true, json: async () => body });
-    const unauthorized = { ok: false, status: 401, json: async () => ({}) };
 
-    it('falls back to the discovery document when /auth/me is 401 (every anonymous visitor)', async () => {
-      const fetchMock = vi.fn(async (url: string) =>
-        url.endsWith('/auth/me')
-          ? unauthorized
-          : jsonResponse({ version: 1, doorwayId: 'alpha.elohim.host', portal: '/threshold/login' })
+    it('asks a signed-out visitor nothing only a session could answer, and names the doorway on screen', async () => {
+      const fetchMock = vi.fn(async (_url: string) =>
+        jsonResponse({ version: 1, doorwayId: 'alpha.elohim.host', portal: '/threshold/login' })
       );
       vi.stubGlobal('fetch', fetchMock);
 
       await prefetch();
 
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/auth/me'))).toBe(false);
+      fixture.detectChanges();
+      expect(
+        (fixture.nativeElement as HTMLElement)
+          .querySelector('elohim-imagodei-trust-indicator')
+          ?.getAttribute('authority-label')
+      ).toBe('alpha.elohim.host');
       // The chip used to read "Hosted via" followed by NOTHING here.
-      expect(component.authority).not.toBeNull();
-      expect(component.authority?.authority.label).toBe('alpha.elohim.host');
-      expect(component.authority?.authority.id).toBe('alpha.elohim.host');
-      expect(component.authority?.trustMode).toBe('doorway-host');
+      expect(component.authority()).not.toBeNull();
+      expect(component.authority()?.authority.label).toBe('alpha.elohim.host');
+      expect(component.authority()?.authority.id).toBe('alpha.elohim.host');
+      expect(component.authority()?.trustMode).toBe('doorway-host');
     });
 
-    it('names the page hostname when the discovery document declares no doorwayId', async () => {
+    it.each([
+      ['no id', {}],
+      ['an id that is not an address', { doorwayId: 'alpha-elohim-host' }],
+    ])('names the host the person is at when the doorway declares %s', async (_what, declared) => {
       vi.stubGlobal(
         'fetch',
-        vi.fn(async (url: string) =>
-          url.endsWith('/auth/me')
-            ? unauthorized
-            : jsonResponse({ version: 1, portal: '/threshold/login' })
-        )
+        vi.fn(async () => jsonResponse({ version: 1, portal: '/threshold/login', ...declared }))
       );
 
       await prefetch();
 
-      expect(component.authority?.authority.label).toBe('doorway-alpha.elohim.host');
-      expect(component.authority?.authority.id).toBeUndefined();
+      expect(component.authority()?.authority.label).toBe('doorway-alpha.elohim.host');
     });
 
-    it('prefers the session answer when /auth/me actually resolves an authority', async () => {
-      const fetchMock = vi.fn(async () =>
-        jsonResponse({
-          trustMode: 'peer-native',
-          authority: { label: 'matthew.steward.example', id: 'matthew' },
-          flywheelHint: true,
-        })
-      );
-      vi.stubGlobal('fetch', fetchMock);
-
-      await prefetch();
-
-      expect(fetchMock).toHaveBeenCalledTimes(1); // discovery not consulted
-      expect(component.authority?.authority.label).toBe('matthew.steward.example');
-      expect(component.authority?.trustMode).toBe('peer-native');
-      expect(component.authority?.flywheelHint).toBe(true);
-    });
-
-    it('leaves authority null when neither endpoint answers, so the shell can ask', async () => {
+    it('leaves authority null when the doorway does not answer, so the shell can ask', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
@@ -427,27 +502,20 @@ describe('LoginComponent (Lit wrapper)', () => {
 
       await prefetch();
 
-      expect(component.authority).toBeNull();
+      expect(component.authority()).toBeNull();
     });
 
     it('tolerates window disappearing between awaits — no unhandled rejection, no throw', async () => {
-      // Regression: the discovery fallback used to read `window.location.hostname`
-      // trusting that the caller's earlier `typeof window === 'undefined'` guard
-      // still held — but this is a fire-and-forget prefetch (ngOnInit never
-      // awaits it), so `window` can vanish out from under it after the `/auth/me`
-      // await resolves (e.g. a test's jsdom teardown racing the pending promise),
-      // and the read threw `ReferenceError: window is not defined` from inside
-      // `_prefetchAuthorityFromDiscovery`, escaping as an unhandled rejection.
+      // The prefetch is fire-and-forget, so `window` can vanish while the answer
+      // is in flight (a jsdom teardown). Reading the hostname after the await
+      // threw a ReferenceError that escaped as an unhandled rejection.
       const originalWindow = globalThis.window;
       vi.stubGlobal(
         'fetch',
-        vi.fn(async (url: string) => {
-          if (url.endsWith('/auth/me')) {
-            // Simulate window disappearing while the first await is in flight.
-            Reflect.deleteProperty(globalThis, 'window');
-            return unauthorized;
-          }
-          return jsonResponse({ version: 1, doorwayId: 'alpha.elohim.host' });
+        vi.fn(async () => {
+          // Simulate window disappearing while the answer is in flight.
+          Reflect.deleteProperty(globalThis, 'window');
+          return jsonResponse({ version: 1 });
         })
       );
 
@@ -461,8 +529,7 @@ describe('LoginComponent (Lit wrapper)', () => {
         });
       }
 
-      // Guarded return, not a crash mid-assignment.
-      expect(component.authority).toBeNull();
+      expect(component.authority()?.authority.label).toBe('doorway-alpha.elohim.host');
     });
   });
 });

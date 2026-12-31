@@ -1,9 +1,17 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input, computed, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Input,
+  computed,
+  signal,
+  CUSTOM_ELEMENTS_SCHEMA,
+} from '@angular/core';
 
 @Component({
   selector: 'app-commitment-bar',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="cbar" data-testid="commitment-bar">
@@ -12,7 +20,10 @@ import { ChangeDetectionStrategy, Component, Input, computed, signal } from '@an
       </div>
       <span data-testid="commitment-bar-percent">{{ percent() | number: '1.0-0' }}%</span>
       @if (percent() > 100) {
-        <span data-testid="commitment-bar-over-delivered">★ over-delivered</span>
+        <span data-testid="commitment-bar-over-delivered">
+          <elohim-icon name="star"></elohim-icon>
+          over-delivered
+        </span>
       }
     </div>
   `,

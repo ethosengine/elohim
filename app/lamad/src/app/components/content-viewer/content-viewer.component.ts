@@ -63,11 +63,7 @@ import {
   createProfileFromTemplate,
 } from '@app/lamad/models/feedback-profile.model';
 // Substrate views pre-fetched and bound to Lit primitives — see M-POLICY-1/2 + M-REA-3.
-import type {
-  AccumulationStatus,
-  FeedbackContext,
-  MechanismSelection,
-} from 'elohim-core';
+import type { AccumulationStatus, FeedbackContext, MechanismSelection } from 'elohim-core';
 import { GovernanceApiService, claimsFromDeclaration, epr } from '@elohim/service';
 import { EventService, ObservationEmitterService, scrollDepthPct } from '@elohim/rea-runtime';
 
@@ -122,6 +118,9 @@ import type {
   ContentStewardshipView,
   ContributorPresenceView,
 } from '@elohim/storage-client/generated';
+import { getContentTypeIcon } from '../../utils/content-icons';
+
+import { reachIcon, type IconName } from 'elohim-core/icons';
 
 /**
  * The viewer's root element: in focused view it is the fixed, overflow:auto
@@ -152,9 +151,7 @@ const VIEWER_CONTAINER_CLASS = 'content-viewer-container';
   templateUrl: './content-viewer.component.html',
   styleUrls: ['./content-viewer.component.css'],
 })
-export class ContentViewerComponent
-  implements OnInit, OnDestroy, AfterViewChecked, AfterViewInit
-{
+export class ContentViewerComponent implements OnInit, OnDestroy, AfterViewChecked, AfterViewInit {
   node: ContentNode | null = null;
   affinity = 0;
   isLoading = true;
@@ -256,7 +253,9 @@ export class ContentViewerComponent
   readonly docSync$: Observable<ContentDocFields | null> = this.nodeId$.pipe(
     switchMap(id =>
       id
-        ? toObservable(this.docSyncSvc.watchContent(id), { injector: this.injector })
+        ? toObservable(this.docSyncSvc.watchContent(id), {
+            injector: this.injector,
+          })
         : of(null)
     )
   );
@@ -337,7 +336,9 @@ export class ContentViewerComponent
   ngOnInit(): void {
     // The viewer owns scroll depth for the witnessed view (renderer listeners
     // are renderer-scoped). Passive: it never blocks scrolling.
-    this.document.defaultView?.addEventListener('scroll', this.onWindowScroll, { passive: true });
+    this.document.defaultView?.addEventListener('scroll', this.onWindowScroll, {
+      passive: true,
+    });
     // In focused view the viewer's own container is the scroller (fixed,
     // overflow:auto) and the window stays still. A scroll event does not
     // bubble, so the host listens in the capture phase (R-A11).
@@ -432,7 +433,6 @@ export class ContentViewerComponent
       scrollDepthPct(el.scrollTop, el.clientHeight, el.scrollHeight)
     );
   }
-
 
   ngOnDestroy(): void {
     this.destroy$.next();
@@ -1094,22 +1094,22 @@ export class ContentViewerComponent
   /**
    * Get icon for governance status
    */
-  getGovernanceStatusIcon(): string {
+  getGovernanceStatusIcon(): IconName {
     const status = this.governanceState?.status ?? 'unreviewed';
-    const icons: Record<string, string> = {
-      unreviewed: '❓',
-      'auto-approved': '🤖',
-      'community-reviewed': '👥',
-      'elohim-reviewed': '✓',
-      challenged: '⚠️',
-      restricted: '🔒',
-      suspended: '⏸️',
-      removed: '🚫',
-      appealing: '⚖️',
-      restored: '↩️',
-      constitutional: '📜',
+    const icons: Record<string, IconName> = {
+      unreviewed: 'help',
+      'auto-approved': 'smart_toy',
+      'community-reviewed': 'community',
+      'elohim-reviewed': 'verified',
+      challenged: 'warning',
+      restricted: 'lock',
+      suspended: 'pause_circle',
+      removed: 'block',
+      appealing: 'governance',
+      restored: 'restore',
+      constitutional: 'contract',
     };
-    return icons[status] ?? '❓';
+    return icons[status] ?? 'help';
   }
 
   /**
@@ -1258,7 +1258,7 @@ export class ContentViewerComponent
   getOpenInPillar(): { href: string; pillarName: string } | null {
     if (!this.node) return null;
     const claim = claimsFromDeclaration(LAMAD_ROUTE_CLAIMS).find(
-      c => c.contentType === this.node?.contentType,
+      c => c.contentType === this.node?.contentType
     );
     if (!claim) return null;
     // BUNDLE-RELATIVE commands (e.g. ['/path', id]); the cross-bundle pillar
@@ -1266,7 +1266,10 @@ export class ContentViewerComponent
     // (full doorway load) — see EPR-app bundle rails (cross-bundle CONTENT
     // links are href, never routerLink).
     const base = '/lamad'; // route-literal-ok: cross-bundle pillar base for the granted claim mount (Open-in-pillar lens)
-    return { href: base + claim.commands(epr(this.node.id)).join('/'), pillarName: 'Lamad' };
+    return {
+      href: base + claim.commands(epr(this.node.id)).join('/'),
+      pillarName: 'Lamad',
+    };
   }
 
   /**
@@ -1285,14 +1288,8 @@ export class ContentViewerComponent
   /**
    * Get content type icon
    */
-  getContentTypeIcon(): string {
-    if (!this.node) return '';
-    const icons: Record<string, string> = {
-      epic: '📖',
-      feature: '⚙️',
-      scenario: '✓',
-    };
-    return icons[this.node.contentType] ?? '📄';
+  getContentTypeIcon(): IconName | undefined {
+    return this.node ? getContentTypeIcon(this.node.contentType) : undefined;
   }
 
   /**
@@ -1340,35 +1337,9 @@ export class ContentViewerComponent
     return this.node.metadata.version ?? null;
   }
 
-  /**
-   * Reach icon — concentric circles metaphor. More circles = wider reach.
-   * Handles both frontend ReachLevel values and backend trust-tier values.
-   */
-  getReachIcon(): string {
-    const reach = (this.node?.reach as string) || 'commons';
-    switch (reach) {
-      case 'private':
-      case 'self':
-        return '\u{1F512}'; // lock
-      case 'intimate':
-        return '\u{25C9}'; // fisheye (single filled dot)
-      case 'trusted':
-        return '\u{25CE}'; // bullseye
-      case 'familiar':
-      case 'invited':
-        return '\u{25CB}\u{25CF}'; // two circles
-      case 'community':
-      case 'local':
-      case 'neighborhood':
-      case 'municipal':
-        return '\u{25CE}\u{25CB}'; // bullseye + circle
-      case 'commons':
-      case 'public':
-      case 'regional':
-      case 'bioregional':
-      default:
-        return '\u{25CB}\u{25CB}\u{25CB}'; // three open circles
-    }
+  /** Who can see this, drawn as on every other surface. */
+  getReachIcon(): IconName | undefined {
+    return reachIcon(this.node?.reach ?? 'commons');
   }
 
   /**

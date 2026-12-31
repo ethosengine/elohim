@@ -17,7 +17,7 @@ import { Component, Input } from '@angular/core';
       <div class="name-tier-section">
         <h1 class="display-name">{{ displayName }}</h1>
         <div class="tier-badge">
-          <span class="material-icons tier-icon">{{ tierIcon }}</span>
+          <span class="material-icons tier-icon" aria-hidden="true">{{ tierIcon }}</span>
           <span class="tier-label">{{ tierLabel }}</span>
         </div>
       </div>
@@ -26,7 +26,7 @@ import { Component, Input } from '@angular/core';
         <div class="xp-label">Total Experience</div>
       </div>
       <div class="streak-section">
-        <span class="material-icons streak-icon">local_fire_department</span>
+        <span class="material-icons streak-icon" aria-hidden="true">local_fire_department</span>
         <div class="streak-count">{{ currentStreak }}</div>
         <div class="streak-label">Day Streak</div>
       </div>
@@ -39,8 +39,8 @@ import { Component, Input } from '@angular/core';
         align-items: center;
         gap: 1.5rem;
         padding: 1.5rem;
-        background: var(--surface-color, #fff);
-        border: 1px solid var(--border-color, #e5e7eb);
+        background: var(--el-surface);
+        border: 1px solid var(--el-border);
         border-radius: 0.5rem;
         margin-bottom: 1.5rem;
       }
@@ -53,14 +53,13 @@ import { Component, Input } from '@angular/core';
         width: 4rem;
         height: 4rem;
         border-radius: 50%;
-        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        background: var(--el-action);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
+        color: var(--el-on-action);
         font-size: 1.75rem;
         font-weight: 600;
-        text-transform: uppercase;
       }
 
       .name-tier-section {
@@ -72,7 +71,7 @@ import { Component, Input } from '@angular/core';
         font-size: 1.5rem;
         font-weight: 700;
         margin: 0 0 0.5rem 0;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .tier-badge {
@@ -80,11 +79,11 @@ import { Component, Input } from '@angular/core';
         align-items: center;
         gap: 0.375rem;
         padding: 0.25rem 0.75rem;
-        background: var(--bg-secondary, #f9fafb);
+        background: var(--el-surface-2);
         border-radius: 1rem;
         font-size: 0.875rem;
         font-weight: 500;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
       }
 
       .tier-icon {
@@ -94,18 +93,18 @@ import { Component, Input } from '@angular/core';
       .xp-section {
         text-align: center;
         padding: 0 1rem;
-        border-left: 1px solid var(--border-color, #e5e7eb);
+        border-left: 1px solid var(--el-border);
       }
 
       .xp-count {
         font-size: 1.5rem;
         font-weight: 700;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .xp-label {
         font-size: 0.75rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
@@ -114,24 +113,24 @@ import { Component, Input } from '@angular/core';
         flex-direction: column;
         align-items: center;
         padding: 0 1rem;
-        border-left: 1px solid var(--border-color, #e5e7eb);
+        border-left: 1px solid var(--el-border);
       }
 
       .streak-icon {
         font-size: 2rem;
-        color: #ff6b35;
+        color: var(--el-accent-text);
         margin-bottom: 0.25rem;
       }
 
       .streak-count {
         font-size: 1.5rem;
         font-weight: 700;
-        color: var(--text-primary, #111827);
+        color: var(--el-text-strong);
       }
 
       .streak-label {
         font-size: 0.75rem;
-        color: var(--text-secondary, #6b7280);
+        color: var(--el-text);
         margin-top: 0.25rem;
       }
 
@@ -144,7 +143,7 @@ import { Component, Input } from '@angular/core';
         .xp-section,
         .streak-section {
           border-left: none;
-          border-top: 1px solid var(--border-color, #e5e7eb);
+          border-top: 1px solid var(--el-border);
           padding: 1rem 0.5rem 0;
           flex: 1;
         }

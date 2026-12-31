@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, inject, signal, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { RouterLink, ActivatedRoute, Router } from '@angular/router';
 
 import { ContentNode } from '@app/lamad/models/content-node.model';
@@ -9,21 +9,35 @@ import { AvodahApiService } from '../../services/avodah-api.service';
 @Component({
   selector: 'app-project-backlog',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [RouterLink],
   template: `
     <div class="board-shell">
       <nav class="board-sidebar">
         <div class="project-name">{{ project?.title ?? 'Project' }}</div>
         <ul>
-          <li><a [routerLink]="['../board']" data-testid="nav-board">▦ Board</a></li>
-          <li class="active">≡ Backlog</li>
-          <li><a [routerLink]="['../tasks']" data-testid="nav-tasks">↺ Tasks</a></li>
+          <li>
+            <a [routerLink]="['../board']" data-testid="nav-board">
+              <elohim-icon name="view_kanban"></elohim-icon>
+              Board
+            </a>
+          </li>
+          <li class="active">
+            <elohim-icon name="format_list_bulleted"></elohim-icon>
+            Backlog
+          </li>
+          <li>
+            <a [routerLink]="['../tasks']" data-testid="nav-tasks">
+              <elohim-icon name="autorenew"></elohim-icon>
+              Tasks
+            </a>
+          </li>
         </ul>
         <a routerLink="/avodah/projects" class="new-project" data-testid="nav-projects">
           + New Project
         </a>
       </nav>
-      <main class="backlog-main">
+      <div class="backlog-main">
         <div class="filter-bar">
           <label for="filter-status" class="sr-only">Filter by status</label>
           <select
@@ -127,15 +141,19 @@ import { AvodahApiService } from '../../services/avodah-api.service';
             }
           </tbody>
         </table>
-      </main>
+      </div>
     </div>
   `,
   styles: [
     `
+      :host {
+        display: flex;
+        flex: 1;
+      }
       .board-shell {
         display: flex;
-        height: calc(100vh - 60px);
-        overflow: hidden;
+        flex: 1;
+        min-width: 0;
       }
       .board-sidebar {
         width: 200px;
@@ -167,7 +185,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
       }
       li.active {
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
       }
       li a {
         color: var(--lamad-text-secondary, #e2e8f0);
@@ -206,7 +224,7 @@ import { AvodahApiService } from '../../services/avodah-api.service';
       .btn-new {
         margin-left: auto;
         background: var(--lamad-accent-primary, #6366f1);
-        color: white;
+        color: var(--el-on-action);
         border: none;
         border-radius: 6px;
         padding: 0.4rem 1rem;

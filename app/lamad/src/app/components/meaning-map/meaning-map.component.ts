@@ -6,6 +6,7 @@ import {
   Inject,
   OnInit,
   OnDestroy,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 import { RouterModule } from '@angular/router';
 
@@ -25,6 +26,9 @@ import {
 import { DataLoaderService } from '../../services/data-loader.service';
 
 import { ContentNode } from '../../models';
+import { getContentTypeIcon } from '../../utils/content-icons';
+
+import type { IconName } from 'elohim-core/icons';
 
 interface CategorySection {
   name: string;
@@ -45,6 +49,7 @@ interface ContentNodeWithAffinity extends ContentNode {
 @Component({
   selector: 'app-meaning-map',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, RouterModule],
   templateUrl: './meaning-map.component.html',
   styleUrls: ['./meaning-map.component.css'],
@@ -177,12 +182,12 @@ export class MeaningMapComponent implements OnInit, OnDestroy {
    */
   private getCategoryIcon(category: string): string {
     const icons: Record<string, string> = {
-      core: '🏛️',
-      'value-scanner': '💎',
-      deployment: '🚀',
-      uncategorized: '📄',
+      core: 'governance',
+      'value-scanner': 'diamond',
+      deployment: 'rocket_launch',
+      uncategorized: 'description',
     };
-    return icons[category] ?? '📦';
+    return icons[category] ?? 'folder';
   }
 
   /**
@@ -234,12 +239,7 @@ export class MeaningMapComponent implements OnInit, OnDestroy {
   /**
    * Get content type icon
    */
-  getContentTypeIcon(contentType: string): string {
-    const icons: Record<string, string> = {
-      epic: '📖',
-      feature: '⚙️',
-      scenario: '✓',
-    };
-    return icons[contentType] ?? '•';
+  getContentTypeIcon(contentType: string): IconName {
+    return getContentTypeIcon(contentType);
   }
 }

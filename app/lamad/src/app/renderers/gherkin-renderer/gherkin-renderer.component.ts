@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, Input, OnChanges, SimpleChanges } from '@angular/core';
+import { Component, Input, OnChanges, SimpleChanges, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
 // @coverage: 97.5% (2026-02-24)
 
@@ -44,6 +44,7 @@ interface GherkinFeature {
 @Component({
   selector: 'app-gherkin-renderer',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule],
   template: `
     <div class="gherkin-container" [class.embedded]="embedded" *ngIf="feature">
@@ -93,7 +94,11 @@ interface GherkinFeature {
             <span class="tag" *ngFor="let tag of scenario.tags">{{ tag }}</span>
           </div>
           <h2 class="scenario-title">
-            <span class="expand-icon">{{ scenario.collapsed ? '▶' : '▼' }}</span>
+            <span class="expand-icon">
+              <elohim-icon
+                [attr.name]="scenario.collapsed ? 'chevron_right' : 'expand_more'"
+              ></elohim-icon>
+            </span>
             <span class="keyword">{{ getScenarioKeyword(scenario.type) }}:</span>
             {{ scenario.name }}
           </h2>

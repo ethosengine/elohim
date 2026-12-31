@@ -2,6 +2,7 @@ import { css, html, LitElement, nothing } from 'lit';
 import { property, state } from 'lit/decorators.js';
 
 import { CapabilityAwareElement } from './capability/index.js';
+import { REACTION_ICONS } from './icons/icon-names.js';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -44,17 +45,6 @@ export interface MediationProceedEvent {
   proceededAnyway: boolean;
   alternativeChosen?: EmotionalReactionType;
 }
-
-const REACTION_ICONS: Record<EmotionalReactionType, string> = {
-  moved: '💫',
-  grateful: '🙏',
-  inspired: '✨',
-  hopeful: '🌱',
-  grieving: '🕊️',
-  challenged: '🤔',
-  concerned: '⚠️',
-  uncomfortable: '😟',
-};
 
 const REACTION_LABELS: Record<EmotionalReactionType, string> = {
   moved: 'Moved',
@@ -122,7 +112,7 @@ const DEFAULT_PERMITTED_TYPES: EmotionalReactionType[] = [
  *
  * @csspart bar - The reaction bar container
  * @csspart button - Each reaction button
- * @csspart icon - The reaction icon span
+ * @csspart icon - The reaction's <elohim-icon>
  * @csspart label - The reaction label span
  * @csspart count - The reaction count span
  * @csspart mediation-overlay - The mediation dialog overlay
@@ -196,8 +186,7 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
     }
 
     .reaction-icon {
-      font-size: 1.125rem;
-      line-height: 1;
+      --elohim-icon-size: 1.25rem;
     }
 
     .reaction-count {
@@ -401,9 +390,11 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
               title="${label}"
               @click=${() => this.handleReactionClick(type, mediated, mediatedMap.get(type))}
             >
-              <span class="reaction-icon" part="icon" aria-hidden="true">
-                ${REACTION_ICONS[type]}
-              </span>
+              <elohim-icon
+                class="reaction-icon"
+                part="icon"
+                name=${REACTION_ICONS[type]}
+              ></elohim-icon>
               ${this.compact
                 ? nothing
                 : html`
@@ -470,7 +461,8 @@ export class ElohimReactionBar extends CapabilityAwareElement(LitElement) {
                         data-testid="mediation-alt-${alt}"
                         @click=${() => this.onMediationResponse(false, alt)}
                       >
-                        ${REACTION_ICONS[alt]} ${REACTION_LABELS[alt]}
+                        <elohim-icon name=${REACTION_ICONS[alt]}></elohim-icon>
+                        ${REACTION_LABELS[alt]}
                       </button>
                     `
                   )}

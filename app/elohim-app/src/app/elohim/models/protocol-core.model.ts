@@ -672,7 +672,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Caregiving events witnessed by Elohim',
     circulatesFor: ['services', 'goods', 'recognition'],
     decayRate: 'medium',
-    symbol: '♥',
+    symbol: 'care',
   },
   time: {
     type: 'time',
@@ -681,7 +681,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Time spent on community service',
     circulatesFor: ['coordination', 'services'],
     decayRate: 'low',
-    symbol: '⏱',
+    symbol: 'timer',
   },
   learning: {
     type: 'learning',
@@ -690,7 +690,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Completing learning paths, teaching others',
     circulatesFor: ['education', 'mentorship'],
     decayRate: 'none',
-    symbol: '📚',
+    symbol: 'learning',
   },
   steward: {
     type: 'steward',
@@ -699,7 +699,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Stewardship of land, resources, commons',
     circulatesFor: ['sustainable goods', 'restoration'],
     decayRate: 'low',
-    symbol: '🌱',
+    symbol: 'stewardship',
   },
   creator: {
     type: 'creator',
@@ -708,7 +708,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Creating content used by community',
     circulatesFor: ['derivative rights', 'recognition'],
     decayRate: 'none',
-    symbol: '✨',
+    symbol: 'draw',
   },
   infrastructure: {
     type: 'infrastructure',
@@ -717,7 +717,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Running nodes, maintaining protocol',
     circulatesFor: ['protocol services'],
     decayRate: 'high',
-    symbol: '🔧',
+    symbol: 'handyman',
   },
   recognition: {
     type: 'recognition',
@@ -726,7 +726,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Endorsements, appreciations, thanks',
     circulatesFor: ['reputation', 'social capital'],
     decayRate: 'medium',
-    symbol: '⭐',
+    symbol: 'recognition',
   },
   custom: {
     type: 'custom',
@@ -735,7 +735,7 @@ export const TOKEN_SPECS: Record<TokenType, TokenSpecification> = {
     generatedBy: 'Community-defined rules',
     circulatesFor: ['community-defined'],
     decayRate: 'medium',
-    symbol: '◆',
+    symbol: 'toll',
   },
 };
 

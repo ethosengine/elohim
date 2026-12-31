@@ -35,6 +35,7 @@ import {
   signal,
   computed,
   inject,
+  CUSTOM_ELEMENTS_SCHEMA,
 } from '@angular/core';
 
 // @coverage: 25.2% (2026-02-24)
@@ -50,6 +51,7 @@ import {
 } from '../../../content-io/plugins/sophia/sophia-element-loader';
 import { SophiaWrapperComponent } from '../../../content-io/plugins/sophia/sophia-wrapper.component';
 import { EPIC_DOMAIN_INSTRUMENT_ID, EPIC_DOMAIN_SUBSCALES, getInstrument } from '../../instruments';
+import { subscaleIcon } from '../../models/discovery-assessment.model';
 import { DiscoveryAttestationService } from '../../services/discovery-attestation.service';
 import { QuestionPoolService } from '../../services/question-pool.service';
 
@@ -67,7 +69,7 @@ export const EPIC_SUBSCALES: Record<string, { name: string; color: string; icon:
   Object.fromEntries(
     EPIC_DOMAIN_SUBSCALES.map(s => [
       s.id,
-      { name: s.name, color: s.color ?? '#888', icon: s.icon ?? '📌' },
+      { name: s.name, color: s.color ?? 'var(--el-text-muted)', icon: subscaleIcon(s.icon) },
     ])
   );
 
@@ -101,6 +103,7 @@ export interface DiscoveryQuizCompletionEvent {
 @Component({
   selector: 'app-discovery-quiz',
   standalone: true,
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
   imports: [CommonModule, SophiaWrapperComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -108,7 +111,9 @@ export interface DiscoveryQuizCompletionEvent {
       <!-- Header -->
       <header class="quiz-header">
         <div class="header-content">
-          <span class="quiz-icon">{{ showResults() ? '✨' : '🎯' }}</span>
+          <span class="quiz-icon">
+            <elohim-icon [attr.name]="showResults() ? 'check_circle' : 'psychology'"></elohim-icon>
+          </span>
           <h3 class="quiz-title">{{ getHeaderTitle() }}</h3>
         </div>
       </header>
@@ -138,7 +143,9 @@ export interface DiscoveryQuizCompletionEvent {
           <!-- Results display -->
           <div class="results-section">
             <div class="result-card">
-              <div class="result-icon">{{ getResultIcon() }}</div>
+              <div class="result-icon">
+                <elohim-icon [attr.name]="getResultIcon()"></elohim-icon>
+              </div>
               <h4 class="result-title">Your Path Resonates With</h4>
               <div class="result-name">{{ getResultName() }}</div>
               <p class="result-description">{{ getResultDescription() }}</p>
@@ -150,7 +157,9 @@ export interface DiscoveryQuizCompletionEvent {
               @for (subscale of sortedSubscales(); track subscale.key) {
                 <div class="subscale-row">
                   <span class="subscale-label">
-                    <span class="subscale-icon">{{ subscale.icon }}</span>
+                    <span class="subscale-icon">
+                      <elohim-icon [attr.name]="subscale.icon"></elohim-icon>
+                    </span>
                     {{ subscale.name }}
                   </span>
                   <div class="subscale-bar">
@@ -166,7 +175,8 @@ export interface DiscoveryQuizCompletionEvent {
             </div>
 
             <button class="btn-explore" (click)="onExploreEpic()" data-testid="quiz-explore">
-              Explore {{ getResultName() }} →
+              Explore {{ getResultName() }}
+              <elohim-icon name="arrow_forward"></elohim-icon>
             </button>
           </div>
         } @else {
@@ -299,7 +309,7 @@ export interface DiscoveryQuizCompletionEvent {
 
       .btn-continue {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
       }
 
@@ -421,7 +431,7 @@ export interface DiscoveryQuizCompletionEvent {
 
       .btn-explore {
         background: var(--primary, #4285f4);
-        color: white;
+        color: var(--el-on-action);
         border: none;
         width: 100%;
         max-width: 300px;
@@ -538,8 +548,8 @@ export class DiscoveryQuizComponent implements OnInit, OnDestroy {
       .map(subscale => ({
         key: subscale.id,
         name: subscale.name,
-        icon: subscale.icon ?? '📌',
-        color: subscale.color ?? '#888',
+        icon: subscaleIcon(subscale.icon),
+        color: subscale.color ?? 'var(--el-text-muted)',
         score: scores[subscale.id] ?? 0,
         percent: ((scores[subscale.id] ?? 0) / total) * 100,
       }))
@@ -570,7 +580,10 @@ export class DiscoveryQuizComponent implements OnInit, OnDestroy {
   private readonly subscaleLookup = computed(() => {
     const subscales = this.activeSubscales();
     return Object.fromEntries(
-      subscales.map(s => [s.id, { name: s.name, color: s.color ?? '#888', icon: s.icon ?? '📌' }])
+      subscales.map(s => [
+        s.id,
+        { name: s.name, color: s.color ?? 'var(--el-text-muted)', icon: subscaleIcon(s.icon) },
+      ])
     );
   });
 
@@ -675,7 +688,7 @@ export class DiscoveryQuizComponent implements OnInit, OnDestroy {
    */
   getResultIcon(): string {
     const key = this.primarySubscale();
-    return this.subscaleLookup()[key]?.icon ?? '🎯';
+    return this.subscaleLookup()[key]?.icon ?? 'psychology';
   }
 
   /**

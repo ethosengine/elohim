@@ -11,7 +11,7 @@
 }
 
 .loading-indicator {
-  color: #767676;
+  color: var(--el-text);
   font-size: 14px;
 }
 
@@ -19,9 +19,9 @@
 .posture-unavailable {
   padding: 40px 32px;
   text-align: center;
-  background: white;
+  background: var(--el-surface);
   border-radius: 12px;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .unavailable-icon {
@@ -31,18 +31,18 @@
 
 .unavailable-message {
   font-size: 16px;
-  color: #333;
+  color: var(--el-text-strong);
   margin: 0 0 8px;
   font-weight: 500;
 }
 
 .unavailable-hint {
   font-size: 13px;
-  color: #767676;
+  color: var(--el-text);
   margin: 0;
 
   code {
-    background: #f0f0f0;
+    background: var(--el-surface-3);
     padding: 2px 6px;
     border-radius: 4px;
     font-size: 12px;
@@ -64,7 +64,7 @@
 
 .posture-timestamp {
   font-size: 12px;
-  color: #767676;
+  color: var(--el-text);
 }
 
 /* Individual posture card — extends .card from parent stylesheet */
@@ -78,7 +78,7 @@
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #333;
+  color: var(--el-text-strong);
 }
 
 /* Metric row */
@@ -88,58 +88,54 @@
   align-items: center;
 }
 
-.posture-metric--secondary {
-  opacity: 0.75;
-}
-
 .posture-metric--stacked {
   margin-top: 4px;
 }
 
 .posture-metric-label {
   font-size: 13px;
-  color: #767676;
+  color: var(--el-text);
   font-weight: 500;
 }
 
 .posture-metric-value {
   font-size: 20px;
   font-weight: bold;
-  color: #333;
+  color: var(--el-text-strong);
 }
 
 .posture-metric-value--muted {
   font-size: 16px;
-  color: #767676;
+  color: var(--el-text);
 }
 
 /* Compute available coloring */
 .posture-value--yes {
-  color: #155724;
+  color: var(--el-success);
 }
 
 .posture-value--no {
-  color: #721c24;
+  color: var(--el-error);
 }
 
 /* Peer activity bar — reuses .metric-bar / .metric-fill from parent */
 .metric-bar {
   height: 6px;
-  background: #e9ecef;
+  background: var(--el-surface-3);
   border-radius: 3px;
   overflow: hidden;
 }
 
 .metric-fill {
   height: 100%;
-  background: linear-gradient(90deg, #007bff, #0056b3);
+  background: var(--el-action);
   transition: width 0.3s;
 }
 
 /* Storage pressure gauge */
 .pressure-bar-track {
   height: 8px;
-  background: #e9ecef;
+  background: var(--el-surface-3);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -150,15 +146,15 @@
   transition: width 0.3s;
 
   &.pressure-ok {
-    background: linear-gradient(90deg, #28a745, #1e7e34);
+    background: var(--el-success);
   }
 
   &.pressure-warning {
-    background: linear-gradient(90deg, #ffc107, #e0a800);
+    background: var(--el-caution);
   }
 
   &.pressure-critical {
-    background: linear-gradient(90deg, #dc3545, #bd2130);
+    background: var(--el-error);
   }
 }
 
@@ -185,18 +181,18 @@
   margin: 0;
   font-size: 15px;
   font-weight: 600;
-  color: #333;
+  color: var(--el-text-strong);
 }
 
 .breakdown-subline {
   font-size: 12px;
-  color: #767676;
+  color: var(--el-text);
 }
 
 .groups-loading,
 .groups-empty {
   padding: 16px;
-  color: #767676;
+  color: var(--el-text);
   font-size: 13px;
 
   p {
@@ -215,8 +211,8 @@
 }
 
 .household-row {
-  background: white;
-  border: 1px solid #e9ecef;
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
   border-radius: 8px;
   padding: 14px 16px;
 }
@@ -231,19 +227,19 @@
 .household-label {
   font-size: 14px;
   font-weight: 600;
-  color: #333;
+  color: var(--el-text-strong);
   flex: 1;
 }
 
 .peer-count {
   font-size: 12px;
-  color: #007bff;
+  color: var(--el-action);
   font-weight: 500;
 }
 
 .commitment-count {
   font-size: 12px;
-  color: #28a745;
+  color: var(--el-success);
   font-weight: 500;
 }
 
@@ -262,21 +258,21 @@
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  background: #f8f9fa;
+  background: var(--el-surface-2);
   border-radius: 4px;
   font-size: 12px;
 }
 
 .peer-id {
-  font-family: monospace;
-  color: #495057;
+  font-family: var(--el-font-mono);
+  color: var(--el-text);
   flex: 1;
 }
 
 .peer-archetype {
-  color: #6c757d;
+  color: var(--el-text);
   font-size: 11px;
-  background: #e9ecef;
+  background: var(--el-surface-3);
   padding: 2px 6px;
   border-radius: 3px;
 }
@@ -288,29 +284,29 @@
   border-radius: 3px;
 
   &.lifecycle-online {
-    background: #d4edda;
-    color: #155724;
+    background: var(--el-success-soft);
+    color: var(--el-success);
   }
 
   &.lifecycle-degraded {
-    background: #fff3cd;
-    color: #856404;
+    background: var(--el-caution-soft);
+    color: var(--el-caution);
   }
 
   &.lifecycle-leaving {
-    background: #d1ecf1;
-    color: #0c5460;
+    background: var(--el-info-soft);
+    color: var(--el-info);
   }
 
   &.lifecycle-offline {
-    background: #f8d7da;
-    color: #721c24;
+    background: var(--el-error-soft);
+    color: var(--el-error);
   }
 }
 
 .household-no-peers {
   font-size: 12px;
-  color: #767676;
+  color: var(--el-text);
   margin: 0;
   font-style: italic;
 }
