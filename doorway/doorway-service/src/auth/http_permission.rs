@@ -145,6 +145,13 @@ pub(crate) fn is_operator_actuator(method: &hyper::Method, path: &str) -> bool {
     }
 }
 
+/// Does `path` name `root` itself or something below it? A prefix match alone
+/// also accepts `rootX`, which is a different path.
+pub(crate) fn at_or_under(path: &str, root: &str) -> bool {
+    path.strip_prefix(root)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// Is this a write the doorway carries to the steward's peer that only the
 /// doorway's operator makes: promises, collaborations, pins, feedback records,
 /// bulk import and identity healing? These need Admin.
@@ -160,17 +167,13 @@ pub(crate) fn is_steward_signing_write(method: &hyper::Method, path: &str) -> bo
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return false;
     }
-    let at_or_under = |root: &str| {
-        path.strip_prefix(root)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
     path.starts_with("/api/v1/commitments")
         || path.starts_with("/import/")
-        || at_or_under("/api/v1/feedback")
-        || at_or_under("/api/v1/collective")
-        || at_or_under("/api/v1/collab")
-        || at_or_under("/api/v1/pins")
-        || at_or_under("/api/v1/identity/heal")
+        || at_or_under(path, "/api/v1/feedback")
+        || at_or_under(path, "/api/v1/collective")
+        || at_or_under(path, "/api/v1/collab")
+        || at_or_under(path, "/api/v1/pins")
+        || at_or_under(path, "/api/v1/identity/heal")
 }
 
 /// Is this the deploy pipeline's canonical-head declaration? It takes the seed
@@ -180,7 +183,7 @@ pub(crate) fn is_canonical_head_write(method: &hyper::Method, path: &str) -> boo
     !matches!(
         *method,
         hyper::Method::GET | hyper::Method::HEAD | hyper::Method::OPTIONS
-    ) && path.starts_with("/db/content/")
+    ) && path.starts_with("/db/")
         && path.trim_end_matches('/').ends_with("/canonical-head")
 }
 
@@ -528,7 +531,13 @@ mod tests {
             &m("GET"),
             "/db/content/x/canonical-head"
         ));
+        assert!(is_canonical_head_write(
+            &m("POST"),
+            "/db/an-app/content/x/canonical-head"
+        ));
         assert!(!is_canonical_head_write(&m("POST"), "/db/content/x/head"));
+        assert!(at_or_under("/a", "/a") && at_or_under("/a/b", "/a"));
+        assert!(!at_or_under("/ab", "/a") && !at_or_under("/a@b", "/a"));
     }
 
     #[test]

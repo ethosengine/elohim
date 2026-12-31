@@ -6269,7 +6269,7 @@ decisionPoints:
     sourceLocation:
       file: src/auth/http_permission.rs
       modulePath: auth::http_permission::is_steward_signing_write
-      line: 158
+      line: 165
     summary: >
       Names the writes only the doorway's operator makes through it (promises, collaborations,
       pins, feedback records, bulk import, identity healing). handle_request asks it beside
@@ -6305,7 +6305,7 @@ decisionPoints:
     sourceLocation:
       file: src/auth/http_permission.rs
       modulePath: auth::http_permission::path_is_ambiguous
-      line: 192
+      line: 195
     summary: >
       Whether the router and a URL parser would read a request path differently (a backslash, or
       a dot segment in plain or percent-encoded form). handle_request answers 400 when true, for
@@ -6324,3 +6324,29 @@ decisionPoints:
       - path: doorway/doorway-service/src/server/http.rs
         testName: a_path_with_two_readings_never_reaches_storage
         kind: unit
+
+  - name: serves_websocket
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/server/http.rs
+      modulePath: server::http::serves_websocket
+      line: 10631
+    summary: >
+      Whether the dispatch answers an upgrade on this method, path and host with a WebSocket.
+      handle_request asks it once; only then is a request exempt from the request limit and the
+      admission slot, and never relayed to another doorway.
+    concernIds:
+      - id: C0
+        status: answered
+        justification: Doorway-local classification of one request; no state is read or written.
+      - id: C11
+        status: partial
+        justification: The path list is written by hand. A WebSocket route missing from it holds an admission slot while its socket is open.
+    contractTests:
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: only_a_served_websocket_counts_as_an_upgrade
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: name_routing_a_websocket_upgrade_is_never_relayed_to_the_holder
+        kind: unit
+    gapNote: No test compares the list with the dispatch arms.

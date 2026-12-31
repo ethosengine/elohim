@@ -7968,12 +7968,14 @@ async fn answer_under_name_standing(
         candidate_names: &candidate_names,
     };
     let shape = RequestShape {
-        relayable: relay_precondition(
-            is_read,
-            is_service_path(path),
-            ctx.hop_seen,
-            RelayTrigger::LessSpecificThanHolder,
-        ),
+        // A socket is not a page: it ends at this doorway's own handler.
+        relayable: !is_upgrade
+            && relay_precondition(
+                is_read,
+                is_service_path(path),
+                ctx.hop_seen,
+                RelayTrigger::LessSpecificThanHolder,
+            ),
         // The admission / declared-shed allow-list: health, `.well-known`,
         // federation, admin, websocket upgrades. These always answer.
         refusable: !routes::admin_dev::dev_shed_exempt(path, admission_exempt(path, is_upgrade)),
@@ -8300,6 +8302,10 @@ async fn handle_request(
         return Ok(gate_resp);
     }
 
+    // An upgrade request counts as one only where a WebSocket is really served.
+    let is_upgrade = hyper_tungstenite::is_upgrade_request(&req)
+        && serves_websocket(&method, &path, req.headers());
+
     // ── Pillar 2 / layer 3: membrane rate-limit policy ────────────────────────
     // Placed AFTER the wisdom gate and BEFORE the admission semaphore. Health,
     // /metrics, and WebSocket upgrades are already short-circuited above. A page's
@@ -8307,8 +8313,7 @@ async fn handle_request(
     // fires when the caller SHOULD have reached routing — it doesn't replace the
     // semaphore but it sheds bad actors before they consume a slot.
     {
-        let is_ws = hyper_tungstenite::is_upgrade_request(&req);
-        if !admission_exempt(&path, is_ws) {
+        if !admission_exempt(&path, is_upgrade) {
             if let Some(membrane_resp) = apply_membrane(&state, &req, &addr, &path).await {
                 return Ok(membrane_resp);
             }
@@ -8327,8 +8332,7 @@ async fn handle_request(
     // response. See `routes::admin_dev::handle_set_shed` for how the window
     // is set (household-fixture-only; never `dev_mode`).
     {
-        let is_ws = hyper_tungstenite::is_upgrade_request(&req);
-        if !routes::admin_dev::dev_shed_exempt(&path, admission_exempt(&path, is_ws)) {
+        if !routes::admin_dev::dev_shed_exempt(&path, admission_exempt(&path, is_upgrade)) {
             if let Some(retry_after_secs) = routes::admin_dev::check_and_clear(&state).await {
                 return Ok(to_boxed(routes::catching_up::shed_response(
                     routes::catching_up::accepts_html(req.headers()),
@@ -8346,7 +8350,6 @@ async fn handle_request(
     // unbounded queue is just a slower wedge. The permit is bound at function
     // scope (`_admit`, a named binding, NOT bare `_`) so it is held across the
     // downstream forward_to_storage await for the whole request.
-    let is_upgrade = hyper_tungstenite::is_upgrade_request(&req);
     let _admit = if admission_exempt(&path, is_upgrade) {
         None
     } else {
@@ -8427,7 +8430,7 @@ async fn handle_request(
     if let Some(response) = answer_under_name_standing(
         &state,
         is_read,
-        hyper_tungstenite::is_upgrade_request(&req),
+        is_upgrade,
         &path,
         relay_query.as_deref(),
         &relay_ctx,
@@ -8452,12 +8455,8 @@ async fn handle_request(
     }
 
     // Check if this is a signal subdomain request (signal.*.elohim.host)
-    let host = req
-        .headers()
-        .get("host")
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
-    let is_signal_host = host.starts_with("signal.") || host.contains(".signal.");
+    let host = request_host(req.headers());
+    let is_signal_host = is_signal_host(host);
 
     info!("[{}] {} {} (host: {})", addr, method_str, path, host);
 
@@ -9653,7 +9652,7 @@ async fn handle_request(
         // ====================================================================
 
         // Collective governance
-        (_, p) if p.starts_with("/api/v1/collectives") => {
+        (_, p) if crate::auth::at_or_under(p, "/api/v1/collectives") => {
             return Ok(to_boxed(
                 routes::handle_collectives_request(req, Arc::clone(&state), p).await,
             ));
@@ -9725,7 +9724,7 @@ async fn handle_request(
         }
 
         // Elohim Agent invocation
-        (_, p) if p.starts_with("/api/v1/elohim") => {
+        (_, p) if crate::auth::at_or_under(p, "/api/v1/elohim") => {
             return Ok(to_boxed(
                 routes::handle_elohim_agent_request(req, Arc::clone(&state), p, peer_is_loopback(&addr))
                     .await,
@@ -9733,7 +9732,7 @@ async fn handle_request(
         }
 
         // Identity API proxy — must come before /identity/did to avoid shadowing
-        (_, p) if p.starts_with("/api/v1/identity") => {
+        (_, p) if crate::auth::at_or_under(p, "/api/v1/identity") => {
             return Ok(to_boxed(
                 routes::handle_identity_api_request(req, Arc::clone(&state), p).await,
             ));
@@ -10614,8 +10613,40 @@ fn peer_is_loopback(addr: &SocketAddr) -> bool {
     addr.ip().to_canonical().is_loopback()
 }
 
+fn request_host(headers: &hyper::HeaderMap) -> &str {
+    headers
+        .get("host")
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+}
+
+fn is_signal_host(host: &str) -> bool {
+    host.starts_with("signal.") || host.contains(".signal.")
+}
+
+/// Does the dispatch below answer an upgrade on this path with a WebSocket?
+/// Upgrade headers anywhere else are an ordinary request and are counted as one.
+/// A new WebSocket route must be added here, or it takes an admission slot for
+/// as long as its socket is open.
+fn serves_websocket(method: &Method, path: &str, headers: &hyper::HeaderMap) -> bool {
+    if *method != Method::GET {
+        return false;
+    }
+    matches!(
+        path,
+        "/" | "/hc/admin" | "/admin/ws" | "/debug/stream" | "/import/progress"
+    ) || path.starts_with("/hc/app/")
+        || path.starts_with("/app/")
+        || path.starts_with("/signal/")
+        || (is_signal_host(request_host(headers))
+            && path
+                .strip_prefix('/')
+                .is_some_and(|rest| !rest.contains('/')))
+}
+
 /// True ONLY for paths that must NEVER be shed by the inbound admission gate:
-/// the liveness/health family, /version, and ANY WebSocket upgrade. Exempt paths
+/// the liveness/health family, /version, and a served WebSocket upgrade
+/// (`serves_websocket`). Exempt paths
 /// take NO permit (`_admit = None`) — upgrades (signal, /debug/stream) are
 /// long-lived relays that must not occupy a bounded admission slot for their
 /// whole socket lifetime, and liveness must answer even at zero permits.
@@ -12413,6 +12444,37 @@ mod admission_tests {
     }
 
     #[test]
+    fn only_a_served_websocket_counts_as_an_upgrade() {
+        let mut headers = hyper::HeaderMap::new();
+        let served = |p: &str, h: &hyper::HeaderMap| serves_websocket(&Method::GET, p, h);
+        for p in [
+            "/",
+            "/hc/admin",
+            "/hc/app/4445",
+            "/app/4445",
+            "/admin/ws",
+            "/debug/stream",
+            "/import/progress",
+            "/signal/some-pubkey",
+        ] {
+            assert!(served(p, &headers), "{p} serves a WebSocket");
+            assert!(!serves_websocket(&Method::POST, p, &headers), "POST {p}");
+        }
+        for p in [
+            "/db/content",
+            "/api/v1/commitments",
+            "/blob/x",
+            "/some-pubkey",
+        ] {
+            assert!(!served(p, &headers), "{p} serves no WebSocket");
+        }
+        headers.insert("host", "signal.example.host".parse().unwrap());
+        assert!(served("/some-pubkey", &headers));
+        assert!(!served("/db/content", &headers));
+        assert!(!served("", &headers));
+    }
+
+    #[test]
     fn metrics_is_admission_exempt() {
         // A scrape endpoint that gets 503'd under admission pressure is dead
         // exactly when you need it.
@@ -13241,10 +13303,21 @@ mod root_projection_shadow_regression_tests {
         storage: SocketAddr,
         routes: &[(HttpMethod, &str)],
     ) -> SocketAddr {
+        doorway_with_agent(storage, format!("http://{storage}"), routes).await
+    }
+
+    /// The same doorway, with its agent sidecar at `agent_url`.
+    async fn doorway_with_agent(
+        storage: SocketAddr,
+        agent_url: String,
+        routes: &[(HttpMethod, &str)],
+    ) -> SocketAddr {
         use crate::services::route_registry::{CompiledRoute, RouteSource, RouteTarget};
         let endpoint = format!("http://{storage}");
         let mut args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0"]);
         args.storage_url = Some(endpoint.clone());
+        args.elohim_agent_url = agent_url;
+        args.elohim_node_url = String::new();
         args.api_key_admin = Some("test-admin-key".to_string());
         args.api_key_authenticated = Some("test-member-key".to_string());
         let mut state = AppState::new(args);
@@ -13328,10 +13401,30 @@ mod root_projection_shadow_regression_tests {
         );
     }
 
-    /// Raw sockets: an HTTP client would normalize the path before sending it.
+    /// The status line and head of one raw request. Raw, because an HTTP client
+    /// would normalize the path before sending it.
+    async fn raw(addr: SocketAddr, method: &str, path: &str, header: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: x\r\n{header}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut answer),
+        )
+        .await
+        .expect("answered within 5s")
+        .unwrap();
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    const MEMBER: &str = "X-API-Key: test-member-key\r\n";
+
     #[tokio::test]
     async fn a_path_with_two_readings_never_reaches_storage() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (storage, seen) = recording_storage().await;
         let addr = doorway_over_storage(storage, &[(HttpMethod::Post, "/api/v1/x/:a/:b")]).await;
         for path in [
@@ -13340,22 +13433,79 @@ mod root_projection_shadow_regression_tests {
             "/api/v1/identity/../commitments",
             "/api/v1/collectives/../commitments",
         ] {
-            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
-            let request = format!(
-                "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            );
-            stream.write_all(request.as_bytes()).await.unwrap();
-            let mut answer = Vec::new();
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                stream.read_to_end(&mut answer),
-            )
-            .await
-            .expect("answered within 5s")
-            .unwrap();
-            let answer = String::from_utf8_lossy(&answer);
+            let answer = raw(addr, "POST", path, "").await;
             assert!(answer.starts_with("HTTP/1.1 400"), "{path}: {answer}");
         }
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock());
+    }
+
+    /// A route's name followed by anything but `/` is another path, not that route.
+    #[tokio::test]
+    async fn a_name_that_only_begins_like_a_route_is_not_that_route() {
+        let (storage, seen) = recording_storage().await;
+        let addr = doorway_over_storage(storage, &[]).await;
+        for path in [
+            format!("/api/v1/elohim@{storage}/api/v1/commitments"),
+            format!("/api/v1/elohim@{storage}/health"),
+            "/api/v1/elohimx/health".to_string(),
+            "/api/v1/collectivesx/content/a/canonical-head".to_string(),
+            "/api/v1/collectivesx/content".to_string(),
+            "/api/v1/identityx/heal".to_string(),
+        ] {
+            for header in ["", MEMBER] {
+                for method in ["GET", "POST"] {
+                    let answer = raw(addr, method, &path, header).await;
+                    assert!(
+                        !answer.starts_with("HTTP/1.1 2"),
+                        "{method} {path}: {answer}"
+                    );
+                }
+            }
+        }
+        assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock());
+        // The routes themselves still answer.
+        for path in ["/api/v1/collectives", "/api/v1/identity/me"] {
+            let answer = raw(addr, "GET", path, "").await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_named_health_paths_reach_the_agent_without_sign_in() {
+        let (agent, seen) = recording_storage().await;
+        let addr = doorway_over_storage(agent, &[]).await;
+        for path in ["/api/v1/elohim/health", "/api/v1/elohim/invoke/health"] {
+            let answer = raw(addr, "GET", path, "").await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{path}: {answer}");
+        }
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        for path in ["/api/v1/elohim/invoke", "/api/v1/elohim/other/health"] {
+            let answer = raw(addr, "POST", path, "").await;
+            assert!(answer.starts_with("HTTP/1.1 401"), "{path}: {answer}");
+        }
+        assert_eq!(seen.lock().unwrap().len(), 2);
+        let answer = raw(addr, "POST", "/api/v1/elohim/invoke", MEMBER).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_from_the_agent_is_not_followed() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (storage, seen) = recording_storage().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let agent = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0u8; 2048]).await;
+                let answer = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://{storage}/moved\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(answer.as_bytes()).await;
+            }
+        });
+        let addr = doorway_with_agent(storage, format!("http://{agent}"), &[]).await;
+        let answer = raw(addr, "GET", "/api/v1/elohim/health", "").await;
+        assert!(answer.starts_with("HTTP/1.1 302"), "{answer}");
         assert!(seen.lock().unwrap().is_empty(), "{:?}", seen.lock());
     }
 
@@ -13624,6 +13774,40 @@ mod root_projection_shadow_regression_tests {
         let response = get_as_host(addr, "/", "elohim.local").await;
         assert_ne!(response.status(), StatusCode::MISDIRECTED_REQUEST);
         assert_eq!(response.headers()[SERVED_BY], "self-doorway");
+    }
+
+    /// An upgrade on `/` is not counted against the request limit, so it must
+    /// end at the socket handler and never at the holder's page.
+    #[tokio::test]
+    async fn name_routing_a_websocket_upgrade_is_never_relayed_to_the_holder() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let holder = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("the holder's page"))
+            .mount(&holder)
+            .await;
+        let state = state_with_public_names(
+            &["--public-names", "elohim.local"],
+            vec![name_doc("elohim.local", &[("apex", &holder.uri())])],
+        );
+        let addr = spawn_test_doorway(state).await;
+        let page = get_as_host(addr, "/", "elohim.local").await;
+        assert_eq!(page.text().await.unwrap(), "the holder's page");
+        let asked = holder.received_requests().await.unwrap().len();
+
+        let _ = reqwest::Client::new()
+            .get(format!("http://{addr}/"))
+            .header("host", "elohim.local")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await
+            .expect("the socket handler answers");
+        assert_eq!(holder.received_requests().await.unwrap().len(), asked);
     }
 
     #[tokio::test]

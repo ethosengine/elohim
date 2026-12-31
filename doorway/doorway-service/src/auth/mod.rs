@@ -16,7 +16,7 @@ pub mod portal_host;
 
 pub use api_key::ApiKeyValidator;
 pub(crate) use http_permission::{
-    extract_http_permission, is_canonical_head_write, is_operator_actuator,
+    at_or_under, extract_http_permission, is_canonical_head_write, is_operator_actuator,
     is_steward_signing_write, path_is_ambiguous, require_admin_permission,
 };
 pub use jwt::{

@@ -289,7 +289,10 @@ pub async fn handle_collectives_request(
 
     // Strip /api/v1 prefix → /db prefix for storage routing
     // /api/v1/collectives/... → /db/collectives/...
-    let storage_path = match path.strip_prefix("/api/v1") {
+    let storage_path = match path
+        .strip_prefix("/api/v1")
+        .filter(|_| crate::auth::at_or_under(path, "/api/v1/collectives"))
+    {
         Some(rest) => format!("/db{rest}"),
         None => {
             return Response::builder()

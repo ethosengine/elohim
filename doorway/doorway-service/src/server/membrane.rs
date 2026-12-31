@@ -365,11 +365,12 @@ pub fn charge_page_file_miss<C: Clock>(store: &mut EdgeGuardStore, clock: &C, so
 
 /// Parse `DOORWAY_TRUSTED_PROXY_HOPS` (default 1 for single-ingress topology).
 pub fn trusted_proxy_hops_from_env() -> usize {
-    std::env::var("DOORWAY_TRUSTED_PROXY_HOPS")
-        .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(1)
-        .max(1)
+    parse_trusted_proxy_hops(std::env::var("DOORWAY_TRUSTED_PROXY_HOPS").ok().as_deref())
+}
+
+/// `0` is a real setting: no proxy is trusted, so the connecting address counts.
+fn parse_trusted_proxy_hops(value: Option<&str>) -> usize {
+    value.and_then(|v| v.trim().parse().ok()).unwrap_or(1)
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -427,6 +428,14 @@ mod tests {
             ),
             "203.0.113.5"
         );
+    }
+
+    #[test]
+    fn zero_trusted_proxies_can_be_configured_and_the_default_is_one() {
+        assert_eq!(parse_trusted_proxy_hops(Some("0")), 0);
+        assert_eq!(parse_trusted_proxy_hops(Some("2")), 2);
+        assert_eq!(parse_trusted_proxy_hops(None), 1);
+        assert_eq!(parse_trusted_proxy_hops(Some("many")), 1);
     }
 
     #[test]

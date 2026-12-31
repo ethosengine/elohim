@@ -21,10 +21,20 @@ pub async fn handle_elohim_agent_request(
     path: &str,
     peer_is_loopback: bool,
 ) -> Response<Full<Bytes>> {
-    let sidecar_path = path.strip_prefix("/api/v1/elohim").unwrap_or(path);
+    // What follows is appended to the sidecar's base URL, so it must be a path.
+    let Some(sidecar_path) = path
+        .strip_prefix("/api/v1/elohim")
+        .filter(|_| crate::auth::at_or_under(path, "/api/v1/elohim"))
+    else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header("Content-Type", "application/json")
+            .body(Full::new(Bytes::from(r#"{"error": "Not found"}"#)))
+            .unwrap();
+    };
 
     // Health probes are public (NativeBackend.isAvailable() needs unauthenticated access)
-    if sidecar_path.ends_with("/health") {
+    if matches!(sidecar_path, "/health" | "/invoke/health") {
         let agent_url = resolve_agent_url(&state).await;
         return forward_to_agent(req, &agent_url, sidecar_path).await;
     }
@@ -85,7 +95,23 @@ async fn forward_to_agent(
     let method = req.method().clone();
     debug!(method = %method, url = %full_url, "Forwarding request to elohim-agent-sdk sidecar");
 
-    let client = reqwest::Client::new();
+    // The sidecar's answer is the answer; the doorway follows no redirect from it.
+    let client = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            warn!(error = %e, "Failed to build the agent client");
+            return Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .header("Content-Type", "application/json")
+                .body(Full::new(Bytes::from(
+                    r#"{"error": "Agent client unavailable"}"#,
+                )))
+                .unwrap();
+        }
+    };
     let mut builder = match method {
         Method::GET => client.get(&full_url),
         Method::POST => client.post(&full_url),
