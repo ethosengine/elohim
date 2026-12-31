@@ -39,6 +39,9 @@ vi.mock('../corpus-trust.js', () => ({
   CorpusDeclarationError: class extends Error {},
 }));
 
+// Each test loads the whole seeder; on a busy machine that alone passed the default 5 s.
+vi.setConfig({ testTimeout: 60_000 });
+
 describe('targeted content seeding does not run deployment writers', () => {
   let dataDir: string;
   let argv: string[];

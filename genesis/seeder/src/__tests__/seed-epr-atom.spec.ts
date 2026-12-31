@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CID } from 'multiformats/cid';
 import { sha256 } from 'multiformats/hashes/sha2';
 
@@ -62,6 +62,9 @@ interface Vector {
 // ===========================================================================
 // Byte parity with Rust — the load-bearing test
 // ===========================================================================
+
+// Minting signs and hashes every atom; on a busy machine two mints passed the default 5 s.
+vi.setConfig({ testTimeout: 60_000 });
 
 describe('encodeCanonicalEnvelope — parity with Rust Envelope::canonical_bytes', () => {
   // elohim-storage RECOMPUTES the canonical bytes on ingest and rejects the PUT
