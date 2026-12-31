@@ -309,7 +309,7 @@ Both dispatch a report-only librarian review and never block.
   tombstone holding only its own routing manifest;
 - workspace-root files: `package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`, `justfile`,
   `deny.toml`, `VERSION`, `devfile.yaml`, `Jenkinsfile`, `sophia.Jenkinsfile`, `README.md`,
-  `CLAUDE.md`, `AGENTS.md`, `.gitmodules`, `.gitignore`, `.ci-ignore`, `.npmrc`;
+  `CLAUDE.md`, `AGENTS.md`, `setup.sh`, `.gitmodules`, `.gitignore`, `.ci-ignore`, `.npmrc`;
 - tool dotfiles and dot-directories (`.claude/`, `.codex/`, `.agents/`, `.epr-meta/`, `.eprfs/`,
   `.github/`, `.husky/`, `.cargo/`, `.vscode/`, `.mcp.json`).
 

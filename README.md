@@ -395,22 +395,22 @@ Run `just --list` for the available commands. CLAUDE.md explains the eight core 
 
 ### Running it
 
-First choose where to work. Then choose which network the app will use. Run the commands from the repository root.
+Choose where to work, then which network the app will use. Run the commands from the repository root unless a step says otherwise.
 
 - **On your machine**, clone [the repository](https://github.com/ethosengine/elohim). When the app starts, open http://localhost:4200/.
 - **In Eclipse Che**, use the Contribute badge at the top. You'll need an account on code.ethosengine.com. The workspace image carries the toolchain. Run the same commands in its terminal, then open the workspace's `angular-dev` endpoint on port 4200.
 
-**For either route**, a fresh checkout needs Node 24.15 or later, pnpm 10 (the root `package.json` pins 10.30.3), Rust with the `wasm32-unknown-unknown` target, and `wasm-pack`. CLAUDE.md covers variants and common problems.
+**See it running, in one command.** This is the shortest path. On Ubuntu or another glibc Linux with `git` and `curl`:
 
-**Browse live alpha data with your own frontend.** This is the shortest path. You don't need submodules or a local backend.
+```bash
+curl -fsSL https://raw.githubusercontent.com/ethosengine/elohim/dev/setup.sh | bash
+```
 
-1. Run `pnpm install`.
-2. Run `pnpm --filter elohim-app run prestart` once to build the browser's WASM module and prepare the other frontend assets.
-3. Run `pnpm --filter elohim-app start:alpha`, then open the app as described above.
+It clones the repository into `./elohim`, prepares the web app and starts it. Allow a few minutes and about 2.5 GB of disk. You should see the landing page with content read from doorway-alpha. In a clone you already have, run `./setup.sh`; `./setup.sh --check` says what is missing and changes nothing. It never uses `sudo`. If you don't have Node 24.15 or a later 24.x release, it keeps its own copy under `~/.local/share/elohim/tools`. The other commands in this section need that Node and pnpm on your `PATH`; the script prints the line that adds them.
 
-You should see the landing page with content from doorway-alpha. Browse without an account. Save write tests for a local backend. Assessments won't render on this path because the dev server runs without Sophia's renderers. A production build fetches them as a prebuilt bundle.
+We have tested the script on Ubuntu 26.04 only, and not on macOS or Windows. You don't need Rust, submodules, a local backend or an account. Save write tests for a local backend. Assessments won't render on this path because the dev server runs without Sophia's renderers. A production build fetches them as a prebuilt bundle.
 
-**Run the full stack locally.** Choose this path for your own conductor, storage peer and doorway. You'll also need `just` and Holochain 0.7, with both `holochain` and `hc` on your `PATH`.
+**Run the full stack locally.** Choose this path for your own conductor, storage peer and doorway. You'll need Node 24.15 or later, pnpm 10 (the root `package.json` pins 10.30.3), Rust with the `wasm32-unknown-unknown` target, [`wasm-pack`](https://github.com/wasm-bindgen/wasm-pack), [`just`](https://just.systems/), and [Holochain](https://developer.holochain.org/get-started/) 0.7 with both `holochain` and `hc` on your `PATH`. CLAUDE.md covers variants and common problems.
 
 1. Run `git submodule update --init --recursive` and `pnpm install`.
 2. Start the backend with `just dev start`.
@@ -424,6 +424,8 @@ For the multi-peer household mesh, use `just mesh start` in place of the single-
 Open an issue on [GitHub](https://github.com/ethosengine/elohim), or fork the repository and open a pull request against `dev`, the integration branch. We release from `main`.
 
 Run [`just gate`](#how-we-work) before every push. Include the scenario with a new feature. For fixes and docs, that gate is the only check contributors need to run. Maintainers arrange the blind read of a README before it lands on `dev`.
+
+That path still assumes a maintainer's machine. After `setup.sh` alone, `just gate` stops because it wants the pinned Rust compiler, even for a change to a web page, and the push check asks for a submodule that isn't public. We're tracking both in [what a newcomer's clean machine ran into](./genesis/data/timeline/backlog/newcomer-first-contribution-friction.md). If either one stops you, open an issue that describes your change.
 
 Your contribution is offered under the licence the crate or package already declares. There's no contributor licence agreement or DCO. [LICENSING.md](./LICENSING.md) explains the tiers, and [License](#license) lists the paths and exceptions.
 
