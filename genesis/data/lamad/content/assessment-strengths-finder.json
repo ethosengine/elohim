@@ -1,6 +1,7 @@
 {
   "id": "assessment-strengths-finder",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Character Strengths Discovery",
   "description": "Identify your signature character strengths",
   "content": [

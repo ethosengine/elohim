@@ -1,6 +1,7 @@
 {
   "id": "assessment-attachment-style",
   "contentType": "assessment",
+  "reach": "commons",
   "title": "Attachment Style Exploration",
   "description": "Understand your patterns in close relationships",
   "content": [

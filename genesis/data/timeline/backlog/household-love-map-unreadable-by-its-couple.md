@@ -34,3 +34,35 @@ anywhere on the household and every story that needs one can only prove refusals
 Seed the love maps with their stewards (and the couple's consented intimate relationship) so the
 positive path exists, then add the positive case to the reach-gate route tests (they currently use
 `self` reach for the steward case because no mesh human can satisfy intimate).
+
+## Update 2026-12-31: do not take the fix direction above as written
+
+**Steward's word:** "that one is supposed to be a private path that's between matthew and jessica."
+
+**Closed to visitors.** Read signed out on alpha.elohim.host and elohim.host: neither lists the path,
+and asking for it by id answers 403 `requiredReach: intimate`. Signed in as Adam it is not listed
+either. Not tested: any member of the couple, or their family.
+
+**Recording the couple as stewards would let two more people in.** The `intimate` arm of
+`authorize_reach_for_human` (`elohim-storage/src/epr_service.rs`) admits anyone who has a consented
+`intimate` relationship with *a steward* of the content. In `genesis/data/humans/humans.json` James
+and Susan each have an `intimate` relationship with Matthew. With Matthew as a steward, and those
+relationships consented, both would pass. The story in
+`genesis/a2o/features/lms/intimate-reach-household.feature` says James must be refused; it avoids the
+problem by assuming he has no such relationship, which the cast data contradicts.
+
+The same arm never asks whether the reader is a steward, so a sole steward cannot read their own
+intimate content.
+
+**The path already names its two people, and nothing on the server reads it.** The seed file carries
+`participantIds`; `buildPathInput` (`genesis/seeder/src/content-input.ts`) drops it, and no code in
+`elohim-storage` looks for it. `seed-stewardship.ts` reads `stewardedBy` from content files only, not
+path files, and otherwise falls back to Matthew alone as steward, which is the case that admits James
+and Susan and refuses Matthew.
+
+**What the rule has to be.** For content shared between named people, the reader must be one of them.
+A close relationship with one of them is not enough. That needs the participants to be part of the
+signed record, not a field the serving node can be told, so it goes through the P2P design gate first.
+
+**Closes when** Matthew and Jessica each open the path, and James, Susan, Adam and a visitor are each
+refused, with James's and Susan's `intimate` relationships present.
