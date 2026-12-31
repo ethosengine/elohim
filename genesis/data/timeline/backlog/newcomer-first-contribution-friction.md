@@ -40,6 +40,7 @@ run, so the full-stack route is not measured here.
 | 7 | `git push` to the newcomer's own fork was refused: the brit, rakia and sophia submodules are absent | With no change list to judge by, the hook requires all three. `rakia` is a private repository, so an outsider cannot satisfy it | Open | Partly: a pin attested by a signed verdict needs no source. Whether `rakia` is public is the steward's decision, not a mechanism |
 | 8 | None of `epr`, `ark`, `berth` can be installed by a stranger | No public release and no instructions | Open | A release verified against a steward's pin (arrival ruling R5), then drawn from peers |
 | 9 | Offering the change still means a GitHub account and a pull request | Peer landing covers one steward's own devices | Open | Contribution between two people under consent: "another developer joins" in the plan named below |
+| 10 | The home page's first button, "Start the journey", opened "Page not found" | Learn is a separate bundle that a doorway serves beside the app; the development server knew only the app | `proxy.conf.alpha.mjs` passes `/lamad` and `/chrome` to alpha, so a newcomer sees the published Learn. Changing Learn itself still needs its own server, which `setup.sh` does not start | A local doorway that serves both bundles by content address, as this device's own service does |
 
 Rows 5 to 7 are one finding seen three times: **the guards assume a member's device.** On a machine
 with no device identity each stops the work, where it could name what it did not check and who will.

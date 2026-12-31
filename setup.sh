@@ -204,7 +204,6 @@ main() {
 
   say "4 of 4  Shared parts of the app"
   for arg in "${PACKAGES[@]}"; do build_package "$arg"; done
-  quietly "Fetching fonts" bash app/elohim-app/scripts/fetch-fonts.sh
   quietly "Building the service worker" pnpm --filter elohim-app run build:sw
 
   say "Set up in ${SECONDS}s."

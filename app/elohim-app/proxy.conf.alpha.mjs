@@ -1,7 +1,7 @@
 /**
  * Angular Dev Server Proxy Configuration — LIVE ALPHA TARGET (spike)
  *
- * Same contexts as proxy.conf.mjs, but proxies to the deployed alpha doorway
+ * The contexts of proxy.conf.mjs plus the Learn bundle, but proxies to the deployed alpha doorway
  * instead of a local doorway at :8888. This gives the local dev server (your
  * in-progress UI code) live deployed-peer data: no local stack, no seeding.
  *
@@ -23,6 +23,10 @@ export default [
       '/p2p',
       '/admin',
       '/sync',
+      // Learn is its own bundle, which this server does not build: these two show alpha's published
+      // copy, so that the home page's links into it work. Edits under app/lamad do not appear here.
+      '/lamad',
+      '/chrome',
     ],
     target,
     secure: true,
