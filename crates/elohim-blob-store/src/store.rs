@@ -1583,9 +1583,13 @@ impl Inner {
     fn write_atomic(&self, area: Area, dest: &Path, bytes: &[u8]) -> io::Result<()> {
         let tmp = self.root.join("tmp").join(uuid::Uuid::new_v4().to_string());
         #[cfg(test)]
-        let fault = self.next_fault();
+        let fault = self.next_fault(bytes.len());
         let written = (|| {
             let mut file = File::create(&tmp)?;
+            #[cfg(test)]
+            if let Some(tests::Fault::Full) = fault {
+                return Err(io::Error::from_raw_os_error(libc::ENOSPC));
+            }
             #[cfg(test)]
             if let Some(tests::Fault::Enospc) = fault {
                 file.write_all(&bytes[..bytes.len() / 2])?;
@@ -2897,13 +2901,21 @@ impl BlobTally {
 
 #[cfg(test)]
 impl Inner {
-    fn next_fault(&self) -> Option<tests::Fault> {
+    fn next_fault(&self, len: usize) -> Option<tests::Fault> {
         let mut faults = self
             .faults
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         faults.writes += 1;
         let n = faults.writes;
+        // Serial fixture volume, measured in file bytes including staged writes.
+        if let Some(limit) = faults.capacity {
+            let required = tests::volume_bytes(&self.root) + len as u64;
+            if required > limit {
+                return Some(tests::Fault::Full);
+            }
+            faults.peak = faults.peak.max(required);
+        }
         if faults.enospc_at == Some(n) {
             return Some(tests::Fault::Enospc);
         }
@@ -3005,6 +3017,7 @@ mod tests {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub(super) enum Fault {
         Enospc,
+        Full,
         Crash,
         /// The write completes and is durable; the process then dies before returning.
         CrashAfter,
@@ -3023,6 +3036,8 @@ mod tests {
     pub(super) struct Faults {
         pub unit_reads: usize,
         pub writes: usize,
+        pub capacity: Option<u64>,
+        pub peak: u64,
         pub enospc_at: Option<usize>,
         pub crash_at: Option<usize>,
         pub crash_after: Option<usize>,
@@ -3402,6 +3417,61 @@ mod tests {
             store.exists(&compute_bytes_cid(&data)).await,
             Exists::Absent
         );
+    }
+
+    pub(super) fn volume_bytes(root: &Path) -> u64 {
+        fs::read_dir(root)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let meta = entry.metadata().unwrap();
+                if meta.is_dir() {
+                    volume_bytes(&entry.path())
+                } else {
+                    meta.len()
+                }
+            })
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn store_pressure_keeps_committed_reads_and_retries_after_collection() {
+        use std::time::{Duration, Instant};
+        const UNIT: usize = 64 * 1024;
+        const READ_BUDGET: Duration = Duration::from_secs(2);
+        // One writer and one reader. Two inline units fit in the volume.
+        let (dir, store) = open().await;
+        let limit = volume_bytes(dir.path()) + 2 * UNIT as u64;
+        faults(&store).capacity = Some(limit);
+        let held = vec![1; UNIT];
+        let excess = vec![3; UNIT];
+        let committed = store.store(&held).await.unwrap();
+        let cache = store.store(&vec![2; UNIT]).await.unwrap();
+        let cid = compute_bytes_cid(&excess);
+        let mut tail = Duration::ZERO;
+        for _ in 0..8 {
+            let (write, read) = tokio::join!(store.store(&excess), async {
+                let start = Instant::now();
+                let bytes = store.get(&committed.cid).await.unwrap();
+                tail = tail.max(start.elapsed());
+                bytes
+            });
+            assert_eq!(&read[..], held);
+            assert!(
+                matches!(write, Err(BlobStoreError::Io(e)) if e.raw_os_error() == Some(libc::ENOSPC))
+            );
+            assert_eq!(store.exists(&cid).await, Exists::Absent);
+            assert_eq!(volume_bytes(dir.path()), limit);
+            assert!(tmp_is_empty(&dir));
+        }
+        assert!(tail <= READ_BUDGET);
+        store.delete(&cache.cid).await.unwrap();
+        store.store(&excess).await.unwrap();
+        assert_eq!(&store.get(&cid).await.unwrap()[..], excess);
+        assert_eq!(&store.get(&committed.cid).await.unwrap()[..], held);
+        let peak = faults(&store).peak;
+        assert_eq!(peak, limit);
+        eprintln!("Store-pressure capacity={limit} peak={peak} read_max={tail:?} refusals=8 retries_succeeded=1");
     }
 
     #[tokio::test]

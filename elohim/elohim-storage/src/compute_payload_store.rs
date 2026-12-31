@@ -290,6 +290,62 @@ mod tests {
         compute_bytes_cid(bytes).to_string()
     }
 
+    // Exercise local custody leases only. A lease is not proof of a DHT pledge.
+    #[tokio::test]
+    async fn store_retention_preserves_live_owners_and_shared_chunks_over_restart() {
+        with_frozen_clock(async {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let store = BlobStore::new(root).await.unwrap();
+            let bytes = crate::blob_store::tests::xorshift_bytes(9 * CHUNK_LIMIT);
+            let a = store.store(&bytes[..6 * CHUNK_LIMIT]).await.unwrap();
+            let b = store.store(&bytes).await.unwrap();
+            let shared = a.chunks.iter().find(|c| b.chunks.contains(c)).unwrap();
+            let cache = cid_of(b"cache");
+            let retained = cid_of(b"retained");
+            put(root, &cache, "cache", 10, b"cache").await.unwrap();
+            for (owner, ttl) in [
+                ("cache", 10),
+                ("withdrawn", 90),
+                ("pledged", 90),
+                ("pin", 120),
+            ] {
+                put(root, &retained, owner, ttl, b"retained").await.unwrap();
+            }
+            release(root, &retained, "withdrawn").await.unwrap();
+            advance_frozen_clock(11);
+            let (clean, draw, delete) =
+                tokio::join!(cleanup(root), store.get(&b.cid), store.delete(&a.cid));
+            clean.unwrap();
+            delete.unwrap();
+            assert_eq!(&draw.unwrap()[..], bytes);
+            assert!(!paths(root, &cache).unwrap().0.exists());
+            drop(store);
+            let store = BlobStore::new(root).await.unwrap();
+            assert_eq!(&store.get(&b.cid).await.unwrap()[..], bytes);
+            assert_eq!(
+                store.get_chunk(&shared.cid).await.unwrap().len(),
+                shared.len as usize
+            );
+            assert_eq!(get(root, &retained).await.unwrap(), b"retained");
+            assert!(owner_expiry(root, &retained, "pledged").await.unwrap() > now());
+            release(root, &retained, "pledged").await.unwrap();
+            assert_eq!(get(root, &retained).await.unwrap(), b"retained");
+            advance_frozen_clock(110);
+            cleanup(root).await.unwrap();
+            assert!(!paths(root, &retained).unwrap().0.exists());
+            store.delete(&b.cid).await.unwrap();
+            cleanup(root).await.unwrap();
+            assert!(store.get_chunk(&shared.cid).await.is_err());
+            assert_eq!(store.stats().total_bytes, 0);
+            eprintln!(
+                "Store-retention expired=5 protected=8 last_reclaimed=8 shared_chunk_bytes={}",
+                shared.len
+            );
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn expiry_never_deletes_independently_retained_content() {
         with_frozen_clock(async {

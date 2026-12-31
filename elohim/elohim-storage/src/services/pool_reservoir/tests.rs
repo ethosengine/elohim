@@ -314,3 +314,47 @@ async fn a_cancelled_upload_leaves_no_queue_debt_and_local_reads_still_work() {
     assert!(store.exchange.upload.try_lock().is_ok());
     assert_eq!(&store.get(&cid).await.unwrap()[..], DATA);
 }
+
+#[tokio::test]
+async fn store_pressure_refuses_repair_until_headroom_returns() {
+    const CAPACITY: u64 = 4096;
+    let (mut policy, _, demand) = fixture();
+    policy.quota.disk_bytes = Some(CAPACITY);
+    policy.recovery_slots = Some(1);
+    policy.inflight_bytes = Some(4096);
+    let store = BlobStore::new_memory().with_reservoir(policy.clone());
+    let committed = store.store(b"held").await.unwrap();
+    let filler = store.store(&[1; 4092]).await.unwrap();
+    let resolve = || {
+        let mut authority = fixture().1;
+        let used = store.stats().total_bytes;
+        authority.bands = policy.bands(
+            &CapacityMeasurement {
+                used_bytes: used,
+                total_bytes: CAPACITY,
+                free_bytes: CAPACITY - used,
+                stewarded_bytes: 4,
+            },
+            3,
+            0,
+        );
+        Some(authority)
+    };
+    assert_eq!(store.stats().total_bytes, CAPACITY);
+    assert_eq!(
+        store
+            .restore_public(&demand, resolve, || async { panic!("no headroom") })
+            .await,
+        Outcome::Intent
+    );
+    assert!(store.get(&demand.cid).await.is_err());
+    assert_eq!(&store.get(&committed.cid).await.unwrap()[..], b"held");
+    store.delete(&filler.cid).await.unwrap();
+    assert_eq!(
+        store
+            .restore_public(&demand, resolve, || async { Some(DATA.to_vec()) })
+            .await,
+        Outcome::Restored
+    );
+    assert_eq!(&store.get(&demand.cid).await.unwrap()[..], DATA);
+}

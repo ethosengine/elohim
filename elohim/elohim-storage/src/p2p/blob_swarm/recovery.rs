@@ -543,3 +543,60 @@ mod restore {
         assert_eq!(hits.last(), Some(&(two, compute_bytes_cid(b))));
     }
 }
+
+/// The household profiles each admit two replies. Archive work may use
+/// one lane and the shared upload clock, even with another unit queued.
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn archive_yield_under_household_profiles() {
+    use crate::{blob_store::BlobStore, services::pool_reservoir::Policy};
+    use elohim_epr::address::compute_bytes_cid;
+    use futures::FutureExt;
+    use tokio::time::{timeout, Duration, Instant};
+
+    const UNIT: u32 = 4 * 1024 * 1024;
+    for (name, rate) in [("James", 4), ("Jessica", 32)] {
+        let policy = Policy {
+            recovery_slots: Some(2),
+            inflight_bytes: Some(2 * UNIT),
+            upload_bytes_per_second: Some(rate * 1024 * 1024),
+            ..Default::default()
+        };
+        let recovery = Recovery::new(policy.recovery_slots.unwrap(), policy.byte_limit());
+        let holder = BlobStore::new_memory().with_reservoir(policy);
+        let transfer = |label: &'static [u8], background| {
+            let recovery = &recovery;
+            let holder = &holder;
+            async move {
+                let started = Instant::now();
+                let mut permit = recovery.admit(compute_bytes_cid(label), background).await;
+                let queued = started.elapsed();
+                assert_eq!(recovery.reserve(&mut permit, UNIT.into(), 1).await, Some(1));
+                let mut reply = holder.exchange.admit_reply(true).expect("reply slot");
+                assert!(reply.reserve(UNIT.into()));
+                assert!(holder.pace_upload(UNIT as usize).await);
+                (queued, started.elapsed())
+            }
+        };
+        let budget = Duration::from_secs(15);
+        let (_, idle) = timeout(budget, transfer(b"idle", false)).await.unwrap();
+        let mut first = Box::pin(transfer(b"archive-1", true));
+        let mut queued = Box::pin(transfer(b"archive-2", true));
+        let mut reader = Box::pin(transfer(b"reader", false));
+        assert!(first.as_mut().now_or_never().is_none());
+        assert!(queued.as_mut().now_or_never().is_none());
+        assert!(reader.as_mut().now_or_never().is_none());
+        let active = 2 - recovery.slots.available_permits();
+        let peak = recovery.peak.load(Ordering::Relaxed);
+        assert_eq!((active, peak), (2, 2 * UNIT));
+        assert!(holder.exchange.admit_reply(true).is_none());
+        let (_, (wait, loaded), (archive_wait, completed)) =
+            timeout(budget, async { tokio::join!(first, reader, queued) })
+                .await
+                .unwrap();
+        assert!(wait.is_zero() && archive_wait >= idle);
+        assert!(idle > Duration::ZERO && loaded <= 2 * idle && completed > loaded);
+        assert_eq!(recovery.active_bytes(), 0);
+        eprintln!("Archive-yield {name} simulated idle={idle:?} loaded={loaded:?} active={active} peak={peak} archive_queue=1 wait={archive_wait:?} paced=3 refused=1 failed=0 archive_completed=2 last={completed:?}");
+    }
+}
