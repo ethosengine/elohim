@@ -38,9 +38,16 @@ def paths(root, reader):
 
 
 def refresh(root, reader):
-    """The background half: one reading, left for the next tool call."""
+    """The background half: one reading, left for the next tool call.
+
+    One reading at a time in this checkout: each folds the whole flows record, and several
+    at once made every one of them slow (four at 7 to 23 s, 2026-12-31). A reader that finds
+    another reading under way skips this turn and tries again at a later tool call.
+    """
     _, ready, _ = paths(root, reader)
-    text = brief(root, reader, True, 30)
+    with ready.with_name("reading").open("a") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        text = brief(root, reader, True, 30)
     if text.startswith("Coordination ("):
         part = ready.with_name(f"{ready.name}.{os.getpid()}")
         part.write_text(text)

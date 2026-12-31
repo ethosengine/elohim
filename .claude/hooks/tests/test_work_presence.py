@@ -66,6 +66,11 @@ sys.exit(int(os.environ["STATUS"]))
             time.sleep(0.02)
         self.fail(f'{len(self.calls())} readings, waited for {calls}')
 
+    def refreshing(self):
+        found = subprocess.run(['pgrep', '-f', f'{self.root}.*--refresh'], capture_output=True,
+                               text=True, check=False).stdout
+        return len(found.split())
+
     def next_poll(self):
         for path in self.state('poll'):
             os.utime(path, (0, 0))
@@ -108,6 +113,26 @@ sys.exit(int(os.environ["STATUS"]))
         (self.root / 'go').touch()
         self.settle(1)
         self.assertIn('Coordination', self.invoke())
+
+    def test_one_reading_runs_at_a_time_and_the_reader_that_skipped_tries_again(self):
+        self.addCleanup((self.root / 'go').touch)
+        for agent in ('one', 'two', 'three'):
+            self.assertIsNone(self.invoke(hold='yes', agent_id=agent))
+        end = time.time() + 20
+        while (held := self.refreshing()) > 1 and time.time() < end:
+            time.sleep(0.02)
+        self.assertEqual(held, 1)
+        (self.root / 'go').touch()
+        self.settle(1)
+        self.assertEqual(len(self.calls()), 1)
+        first = self.calls()[0]
+        for count, agent in enumerate(('one', 'two', 'three'), 2):
+            self.next_poll()
+            self.invoke(agent_id=agent)
+            self.settle(count)
+        readers = {c[c.index('--session') + 1] for c in self.calls()}
+        self.assertEqual(len(readers), 3)
+        self.assertIn(first[first.index('--session') + 1], readers)
 
     def test_a_view_that_comes_and_goes_is_shown_once(self):
         shown = []
