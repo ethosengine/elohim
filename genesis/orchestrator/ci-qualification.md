@@ -21,10 +21,12 @@ The operator must provision a separate Ed25519 service key and a steward-authori
 `grantsCarry` clause and Commitment on the auditing steward's device. Brit's closed
 payload is unchanged. The proposed signed project convention is
 `service:jenkins:gate-only:doorway`. Every project must carry that prefix. Use an
-exact short branch name outside dev and main. The ordinary covenant issuer binds
-the local device and cannot provision this service. The steward must approve and
-provision service issuance, including a verifiable local recording envelope, the
-repository signer, revocation history and the matching native Commitment.
+exact short branch name outside dev and main. The covenant issuer binds the local
+device unless `--service-key <did:key>` names the service. That flag needs the
+steward's own direct words in their main session, and it refuses a device's key:
+`epr covenant record --kind grantsCarry --service-key <did:key> --project
+service:jenkins:gate-only:<project> --ref <branch> --valid-until <time>
+--direct-steward-response …`.
 Keep the operator's pins `GATE_JENKINS_SERVICE` (DID), `GATE_JENKINS_SPONSOR`
 (human) and `GATE_JENKINS_GRANT` (Commitment CID) outside the candidate.
 The audited device needs the updated EPR binary. Verify there with
@@ -64,7 +66,7 @@ Before one real run, a person sets up:
 3. An Ed25519 service key file, mode 0600, outside the checkout and outside every worker container,
    and its did:key.
 4. The steward's grant for that key: `service:jenkins:gate-only:<project>`, the exact short branch
-   names, at most 24 hours. The ordinary covenant issuer cannot issue it (see CD-jenkins-shadow).
+   names, at most 24 hours, issued with `--service-key` (see CD-jenkins-shadow).
 5. An `epr` on both sides that has `peer miss-export` and `peer miss-verify`.
 6. A supervisor checkout that holds the candidate commit, origin/dev and the execution root, a commit
    of dev's history.
