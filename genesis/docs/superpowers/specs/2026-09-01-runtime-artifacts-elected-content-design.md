@@ -563,7 +563,7 @@ class (§6, `release_adoption/apply.rs`) is the only class-specific code.
 | config | Watcher VERIFIED on mesh. `config-epr` vehicle BUILT; see the fleet mount caveat under 12.7. |
 | happ-lineage | Mesh stations 1-5 and 7-10 green. Station 6 red. |
 | storage-binary | BUILT; Simulacra-gated. |
-| SPA / app bundle | No class (see below). |
+| SPA / app bundle | BUILT since this survey: `@concern:app-bundle-elected-delivery` carries its household story. The next paragraph describes the state before it. |
 | doorway binary | No class (see below). |
 | conductor line | No vehicle (Nachalah slice 3). |
 
@@ -647,7 +647,8 @@ rakia-brit's baselines as git refs are still commit-keyed, and brit's own build-
 spec names commit-keyed baselines as the root cause of over-building.
 
 **The primitive:**
-- A step's input CID is the `EprMeta` seal of its declared inputs (rakia `hash_inputs`).
+- A step's input CID is the `EprMeta` seal of its declared inputs (rakia `hash_inputs`; named in
+  rakia's README, and not found in its code on 2026-12-31).
 - A step is stale iff no successful build attestation exists for that input CID.
 - The index (input CID → attestation CID) is **Ephemeral (C)**, rebuilt from local brit
   notes refs and published `release-build` attestations.
@@ -708,6 +709,10 @@ spec names commit-keyed baselines as the root cause of over-building.
 - k8s does not propagate ConfigMap edits into subPath mounts, and a read-only mount defeats
   `ConfigEprVehicle` and `/admin/runtime-config/follow` on fleet pods.
 - So config-class election may be mesh-only until the mount changes.
+- *Update 2026-12-31, from source:* a peer rendered with a device manifest now reads
+  `/data/device/runtime-config.toml`, which it can write. The caveat stands for the others. No
+  settings release has been elected on the fleet. Settings are taken further in the
+  `settings-as-elected-releases-epic`.
 
 ### 12.8 Slices — each receipt admits the next
 

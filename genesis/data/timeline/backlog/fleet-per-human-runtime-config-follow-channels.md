@@ -62,3 +62,8 @@ node-local `/admin/adoption` (operator) shows `mode: canary`.
 
 Fleet-unproven until a human carries the field and the next edge deploy renders it; the DoD's
 Prometheus / `/admin/adoption` read is the integrator's post-roll watch.
+
+## Update 2026-12-31 (from source at `58831b1a89`)
+
+The per-person field exists and seven people's peers follow release channels through it. None follows a
+settings channel. Following one is part of station `settings-change-by-election/Alpha-flip`.

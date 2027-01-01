@@ -46,3 +46,10 @@ Fix shape (bounded):
 2. Correct the template comment.
 3. The k8s ConfigMap is scaffold for the config class. The elected `config-epr` channel is the
    delivery path; do not grow the ConfigMap into one.
+
+## Update 2026-12-31 (from source at `58831b1a89`, not observed on the fleet)
+
+A peer rendered with a device manifest now gets `/data/device/runtime-config.toml`, on its own disk,
+as its settings file (`elohim/holochain/Jenkinsfile`, `RUNTIME_CONFIG_PATH_PLACEHOLDER`). It can write
+that file, so point 2 no longer holds for those peers. It still holds for any peer without a manifest.
+The proof named above is now part of station `settings-change-by-election/Alpha-flip`.

@@ -69,3 +69,10 @@ This is the k8s-modeling layer only (`feedback_k8s_is_not_the_architecture`):
 node-behavior semantics (e.g. adopt-before-author itself) stay protocol-side
 (per-call zome param; future policy entries via p2p-design-gate). The cascade
 governs how the *infra model* renders — never a second home for protocol policy.
+
+## Where this went, 2026-12-31
+
+The directive is carried by the epic `settings-as-elected-releases-epic`: a default by archetype, then
+network, community or household, then device. Proposed stations: `settings-change-by-election/Layers-resolved`
+for the cascade and `settings-change-by-election/Yaml-retired` for one home for each value. This item stays open until
+the second is accepted.

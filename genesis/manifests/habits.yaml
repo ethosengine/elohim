@@ -1779,6 +1779,36 @@ habits:
       in the arc doc — the CI roll is then no longer a delivery path for the class and the
       register describes a product, not a practice.
 
+  - id: settings-change-by-election
+    declared: elohim/elohim-storage/.epr-meta/settings-change-by-election.habit.md
+    invariant: >
+      A setting that can change on a running program changes in one of two ways: its channel elects a
+      signed release, or the device's own steward makes a recorded choice inside the range the setting
+      declares. Each running program can say, for every such setting, which value is in force, who
+      chose it and why. Going back is the same act as going forward and needs no build and no
+      restart, except that lowering a protection others rely on is slower by rule.
+    status: unwired
+    active: false
+    checks: []
+    evidence: >
+      DELTA 2027-01-01 (protections): the steward said that protection "is a complex systems question", asked what matches the manifesto, and accepted four rules: raising a protection for others can be fast and ends by itself; correcting it for one person it harms can be fast; lowering it for everyone is slow with no emergency road; on your own machine you decide where the risk is only yours. The epic, the design, the latitude story and stations Setting-schemas, Layers-resolved, Step-down-costs-more and Withdrawn-stays-withdrawn now say so, and the invariant says that lowering is slower. Read by fresh readers before commit. Counts are correctness/interpretability/preference, a fresh reader each round. settings-declared-latitude: 0/9/2, 0/4/2, 0/5/1. settings-elected-release, after one changed sentence: 0/3/2. Epic: 0/5/2, 0/5/3. Open and named in the stories: the background about past versions does not concern the protection scenarios; "set" is a common word used as a term; "withdrawing" appears before it is explained; whose note is meant by "its owner"; the word election is only in the tag; how long a trial runs. Coherence, canon and closure reviews: 18, 8, 1, all closed or named as open; the last fix was made after the last read. Still open by the documents' own words: nobody is bound to answer an objection, a correction of the network's own level has no carrier, and two protections with the same effect are limited apart. Nothing is built and no check runs yet.
+    evidence-fingerprint: sha256:8d512b8fd42a2140
+    evidence-bytes: 3046
+    evidence-entries: 3
+    first_move: >
+      Station Mesh-flip: write the steps for genesis/a2o/features/delivery/settings-elected-release.feature
+      so that a household elects a changed setting and then reverts it, with every process still running.
+    refs:
+      - "planned check: a2o @concern:settings-change-by-election (genesis/a2o/features/delivery/settings-elected-release.feature and settings-declared-latitude.feature; @wip, no steps yet)"
+      - "epic: genesis/docs/superpowers/specs/2026-12-31-settings-as-elected-releases-epic-design.md"
+      - "design: genesis/docs/superpowers/specs/2026-12-31-setting-declaration-and-latitude-design.md"
+      - "plan: genesis/docs/superpowers/plans/2026-12-31-settings-as-elected-releases-plan.md"
+      - "elohim/elohim-storage/src/services/release_adoption/apply.rs (ConfigEprVehicle)"
+      - "elohim/elohim-settings/src/runtime_config.rs"
+    retire-when: >
+      when a setting's value has no other home left to change in (no deploy manifest, pipeline
+      substitution or compiled flag holds one), so a change made any other way cannot be expressed.
+
   - id: witness-rows-signed
     declared: elohim/elohim-storage/.epr-meta/witness-rows-signed.habit.md
     invariant: >
