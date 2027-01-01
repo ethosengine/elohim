@@ -2360,6 +2360,68 @@ decisionPoints:
         testName: a_keyless_doorway_no_longer_grants_public_to_a_remote_anonymous_caller
         kind: unit
 
+  - name: publishes_release
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/auth/release_rows.rs
+      modulePath: auth::release_rows::ContentWrite::publishes_release
+      line: 91
+    summary: >
+      Does this content write name a release row or a release field? A write that does is
+      answered by require_seed_authority.
+    notes: >
+      is_release_row_write (same file) is the same question asked of the path, before any body
+      is read, and shares is_release_row with it. Who may publish stays one decision, at
+      require_seed_authority. admit_content_write (src/server/http.rs) only applies the answer.
+    concernIds:
+      - id: C0
+        status: answered
+        justification: >
+          Web2 projection plane: it classifies an HTTP write at the doorway and decides nothing
+          about a row's head, which the substrate elects.
+      - id: C3
+        status: answered
+        justification: >
+          A caller with seed authority is admitted before the body is read, so a release does
+          not wait on this predicate.
+      - id: C4
+        status: answered
+        justification: >
+          A body storage would not parse is an error and is not forwarded; it is never read as
+          "names no release". An explicit null blobCid names none.
+      - id: C6a
+        status: answered
+        justification: Reads one body of at most MAX_CONTENT_WRITE_BYTES, with no lookup.
+      - id: C7
+        status: answered
+        justification: >
+          Bodies are parsed with the elohim-views input types storage parses, and ids decoded as
+          storage decodes them. RELEASED_APPS is held equal to the release pipeline's
+          appBundles() by genesis/orchestrator/released-apps.test.mjs.
+      - id: C12
+        status: partial
+        justification: >
+          Inherits require_seed_authority's C12: a standing key, until the delegates-compute
+          successor.
+      - id: C8
+        status: unbound
+        justification: No counter per answer. A refusal is visible as the caller's HTTP status.
+    gapNote: C8 is uncounted and C12 follows require_seed_authority.
+    contractTests:
+      - path: doorway/doorway-service/src/auth/release_rows.rs
+        testName: a_release_field_is_recognised_in_every_form_storage_accepts
+        kind: unit
+        mirrorRisk: false
+      - path: doorway/doorway-service/src/auth/release_rows.rs
+        testName: a_body_storage_would_not_parse_is_an_error
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: release_rows_are_written_with_the_seed_key_at_every_doorway
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: everyday_writes_reach_storage_byte_for_byte
+        kind: unit
+
   - name: extract_http_permission
     kind: verdict-fn
     sourceLocation:
