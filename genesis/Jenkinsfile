@@ -1274,7 +1274,10 @@ def runAdamAuthorityProof() {
 // Called outside the parent submission's credential scope; no dependency install needed.
 // Report what cucumber-js reports. A skipped step (a held @requires lane, an @wip hold) is not a
 // failure natively, but the plugin's default counts it as one: genesis #1722 published 3/151
-// features and 21/593 scenarios passed from 10 failed steps beside 7099 skipped. Pending and
+// features and 21/593 scenarios passed from 10 failed steps beside 7099 skipped. The option covers
+// a scenario's own status only: the build result has two more limits on skipped steps, both 0 by
+// default, and they kept every build UNSTABLE ("Found 7480 skipped steps, while expected at most
+// 0"). -1 turns the count off, and a share cannot pass 100 percent. Pending and
 // undefined stay failing, as cucumber-js strict mode treats them; the lane classification names
 // what was held. Its own def, so the E2E stage's script body stays under the CPS method cap.
 def publishA2oCucumber(String featureSummary) {
@@ -1288,7 +1291,7 @@ def publishA2oCucumber(String featureSummary) {
         trendsLimit: 10
     ]
     try {
-        cucumber(report + [skippedAsNotFailingStatus: true])
+        cucumber(report + [skippedAsNotFailingStatus: true, skippedStepsNumber: -1, skippedStepsPercentage: 100.0d])
     } catch (IllegalArgumentException unsupported) {
         // A plugin older than jenkinsci/cucumber-reports-plugin#413 has no such option; publish
         // as before rather than lose the report.
