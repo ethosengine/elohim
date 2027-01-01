@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const read = path => readFileSync(join(repo, path), 'utf8');
 const scriptPath = 'genesis/orchestrator/scripts/doorway-gate-observation.sh';
+const toolsPath = 'genesis/orchestrator/scripts/gate-tools.sh';
 const scratch = t => {
   const dir = mkdtempSync(join(tmpdir(), 'doorway-observation-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -80,7 +81,7 @@ test('the image and the downloads are the pins the repository already holds', ()
   const toolchain = JSON.parse(read('genesis/agentic/pool-policy.json')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
   assert.match(image, new RegExp(`^FROM rust:${toolchain.replaceAll('.', '\\.')}-bookworm@sha256:[0-9a-f]{64} `, 'm'));
   const pins = text => new Map([...text.matchAll(/fetch (\S+) ([0-9a-f]{64}) \\\n\s+(https:\S+)/g)].map(m => [m[1], m[2] + ' ' + m[3]]));
-  const mine = pins(read(scriptPath));
+  const mine = pins(read(toolsPath));
   assert.deepEqual([...mine.keys()], ['brit', 'brit-build-ref', 'picomatch.tgz', 'yaml.tgz', 'just.tgz']);
   const keyReader = pins(read('scripts/ci/runner-gate-keys.sh'));
   assert.equal(keyReader.size, 3);
@@ -106,7 +107,7 @@ function workspace(t) {
   commit(ws, 'two');
   commit(forge, 'dev-moved-on');
   // The script under test, with the pins of the bytes this fixture serves.
-  let script = read(scriptPath);
+  let tools = read(toolsPath);
   const pack = (name, ...files) => {
     const dir = join(cwd, 'pack-' + name);
     for (const file of files) { mkdirSync(dirname(join(dir, file)), { recursive: true }); writeFileSync(join(dir, file), name); }
@@ -119,11 +120,12 @@ function workspace(t) {
   mkdirSync(join(cwd, 'just'));
   writeFileSync(join(cwd, 'just/just'), 'just');
   execFileSync('tar', ['-czf', join(served, 'just.tgz'), '-C', join(cwd, 'just'), 'just']);
-  script = script.replace(/fetch (\S+) [0-9a-f]{64}/g, (_, name) =>
+  tools = tools.replace(/fetch (\S+) [0-9a-f]{64}/g, (_, name) =>
     `fetch ${name} ${createHash('sha256').update(readFileSync(join(served, name))).digest('hex')}`);
   const path = join(ws, scriptPath);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, script);
+  writeFileSync(path, read(scriptPath));
+  writeFileSync(join(ws, toolsPath), tools);
   writeFileSync(join(bin, 'curl'), `#!/bin/bash
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
 name=$(basename "$out" .part)

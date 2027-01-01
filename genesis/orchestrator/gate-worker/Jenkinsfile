@@ -1,0 +1,225 @@
+/**
+ * Gate worker: run ONE named gate for ONE commit and ONE expected closure key, in a pod that holds no
+ * credential, and leave one record and one page (gate-worker/result.json and gate-worker/index.html).
+ *
+ * This file is only the Jenkins adapter: the pod, the limits, the archive and the build result. What is
+ * checked, run and recorded is genesis/orchestrator/gate-worker/worker.mjs, which knows no CI service.
+ * The record is unsigned and counts for nothing in any gate decision.
+ *
+ * The job has to be set up so that this text can only come from dev:
+ *   - an ordinary Pipeline job (not multibranch), "Pipeline script from SCM", this repository over
+ *     public HTTPS with no credential, branch refs/heads/dev, this script path, no submodules;
+ *   - no webhook, no timer, no remote token, and no credential bound to the job or its folder;
+ *   - Build and Configure for the steward, Replay for nobody: a replay can replace this text.
+ * The commit to check is a parameter. It selects no Jenkinsfile, and no value of a parameter is ever
+ * part of a script's text. No build manifest names this job, so the orchestrator never starts it.
+ *
+ * Waiting belongs to this job. It archives its two files before it ends, so the end of the build is the
+ * one event a requester needs; the job knows no requester and sends no message. A finished build that
+ * holds no record is no result.
+ */
+
+// Jenkins adds its own connection secret to the agent container, which the gate container cannot see.
+// The gate container starts as root with four capabilities and no way to gain more: the worker uses
+// them to run the candidate as another user that holds none. The sizes are first guesses, not measured.
+def gatePod() {
+    return '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 4800
+  initContainers:
+    - name: node
+      image: docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+      command: ["cp", "/usr/local/bin/node", "/node/node"]
+      securityContext:
+        runAsUser: 1000
+        privileged: false
+        allowPrivilegeEscalation: false
+        capabilities: { drop: ["ALL"] }
+        seccompProfile: { type: RuntimeDefault }
+      resources:
+        requests: { cpu: 100m, memory: 64Mi, ephemeral-storage: 256Mi }
+        limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 512Mi }
+      volumeMounts:
+        - { name: node, mountPath: /node }
+  containers:
+    - name: jnlp
+      resources:
+        requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 2Gi }
+        limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 4Gi }
+    - name: gate
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8
+      command: ["sleep", "infinity"]
+      securityContext:
+        runAsUser: 0
+        privileged: false
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+          add: ["SETUID", "SETGID", "KILL", "DAC_OVERRIDE"]
+        seccompProfile: { type: RuntimeDefault }
+      resources:
+        requests: { cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi }
+        limits: { cpu: "4", memory: 8Gi, ephemeral-storage: 20Gi }
+      volumeMounts:
+        - { name: node, mountPath: /node, readOnly: true }
+        - { name: candidate, mountPath: /candidate }
+  volumes:
+    - name: node
+      emptyDir: { sizeLimit: 256Mi }
+    - name: candidate
+      emptyDir: { sizeLimit: 18Gi }
+'''
+}
+
+// Writes the record of a run whose own pod never came or was lost. The candidate is never fetched here.
+def recordPod() {
+    return '''
+apiVersion: v1
+kind: Pod
+spec:
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 900
+  containers:
+    - name: jnlp
+      resources:
+        requests: { cpu: 100m, memory: 512Mi, ephemeral-storage: 2Gi }
+        limits: { cpu: "1", memory: 1Gi, ephemeral-storage: 4Gi }
+    - name: node
+      image: docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+      command: ["sleep", "infinity"]
+      securityContext:
+        runAsUser: 1000
+        privileged: false
+        allowPrivilegeEscalation: false
+        capabilities: { drop: ["ALL"] }
+        seccompProfile: { type: RuntimeDefault }
+      resources:
+        requests: { cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi }
+        limits: { cpu: "1", memory: 256Mi, ephemeral-storage: 256Mi }
+'''
+}
+
+// The request as environment variables, cut short here and checked by the worker.
+def workerEnv(String definition) {
+    return ["WORKER_PROJECT=${(params.PROJECT ?: '').take(200)}",
+            "WORKER_COMMIT=${(params.COMMIT ?: '').take(200)}",
+            "WORKER_CLOSURE=${(params.CLOSURE ?: '').take(200)}",
+            "WORKER_REF=${(params.REF ?: '').take(200)}",
+            'WORKER_PROVIDER=jenkins',
+            'WORKER_SPONSOR=human:matthew',
+            "WORKER_RUN=${env.JOB_NAME}#${env.BUILD_NUMBER}",
+            "WORKER_DEFINITION=${definition}",
+            "WORKER_OUT=${env.WORKSPACE}/gate-worker"]
+}
+
+// Archive the two files and take the build's result from the record. False when there is no record.
+def keepRecord() {
+    if (!fileExists('gate-worker/result.json')) return false
+    archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html', followSymlinks: false
+    env.WORKER_RECORD_KEPT = 'true'
+    showOutcome(readJSON(file: 'gate-worker/result.json').outcome.toString())
+    return true
+}
+
+def showOutcome(String outcome) {
+    def results = [passed: 'SUCCESS', failed: 'FAILURE', 'closure-differs': 'NOT_BUILT',
+                   'not-started': 'NOT_BUILT', 'timed-out': 'ABORTED', interrupted: 'ABORTED']
+    def known = results.containsKey(outcome)
+    currentBuild.description = known ? outcome : 'no usable record'
+    currentBuild.result = known ? results[outcome] : 'ABORTED'
+}
+
+def runGate() {
+    def source = checkout scm
+    withEnv(workerEnv(source.GIT_COMMIT)) {
+        try {
+            container('gate') {
+                env.WORKER_BEGAN = 'true'
+                sh '/node/node genesis/orchestrator/gate-worker/worker.mjs run'
+            }
+        } finally {
+            keepRecord()
+        }
+    }
+}
+
+def recordLostRun() {
+    if (env.WORKER_ACCEPTED != 'true' || env.WORKER_RECORD_KEPT == 'true') return
+    // Fixed words, chosen here. They stand in the build even if the pod below never comes either.
+    def outcome = env.WORKER_BEGAN == 'true' ? 'interrupted' : 'not-started'
+    showOutcome(outcome)
+    try {
+        timeout(time: 20, unit: 'MINUTES') {
+            podTemplate(yaml: recordPod()) {
+                node(POD_LABEL) {
+                    def source = checkout scm
+                    withEnv(workerEnv(source.GIT_COMMIT) + ["WORKER_LOST_AS=${outcome}"]) {
+                        container('node') {
+                            sh 'node genesis/orchestrator/gate-worker/worker.mjs record "$WORKER_LOST_AS"'
+                        }
+                        keepRecord()
+                    }
+                }
+            }
+        }
+    } catch (Exception e) {
+        echo "[gate-worker] no record could be written (${e.class.simpleName}); this build is no result"
+    }
+}
+
+pipeline {
+    agent none
+
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        buildDiscarder(logRotator(numToKeepStr: '100'))
+        timeout(time: 120, unit: 'MINUTES')
+    }
+
+    parameters {
+        string(name: 'PROJECT', defaultValue: '', trim: true, description: 'One gate named in gate-worker/gates.json on dev.')
+        string(name: 'COMMIT', defaultValue: '', trim: true, description: 'The full commit id to check.')
+        string(name: 'CLOSURE', defaultValue: '', trim: true, description: 'The closure key the requester expects. Another key stops the run before the gate.')
+        string(name: 'REF', defaultValue: '', trim: true, description: 'The branch that holds the commit, as refs/heads/<name>.')
+    }
+
+    stages {
+        stage('Definition') {
+            steps {
+                script {
+                    // A branch or pull request build would take this file from the candidate.
+                    if (env.BRANCH_NAME || env.CHANGE_ID) {
+                        currentBuild.result = 'NOT_BUILT'
+                        error('This job takes its definition from dev and runs in no multibranch project')
+                    }
+                    env.WORKER_ACCEPTED = 'true'
+                }
+            }
+        }
+        stage('Gate') {
+            options { timeout(time: 70, unit: 'MINUTES') }
+            agent {
+                kubernetes {
+                    yaml gatePod()
+                }
+            }
+            steps {
+                script { runGate() }
+            }
+        }
+    }
+
+    post {
+        always {
+            script { recordLostRun() }
+        }
+    }
+}

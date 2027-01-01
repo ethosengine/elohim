@@ -54,17 +54,23 @@ export function runKeyReader(reader, project, commit, deadline) {
   return runReaderCommand(process.execPath, [reader, project, commit], deadline);
 }
 
-export function runReaderCommand(command, args, deadline) {
-  const child = spawn(command, args, {
-    detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-  });
+/** Call at once after a detached spawn. The returned function kills whatever that session still holds. */
+export function sessionCleanup(child) {
   // The synchronous snapshot precedes delivery of the child's exit event.
   const linux = process.platform === 'linux';
   const start = linux && child.pid ? procStat(child.pid, '/proc')?.start : null;
-  const cleanup = () => {
+  return () => {
     if (linux) killReaderSession(child.pid, start);
     else if (child.pid && child.exitCode === null && child.signalCode === null) killGroup(child.pid);
   };
+}
+
+/** `options` may add cwd, env, uid and gid. */
+export function runReaderCommand(command, args, deadline, options = {}) {
+  const child = spawn(command, args, {
+    ...options, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const cleanup = sessionCleanup(child);
   const terminate = () => process.exit(143); // exit handlers clean up every active reader
   process.once('SIGTERM', terminate);
   process.once('exit', cleanup);

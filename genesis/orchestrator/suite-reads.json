@@ -102,6 +102,8 @@
       {"file": "storage-embedded-files.test.mjs", "tree": "scans every elohim-storage source for files it embeds; a named read would key the orchestrator gate on the whole crate"},
       {"file": "doorway-gate-observation.test.mjs", "tree": "exercises the Edge methods with GroovyShell and mocked pipeline steps, and executes the observation script over a fixture repository"},
       {"file": "runner-gate-keys.test.mjs", "tree": "exercises the shadow method with GroovyShell and mocked pipeline steps, and executes the repository CI shell script"},
+      {"file": "gate-worker.test.mjs", "reads": ["**/build-manifest.json", "**/justfile", "genesis/agentic/pool-policy.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
+      {"file": "gate-worker-job.test.mjs", "tree": "exercises the worker job's methods with GroovyShell and mocked pipeline steps"},
       {"file": "manifest-utils.test.mjs", "reads": []},
       {"file": "pipeline-registry.test.mjs", "reads": ["**/build-manifest.json", "**/justfile", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},
       {"file": "pipeline-budget.test.mjs", "reads": ["**/Jenkinsfile", "**/Jenkinsfile-elohim-edgenode", "**/build-manifest.json", "che-devworkspaces", "elohim/brit", "elohim/holochain-conductor", "elohim/rakia", "sophia"]},

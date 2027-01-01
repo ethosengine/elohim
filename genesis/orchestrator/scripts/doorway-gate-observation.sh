@@ -44,36 +44,10 @@ rm -rf -- "$stage"
 mkdir -p "$stage/context/tools" "$stage/context/node_modules" "$stage/out" || none 'STAGE_UNWRITABLE'
 trap 'rm -rf -- "$stage"' EXIT
 
-# fetch <file> <sha256> <url>: the file exists under its name only with the pinned bytes.
-fetch() {
-    curl -fsSL --retry 2 --max-time 120 -o "$stage/$1.part" "$3" 2>/dev/null || return 0
-    if printf '%s  %s\n' "$2" "$stage/$1.part" | sha256sum -c - >/dev/null 2>&1; then
-        mv -- "$stage/$1.part" "$stage/$1"
-    fi
-}
-# brit, picomatch and yaml are the pins of scripts/ci/runner-gate-keys.sh; a test holds them equal.
-fetch brit 56ddb375aac34f6a3b1a7040538cac03b3dfb4a126b4b2a0c6acd9f6a61d441b \
-    https://github.com/ethosengine/brit/releases/download/brit-build-041c42cc567e/brit &
-fetch brit-build-ref 79c1bb59b56ca07669fcc717e22570c7c40315ff208c3d9192ba26c5a4eda632 \
-    https://github.com/ethosengine/brit/releases/download/brit-build-041c42cc567e/brit-build-ref &
-fetch picomatch.tgz 515b5ab666558ed9a117483a310892aede54a68dd78f2d8db6604513e578571c \
-    https://registry.npmjs.org/picomatch/-/picomatch-4.0.4.tgz &
-fetch yaml.tgz 9539805d7447def2bed5c5b4acacc283362c5e80abc5d93472b2f35f0cbf85ad \
-    https://registry.npmjs.org/yaml/-/yaml-2.8.3.tgz &
-fetch just.tgz 4a5cc2f53e6f0f8c59092a6cc38291eb729d46a7dd95d3ae582008881b84931d \
-    https://github.com/casey/just/releases/download/1.58.0/just-1.58.0-x86_64-unknown-linux-musl.tar.gz &
-wait
 tools="$stage/context/tools"
-for name in brit brit-build-ref picomatch.tgz yaml.tgz just.tgz; do
-    [ -f "$stage/$name" ] || none "TOOL_UNAVAILABLE ($name)"
-done
-install -m 0755 "$stage/brit" "$stage/brit-build-ref" "$tools/" || none 'TOOL_UNAVAILABLE (brit)'
-tar -xzf "$stage/just.tgz" -C "$tools" just || none 'TOOL_UNAVAILABLE (just)'
-for package in picomatch yaml; do
-    mkdir -p "$stage/context/node_modules/$package"
-    tar -xzf "$stage/$package.tgz" -C "$stage/context/node_modules/$package" --strip-components=1 \
-        || none "TOOL_UNAVAILABLE ($package)"
-done
+# shellcheck source=genesis/orchestrator/scripts/gate-tools.sh
+. "$here/gate-tools.sh"
+gate_tools "$stage" "$tools" "$stage/context/node_modules" || none "TOOL_UNAVAILABLE ($GATE_TOOLS_MISSING)"
 # `node` on PATH can be a wrapper; process.execPath is the program itself.
 node=$(node -p 'typeof require("node:path").matchesGlob === "function" ? process.execPath : ""' 2>/dev/null) || node=
 [ -n "$node" ] || none 'NODE_INCOMPATIBLE'

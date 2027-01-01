@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+// Run ONE named gate for ONE commit and ONE expected closure key, and leave one record and one page:
+// result.json and index.html in the output directory. The record is unsigned and counts for nothing.
+//
+//   worker.mjs run                                   in the pod, as root with a separate candidate user
+//   worker.mjs record not-started|interrupted        where no run left a record (the pod was lost)
+//
+// This file is the whole worker. The CI service that starts it is an adapter: it passes the request and
+// its own name, sponsor and run id as WORKER_* variables, and archives the two files. The request is
+// untrusted, and so is everything the candidate prints or writes. Nothing of either is ever put in a
+// shell string, and only values that pass the checks below reach the record and the page.
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
+  realpathSync, renameSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
+import { fileURLToPath } from 'node:url';
+import { runReaderCommand, sessionCleanup } from '../scripts/run-key-reader.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const TRUSTED = resolve(HERE, '../../..');
+const FORGE = 'https://github.com/ethosengine/elohim.git';
+// In the pod: a volume only the gate container mounts, and a directory only root can write.
+const WORK = '/candidate';
+const TOOLS = '/worker';
+const CANDIDATE_USER = Object.freeze({ uid: 10001, gid: 10001 });
+const OUTPUT_LIMIT = 16 * 1024 * 1024;
+const DEPTH_LIMIT = 2000;
+const BUSY_EXIT = 73; // gate-runner.mjs GATE_SLOT_BUSY_EXIT: the gate did not run
+// Seconds for one step before the gate, and for all of them. The gate's own limit is in gates.json.
+const SECONDS = { tools: 150, source: 240, key: 150, prepare: 240, all: 720 };
+const STATEMENT = 'Unsigned. This result counts for nothing in any gate decision.';
+
+export const OUTCOMES = Object.freeze({
+  passed: 'The gate ran and passed.',
+  failed: 'The gate ran and failed.',
+  'closure-differs': 'The gate did not run: this commit has another closure key than the one asked for.',
+  'not-started': 'The gate did not run.',
+  'timed-out': 'The gate was stopped at its time limit. It neither passed nor failed.',
+  interrupted: 'The run was cut short or its result could not be read. The gate neither passed nor failed.',
+});
+
+export const REASONS = Object.freeze({
+  WORKER_STOPPED_EARLY: 'The worker ended before the gate began.',
+  WORKER_NEVER_STARTED: 'No worker was available for this run.',
+  WORKER_LOST: 'The worker was lost while the gate could be running.',
+  WORKER_STOPPED: 'Somebody or something asked the worker to stop.',
+  WORKER_ERROR: 'The worker itself failed.',
+  ADAPTER_INVALID: 'The job did not say who runs and sponsors this run.',
+  GATE_NOT_OFFERED: 'The named gate is not one this worker offers.',
+  COMMIT_INVALID: 'The commit is not a full commit id.',
+  CLOSURE_INVALID: 'The expected closure is not a closure key.',
+  REF_INVALID: 'The ref is not a plain branch ref.',
+  NO_SEPARATION: 'The candidate could not be kept apart from the worker.',
+  TOOLS_UNAVAILABLE: 'A pinned tool could not be fetched.',
+  WORK_UNAVAILABLE: 'The candidate has no place to work.',
+  DEV_UNAVAILABLE: 'The dev branch could not be fetched.',
+  DEFINITION_NOT_ON_DEV: 'The job definition does not come from dev.',
+  REF_UNAVAILABLE: 'The named ref could not be fetched.',
+  COMMIT_NOT_ON_REF: 'The named ref does not hold this commit.',
+  BASE_UNAVAILABLE: 'The commit shares no history with dev.',
+  HISTORY_TOO_LONG: 'The commit is too far from dev.',
+  SOURCE_UNAVAILABLE: 'The commit could not be checked out.',
+  KEY_UNAVAILABLE: 'The closure key could not be computed.',
+  COMPONENTS_UNAVAILABLE: 'A toolchain component could not be added.',
+  CRATES_UNAVAILABLE: 'The locked crates could not be fetched.',
+  GATE_BUSY: 'The gate runner said it could not run now.',
+  GATE_TIME_LIMIT: 'The time limit was reached.',
+  GATE_KILLED: 'The gate runner was killed.',
+  RECIPE_KILLED: 'The gate recipe was killed.',
+  RESULT_MISSING: 'The gate runner ended without reporting a run.',
+  RESULT_DISAGREES: 'The report of the run does not agree with what the worker saw.',
+  SOURCE_MOVED: 'The source changed while the gate ran.',
+});
+
+/** An expected end before the gate: `reason` is one of REASONS. */
+class NotStarted extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+const utc = () => new Date().toISOString();
+const plain = value => (typeof value === 'string' ? value : '');
+const matching = (value, form) => (form.test(plain(value)) ? value : null);
+
+export function validRef(value) {
+  const ref = plain(value);
+  const good = ref.length <= 160 && /^refs\/heads\/[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(ref) &&
+    !/\.\.|\/\/|\/\.|\.\/|\.lock(?:\/|$)|[./]$/.test(ref);
+  return good ? ref : null;
+}
+
+/** The request as record fields, with the first thing wrong with it. A bad value becomes null. */
+export function readRequest(env, gates) {
+  const fields = {
+    project: Object.hasOwn(gates, plain(env.WORKER_PROJECT)) ? env.WORKER_PROJECT : null,
+    commit: matching(env.WORKER_COMMIT, /^[0-9a-f]{40}$/),
+    closureExpected: matching(env.WORKER_CLOSURE, /^[0-9a-f]{64}$/),
+    ref: validRef(env.WORKER_REF),
+    provider: matching(env.WORKER_PROVIDER, /^[a-z][a-z0-9-]{0,31}$/),
+    sponsor: matching(env.WORKER_SPONSOR, /^[a-z]{1,16}:[A-Za-z0-9._-]{1,64}$/),
+    run: matching(env.WORKER_RUN, /^[A-Za-z0-9][A-Za-z0-9._/#-]{0,159}$/),
+    definition: matching(env.WORKER_DEFINITION, /^[0-9a-f]{40}$/),
+  };
+  const wrong = [
+    [!fields.provider || !fields.sponsor || !fields.run || !fields.definition, 'ADAPTER_INVALID'],
+    [!fields.project, 'GATE_NOT_OFFERED'],
+    [!fields.commit, 'COMMIT_INVALID'],
+    [!fields.closureExpected, 'CLOSURE_INVALID'],
+    [!fields.ref, 'REF_INVALID'],
+  ].find(([bad]) => bad);
+  return { fields, reason: wrong ? wrong[1] : null };
+}
+
+/** The one shape of the record: every field, always, in this order. */
+export function makeRecord(known) {
+  const value = name => known[name] ?? null;
+  return {
+    type: 'gate-worker-result@1',
+    project: value('project'),
+    commit: value('commit'),
+    ref: value('ref'),
+    closureExpected: value('closureExpected'),
+    closureComputed: value('closureComputed'),
+    outcome: value('outcome'),
+    reason: value('reason'),
+    exit: value('exit'),
+    recipeExit: value('recipeExit'),
+    provider: value('provider'),
+    sponsor: value('sponsor'),
+    run: value('run'),
+    definition: value('definition'),
+    startedAt: value('startedAt'),
+    gateStartedAt: value('gateStartedAt'),
+    finishedAt: value('finishedAt'),
+    signed: false,
+    counts: 0,
+    statement: STATEMENT,
+  };
+}
+
+const escapeHtml = value => String(value).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+/** Plain HTML with no script and no style: the CI service's page policy may block both. */
+export function renderPage(record) {
+  const rows = [
+    ['Outcome', record.outcome], ['Reason', record.reason], ['Gate', record.project],
+    ['Commit', record.commit], ['Ref', record.ref],
+    ['Closure expected', record.closureExpected], ['Closure computed', record.closureComputed],
+    ['Gate runner exit', record.exit], ['Recipe exit', record.recipeExit],
+    ['Provider', record.provider], ['Sponsor', record.sponsor], ['Run', record.run],
+    ['Job definition (dev commit)', record.definition],
+    ['Started', record.startedAt], ['Gate started', record.gateStartedAt], ['Finished', record.finishedAt],
+  ].map(([name, value]) => `<tr><th align="left">${name}</th><td>${
+    value === null ? 'none' : `<code>${escapeHtml(value)}</code>`}</td></tr>`);
+  const why = record.reason ? ` ${REASONS[record.reason] ?? ''}` : '';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Gate worker: ${escapeHtml(record.outcome)}</title></head>
+<body>
+<h1>Gate worker: ${escapeHtml(record.outcome)}</h1>
+<p>${escapeHtml(OUTCOMES[record.outcome] ?? '')}${escapeHtml(why)}</p>
+<p><strong>${escapeHtml(record.statement)}</strong></p>
+<table border="1" cellpadding="6">
+${rows.join('\n')}
+</table>
+<p><a href="result.json">The record</a></p>
+</body>
+</html>
+`;
+}
+
+/** Each file is replaced whole, the record first: a page cut off behind it can only say less. */
+export function publish(out, record) {
+  mkdirSync(out, { recursive: true });
+  for (const [name, text] of [['result.json', JSON.stringify(record, null, 2) + '\n'], ['index.html', renderPage(record)]]) {
+    const path = join(out, name);
+    writeFileSync(path + '.part', text, { mode: 0o644 });
+    renameSync(path + '.part', path);
+  }
+}
+
+/**
+ * Candidate text for the console: no control or direction characters, each line behind a bar so that
+ * none can pass for the worker's own, and at most `limit` bytes. The rest is read and dropped.
+ */
+export function outputCopier(print, limit = OUTPUT_LIMIT) {
+  let left = limit;
+  let lineStart = true;
+  const write = text => {
+    if (!text || left <= 0) return;
+    let clean = text.replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g, '');
+    if (!clean) return;
+    const bytes = Buffer.from(clean);
+    const cut = bytes.length > left;
+    if (cut) clean = bytes.subarray(0, left).toString();
+    left -= bytes.length;
+    const marked = (lineStart ? '| ' : '') + clean.replace(/\n(?=[^])/g, '\n| ');
+    lineStart = marked.endsWith('\n');
+    print(marked);
+    if (cut) {
+      end();
+      print('[gate-worker] the gate printed more than is copied here\n');
+    }
+  };
+  const end = () => {
+    if (!lineStart) print('\n');
+    lineStart = true;
+  };
+  return {
+    attach(stream) {
+      const decoder = new StringDecoder('utf8');
+      stream.on('data', chunk => write(decoder.write(chunk)));
+      stream.on('error', () => {});
+    },
+    write,
+    end,
+  };
+}
+
+/** What the gate runner reported, from a file the candidate owns: never a device, a link or a large file. */
+export function readReport(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 65536) return [null];
+    const bytes = Buffer.alloc(65536);
+    const text = bytes.toString('utf8', 0, readSync(fd, bytes, 0, bytes.length, 0));
+    return text.split('\n').filter(Boolean).map(line => {
+      try { return JSON.parse(line); } catch { return null; }
+    });
+  } catch (error) {
+    return error.code === 'ENOENT' ? [] : [null];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * The outcome of a gate that was started. `exit` and `signal` are the worker's own observation of its
+ * child. `report` comes from the candidate: it can withhold a pass and can never make one.
+ */
+export function judge({ exit, signal, timedOut, report, project, commit, closure }) {
+  if (timedOut) return { outcome: 'timed-out', reason: 'GATE_TIME_LIMIT' };
+  if (signal) return { outcome: 'interrupted', reason: 'GATE_KILLED' };
+  if (exit === BUSY_EXIT) return { outcome: 'not-started', reason: 'GATE_BUSY' };
+  if (report.length === 0) return { outcome: 'interrupted', reason: 'RESULT_MISSING' };
+  const row = report[0];
+  const agrees = report.length === 1 && row && row.executed === true && row.project === project &&
+    row.commit === commit && row.closure === closure &&
+    Number.isInteger(row.status) && row.status >= 0 && row.status <= 255;
+  if (!agrees) return { outcome: 'interrupted', reason: 'RESULT_DISAGREES' };
+  const recipeExit = row.status;
+  if (row.signal || recipeExit >= 128) return { outcome: 'interrupted', reason: 'RECIPE_KILLED', recipeExit };
+  if (row.recordable !== true || row.moved) return { outcome: 'interrupted', reason: 'SOURCE_MOVED', recipeExit };
+  if (exit === 0 && recipeExit === 0) return { outcome: 'passed', reason: null, recipeExit };
+  if (exit === 1 && recipeExit > 0) return { outcome: 'failed', reason: null, recipeExit };
+  return { outcome: 'interrupted', reason: 'RESULT_DISAGREES', recipeExit };
+}
+
+/**
+ * Can `user` change what `path` names? Writing the path itself, or any directory above it that lacks the
+ * sticky bit, is enough: a directory above can be renamed away and replaced. Returns the weak directory.
+ */
+export function replaceable(path, user) {
+  let below = null;
+  for (let at = realpathSync(path); ; at = dirname(at)) {
+    const stat = statSync(at);
+    const mode = stat.uid === user.uid ? 0o200 : stat.gid === user.gid ? 0o020 : 0o002;
+    const held = below !== null && (stat.mode & 0o1000) && below.uid !== user.uid;
+    if (stat.uid === user.uid || ((stat.mode & mode) && !held)) return at;
+    if (at === dirname(at)) return null;
+    below = stat;
+  }
+}
+
+/** A pod volume starts world-writable. The sticky bit keeps what others put in it from being replaced. */
+function holdShared(path) {
+  for (let at = dirname(realpathSync(path)); ; at = dirname(at)) {
+    const stat = statSync(at);
+    if ((stat.mode & 0o002) && !(stat.mode & 0o1000) && stat.uid === process.getuid()) chmodSync(at, (stat.mode & 0o7777) | 0o1000);
+    if (at === dirname(at)) return;
+  }
+}
+
+const WHO = `const lines = require('node:fs').readFileSync('/proc/self/status', 'utf8').split('\\n');
+const field = name => lines.find(line => line.startsWith(name + ':')).slice(name.length + 1).trim();
+console.log(JSON.stringify({ uids: field('Uid'), gids: field('Gid'), groups: field('Groups'),
+  powers: ['CapInh', 'CapPrm', 'CapEff', 'CapAmb'].map(field), fixed: field('NoNewPrivs') }));`;
+
+/**
+ * The candidate must be another user than the worker, with no capability and no way to regain one, and
+ * must not be able to replace the record, the tools or this checkout. Otherwise it could write its own result.
+ */
+async function requireSeparation(user, guarded, env, say) {
+  const refuse = why => {
+    say(`no separation: ${why}`);
+    throw new NotStarted('NO_SEPARATION');
+  };
+  if (process.getuid() !== 0 || !(user.uid > 0) || !(user.gid > 0)) refuse('this needs root and another user');
+  for (const path of guarded) {
+    holdShared(path);
+    const weak = replaceable(path, user);
+    if (weak) refuse(`the candidate can change ${weak}`);
+  }
+  const { reason, stdout } = await runReaderCommand(process.execPath, ['-e', WHO], performance.now() + 20_000, { env, cwd: '/', ...user });
+  if (reason) refuse('the other user cannot run a program');
+  const who = JSON.parse(stdout.toString());
+  const only = id => [id, id, id, id].join('\t');
+  const apart = who.uids === only(user.uid) && who.gids === only(user.gid) &&
+    (who.groups === '' || who.groups === String(user.gid)) &&
+    who.powers.every(mask => /^0+$/.test(mask)) && who.fixed === '1';
+  if (!apart) refuse(`the other user holds ${stdout.toString().trim()}`);
+}
+
+/** Everything the candidate user still runs, in whatever session: the kernel picks them by user. */
+function sweep(user, env) {
+  if (user) spawnSync(process.execPath, ['-e', "try { process.kill(-1, 'SIGKILL') } catch {}"], { env, cwd: '/', stdio: 'ignore', timeout: 5000, ...user });
+}
+
+/**
+ * The whole run. Every option has the pod's value as its default. `user: null` runs the candidate as the
+ * caller, with no separation at all; only a test may ask for it, and the command line cannot.
+ */
+export async function runWorker({
+  env = process.env, out = env.WORKER_OUT, work = WORK, tools = TOOLS, trusted = TRUSTED, forge = FORGE,
+  user = CANDIDATE_USER, config = JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')),
+  prepareTools = true, readKey = join(HERE, 'read-key.mjs'), limitMs = null, print = text => process.stdout.write(text),
+} = {}) {
+  const { fields, reason: refused } = readRequest(env, config.gates);
+  const state = { ...fields, startedAt: utc(), outcome: 'not-started', reason: 'WORKER_STOPPED_EARLY' };
+  let stopGate = () => {};
+  let finished = false;
+  const say = text => print(`[gate-worker] ${text}\n`);
+  const save = change => {
+    Object.assign(state, change);
+    publish(out, makeRecord(state));
+  };
+  const finish = change => {
+    if (finished) return makeRecord(state);
+    finished = true;
+    save({ recipeExit: null, ...change, finishedAt: utc() });
+    say(`${state.outcome}${state.reason ? ` (${state.reason})` : ''}`);
+    return makeRecord(state);
+  };
+  save({});
+  const halt = () => {
+    stopGate();
+    finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_STOPPED' });
+    process.exit(0);
+  };
+  const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+  for (const name of signals) process.on(name, halt);
+
+  const began = performance.now();
+  const source = join(work, 'src');
+  const report = join(work, 'report.jsonl');
+  const bin = join(tools, 'bin');
+  // Built from nothing: no variable of the job reaches the candidate unless it is named here.
+  const base = {
+    PATH: [bin, dirname(process.execPath), process.env.PATH].join(':'), LANG: 'C.UTF-8',
+    HOME: join(work, 'home'), TMPDIR: join(work, 'tmp'), CARGO_HOME: join(work, 'cargo'),
+    ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(tools, 'gitconfig'), GIT_TERMINAL_PROMPT: '0',
+  };
+  const gateEnv = {
+    ...base, ...config.environment,
+    BRIT_BIN: join(bin, 'brit'), BRIT_BUILD_REF_BIN: join(bin, 'brit-build-ref'),
+    CARGO_TARGET_POOL_ROOT: join(work, 'pool'), CARGO_TARGET_POOL_FAMILY: 'worker',
+  };
+  const step = async (reason, seconds, command, args, { as = user, cwd = work, env: stepEnv = base } = {}) => {
+    const until = Math.min(performance.now() + seconds * 1000, began + SECONDS.all * 1000);
+    const ran = await runReaderCommand(command, args, until, { cwd, env: stepEnv, ...as });
+    if (ran.reason) {
+      const shown = outputCopier(print, 4096);
+      shown.write(ran.stderr.subarray(-4096).toString());
+      shown.end();
+      throw new NotStarted(reason);
+    }
+    return ran.stdout.toString().trim();
+  };
+
+  try {
+    if (refused) throw new NotStarted(refused);
+    const { project, commit, ref, definition, closureExpected } = fields;
+    const gate = config.gates[project];
+
+    say('preparing the tools');
+    mkdirSync(tools, { recursive: true });
+    if (prepareTools) {
+      await step('TOOLS_UNAVAILABLE', SECONDS.tools, 'bash', [join(HERE, '../scripts/gate-tools.sh'), tools], { as: {}, cwd: tools });
+      // dev's key reader finds its two packages above its own files. The candidate has its own link.
+      if (!existsSync(join(trusted, 'node_modules'))) symlinkSync(join(tools, 'node_modules'), join(trusted, 'node_modules'));
+    }
+    // The checkout belongs to the candidate user, and a credential is never looked for.
+    writeFileSync(base.GIT_CONFIG_GLOBAL, '[safe]\n\tdirectory = *\n[credential]\n\thelper =\n[gc]\n\tauto = 0\n');
+    if (user) await requireSeparation(user, [out, tools, trusted], base, say);
+    await step('WORK_UNAVAILABLE', 20, 'mkdir', ['-p', base.HOME, base.TMPDIR, base.CARGO_HOME, gateEnv.CARGO_TARGET_POOL_ROOT]);
+    if (prepareTools) await step('WORK_UNAVAILABLE', 20, 'ln', ['-sfn', join(tools, 'node_modules'), join(work, 'node_modules')]);
+
+    say('fetching the commit');
+    // Commits only. A forge also serves commits of forks, so the named ref has to hold this one.
+    const history = join(work, 'history.git');
+    const git = (reason, ...args) => step(reason, SECONDS.source, 'git', args);
+    const past = (reason, ...args) => git(reason, '-C', history, ...args);
+    const fetchRef = (reason, from, to) => past(reason, 'fetch', '-q', '--no-tags', '--recurse-submodules=no',
+      '--filter=tree:0', forge, `+${from}:${to}`);
+    await git('SOURCE_UNAVAILABLE', 'init', '-q', '--bare', history);
+    await fetchRef('DEV_UNAVAILABLE', 'refs/heads/dev', 'refs/worker/dev');
+    await past('DEFINITION_NOT_ON_DEV', 'merge-base', '--is-ancestor', definition, 'refs/worker/dev');
+    await fetchRef('REF_UNAVAILABLE', ref, 'refs/worker/ref');
+    await past('COMMIT_NOT_ON_REF', 'merge-base', '--is-ancestor', commit, 'refs/worker/ref');
+    const baseline = await past('BASE_UNAVAILABLE', 'merge-base', 'refs/worker/dev', commit);
+    const depth = Number(await past('BASE_UNAVAILABLE', 'rev-list', '--count', `${baseline}..${commit}`)) + 1;
+    if (!(depth <= DEPTH_LIMIT)) throw new NotStarted('HISTORY_TOO_LONG');
+    // The gate's style check compares with the merge base of origin/dev. No submodule is followed.
+    const tree = (...args) => git('SOURCE_UNAVAILABLE', '-C', source, ...args);
+    await git('SOURCE_UNAVAILABLE', 'init', '-q', source);
+    await tree('fetch', '-q', '--depth', String(depth), '--no-tags', '--recurse-submodules=no', forge, commit);
+    await tree('update-ref', 'refs/remotes/origin/dev', baseline);
+    await tree('checkout', '-q', '-f', '--detach', commit);
+    if (await tree('rev-parse', 'HEAD') !== commit) throw new NotStarted('SOURCE_UNAVAILABLE');
+
+    say('computing the closure');
+    const key = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
+    if (!/^[0-9a-f]{64}$/.test(key)) throw new NotStarted('KEY_UNAVAILABLE');
+    save({ closureComputed: key });
+    if (key !== closureExpected) return finish({ outcome: 'closure-differs', reason: null });
+
+    say('preparing the gate');
+    for (const { reason, command: [command, ...args] } of gate.prepare) await step(reason, SECONDS.prepare, command, args, { cwd: source });
+
+    // From here on a worker that vanishes leaves `interrupted`: the recipe may have begun.
+    save({ outcome: 'interrupted', reason: 'WORKER_LOST', gateStartedAt: utc() });
+    say(`running the ${project} gate`);
+    const child = spawn(process.execPath, ['genesis/orchestrator/gate-runner.mjs', '--target', project], {
+      cwd: source, env: { ...gateEnv, GATE_SAMPLE_RESULT: report }, detached: true, stdio: ['ignore', 'pipe', 'pipe'], ...user,
+    });
+    const endSession = sessionCleanup(child);
+    stopGate = () => {
+      endSession();
+      sweep(user, base);
+    };
+    const copier = outputCopier(print);
+    copier.attach(child.stdout);
+    copier.attach(child.stderr);
+    const drained = new Promise(done => child.once('close', done));
+    // The status is the child's own exit event. The pipes are only copied, and never waited for.
+    const ended = await new Promise(done => {
+      const limit = setTimeout(() => done({ exit: null, signal: null, timedOut: true }), limitMs ?? gate.limitMinutes * 60_000);
+      const settle = result => {
+        clearTimeout(limit);
+        done(result);
+      };
+      child.once('error', () => settle({ exit: null, signal: 'SPAWN', timedOut: false }));
+      child.once('exit', (exit, signal) => settle({ exit, signal, timedOut: false }));
+    });
+    stopGate();
+    await Promise.race([drained, new Promise(done => setTimeout(done, 1000))]);
+    copier.end();
+    child.stdout.destroy();
+    child.stderr.destroy();
+    child.unref();
+    return finish({
+      exit: ended.exit, ...judge({ ...ended, report: readReport(report), project, commit, closure: key }),
+    });
+  } catch (error) {
+    stopGate();
+    if (error instanceof NotStarted) return finish({ outcome: 'not-started', reason: error.reason });
+    say(`worker error: ${error.code ?? error.name}`);
+    return finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_ERROR' });
+  } finally {
+    for (const name of signals) process.off(name, halt);
+  }
+}
+
+/** The record of a run that left none, because its pod never came or was lost. */
+export function recordLost({ env = process.env, out = env.WORKER_OUT, outcome, gates }) {
+  const reason = new Map([['not-started', 'WORKER_NEVER_STARTED'], ['interrupted', 'WORKER_LOST']]).get(outcome);
+  if (!reason) throw new Error('usage: worker.mjs record not-started|interrupted');
+  const record = makeRecord({ ...readRequest(env, gates).fields, outcome, reason, finishedAt: utc() });
+  publish(out, record);
+  return record;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, outcome] = process.argv.slice(2);
+  process.stdout.on('error', () => {}); // a lost console loses text, never the record
+  if (!process.env.WORKER_OUT) throw new Error('WORKER_OUT names the directory for the record');
+  if (command === 'run') {
+    await runWorker();
+    process.exit(0);
+  } else if (command === 'record') {
+    recordLost({ outcome, gates: JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')).gates });
+  } else {
+    throw new Error('usage: worker.mjs run | record not-started|interrupted');
+  }
+}

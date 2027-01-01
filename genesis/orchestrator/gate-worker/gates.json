@@ -1,0 +1,31 @@
+{
+  "_comment": [
+    "The gates a worker may run, each with its own time limit and what it needs before its recipe starts.",
+    "A preparation that fails ends the run as not started, so a failed download is never a failed gate (cargo exits 101 for both).",
+    "environment: the gate runner's switches. A run here reuses, records, asks and grades nothing. None of them is in the key.",
+    "Add a gate only after a worker has computed a device's own key for it and has run it once inside the pod's limits."
+  ],
+  "environment": {
+    "GATE_TASK": "off",
+    "GATE_RECORD": "off",
+    "GATE_EVIDENCE": "off",
+    "GATE_CARRY_WAIT": "off",
+    "GATE_PREFLIGHT": "off",
+    "GATE_READ_SHADOW": "off",
+    "GATE_JENKINS_SHADOW": "off",
+    "GATE_FENCE_SCOPE": "off",
+    "GATE_GRADE": "off",
+    "GATE_READ_NARROW": "off",
+    "GATE_READING": "off"
+  },
+  "gates": {
+    "doorway": {
+      "limitMinutes": 45,
+      "prepare": [
+        { "reason": "COMPONENTS_UNAVAILABLE", "command": ["rustup", "component", "add", "rustfmt", "clippy"] },
+        { "reason": "CRATES_UNAVAILABLE", "command": ["cargo", "fetch", "--locked", "--manifest-path", "doorway/doorway-service/Cargo.toml"] },
+        { "reason": "CRATES_UNAVAILABLE", "command": ["cargo", "fetch", "--locked", "--manifest-path", "genesis/orchestrator/rust-style/Cargo.toml"] }
+      ]
+    }
+  }
+}
