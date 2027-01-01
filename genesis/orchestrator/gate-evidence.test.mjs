@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { steeringFiles } from './gate-evidence.mjs';
 import {
   BUILD_EPOCH_ENV, BUILD_NOTE_EPOCHS, SIGNED_COMMIT_FIELD, WRITER_BUILD_EPOCH, britWriterEnv, newerNoteThan, noteEpoch,
   noteSignature, readBuildNote,
@@ -2652,6 +2653,7 @@ test('closure key v3 includes every new piece of material and is deterministic',
   assert.equal(closureKey({ ...base }), key);
   for (const [piece, value] of Object.entries({
     recipeFile: 'recipe2', runner: 'runner2', dirTree: 'tree2', cargoConfig: 'config2',
+    cargoConfigsAbove: [{ path: 'a/.cargo/config.toml', oid: 'c1' }],
     rustc: 'compiler2', gitlinks: [{ path: 'elohim/brit', sha: 'def' }], packages: ['some-crate'],
   })) {
     assert.notEqual(closureKey({ ...base, [piece]: value }), key, piece);
@@ -2660,6 +2662,41 @@ test('closure key v3 includes every new piece of material and is deterministic',
     : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k => [k, canonical(value[k])])) : value;
   const material = { v: 3, project: project.name, run: project.run, manifest: 'manifest', steps: [], env: {}, ...closureMaterial, rustc: 'compiler', gitlinks: base.gitlinks, packages: [] };
   assert.equal(key, createHash('sha256').update(JSON.stringify(canonical(material))).digest('hex'));
+});
+
+test('a cargo config in any folder above a gate is a key row, and no other gate gets one', t => {
+  const root = manifestGovernanceRepo(t, {
+    '.cargo/config.toml': 'a', 'a/.cargo/config.toml': 'b', 'a/b/.cargo/config': 'c', 'a/b/c/.cargo/config.toml': 'd',
+    'a/b/c/Cargo.toml': '', 'ab/c/Cargo.toml': '', 'a/b/c/deep/.cargo/config.toml': 'e',
+  }, { 'other.txt': 'x' });
+  const paths = dir => steeringFiles(root, 'HEAD', dir).configs?.map(row => row.path) ?? null;
+  assert.deepEqual(paths('a/b/c'), ['a/.cargo/config.toml', 'a/b/.cargo/config'], 'its own is in its tree, the root one has its own field');
+  assert.deepEqual(paths('a/b'), ['a/.cargo/config.toml']);
+  assert.equal(paths('a'), null);
+  assert.equal(paths('ab/c'), null, 'a folder whose name only starts the same is not above it');
+  assert.equal(paths('.'), null, 'a gate at the root keys the whole tree');
+  const before = steeringFiles(root, 'HEAD', 'a/b/c').configs;
+  writeFileSync(join(root, 'a/.cargo/config.toml'), 'changed');
+  spawnSync('git', ['commit', '-qam', 'config'], { cwd: root });
+  assert.notDeepEqual(steeringFiles(root, 'HEAD', 'a/b/c').configs, before);
+  assert.deepEqual(steeringFiles(root, 'no-such-commit', 'a/b/c').configs, { unreadable: true });
+});
+
+test('a commit that carries a node_modules folder gets no evidence', t => {
+  const { root, env } = evidenceFixture(t);
+  for (const path of ['node_modules/yaml/index.js', 'genesis/orchestrator/node_modules']) {
+    const { spawn } = fakeSpawn([
+      [(bin, args) => bin === 'git' && args[0] === 'ls-tree' && args.includes('-z') && !args.includes('--'),
+        { status: 0, stdout: `100644 blob aaa\tREADME\u{0}100644 blob bbb\t${path}\u{0}` }],
+      [isFingerprint, fingerprintReply('bafy-a')],
+      ...closureReplies,
+      [isStatus, { status: 0, stdout: '' }],
+      [isFind, { status: 0, stdout: '[]' }],
+    ]);
+    const result = gateEvidence(project, { root, env, commit: 'abc', spawn });
+    assert.equal(result.key ?? null, null);
+    assert.match(result.line, new RegExp(`unavailable \\(${path} is committed`));
+  }
 });
 
 test('a gate whose own device-epr reader scan cannot be read is refused evidence', t => {
@@ -2744,7 +2781,7 @@ test('closure reads tolerate absent optional objects and a failed compiler', t =
     [isFind, { status: 0, stdout: '[]' }],
   ]);
   const result = gateEvidence(project, { root, env, commit: 'abc', spawn });
-  assert.equal(result.key, closureKey({ project, fingerprints: [{ step: 'cargo-build-storage', fingerprint: 'bafy-a' }], manifestBlob: 'blob1', ...closureMaterial, cargoConfig: null, rustc: null, gitlinks: null }));
+  assert.equal(result.key, closureKey({ project, fingerprints: [{ step: 'cargo-build-storage', fingerprint: 'bafy-a' }], manifestBlob: 'blob1', ...closureMaterial, cargoConfig: null, cargoConfigsAbove: { unreadable: true }, rustc: null, gitlinks: null }));
 });
 
 test('required recipe, runner and dir tree objects refuse an unavailable closure', t => {

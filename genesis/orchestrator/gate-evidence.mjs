@@ -178,6 +178,36 @@ export function manifestBlob(root, commit, manifestPath, spawn = spawnSync) {
 }
 
 /**
+ * What can steer a gate from outside its own tree, its recipe and the root `.cargo/config.toml`.
+ * `configs`: cargo reads `.cargo/config.toml` (and the older `.cargo/config`) in every folder above
+ * the one it runs in, so those above `dir` are key rows. Null when there is none, and then the key is
+ * what it was; `unreadable` when the commit could not be listed, which no readable key equals.
+ * `packages`: the first committed path inside a `node_modules` folder. Node would load it in place of
+ * an installed package, the gate's own programs included, so the caller refuses evidence.
+ */
+export function steeringFiles(root, commit, dir, spawn = spawnSync, shared = {}) {
+  shared.treeRows ||= new Map();
+  const at = JSON.stringify([resolve(root), commit]);
+  if (!shared.treeRows.has(at)) {
+    const listing = gitRead(root, ['ls-tree', '-r', '-z', commit], spawn);
+    const rows = listing === null ? null : listing.split('\0')
+      .map(entry => /^\d{6} \w+ ([0-9a-f]+)\t(.+)$/.exec(entry)).filter(Boolean).map(([, oid, path]) => ({ path, oid }));
+    shared.treeRows.set(at, rows && {
+      configs: rows.filter(({ path }) => /(^|\/)\.cargo\/config(\.toml)?$/.test(path)),
+      packages: rows.find(({ path }) => /(^|\/)node_modules(\/|$)/.test(path))?.path ?? null,
+    });
+  }
+  const found = shared.treeRows.get(at);
+  if (!found) return { configs: { unreadable: true }, packages: null };
+  const rel = relative(root, resolve(root, dir)).split('\\').join('/');
+  const configs = found.configs.filter(({ path }) => {
+    const folder = path.slice(0, path.lastIndexOf('.cargo/'));
+    return path !== '.cargo/config.toml' && folder !== `${rel}/` && `${rel}/`.startsWith(folder) && rel !== '';
+  });
+  return { configs: configs.length > 0 ? configs : null, packages: found.packages };
+}
+
+/**
  * A habit atom (`<dir>/…/.epr-meta/<id>.habit.md`) is a habit's evidence ledger. No gate recipe
  * reads one, and a DELTA line in one is the deliverable every finished lane writes, so keying a
  * project's tree on it made a docs-only DELTA re-run that crate's whole gate (elohim-storage,
@@ -661,7 +691,7 @@ function programInputs(project) {
  * verdict is a function of. A gate run as an ark Task names these exact bytes as its input
  * (`ark task spec --material`), where they become an eprfs tree; CID math stays in Rust.
  */
-export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null, deviceEpr = null, envelope = null }) {
+export function closureMaterial({ project, fingerprints, manifestBlob: blob, cargoEnv, nativeKey, compilerTools = null, recipeFile = null, runner = null, dirTree = null, cargoConfig = null, cargoConfigsAbove = null, rustc = null, gitlinks = null, packages = [], reads = null, suite = null, deviceEpr = null, envelope = null }) {
   return JSON.stringify(sortedObject({
     v: 3,
     ...(nativeKey ? { native: nativeKey } : {}),
@@ -679,6 +709,8 @@ export function closureMaterial({ project, fingerprints, manifestBlob: blob, car
     gitlinks,
     packages,
     reads,
+    // Only a gate with a cargo config in a folder above its own, other than the root's, carries this.
+    ...(cargoConfigsAbove ? { cargoConfigsAbove } : {}),
     // Only a suite project carries this, so no other gate's key changes.
     ...(suite ? { suite } : {}),
     // Only a gate whose tests read this device's epr carries this (finding 6), so no other key moves.
@@ -1740,6 +1772,8 @@ export function gateKeyMaterials(project, {
     for (const [piece, oid] of Object.entries({ recipeFile: recipe.blob, runner, dirTree })) {
       if (!oid) return { error: `unavailable (${piece} absent at ${String(commit).slice(0, 9)})` };
     }
+    const steering = steeringFiles(root, commit, project.dir, spawn, shared);
+    if (steering.packages) return { error: `unavailable (${steering.packages} is committed; a committed node_modules can replace a program the gate runs)` };
     const declared = gateOnly ? null : stepInputs(project, root, commit, spawn);
     const sources = gateOnly ? project.inputs.sources : declared?.sources ?? null;
     const tree = gitRead(root, ['rev-parse', `${commit}^{tree}`], spawn)?.trim() || null;
@@ -1766,6 +1800,7 @@ export function gateKeyMaterials(project, {
     return {
       nativeKey: native?.key, fp, blob, recipe, runner, compilerTools, dirTree, sources, extra: declared?.extra.filter(path => path !== recipe.path) ?? [], tree, steps: declared?.steps,
       cargoConfig: manifestBlob(root, commit, '.cargo/config.toml', spawn),
+      cargoConfigsAbove: steering.configs,
       rustc: shared.rustc.get(rustcCacheKey),
       deviceEpr,
       gitlinks: gitlinksAt(root, commit, sources, spawn),
@@ -1889,6 +1924,7 @@ export function gateKeyMaterials(project, {
       manifestBlob: common.blob, cargoEnv, nativeKey: common.nativeKey,
       recipeFile: common.recipe.blob, compilerTools: common.compilerTools,
       runner: common.runner, dirTree: common.dirTree, cargoConfig: common.cargoConfig,
+      cargoConfigsAbove: common.cargoConfigsAbove,
       rustc: common.rustc, gitlinks: common.gitlinks, packages: common.packages, reads,
       deviceEpr: common.deviceEpr,
       envelope,
