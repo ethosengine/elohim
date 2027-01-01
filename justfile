@@ -399,6 +399,13 @@ dev action="status" profile="isolated" seed="false" build="false" *extra="":
         node genesis/orchestrator/landing-prepare.mjs
         exec env GATE_EVIDENCE=reuse brit -c core.hooksPath="$PWD/.husky/_" push origin HEAD:dev
         ;;
+      # One finished commit to dev through a worktree of its own, while the caller goes on. Run it as one
+      # background command of a moored session. genesis/orchestrator/landing-handoff.mjs says the rest.
+      handoff)
+        [[ "{{ profile }}" == isolated && "{{ seed }}" == false && "{{ build }}" == false && -z "{{ extra }}" ]] || { echo "just dev handoff takes no arguments: it hands over HEAD" >&2; exit 2; }
+        cd "{{ root }}"
+        exec node genesis/orchestrator/landing-handoff.mjs
+        ;;
       # This device's build notes to its own forge destination (ruling R4):
       # refs/notes/brit/build/* -> refs/notes/brit/devices/<did>/build/*, fast-forward only.
       # `just dev notes` is a dry run (no forge contact); `just dev notes publish` pushes.
@@ -409,7 +416,7 @@ dev action="status" profile="isolated" seed="false" build="false" *extra="":
           *) echo "dev notes takes no argument (dry run) or publish" >&2; exit 2 ;;
         esac
         ;;
-      *) echo "dev action must be prep|start|conductor|app|package|shift|stop|status|notes|land" >&2; exit 2 ;;
+      *) echo "dev action must be prep|start|conductor|app|package|shift|stop|status|notes|land|handoff" >&2; exit 2 ;;
     esac
 
 # Manage or measure the local multi-peer mesh. Safe default: status.

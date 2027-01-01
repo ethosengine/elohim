@@ -62,6 +62,7 @@ just dev package app/elohim-app # build, check and package an Angular EPR app lo
 just dev queue                 # inspect proposed order, contacts and shared checks after fetching dev
 just dev queue json            # read the same advice as JSON without taking a lease or pushing
 just dev land                  # prepare one local commit and push to dev through the worktree hook
+just dev handoff               # hand HEAD of a clean worktree over and go on committing: run it as ONE background command; it waits its turn, prepares its own worktree, makes the ordinary hooked push to dev and ends with one line (exit 0 landed, 3 refused, 4 red, 5 dev moved, 6 unknown)
 just dev notes [publish]       # this device's build notes -> refs/notes/brit/devices/<did>/build/* on origin, fast-forward only; bare = dry run, no forge contact
 just dev conductor alpha      # T3 hybrid rung: a workspace conductor joined to alpha (fork iroh pair, CONDUCTOR_ARC_FACTOR / CONDUCTOR_APP_PORT=4485; stock 0.7 lacks the fork cross-relay preflight fix); auto-offsets to STORAGE_PORT=8095/DOORWAY_PORT=8898 and a sandbox named t3-<profile> beside an already-running household mesh
 CONDUCTOR_ADMIN_PORT=39097 just dev conductor alpha  # join-alpha enrollment/resume pins an explicit admin port (1..65535); ordinary resumes retain the recorded .hc_ports port so existing storage/doorway pairing survives; export sourced private env assignments before launching
