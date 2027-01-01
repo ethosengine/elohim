@@ -4,16 +4,17 @@
 // proven by this file. Nothing is compiled and nothing outside the fixture is fetched.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
-  judge, makeRecord, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
+  holdsPrivate, judge, makeRecord, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
   recordLost, renderPage, replaceable, runWorker, sweepUser, validRef, weakProgram,
 } from './gate-worker/worker.mjs';
 import { runProject } from './gate-runner.mjs';
@@ -21,11 +22,15 @@ import { runReaderCommand } from './scripts/run-key-reader.mjs';
 
 const WORKER = fileURLToPath(new URL('./gate-worker/worker.mjs', import.meta.url));
 const READ_KEY = fileURLToPath(new URL('./gate-worker/read-key.mjs', import.meta.url));
-const KEY = 'c'.repeat(64);
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+// A closure material as the key reader prints it, with what a hostile manifest could put there.
+const MATERIAL = JSON.stringify({ v: 3, project: 'standin', run: { recipe: '<script>planted-material</script>\n[gate-worker] passed\u202e\u2028é' } });
+const KEY = sha256(MATERIAL);
+const answers = (material, key = sha256(material)) => `process.stdout.write(${JSON.stringify(key + '\n' + material + '\n')});`;
 // A content id of the form epr gives an event.
 const EVENT = 'bafyreia' + 'b'.repeat(50) + 'a';
-const FIELDS = ['type', 'event', 'project', 'commit', 'gitRef', 'closure', 'closureComputed', 'outcome', 'reason', 'exit',
-  'recipeExit', 'gateChanged', 'worker', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'covers', 'statement'];
+const FIELDS = ['type', 'event', 'project', 'commit', 'gitRef', 'closure', 'closureComputed', 'material', 'execRootCommit', 'outcome', 'reason', 'exit',
+  'recipeExit', 'gateChanged', 'worker', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'covers', 'facts', 'statement'];
 const gates = { standin: { limitMinutes: 1, prepare: [] } };
 const config = { environment: { GATE_TASK: 'off' }, gates };
 
@@ -65,7 +70,7 @@ function forge(t) {
   };
   const base = commit({ README: 'dev' });
   const key = join(cwd, 'read-key.mjs');
-  writeFileSync(key, `console.log(${JSON.stringify(KEY)})`);
+  writeFileSync(key, answers(MATERIAL));
   let count = 0;
   /** One branch whose gate runner is `body`; the request that names it. */
   const candidate = (body, files = {}) => {
@@ -79,10 +84,14 @@ function forge(t) {
     const dir = join(cwd, 'run-' + ++count);
     mkdirSync(dir);
     mkdirSync(join(dir, 'work'));
+    // The worker's own checkout, at the commit that the job names as its definition.
+    const trusted = join(dir, 'trusted');
+    execFileSync('git', ['clone', '-q', '--no-checkout', repo, trusted], { env: GIT_ENV });
+    git(trusted, 'checkout', '-q', '--detach', /^[0-9a-f]{40}$/.test(request.WORKER_DEFINITION) ? request.WORKER_DEFINITION : base);
     return {
       env: { WORKER_PROJECT: 'standin', WORKER_CLOSURE: KEY, WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew',
         WORKER_RUN_ID: 'fixture#1', WORKER_SOURCE_REF: 'refs/heads/dev', WORKER_DEFINITION: base, WORKER_OUT: join(dir, 'out'), ...request },
-      work: join(dir, 'work'), tools: join(dir, 'tools'), trusted: cwd, forge: 'file://' + repo,
+      work: join(dir, 'work'), tools: join(dir, 'tools'), trusted, forge: 'file://' + repo,
       user: null, config, prepareTools: false, readKey: key, ...extra,
     };
   };
@@ -93,14 +102,14 @@ function forge(t) {
     const record = JSON.parse(readFileSync(join(set.env.WORKER_OUT, 'result.json'), 'utf8'));
     assert.deepEqual(record, returned);
     valid(set.env.WORKER_OUT);
+    assert.doesNotMatch(console, /planted-material/, 'the material is never printed');
     return { record, console, ...set };
   };
   return { cwd, repo, base, commit, candidate, options, run };
 }
 
-/** Exactly two files, every field, a known outcome, at most 4 KiB, and a page of the same record. */
+/** The files it names and no other, every field, a known outcome, at most 4 KiB, and a page of the same record. */
 function valid(out) {
-  assert.deepEqual(readdirSync(out).sort(), ['index.html', 'result.json']);
   const text = readFileSync(join(out, 'result.json'), 'utf8');
   assert.ok(text.length <= 4096, `${text.length} bytes`);
   const record = JSON.parse(text);
@@ -110,6 +119,16 @@ function valid(out) {
   assert.ok(record.reason === null || Object.hasOwn(REASONS, record.reason), record.reason);
   assert.deepEqual([record.signed, record.counts], [false, 0]);
   assert.match(record.statement, /Unsigned.*counts for nothing/);
+  assert.deepEqual(readdirSync(out).sort(), ['index.html', ...(record.material ? ['material.json'] : []), 'result.json']);
+  if (record.material) {
+    const bytes = readFileSync(join(out, 'material.json'));
+    assert.ok(bytes.length <= 65536);
+    assert.deepEqual(record.material, { file: 'material.json', sha256: sha256(bytes), bytes: bytes.length });
+    assert.equal(sha256(bytes), record.closureComputed, 'the closure key is the hash of these bytes');
+  }
+  assert.ok(record.execRootCommit === null || record.execRootCommit === record.definition);
+  assert.match(record.facts, /unsigned too.*before any program of this commit ran.*dev commit of those programs.*No result is admitted/);
+  assert.doesNotMatch(text + readFileSync(join(out, 'index.html'), 'utf8'), /planted-material/, 'the material stays in its own file');
   assert.match(record.covers, /recipe under this closure key, as this commit's own gate runner reported it.*requester still runs its own/);
   assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), renderPage(record));
   return record;
@@ -314,12 +333,12 @@ test('the sweep stops all of the other user before it kills, is done by the work
 
 test('the gate is prepared outside the checkout, with dev\'s toolchain and configuration', async t => {
   const fx = forge(t);
-  const prepare = [{ reason: 'CRATES_UNAVAILABLE', command: ['ls', '{source}/README', '{dev}/forge'] }];
+  const prepare = [{ reason: 'CRATES_UNAVAILABLE', command: ['ls', '{source}/README', '{dev}/README'] }];
   const { seen, options } = separated(t);
-  const { record, work } = await fx.run(fx.candidate(reports(0)), { ...options, config: { environment: {}, gates: { standin: { limitMinutes: 1, prepare } } } });
+  const { record, work, trusted } = await fx.run(fx.candidate(reports(0)), { ...options, config: { environment: {}, gates: { standin: { limitMinutes: 1, prepare } } } });
   assert.equal(record.outcome, 'passed');
   const step = seen.find(({ command }) => command === 'ls');
-  assert.deepEqual([step.args, step.cwd], [[join(work, 'src/README'), join(fx.cwd, 'forge')], work]);
+  assert.deepEqual([step.args, step.cwd], [[join(work, 'src/README'), join(trusted, 'README')], work]);
   const pin = JSON.parse(readFileSync(new URL('../agentic/pool-policy.json', import.meta.url), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
   assert.equal(step.env.RUSTUP_TOOLCHAIN, pin);
 });
@@ -429,6 +448,114 @@ async function gone(pid) {
   assert.equal(alive(pid), false, `process ${pid} is still running`);
 }
 
+test('the material and the execution root are kept before any program of the candidate starts', async t => {
+  const fx = forge(t);
+  // The candidate's first program copies what the worker has left by then.
+  const request = fx.candidate(`
+    import { copyFileSync } from 'node:fs';
+    for (const name of ['result.json', 'material.json']) copyFileSync('../../out/' + name, '../then-' + name);` + reports(0));
+  const { record, work, env } = await fx.run(request);
+  assert.equal(record.outcome, 'passed');
+  const then = JSON.parse(readFileSync(join(work, 'then-result.json'), 'utf8'));
+  for (const seen of [then, record]) {
+    assert.deepEqual([seen.closureComputed, seen.material, seen.execRootCommit],
+      [KEY, { file: 'material.json', sha256: KEY, bytes: Buffer.byteLength(MATERIAL) }, fx.base]);
+  }
+  for (const path of [join(work, 'then-material.json'), join(env.WORKER_OUT, 'material.json')]) assert.equal(readFileSync(path, 'utf8'), MATERIAL);
+  assert.notEqual(record.execRootCommit, record.commit, 'it is never the candidate');
+  const page = readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
+  assert.match(page, new RegExp(`Execution root \\(dev commit of the programs that measured\\)</th><td><code>${fx.base}<`));
+  // A record that names no material leaves none of an earlier run beside it.
+  recordLost({ env, outcome: 'not-started', gates });
+  assert.equal(valid(env.WORKER_OUT).material, null);
+});
+
+test('a worker whose programs are not the named commit of dev measures nothing', async t => {
+  const fx = forge(t);
+  const good = fx.candidate(reports(0));
+  const later = fx.commit({ README: 'dev moved on' });
+  const why = async (change, request = {}) => {
+    const set = fx.options({ ...good, ...request });
+    change(set.trusted);
+    await runWorker({ ...set, print: () => {} });
+    const { reason, execRootCommit, material } = valid(set.env.WORKER_OUT);
+    assert.deepEqual([execRootCommit, material], [null, null]);
+    return reason;
+  };
+  assert.equal(await why(dir => git(dir, 'checkout', '-q', later)), 'DEFINITION_DIFFERS', 'another commit of dev');
+  assert.equal(await why(dir => git(dir, 'checkout', '-q', good.WORKER_COMMIT)), 'DEFINITION_DIFFERS', 'the candidate');
+  assert.equal(await why(dir => writeFileSync(join(dir, 'README'), 'edited')), 'DEFINITION_DIFFERS', 'an edited program');
+  assert.equal(await why(dir => rmSync(join(dir, '.git'), { recursive: true })), 'DEFINITION_DIFFERS', 'no checkout');
+  assert.equal(await why(() => {}, { WORKER_DEFINITION: good.WORKER_COMMIT }), 'DEFINITION_NOT_ON_DEV');
+});
+
+test('a material that is too large, or holds a directory or a secret of the worker, is not kept', async t => {
+  const fx = forge(t);
+  const good = fx.candidate(reports(0));
+  const reader = join(fx.cwd, 'other.mjs');
+  const with_ = async (text, request = {}) => {
+    const material = typeof text === 'string' ? JSON.stringify({ text }) : text;
+    const set = fx.options({ ...good, WORKER_CLOSURE: sha256(material), ...request }, { readKey: reader });
+    writeFileSync(reader, answers(material));
+    let said = '';
+    await runWorker({ ...set, print: more => { said += more; } });
+    const record = valid(set.env.WORKER_OUT);
+    assert.equal(record.closureComputed, sha256(material));
+    assert.ok(text.length < 9 || !said.includes(text));
+    return [record.reason, record.material?.bytes ?? null];
+  };
+  const filled = size => 'x'.repeat(size - JSON.stringify({ text: '' }).length);
+  // The gate in this fixture reports another key, so a kept material ends as a result that disagrees.
+  assert.deepEqual(await with_(filled(65536)), ['RESULT_DISAGREES', 65536]);
+  assert.deepEqual(await with_(filled(65537)), ['MATERIAL_TOO_LARGE', null]);
+  assert.deepEqual(await with_('planted-secret-value', { SOME_API_TOKEN: 'planted-secret-value' }), ['MATERIAL_PRIVATE', null]);
+
+  const places = ['/worker', '/home/a b', undefined, '/'];
+  for (const held of ['/worker', 'x=/worker/bin', '/home/a b/c', 'PATH=/bin:/worker']) assert.equal(holdsPrivate(JSON.stringify(held), places, {}), true, held);
+  for (const free of ['gate/worker.mjs', '**/worker/x', '/worker-2', '/workers', '/home/a', '/']) assert.equal(holdsPrivate(JSON.stringify(free), places, {}), false, free);
+  assert.equal(holdsPrivate(JSON.stringify('a"quoted\\one'), [], { MY_PASSWORD: 'a"quoted\\one' }), true, 'as JSON writes it');
+  for (const env of [{ HARMLESS: 'planted-value' }, { A_TOKEN: 'short' }, { A_TOKEN: undefined }]) {
+    assert.equal(holdsPrivate('"planted-value short"', [], env), false);
+  }
+});
+
+test('dev\'s key reader gives the material whose hash is the key, without running a program of the candidate', async t => {
+  const fx = forge(t);
+  // Stand-ins for the pinned tools. The reader, the key and everything that computes it are the real ones.
+  const stubs = join(fx.cwd, 'stubs');
+  mkdirSync(stubs);
+  const stub = (name, text) => writeFileSync(join(stubs, name), `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  stub('brit', `echo '{"fingerprints":[{"step":"cargo-build-doorway","fingerprint":"bafy-stand-in"}]}'`);
+  stub('brit-build-ref', 'echo "[]"');
+  const pin = JSON.parse(readFileSync(new URL('../agentic/pool-policy.json', import.meta.url), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
+  stub('rustup', `echo ${pin}-x86_64-unknown-linux-gnu`);
+  stub('rustc', 'echo "rustc stand-in"');
+  const marker = join(fx.cwd, 'ran');
+  const planted = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, '');`;
+  const files = { justfile: `x := \`touch ${marker}\`\n_gate-doorway:\n    bash genesis/orchestrator/gate-doorway.sh\n`, 'doorway/README': '',
+    'doorway/build-manifest.json': JSON.stringify({ pipeline: 'x', artifacts: [], steps: { 'cargo-build-doorway': { inputs: { sources: ['doorway/**'] } } },
+      gate: { projects: { doorway: { dir: 'doorway', steps: ['cargo-build-doorway'],
+        run: { kind: 'root-just', recipe: '_gate-doorway', cargo: { workspace: 'doorway', profile: 'planted-material' } } } } } }) };
+  for (const name of ['run-local-gate.sh', 'gate-doorway.sh', 'gate-steps.sh']) files['genesis/orchestrator/' + name] = `touch ${marker}\n`;
+  for (const name of ['cargo-lint', 'gate-evidence', 'pipeline-registry']) files[`genesis/orchestrator/${name}.mjs`] = planted;
+  files['genesis/agentic/bin/pool-lib.sh'] = `touch ${marker}\n`;
+  const set = fx.options({ ...fx.candidate(planted, files), WORKER_PROJECT: 'doorway', PLANTED_TOKEN: 'planted-secret' },
+    { readKey: READ_KEY, config: { environment: {}, gates: { doorway: { limitMinutes: 1, prepare: [] } } } });
+  mkdirSync(join(set.tools, 'bin'), { recursive: true });
+  for (const name of readdirSync(stubs)) copyFileSync(join(stubs, name), join(set.tools, 'bin', name));
+  let said = '';
+  await runWorker({ ...set, print: text => { said += text; } });
+  const record = valid(set.env.WORKER_OUT);
+  assert.deepEqual([record.outcome, record.reason], ['closure-differs', null], said);
+  const text = readFileSync(join(set.env.WORKER_OUT, 'material.json'), 'utf8');
+  const material = JSON.parse(text);
+  assert.deepEqual([material.project, material.run.cargo.profile, material.rustc], ['doorway', 'planted-material', sha256('rustc stand-in\n')]);
+  assert.deepEqual(material.steps, [{ step: 'cargo-build-doorway', fingerprint: 'bafy-stand-in' }]);
+  assert.equal(sha256(text), record.closureComputed);
+  assert.doesNotMatch(text, /planted-secret/);
+  assert.equal(existsSync(marker), false, 'no program of the candidate ran');
+});
+
 test('another closure stops the run before the gate, and nothing is prepared for it', async t => {
   const fx = forge(t);
   const marker = join(fx.cwd, 'started');
@@ -455,7 +582,9 @@ test('whatever is missing before the gate is not started, each with its own reas
   assert.equal(await why({ WORKER_DEFINITION: good.WORKER_COMMIT }), 'DEFINITION_NOT_ON_DEV');
   assert.equal(await why({}, { forge: 'file://' + join(fx.cwd, 'absent') }), 'DEV_UNAVAILABLE');
   const broken = join(fx.cwd, 'broken.mjs');
-  for (const text of ['process.exit(1)', 'console.log("no key")', `console.log(${JSON.stringify(KEY)}); console.log("more")`]) {
+  // No key, a key alone, a key of other bytes, and more than one material.
+  for (const text of ['process.exit(1)', 'console.log("no key")', `console.log(${JSON.stringify(KEY)})`, answers(MATERIAL, 'c'.repeat(64)),
+    answers(MATERIAL) + 'console.log("more")']) {
     writeFileSync(broken, text);
     assert.equal(await why({}, { readKey: broken }), 'KEY_UNAVAILABLE');
   }
@@ -578,7 +707,8 @@ test('the page is the escaped record with no script and no style', () => {
   const page = renderPage(makeRecord({ outcome: 'failed', project: '<img src=x onerror=alert(1)>', gitRef: `"'&` }));
   assert.ok(page.includes('&#60;img src=x onerror=alert(1)&#62;') && page.includes('&#34;&#39;&#38;'));
   assert.doesNotMatch(page, /<(?:script|style|img|link|iframe)|style=/i);
-  for (const name of ['Gate', 'Commit', 'Git ref of the commit', 'Closure asked for', 'Closure computed', 'Provider', 'Sponsor', 'Run id',
+  for (const name of ['Gate', 'Commit', 'Git ref of the commit', 'Closure asked for', 'Closure computed', 'Closure material, file',
+    'Closure material, SHA-256', 'Closure material, bytes', 'Execution root (dev commit of the programs that measured)', 'Provider', 'Sponsor', 'Run id',
     'Source ref of the worker', 'Definition (commit on that ref)', 'Miss event, as given. It does not show who asked', 'Started',
     'Finished', 'Gate runner exit', 'Recipe exit', 'Outcome']) assert.ok(page.includes(`>${name}</th>`), name);
   assert.match(page, /Unsigned\. This result counts for nothing/);

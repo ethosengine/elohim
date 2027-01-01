@@ -156,23 +156,23 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
       seen.said = build.description
       seen
     }
-    def both = 'gate-worker/result.json,gate-worker/index.html'
+    def kept = 'gate-worker/result.json,gate-worker/index.html,gate-worker/material.json'
     def results = [passed: 'SUCCESS', failed: 'FAILURE', 'closure-differs': 'NOT_BUILT', 'not-started': 'NOT_BUILT',
                    'timed-out': 'ABORTED', interrupted: 'ABORTED']
     assert results.keySet() == new File('outcomes').readLines().toSet()
     results.each { outcome, result ->
       def seen = run(written: outcome)
-      assert [seen.archived, seen.pods, seen.result, seen.said] == [[[both, outcome]], 0, result, outcome]
+      assert [seen.archived, seen.pods, seen.result, seen.said] == [[[kept, outcome]], 0, result, outcome]
     }
     // An aborted step, or a lost agent, still archives what the worker left, and stays an abort.
     def abort = new Exception('FlowInterruptedException')
     def seen = run(written: 'interrupted', fails: abort)
-    assert seen.thrown.is(abort) && seen.archived == [[both, 'interrupted']] && seen.pods == 0 && seen.result == 'ABORTED'
+    assert seen.thrown.is(abort) && seen.archived == [[kept, 'interrupted']] && seen.pods == 0 && seen.result == 'ABORTED'
     // The pod went away with its record, or never came: the other pod writes the one record.
     seen = run(fails: new IOException('pod deleted'))
-    assert [seen.archived, seen.pods, seen.result] == [[[both, 'interrupted']], 1, 'ABORTED']
+    assert [seen.archived, seen.pods, seen.result] == [[[kept, 'interrupted']], 1, 'ABORTED']
     seen = run(lostPod: true)
-    assert [seen.archived, seen.pods, seen.result] == [[[both, 'not-started']], 1, 'NOT_BUILT']
+    assert [seen.archived, seen.pods, seen.result] == [[[kept, 'not-started']], 1, 'NOT_BUILT']
     // Nothing could write one: a fixed word, no archive, and no green.
     seen = run(lostPod: true, noSecondPod: true)
     assert [seen.archived, seen.result, seen.said] == [[], 'NOT_BUILT', 'not-started']

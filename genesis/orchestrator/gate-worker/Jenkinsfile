@@ -1,6 +1,7 @@
 /**
  * Gate worker: run ONE named gate for ONE commit and ONE expected closure key, in a pod that holds no
- * credential, and leave one record and one page (gate-worker/result.json and gate-worker/index.html).
+ * credential, and leave one record, one page and the closure material that was measured (gate-worker/result.json,
+ * index.html and material.json).
  *
  * This file is only the Jenkins adapter: the pod, the limits, the archive and the build result. What is
  * checked, run and recorded is genesis/orchestrator/gate-worker/worker.mjs, which knows no CI service.
@@ -18,7 +19,7 @@
  * The commit to check is a parameter. It selects no Jenkinsfile, and no value of a parameter is ever
  * part of a script's text. No build manifest names this job, so the orchestrator never starts it.
  *
- * Waiting belongs to this job. It archives its two files before it ends, so the end of the build is the
+ * Waiting belongs to this job. It archives its files before it ends, so the end of the build is the
  * one event a requester needs; the job knows no requester and sends no message. A finished build that
  * holds no record is no result.
  */
@@ -133,10 +134,10 @@ def workerEnv(String definition) {
             "WORKER_OUT=${env.WORKSPACE}/gate-worker"]
 }
 
-// Archive the two files and take the build's result from the record. False when there is no record.
+// Archive what the worker left and take the build's result from the record. False when there is no record.
 def keepRecord() {
     if (!fileExists('gate-worker/result.json')) return false
-    archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html', followSymlinks: false
+    archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html,gate-worker/material.json', followSymlinks: false
     env.WORKER_RECORD_KEPT = 'true'
     showOutcome(readJSON(file: 'gate-worker/result.json').outcome.toString())
     return true

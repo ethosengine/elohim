@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // Run ONE named gate for ONE commit and ONE expected closure key, and leave one record and one page:
 // result.json and index.html in the output directory. The record is unsigned and counts for nothing.
+// Once the key is computed, material.json stands beside them: the exact bytes whose SHA-256 is the key.
 //
 //   worker.mjs run                                   in the pod, as root with a separate candidate user
 //   worker.mjs record not-started|interrupted        where no run left a record (the pod was lost)
 //
 // This file is the whole worker. The CI service that starts it is an adapter: it passes the request and
-// what it says of itself as WORKER_* variables, and archives the two files. The request is untrusted, and
+// what it says of itself as WORKER_* variables, and archives what is left. The request is untrusted, and
 // so is everything the candidate prints or writes. Nothing of either is ever put in a shell string, and
 // only values that pass the checks below reach the record and the page.
 //
@@ -14,10 +15,19 @@
 // record leads back to it: event, project, commit, gitRef and closure are what was asked for, and worker is
 // { provider, sponsor, runId, sourceRef }. sourceRef is the ref the worker's own run came from, and
 // `definition` the commit it was at; gitRef is the ref that holds the candidate.
+//
+// Two facts are measured by dev's programs before any program of the candidate runs, under the names that
+// the admission of a carried run has for them. `material` is the closure material (gate-evidence.mjs
+// closureMaterial): the record names its file, size and hash. `execRootCommit` is the trusted tree's commit,
+// so here the dev commit of this checkout, never the candidate: epr's carrier record defines it so
+// (carry/admit/carrier.rs), and the lander refuses one that is not in origin/dev's history and compares the
+// candidate with it (gate-evidence.mjs execRootRefusal). It says whose programs measured. It does not say
+// that the gate ran on that tree's programs: the gate runner started here is the candidate's.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
-  readlinkSync, readSync, realpathSync, renameSync, statfsSync, statSync, symlinkSync, writeFileSync,
+  readlinkSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { connect } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -35,6 +45,8 @@ const TOOLS = '/worker';
 const CANDIDATE_USER = Object.freeze({ uid: 10001, gid: 10001 });
 const OUTPUT_LIMIT = 16 * 1024 * 1024;
 const DEPTH_LIMIT = 2000;
+const MATERIAL = 'material.json';
+const MATERIAL_LIMIT = 64 * 1024; // bytes; doorway's is under 7 KiB
 const BUSY_EXIT = 73; // gate-runner.mjs GATE_SLOT_BUSY_EXIT: the gate did not run
 const STYLE_RED = 'rust-style preflight failed'; // gate-runner.mjs: the style check stopped the run before the recipe
 // Processes and threads the candidate user may hold, so that it cannot use up the machine's process ids.
@@ -45,6 +57,9 @@ const SECONDS = { tools: 150, source: 240, key: 150, prepare: 240, all: 720 };
 const STATEMENT = 'Unsigned. This result counts for nothing in any gate decision.';
 const COVERS = "A verdict covers the recipe under this closure key, as this commit's own gate runner reported it, and " +
   'nothing else. The Rust style check is not under that key, so the requester still runs its own.';
+const FACTS = 'The closure material and execRootCommit are unsigned too. Where they are given, programs of dev measured them ' +
+  'before any program of this commit ran. execRootCommit is the dev commit of those programs, and not of the gate ' +
+  'runner, which was this commit\'s own. No result is admitted on the strength of this record.';
 
 export const OUTCOMES = Object.freeze({
   passed: 'The gate ran and passed, by the report of the gate programs of this commit.',
@@ -72,6 +87,7 @@ export const REASONS = Object.freeze({
   TOOLS_UNAVAILABLE: 'A pinned tool could not be fetched.',
   WORK_UNAVAILABLE: 'The candidate has no place to work.',
   DEV_UNAVAILABLE: 'The dev branch could not be fetched.',
+  DEFINITION_DIFFERS: 'The programs of this worker are not those of the commit that the job named as its definition.',
   DEFINITION_NOT_ON_DEV: 'The job definition does not come from dev.',
   REF_UNAVAILABLE: 'The named ref could not be fetched.',
   COMMIT_NOT_ON_REF: 'The named ref does not hold this commit.',
@@ -79,6 +95,8 @@ export const REASONS = Object.freeze({
   HISTORY_TOO_LONG: 'The commit is too far from dev.',
   SOURCE_UNAVAILABLE: 'The commit could not be checked out.',
   KEY_UNAVAILABLE: 'The closure key could not be computed.',
+  MATERIAL_TOO_LARGE: 'The closure material is larger than this worker keeps.',
+  MATERIAL_PRIVATE: 'The closure material names a directory or holds a secret of this worker, so it was not kept.',
   COMPONENTS_UNAVAILABLE: 'A toolchain component could not be added.',
   CRATES_UNAVAILABLE: 'The locked crates could not be fetched.',
   GATE_BUSY: 'The gate runner said it could not run now.',
@@ -172,6 +190,8 @@ export function makeRecord(known) {
     gitRef: value('gitRef'),
     closure: value('closure'),
     closureComputed: value('closureComputed'),
+    material: known.material ? { file: MATERIAL, sha256: known.material.sha256, bytes: known.material.bytes } : null,
+    execRootCommit: value('execRootCommit'),
     outcome: value('outcome'),
     reason: value('reason'),
     exit: value('exit'),
@@ -190,6 +210,7 @@ export function makeRecord(known) {
     signed: false,
     counts: 0,
     covers: COVERS,
+    facts: FACTS,
     statement: STATEMENT,
   };
 }
@@ -202,6 +223,9 @@ export function renderPage(record) {
     ['Outcome', record.outcome], ['Reason', record.reason], ['Gate', record.project],
     ['Commit', record.commit], ['Git ref of the commit', record.gitRef],
     ['Closure asked for', record.closure], ['Closure computed', record.closureComputed],
+    ['Closure material, file', record.material?.file ?? null], ['Closure material, SHA-256', record.material?.sha256 ?? null],
+    ['Closure material, bytes', record.material?.bytes ?? null],
+    ['Execution root (dev commit of the programs that measured)', record.execRootCommit],
     ['Gate runner exit', record.exit], ['Recipe exit', record.recipeExit],
     ['Gate programs changed by this commit', record.gateChanged === null ? null : record.gateChanged ? 'yes' : 'no'],
     ['Miss event, as given. It does not show who asked', record.event],
@@ -218,6 +242,7 @@ export function renderPage(record) {
 <h1>Gate worker: ${escapeHtml(record.outcome)}</h1>
 <p>${escapeHtml(OUTCOMES[record.outcome] ?? '')}${escapeHtml(why)}</p>
 <p>${escapeHtml(record.covers)}</p>
+<p>${escapeHtml(record.facts)}</p>
 <p><strong>${escapeHtml(record.statement)}</strong></p>
 <table border="1" cellpadding="6">
 ${rows.join('\n')}
@@ -228,12 +253,31 @@ ${rows.join('\n')}
 `;
 }
 
-/** Both files are written in full before either is replaced, so a full disk leaves the older pair whole. */
-export function publish(out, record) {
+/**
+ * All files are written in full before one is replaced, so a full disk leaves the older ones whole. The
+ * material is given once, with the first record that names it. It never stands beside a record that does not.
+ */
+export function publish(out, record, material = null) {
   mkdirSync(out, { recursive: true });
-  const files = [['result.json', JSON.stringify(record, null, 2) + '\n'], ['index.html', renderPage(record)]];
+  const files = [...(material === null ? [] : [[MATERIAL, material]]),
+    ['result.json', JSON.stringify(record, null, 2) + '\n'], ['index.html', renderPage(record)]];
   for (const [name, text] of files) writeFileSync(join(out, name + '.part'), text, { mode: 0o644 });
   for (const [name] of files) renameSync(join(out, name + '.part'), join(out, name));
+  if (!record.material) rmSync(join(out, MATERIAL), { force: true });
+}
+
+/**
+ * Does the closure material hold one of these directories, or the value of a variable whose name says it is
+ * a secret? It is made of committed text, which is public, and of dev's settings for the gate, so neither
+ * belongs in it. A directory counts only as a path of its own: `/worker` is no part of `gate/worker.mjs`.
+ */
+export function holdsPrivate(material, directories, env) {
+  const inJson = text => JSON.stringify(text).slice(1, -1);
+  const literal = text => inJson(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const secrets = Object.entries(env).filter(([name, value]) => /TOKEN|SECRET|PASSW|CREDENTIAL|_KEY$/i.test(name) && plain(value).length >= 8);
+  return secrets.some(([, value]) => material.includes(inJson(value))) ||
+    directories.filter(path => plain(path).length > 1)
+      .some(path => new RegExp(`(?<![A-Za-z0-9._*/-])${literal(path)}(?![A-Za-z0-9._-])`).test(material));
 }
 
 /**
@@ -527,9 +571,11 @@ export async function runWorker({
     if (left) say(`${left} processes of the candidate would not end`);
   };
   let finished = false;
-  const save = change => {
+  // What could not be written is not taken over, so a later record never names a file that is not there.
+  const save = (change, material = null) => {
+    const next = { ...state, ...change };
+    publish(out, makeRecord(next), material);
     Object.assign(state, change);
-    publish(out, makeRecord(state));
   };
   const finish = change => {
     if (finished) return makeRecord(state);
@@ -609,6 +655,13 @@ export async function runWorker({
     await step('WORK_UNAVAILABLE', 20, 'mkdir', ['-p', base.HOME, base.TMPDIR, base.CARGO_HOME, gateEnv.CARGO_TARGET_POOL_ROOT]);
     if (prepareTools) await step('WORK_UNAVAILABLE', 20, 'ln', ['-sfn', join(tools, 'node_modules'), join(work, 'node_modules')]);
 
+    // The commit these programs are, read from their own checkout and not taken from the adapter. Files that
+    // differ from it would measure as another program than the one named.
+    const own = (...args) => step('DEFINITION_DIFFERS', SECONDS.source, 'git', ['-C', trusted, '-c', 'core.fsmonitor=false', ...args]);
+    const execRootCommit = await own('rev-parse', '--verify', 'HEAD^{commit}');
+    if (execRootCommit !== definition) throw new NotStarted('DEFINITION_DIFFERS');
+    await own('diff', '--quiet', '--no-ext-diff', '--ignore-submodules=all', 'HEAD', '--');
+
     say('fetching the commit');
     // Commits only. A forge also serves commits of forks, so the named ref has to hold this one.
     const history = join(work, 'history.git');
@@ -619,6 +672,7 @@ export async function runWorker({
     await git('SOURCE_UNAVAILABLE', 'init', '-q', '--bare', history);
     await fetchRef('DEV_UNAVAILABLE', DEV, 'refs/worker/dev');
     await past('DEFINITION_NOT_ON_DEV', 'merge-base', '--is-ancestor', definition, 'refs/worker/dev');
+    save({ execRootCommit });
     await fetchRef('REF_UNAVAILABLE', gitRef, 'refs/worker/ref');
     await past('COMMIT_NOT_ON_REF', 'merge-base', '--is-ancestor', commit, 'refs/worker/ref');
     const baseline = await past('BASE_UNAVAILABLE', 'merge-base', 'refs/worker/dev', commit);
@@ -637,9 +691,17 @@ export async function runWorker({
     save({ gateChanged: changed.split('\0').some(isSiblingGovernancePath) });
 
     say('computing the closure');
-    const key = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
-    if (!/^[0-9a-f]{64}$/.test(key)) throw new NotStarted('KEY_UNAVAILABLE');
+    const answer = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
+    const [key, material, ...more] = answer.split('\n');
+    const sha256 = createHash('sha256').update(material ?? '').digest('hex');
+    if (!material || more.length > 0 || key !== sha256) throw new NotStarted('KEY_UNAVAILABLE');
     save({ closureComputed: key });
+    // The candidate's manifest is part of it. Nothing of it is printed or shown.
+    const bytes = Buffer.byteLength(material);
+    if (bytes > MATERIAL_LIMIT) throw new NotStarted('MATERIAL_TOO_LARGE');
+    const places = [out, work, tools, trusted, ...['HOME', 'CARGO_HOME', 'RUSTUP_HOME'].map(name => process.env[name])];
+    if (holdsPrivate(material, places, { ...process.env, ...env })) throw new NotStarted('MATERIAL_PRIVATE');
+    save({ material: { sha256, bytes } }, material);
     if (key !== closure) return finish({ outcome: 'closure-differs', reason: null });
 
     say('preparing the gate');
