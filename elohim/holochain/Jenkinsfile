@@ -527,6 +527,21 @@ def pushClosureImage(String kind, String imageName) {
     if (digest ==~ /sha256:[a-f0-9]{64}/) env.setProperty("${kind}_DIGEST", digest)
 }
 
+// build.env is first archived before any image exists. Add what each image became, so the
+// orchestrator can record the digest that belongs to a closure.
+def archiveImageDigests() {
+    def path = "${env.WORKSPACE}/build.env"
+    def lines = ['']
+    ['STORAGE', 'DOORWAY', 'DOORWAY_APP', 'AGENT_SDK'].each { kind ->
+        def digest = env.getProperty("${kind}_DIGEST")
+        if (digest) lines << "${kind}_DIGEST=${digest}"
+        def hit = env.getProperty("${kind}_CLOSURE_HIT")
+        if (hit) lines << "${kind}_CLOSURE_HIT=${hit}"
+    }
+    writeFile file: path, text: readFile(path) + lines.join('\n') + '\n'
+    archiveArtifacts artifacts: 'build.env', allowEmptyArchive: false
+}
+
 def pushOtherDevAliases() {
     ['elohim-edgenode', 'elohim-happ-installer'].each { imageName ->
         def local = "${imageName}:${env.IMAGE_TAG}"
@@ -3325,6 +3340,7 @@ pipeline {
                                 pushClosureImage('DOORWAY_APP', 'doorway-app')
 
                                 pushClosureImage('AGENT_SDK', 'elohim-agent-sdk')
+                                archiveImageDigests()
 
                                 // Relay Addr Beacon push+alias — scripts/ci/push-relay-addr-beacon.sh
                                 sh "bash '${env.WORKSPACE}/scripts/ci/push-relay-addr-beacon.sh'"

@@ -301,6 +301,20 @@ test('closure reuse shares one decision across gates, release builds and pushes'
   assert.equal((edge.match(/s\|AGENT_SDK_TAG_PLACEHOLDER\|\$\{versions\.AGENT_SDK_TAG \?: versions\.EDGENODE_TAG\}\|g/g) ?? []).length, 2);
 });
 
+test('the archived build.env names each image digest and hit once every closure image is pushed or skipped', () => {
+  const edge = readFileSync(join(root, 'elohim/holochain/Jenkinsfile'), 'utf8');
+  const body = edge.match(/def archiveImageDigests\(\) \{[\s\S]*?\n\}/)?.[0] ?? '';
+  for (const kind of ['STORAGE', 'DOORWAY', 'DOORWAY_APP', 'AGENT_SDK']) assert.ok(body.includes(`'${kind}'`));
+  assert.match(body, /\$\{kind\}_DIGEST=\$\{digest\}/);
+  assert.match(body, /\$\{kind\}_CLOSURE_HIT=\$\{hit\}/);
+  assert.match(body, /archiveArtifacts artifacts: 'build\.env'/);
+  const calls = [...edge.matchAll(/^\s+archiveImageDigests\(\)/gm)];
+  assert.equal(calls.length, 1);
+  const pushes = [...edge.matchAll(/^\s+pushClosureImage\('/gm)];
+  assert.equal(pushes.length, 4);
+  assert.ok(pushes.every(push => push.index < calls[0].index));
+});
+
 test('agent-sdk closure is exactly its standalone Docker context and build process', () => {
   const manifest = JSON.parse(readFileSync(join(root, 'elohim/holochain/build-manifest.json'), 'utf8'));
   const step = manifest.steps['build-agent-sdk'];
