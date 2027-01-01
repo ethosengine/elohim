@@ -13,6 +13,7 @@ pub mod operator;
 pub mod password;
 pub mod permissions;
 pub mod portal_host;
+pub(crate) mod release_rows;
 
 pub use api_key::ApiKeyValidator;
 pub(crate) use http_permission::{

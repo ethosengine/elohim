@@ -242,6 +242,14 @@ When('an anonymous browser GETs {string}', async function (this: E2EWorld, urlSt
   }
 });
 
+/** A deploy moves a bundle with the pipeline's key, as `scripts/ci/stage-spa-blob.sh` does. */
+function releaseHeaders(): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    'x-api-key': process.env['STORAGE_API_KEY_ADMIN'] ?? '',
+  };
+}
+
 When(
   /^a deploy PATCHes the ([\w-]+) EPR with blobCid ([\w-]+)$/,
   async function (this: E2EWorld, eprSlug: string, _placeholder: string) {
@@ -262,7 +270,7 @@ When(
     );
     const { statusCode } = await request(`${base.replace(/\/$/, '')}/db/content/${eprSlug}`, {
       method: 'PATCH',
-      headers: { 'content-type': 'application/json' },
+      headers: releaseHeaders(),
       body: JSON.stringify({ blobCid: newBlobCid }),
     });
     assert.ok(
@@ -279,7 +287,7 @@ After({ tags: '@cache-eviction' }, async function (this: E2EWorld) {
   const base = resolveDoorwayUrl(this, 'alpha');
   await request(`${base.replace(/\/$/, '')}/db/content/${state.eprSlug}`, {
     method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
+    headers: releaseHeaders(),
     body: JSON.stringify({ blobCid: state.originalBlobCid }),
   });
 });

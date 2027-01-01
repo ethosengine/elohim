@@ -318,7 +318,7 @@ async function rawGet(
 }
 
 /** Doorway routes that need the operator's key. */
-const OPERATOR_KEY_ROUTE = /^\/(admin\/|api\/v1\/commitments)/;
+const OPERATOR_KEY_ROUTE = /^\/(admin\/|api\/v1\/commitments|db\/content$)/;
 
 async function adminCallOnce(
   method: 'POST' | 'PATCH',

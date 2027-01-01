@@ -4,7 +4,7 @@
 //! Uses hyper http1 with TokioIo for async handling.
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Either, Full, Limited};
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -8727,7 +8727,9 @@ async fn handle_request(
             return Ok(to_boxed(denied));
         }
     }
-    if crate::auth::is_canonical_head_write(&method, &path) {
+    if crate::auth::is_canonical_head_write(&method, &path)
+        || crate::auth::release_rows::is_release_row_write(&method, &path)
+    {
         if let Err(denied) =
             routes::seed::require_seed_authority(&state, &req, peer_is_loopback(&addr))
         {
@@ -10109,16 +10111,21 @@ async fn handle_request(
                         ..ctx
                     };
 
+                    let req = match admit_content_write(&state, req, peer_is_loopback(&addr)).await
+                    {
+                        Ok(req) => req,
+                        Err(refused) => return Ok(to_boxed(*refused)),
+                    };
                     return Ok(to_boxed(
                         routes::forward_to_storage(
-                        req,
-                        &endpoint,
-                        p,
-                        &state.storage_proxy_client,
-                        &state.upstream_breakers,
-                        ctx,
-                    )
-                    .await,
+                            req,
+                            &endpoint,
+                            p,
+                            &state.storage_proxy_client,
+                            &state.upstream_breakers,
+                            ctx,
+                        )
+                        .await,
                     ));
                 }
                 Disposition::RegistryUnhandled => {
@@ -10532,6 +10539,60 @@ async fn handle_blob_verify(state: Arc<AppState>, req: Request<Incoming>) -> Res
 /// Convert a Full<Bytes> body to BoxBody
 fn to_boxed(response: Response<Full<Bytes>>) -> Response<BoxBody> {
     response.map(|body| body.map_err(|never| match never {}).boxed())
+}
+
+/// Admit a content write whose body may name a release row or field
+/// ([`crate::auth::release_rows`]); every other request passes unread.
+///
+/// Seed authority is asked first, so the pipeline's own writes are forwarded
+/// as they stream in. Otherwise the body is read here first: 413 over the limit,
+/// 400 when it is not a body storage would parse, 401/403 when it publishes a
+/// release.
+async fn admit_content_write(
+    state: &AppState,
+    req: Request<Incoming>,
+    peer_is_loopback: bool,
+) -> Result<Request<Either<Incoming, Full<Bytes>>>, Box<Response<Full<Bytes>>>> {
+    use crate::auth::release_rows::{ContentWrite, MAX_CONTENT_WRITE_BYTES};
+
+    let Some(write) = ContentWrite::of(req.method(), req.uri().path()) else {
+        return Ok(req.map(Either::Left));
+    };
+    let Err(denied) = routes::seed::require_seed_authority(state, &req, peer_is_loopback) else {
+        return Ok(req.map(Either::Left));
+    };
+    let (parts, body) = req.into_parts();
+    let body = match Limited::new(body, MAX_CONTENT_WRITE_BYTES).collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(e) if e.is::<http_body_util::LengthLimitError>() => {
+            return Err(Box::new(error_json(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &format!("content write exceeds {MAX_CONTENT_WRITE_BYTES} bytes"),
+            )));
+        }
+        Err(_) => {
+            return Err(Box::new(bad_request_response(
+                "Failed to read request body",
+            )))
+        }
+    };
+    match write.publishes_release(&body) {
+        Ok(false) => Ok(Request::from_parts(parts, Either::Right(Full::new(body)))),
+        Ok(true) => Err(denied),
+        Err(e) => Err(Box::new(bad_request_response(&format!(
+            "Invalid JSON: {e}"
+        )))),
+    }
+}
+
+fn error_json(status: StatusCode, message: &str) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(status)
+        .header("Content-Type", "application/json")
+        .body(Full::new(Bytes::from(
+            serde_json::json!({ "error": message }).to_string(),
+        )))
+        .unwrap()
 }
 
 /// Not found response
@@ -13399,6 +13460,324 @@ mod root_projection_shadow_regression_tests {
             send_actuator(addr, "GET", "/api/v1/commitments", None).await,
             200
         );
+    }
+
+    type Recorded = Arc<std::sync::Mutex<Vec<(Method, String, Bytes)>>>;
+
+    /// A storage that keeps the body of every request and answers 200 `{}`.
+    async fn body_recording_storage() -> (SocketAddr, Recorded) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Recorded::default();
+        let recorded = Arc::clone(&seen);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let seen = Arc::clone(&recorded);
+                tokio::spawn(async move {
+                    let service = service_fn(move |req: Request<Incoming>| {
+                        let seen = Arc::clone(&seen);
+                        async move {
+                            let (method, path) =
+                                (req.method().clone(), req.uri().path().to_string());
+                            let body = req.into_body().collect().await?.to_bytes();
+                            seen.lock().unwrap().push((method, path, body));
+                            Ok::<_, hyper::Error>(Response::new(Full::new(Bytes::from("{}"))))
+                        }
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        (addr, seen)
+    }
+
+    /// A doorway as the fleet runs one: its callers arrive from another host,
+    /// it has its own operator key, and it accepts the pipeline's seed key.
+    async fn fleet_doorway(storage: SocketAddr, admin_key: &str) -> SocketAddr {
+        use crate::services::route_registry::{CompiledRoute, RouteSource, RouteTarget};
+        let endpoint = format!("http://{storage}");
+        let mut args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0"]);
+        args.storage_url = Some(endpoint.clone());
+        args.elohim_node_url = String::new();
+        args.api_key_admin = Some(admin_key.to_string());
+        args.api_key_authenticated = Some("test-member-key".to_string());
+        args.api_key_seed = Some("test-seed-key".to_string());
+        let mut state = AppState::new(args);
+        state.network_stage = seam_contracts::freshness::NetworkStage::Bootstrap;
+        state.route_registry.compiled_routes.write().await.extend(
+            [
+                (HttpMethod::Post, "/db/content"),
+                (HttpMethod::Post, "/db/content/bulk"),
+                (HttpMethod::Get, "/db/content/:id"),
+                (HttpMethod::Patch, "/db/content/:id"),
+                (HttpMethod::Delete, "/db/content/:id"),
+                (HttpMethod::Post, "/db/content/:id/schedule"),
+                (HttpMethod::Post, "/db/content/:id/head"),
+                (HttpMethod::Post, "/db/content/:id/canonical-head"),
+            ]
+            .map(|(method, path)| CompiledRoute {
+                method,
+                path: path.to_string(),
+                source: RouteSource::StewardPeer {
+                    storage_url: endpoint.clone(),
+                },
+                target: RouteTarget::StorageProxy {
+                    endpoint: endpoint.clone(),
+                },
+                auth_required: true,
+                cache_ttl_secs: 0,
+                rate_limit_rpm: 0,
+                render_spec: None,
+            }),
+        );
+        let state = Arc::new(state);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let state = Arc::clone(&state);
+                tokio::spawn(async move {
+                    let elsewhere = SocketAddr::from(([203, 0, 113, 9], 40_000));
+                    let service = service_fn(move |req: Request<Incoming>| {
+                        handle_request_under_names(Arc::clone(&state), elsewhere, req)
+                    });
+                    let _ = http1::Builder::new()
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+        addr
+    }
+
+    async fn send_body(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: impl Into<reqwest::Body>,
+    ) -> u16 {
+        let mut request = reqwest::Client::new()
+            .request(
+                reqwest::Method::from_bytes(method.as_bytes()).unwrap(),
+                format!("http://{addr}{path}"),
+            )
+            .timeout(std::time::Duration::from_secs(30))
+            .header("content-type", "application/json")
+            .body(body);
+        if let Some(key) = key {
+            request = request.header("x-api-key", key);
+        }
+        request
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{method} {path}: {e}"))
+            .status()
+            .as_u16()
+    }
+
+    /// Two doorways with different operators over one storage.
+    async fn two_fleet_doorways() -> ([SocketAddr; 2], Recorded) {
+        let (storage, seen) = body_recording_storage().await;
+        let a = fleet_doorway(storage, "admin-key-of-a").await;
+        let b = fleet_doorway(storage, "admin-key-of-b").await;
+        ([a, b], seen)
+    }
+
+    const CHANNEL: &str = "runtime:app-bundle:alpha:dev";
+
+    #[tokio::test]
+    async fn release_rows_are_written_with_the_seed_key_at_every_doorway() {
+        let (doorways, seen) = two_fleet_doorways().await;
+        let row = |id: &str| serde_json::json!({"id": id, "title": "t"});
+        let mut writes: Vec<(&str, String, String)> = Vec::new();
+        for id in [
+            CHANNEL,
+            "runtime%3Aapp-bundle%3Aalpha%3Adev",
+            "%72untime:app-bundle:alpha:dev",
+            "elohim-host-landing",
+            "lamad-spa",
+        ] {
+            writes.push(("PATCH", format!("/db/content/{id}"), "{}".into()));
+            writes.push(("DELETE", format!("/db/content/{id}"), String::new()));
+            for suffix in ["schedule", "head", "canonical-head"] {
+                writes.push(("POST", format!("/db/content/{id}/{suffix}"), "{}".into()));
+            }
+        }
+        for id in [CHANNEL, "elohim-host-landing", "lamad-spa"] {
+            writes.push(("POST", "/db/content".into(), row(id).to_string()));
+            for batch in [
+                vec![row(id)],
+                vec![row(id), row("a"), row("b")],
+                vec![row("a"), row("b"), row(id)],
+            ] {
+                let batch = serde_json::Value::from(batch).to_string();
+                writes.push(("POST", "/db/content/bulk".into(), batch));
+            }
+        }
+        for field in [
+            r#"{"blobCid":"b"}"#,
+            r#"{"serverBlobCid":"b"}"#,
+            r#"{"metadata":{"releaseChannel":"c"}}"#,
+            r#"{"metadata":{"serverBlobCid":"b"}}"#,
+        ] {
+            writes.push(("PATCH", "/db/content/story-1".into(), field.into()));
+        }
+        for (method, path, body) in &writes {
+            for addr in doorways {
+                for (key, expected) in [
+                    (None, 401),
+                    (Some("not-the-seed-key"), 401),
+                    (Some("test-member-key"), 403),
+                ] {
+                    seen.lock().unwrap().clear();
+                    let status = send_body(addr, method, path, key, body.clone()).await;
+                    assert_eq!(status, expected, "{method} {path} {body} {key:?}");
+                    assert!(seen.lock().unwrap().is_empty(), "{method} {path} {body}");
+                }
+                let status = send_body(addr, method, path, Some("test-seed-key"), body.clone());
+                assert_eq!(status.await, 200, "{method} {path} {body}");
+                assert_eq!(seen.lock().unwrap().len(), 1, "{method} {path} {body}");
+            }
+        }
+    }
+
+    /// The bodies the app sends.
+    #[tokio::test]
+    async fn everyday_writes_reach_storage_byte_for_byte() {
+        let (doorways, seen) = two_fleet_doorways().await;
+        let journal = concat!(
+            r#"{ "id":"j-1", "title":"Café \u00e9", "schemaVersion":1,"blobCid":null,"#,
+            r#""contentSizeBytes":null,"metadata":{"sourceJournalId":"j-0"},"createdBy":null,"tags":[]}"#
+        );
+        let issue = concat!(
+            r#"{"id":"issue-1","title":"Issue: x","contentType":"issue-report","blobCid":null,"#,
+            r#""metadata":{"category":"bug","linkedWorkStoryId":null},"reach":null}"#
+        );
+        let story = concat!(
+            r#"{"id":"story-1","title":"s","contentType":"work-story","reach":"private","#,
+            r#""metadata":{"projectId":"p","status":"backlog"},"tags":[],"notAField":1}"#
+        );
+        let batch = format!("[{story},\n{issue}]");
+        for (method, path, body) in [
+            ("POST", "/db/content", journal),
+            ("POST", "/db/content", issue),
+            ("POST", "/db/content", story),
+            ("POST", "/db/content/bulk", batch.as_str()),
+            (
+                "PATCH",
+                "/db/content/story-1",
+                r#"{"metadata":{"status":"done"}}"#,
+            ),
+            (
+                "PATCH",
+                "/db/content/j-0",
+                r#"{"metadata":{"journalFolder":"a/b"}}"#,
+            ),
+            (
+                "PATCH",
+                "/db/content/j-0",
+                r#"{"contentBody":"runtime:","title":"t"}"#,
+            ),
+            ("DELETE", "/db/content/story-1", ""),
+            ("POST", "/db/content/story-1/schedule", r#"{"any":"thing"}"#),
+        ] {
+            for addr in doorways {
+                for key in ["test-member-key", "test-seed-key"] {
+                    seen.lock().unwrap().clear();
+                    let status = send_body(addr, method, path, Some(key), body.to_string()).await;
+                    assert_eq!(status, 200, "{method} {path} {key}");
+                    let expected = (
+                        Method::from_bytes(method.as_bytes()).unwrap(),
+                        path.to_string(),
+                        Bytes::copy_from_slice(body.as_bytes()),
+                    );
+                    assert_eq!(*seen.lock().unwrap(), [expected], "{method} {path} {key}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_content_body_that_cannot_be_read_goes_no_further() {
+        use crate::auth::release_rows::MAX_CONTENT_WRITE_BYTES;
+        let (doorways, seen) = two_fleet_doorways().await;
+        let too_long = format!(r#"{{"title":"{}"}}"#, "x".repeat(MAX_CONTENT_WRITE_BYTES));
+        for addr in doorways {
+            let key = Some("test-member-key");
+            for (method, path) in [
+                ("POST", "/db/content"),
+                ("POST", "/db/content/bulk"),
+                ("PATCH", "/db/content/story-1"),
+            ] {
+                let status = send_body(addr, method, path, key, "{not json").await;
+                assert_eq!(status, 400, "{method} {path}");
+            }
+            // Sent in chunks, so no declared length gives the size away.
+            let chunks = too_long.as_bytes().chunks(64 * 1024);
+            let chunks: Vec<_> = chunks
+                .map(|c| Ok::<_, std::io::Error>(Bytes::copy_from_slice(c)))
+                .collect();
+            let body = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
+            let status = send_body(addr, "PATCH", "/db/content/story-1", key, body).await;
+            assert_eq!(status, 413);
+        }
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    /// The writes one release makes, in the order the pipeline makes them.
+    #[tokio::test]
+    async fn a_release_publishes_through_either_doorway() {
+        let (doorways, seen) = two_fleet_doorways().await;
+        let encoded = "/db/content/runtime%3Aapp-bundle%3Aalpha%3Adev";
+        let plain = "/db/content/runtime:app-bundle:alpha:dev";
+        let slug = "/db/content/lamad-spa";
+        let create = format!(r#"[{{"id":"{CHANNEL}","title":"c","reach":"commons"}}]"#);
+        let steps: Vec<(&str, String, &str)> = vec![
+            ("GET", encoded.into(), ""),
+            ("POST", "/db/content/bulk".into(), create.as_str()),
+            ("PATCH", encoded.into(), r#"{"reach":"commons"}"#),
+            (
+                "PATCH",
+                slug.into(),
+                r#"{"reach":"commons","metadata":{"releaseChannel":"runtime:app-bundle:alpha:dev"}}"#,
+            ),
+            (
+                "POST",
+                format!("{slug}/canonical-head"),
+                r#"{"headActionHash":"uhCkk"}"#,
+            ),
+            (
+                "PATCH",
+                encoded.into(),
+                r#"{"reach":"commons","metadata":{"kind":"release-manifest","manifest":{}}}"#,
+            ),
+            (
+                "POST",
+                format!("{plain}/canonical-head"),
+                r#"{"headActionHash":"uhCkk"}"#,
+            ),
+        ];
+        for addr in doorways {
+            seen.lock().unwrap().clear();
+            for (method, path, body) in &steps {
+                let key = Some("test-seed-key");
+                let status = send_body(addr, method, path, key, body.to_string()).await;
+                assert_eq!(status, 200, "{method} {path}");
+            }
+            let recorded = seen.lock().unwrap();
+            let forwarded: Vec<(&str, &str, &[u8])> = recorded
+                .iter()
+                .map(|(m, p, b)| (m.as_str(), p.as_str(), b.as_ref()))
+                .collect();
+            let sent: Vec<(&str, &str, &[u8])> = steps
+                .iter()
+                .map(|(m, p, b)| (*m, p.as_str(), b.as_bytes()))
+                .collect();
+            assert_eq!(forwarded, sent);
+        }
     }
 
     /// The status line and head of one raw request. Raw, because an HTTP client
