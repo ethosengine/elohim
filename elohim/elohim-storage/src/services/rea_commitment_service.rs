@@ -472,10 +472,17 @@ impl ReaCommitmentService {
     pub async fn create(
         pool: &DbPool,
         ctx: &AppContext,
-        input: CreateReaCommitmentInput,
+        mut input: CreateReaCommitmentInput,
         events: Option<&EventBus>,
         hc_lamad: Option<&Arc<HcClient>>,
     ) -> Result<ReaCommitmentView, StorageError> {
+        // The id is fixed before any write, so an error can name it: the zome
+        // answers a repeated create of one id with the entry it already has.
+        let id_chosen_here = input.id.is_none();
+        let id = input
+            .id
+            .get_or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone();
         if input.action == PROJECT_EPR_ACTION {
             // Spec §2.4 + §4: validate BEFORE the commitment row is built.
             // (Previously this validator existed but was never invoked — the
@@ -546,44 +553,26 @@ impl ReaCommitmentService {
             // to `superseded` so only the current grant serves
             // (find_active_projections excludes superseded). We PRE-VALIDATE the
             // predecessor here so a double-supersede (409) or cross-scope/provider
-            // mismatch fails fast — before any conductor round-trip — and we
-            // RE-CHECK + mark transactionally after the successor projects (so a
-            // concurrent supersede cannot slip a second successor through).
-            if input.supersedes.is_some() {
-                {
-                    let mut conn = get_conn(pool)?;
-                    rea_commitments::validate_supersession(&mut conn, ctx, &input)?;
-                }
-                let view = if hc_lamad.is_some() {
-                    Self::create_via_conductor(pool, ctx, input.clone(), events, hc_lamad).await?
-                } else {
+            // mismatch fails fast, before any conductor round-trip. The mark
+            // after the successor projects does not repeat that check: of two
+            // concurrent re-grants that both passed it, both successors stay.
+            if let Some(predecessor_id) = input.supersedes.clone() {
+                if hc_lamad.is_none() {
                     // No conductor (local-dev / degraded): the diesel-direct
                     // supersession path is the single atomic truth function.
                     let mut conn = get_conn(pool)?;
                     return Self::create_via_supersession_diesel(&mut conn, ctx, input, events);
-                };
-                // Successor projected via conductor — now mark the predecessor.
-                let predecessor_id = input
-                    .supersedes
-                    .as_deref()
-                    .expect("supersedes.is_some() checked above");
-                let marked = get_conn(pool).and_then(|mut conn| {
-                    rea_commitments::mark_superseded(&mut conn, ctx, predecessor_id)
-                });
-                if let Err(e) = marked {
-                    tracing::error!(
-                        predecessor = %predecessor_id,
-                        successor = %view.id,
-                        error = %e,
-                        "successor notarized but its predecessor is not marked superseded; \
-                         retry with the successor's id"
-                    );
-                    return Err(e);
                 }
-                return Ok(view);
+                return Self::regrant(pool, ctx, input, &predecessor_id, |input| {
+                    Self::create_via_conductor(pool, ctx, input, events, hc_lamad)
+                })
+                .await
+                .map_err(|e| e.for_caller(&id, id_chosen_here));
             }
 
-            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad).await;
+            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad)
+                .await
+                .map_err(|e| e.for_caller(&id, id_chosen_here));
         }
         // Soft gate: conductor round-trip when connected, diesel fallback when not.
         // custody-blob is in the elohim DNA's REA_ACTIONS vocabulary so the zome
@@ -591,12 +580,49 @@ impl ReaCommitmentService {
         // still succeed. Mishpat-discriminated actions (delegates-compute) are
         // explicitly NOT here — they need a mishpat-role client (stage-2 work).
         if CONDUCTOR_SOFT_ACTIONS.contains(&input.action.as_str()) && hc_lamad.is_some() {
-            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad).await;
+            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad)
+                .await
+                .map_err(|e| e.for_caller(&id, id_chosen_here));
         }
         // Legacy diesel-direct path — preserved for non-project-epr actions
         // pending follow-up migration. See module docs.
         let mut conn = get_conn(pool)?;
         Self::create_via_diesel(&mut conn, ctx, input, events)
+    }
+
+    /// Re-grant through the conductor: check the predecessor, `notarize` the
+    /// successor, then mark the predecessor superseded. A repeat with the same
+    /// successor id completes a re-grant that stopped after `notarize`.
+    async fn regrant<F, Fut>(
+        pool: &DbPool,
+        ctx: &AppContext,
+        input: CreateReaCommitmentInput,
+        predecessor_id: &str,
+        notarize: F,
+    ) -> Result<ReaCommitmentView, CreateFailure>
+    where
+        F: FnOnce(CreateReaCommitmentInput) -> Fut,
+        Fut: std::future::Future<Output = Result<ReaCommitmentView, CreateFailure>>,
+    {
+        {
+            let mut conn = get_conn(pool)?;
+            rea_commitments::validate_supersession(&mut conn, ctx, &input)?;
+        }
+        let view = notarize(input).await?;
+        crate::api::with_conn_again(pool, |conn| {
+            rea_commitments::mark_superseded(conn, ctx, predecessor_id)
+        })
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                predecessor = %predecessor_id,
+                successor = %view.id,
+                error = %e,
+                "the predecessor of a notarized successor is not marked superseded"
+            );
+            CreateFailure::Unfinished(e)
+        })?;
+        Ok(view)
     }
 
     /// Diesel-direct supersession create (no conductor): the predecessor mark and
@@ -643,20 +669,17 @@ impl ReaCommitmentService {
         input: CreateReaCommitmentInput,
         events: Option<&EventBus>,
         hc_lamad: Option<&Arc<HcClient>>,
-    ) -> Result<ReaCommitmentView, StorageError> {
+    ) -> Result<ReaCommitmentView, CreateFailure> {
         let hc = hc_lamad.ok_or_else(|| {
             StorageError::Conductor(
                 "lamad bridge unavailable — required for anchored commitment actions".into(),
             )
         })?;
 
-        // Ensure id is concrete — DNA wire shape requires it. Mirrors the
-        // storage-side fallback (db::rea_commitments::create_commitment also
-        // generates UUID on None).
-        let id = input
-            .id
-            .clone()
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        // `create` fixed the id; the DNA wire shape requires one.
+        let id = input.id.clone().ok_or_else(|| {
+            StorageError::Internal("a commitment reached the conductor without an id".into())
+        })?;
 
         let shefa_input = to_shefa_input(&id, &input);
 
@@ -671,7 +694,9 @@ impl ReaCommitmentService {
         // write read as a machine's.
         // Notarize nothing when there is no connection to project it with.
         drop(get_conn(pool)?);
-        let output_bytes = conductor_writes::call_create_rea_commitment(hc, &shefa_input).await?;
+        let output_bytes = conductor_writes::call_create_rea_commitment(hc, &shefa_input)
+            .await
+            .map_err(CreateFailure::of_call)?;
 
         // The acknowledged action is a hint for the same authenticated
         // prepare/CAS path used by signals and reconciliation.
@@ -681,8 +706,11 @@ impl ReaCommitmentService {
                     "conductor returned success for create_rea_commitment but \
                      output could not be decoded as ReaCommitmentOutput: {e}"
                 ))
-            })?;
-        let commitment = Self::project_conductor_observation(pool, ctx, hc, &output).await?;
+            })
+            .map_err(CreateFailure::Unfinished)?;
+        let commitment = Self::project_conductor_observation(pool, ctx, hc, &output)
+            .await
+            .map_err(CreateFailure::Unfinished)?;
 
         if let Some(bus) = events {
             bus.emit(StorageEvent::ProjectionRegistered {
@@ -962,6 +990,60 @@ impl ReaCommitmentService {
             }
         }
         Ok(commitment_view(commitment))
+    }
+}
+
+/// Where a create through the conductor failed.
+#[derive(Debug)]
+enum CreateFailure {
+    /// Before the conductor took the commitment: nothing was notarized.
+    Refused(StorageError),
+    /// The commitment is, or may be, notarized; this peer did not finish its
+    /// own record of it.
+    Unfinished(StorageError),
+}
+
+impl From<StorageError> for CreateFailure {
+    fn from(error: StorageError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl CreateFailure {
+    /// A call that timed out may still have been committed. One shed by
+    /// admission was never sent.
+    fn of_call(error: StorageError) -> Self {
+        let unknown = matches!(error, StorageError::Timeout(_))
+            && !crate::conductor_admission::is_admission_shed(&error);
+        if unknown {
+            Self::Unfinished(error)
+        } else {
+            Self::Refused(error)
+        }
+    }
+
+    /// The error the caller gets. An id this peer chose is known to nobody
+    /// else, and a repeat without it would notarize a second commitment, so the
+    /// error names it. A caller that chose the id keeps the original error.
+    fn for_caller(self, id: &str, id_chosen_here: bool) -> StorageError {
+        match self {
+            Self::Refused(error) => error,
+            Self::Unfinished(error) => {
+                tracing::error!(
+                    commitment = %id,
+                    error = %error,
+                    "commitment notarized but not fully recorded here; a repeat with its id completes it"
+                );
+                if id_chosen_here {
+                    StorageError::Internal(format!(
+                        "commitment {id} may already be notarized, but this peer did not \
+                         finish recording it; repeat the request with id {id}"
+                    ))
+                } else {
+                    error
+                }
+            }
+        }
     }
 }
 
@@ -1534,6 +1616,98 @@ mod tests {
             matches!(err, StorageError::AlreadyExists(_)),
             "expected AlreadyExists (409), got {err:?}"
         );
+    }
+
+    /// Stands in for the conductor: one entry per id, as the zome keeps it, and
+    /// its projected row.
+    fn notarize_once(
+        pool: &DbPool,
+        ctx: &AppContext,
+        input: CreateReaCommitmentInput,
+    ) -> ReaCommitmentView {
+        let mut conn = pool.get().unwrap();
+        let id = input.id.clone().expect("the id is fixed before the call");
+        let row = match rea_commitments::get_commitment(&mut conn, ctx, &id).unwrap() {
+            Some(row) => row,
+            None => rea_commitments::create_commitment(&mut conn, ctx, input).unwrap(),
+        };
+        commitment_view(row)
+    }
+
+    /// A re-grant that lost its connection after the successor was notarized is
+    /// completed by a repeat with the id its error names.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_repeat_with_the_named_id_completes_a_regrant() {
+        use diesel::r2d2::{ConnectionManager, Pool};
+        let pool: DbPool = Pool::builder()
+            .max_size(1)
+            .connection_timeout(std::time::Duration::from_secs(2))
+            .build(ConnectionManager::new(":memory:"))
+            .unwrap();
+        crate::db::run_migrations(&pool).unwrap();
+        let ctx = crate::db::context::AppContext::default_lamad();
+        rea_commitments::create_commitment(
+            &mut pool.get().unwrap(),
+            &ctx,
+            project_epr_input("again-pred", false, None),
+        )
+        .unwrap();
+        let regrant = project_epr_input("again-succ", true, Some("again-pred"));
+
+        // The only connection is taken while the successor is notarized.
+        let mut taken = None;
+        let failure =
+            ReaCommitmentService::regrant(&pool, &ctx, regrant.clone(), "again-pred", |input| {
+                let view = notarize_once(&pool, &ctx, input);
+                taken = Some(pool.get().unwrap());
+                async { Ok(view) }
+            })
+            .await
+            .expect_err("the predecessor cannot be marked");
+        drop(taken);
+        let named = failure.for_caller("again-succ", true).to_string();
+        assert!(named.contains("again-succ"), "{named}");
+
+        ReaCommitmentService::regrant(&pool, &ctx, regrant, "again-pred", |input| {
+            let view = notarize_once(&pool, &ctx, input);
+            async { Ok(view) }
+        })
+        .await
+        .expect("the repeat completes the re-grant");
+        let mut conn = pool.get().unwrap();
+        let predecessor = rea_commitments::get_commitment(&mut conn, &ctx, "again-pred")
+            .unwrap()
+            .unwrap();
+        assert_eq!(predecessor.state, rea_commitments::SUPERSEDED_STATE);
+        let active =
+            rea_commitments::find_active_projections(&mut conn, &ctx, "alpha-elohim-host").unwrap();
+        let active: Vec<_> = active.iter().map(|p| p.commitment_id.as_str()).collect();
+        assert_eq!(active, ["again-succ"]);
+    }
+
+    /// Only a failure after the conductor may have the commitment names an id,
+    /// and only an id the caller does not know.
+    #[test]
+    fn a_create_failure_names_the_id_only_when_a_repeat_needs_it() {
+        let lost = || StorageError::Connection("no database connection".into());
+        let named = CreateFailure::Unfinished(lost()).for_caller("c-1", true);
+        assert!(named.to_string().contains("id c-1"), "{named}");
+        assert!(matches!(
+            CreateFailure::Unfinished(lost()).for_caller("c-1", false),
+            StorageError::Connection(_)
+        ));
+        assert!(matches!(
+            CreateFailure::Refused(lost()).for_caller("c-1", true),
+            StorageError::Connection(_)
+        ));
+        assert!(matches!(
+            CreateFailure::of_call(StorageError::Timeout("zome call timed out".into())),
+            CreateFailure::Unfinished(_)
+        ));
+        assert!(matches!(
+            CreateFailure::of_call(StorageError::Conductor("refused".into())),
+            CreateFailure::Refused(_)
+        ));
     }
 
     /// Validates that `shefa_types::Commitment` (the entry field inside

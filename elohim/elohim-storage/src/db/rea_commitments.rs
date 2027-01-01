@@ -1105,15 +1105,13 @@ pub fn validate_supersession(
     Ok(())
 }
 
-/// Flip a predecessor commitment's `state` to [`SUPERSEDED_STATE`], inside a
-/// transaction that re-checks the not-already-superseded invariant.
+/// Flip a predecessor commitment's `state` to [`SUPERSEDED_STATE`].
 ///
 /// Used by the conductor supersession path AFTER the successor has been
 /// projected: the successor entry is already notarized, so the predecessor mark
-/// is the final, idempotent step. The re-check guards against a concurrent
-/// supersede landing between the pre-flight [`validate_supersession`] and here.
-/// Marking an already-superseded predecessor is a no-op success (the mark is
-/// idempotent — the desired end state is identical).
+/// is the final, idempotent step: marking an already-superseded predecessor is
+/// a no-op success. It therefore does not refuse a second successor whose
+/// pre-flight [`validate_supersession`] ran before the first one's mark.
 pub fn mark_superseded(
     conn: &mut SqliteConnection,
     ctx: &AppContext,

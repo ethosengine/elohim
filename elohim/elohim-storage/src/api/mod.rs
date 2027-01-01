@@ -574,6 +574,38 @@ pub fn get_conn(pool: &DbPool) -> Result<crate::db::PooledConn, StorageError> {
         .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))
 }
 
+/// How often [`with_conn_again`] tries, how long each try waits for a
+/// connection, and the pause between two tries.
+const AGAIN_TRIES: u32 = 3;
+const AGAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const AGAIN_PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Run `write` on a new connection, for the write that completes something
+/// already done elsewhere (a notarized entry, stored bytes). Tries a few times
+/// within a short bound, so `write` must be safe to repeat. When no connection
+/// could be had the error is [`StorageError::Connection`]; an error of `write`
+/// itself keeps its own kind.
+pub(crate) async fn with_conn_again<T, F>(pool: &DbPool, mut write: F) -> Result<T, StorageError>
+where
+    F: FnMut(&mut diesel::SqliteConnection) -> Result<T, StorageError>,
+{
+    let mut tried = 1;
+    loop {
+        let outcome = pool
+            .get_timeout(AGAIN_WAIT)
+            .map_err(|e| StorageError::Connection(format!("no database connection: {e}")))
+            .and_then(|mut conn| write(&mut conn));
+        match outcome {
+            Err(error) if tried < AGAIN_TRIES => {
+                tracing::debug!(%error, tried, "completing write failed; trying again");
+            }
+            last => return last,
+        }
+        tried += 1;
+        tokio::time::sleep(AGAIN_PAUSE).await;
+    }
+}
+
 // =============================================================================
 // ElohimGate evaluation helper
 // =============================================================================

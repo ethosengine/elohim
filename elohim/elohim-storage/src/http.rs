@@ -1158,6 +1158,9 @@ enum LocalBlobRead {
     Absent,
 }
 
+/// `HttpServer::slug_index_generation` before the first load.
+const SLUG_INDEX_NEVER_LOADED: u64 = u64::MAX;
+
 /// The two finalize failure legs the `/blob` route distinguishes, each with its
 /// own 503 body (preserved verbatim from the pre-refactor handler).
 #[derive(Debug)]
@@ -1533,7 +1536,9 @@ impl HttpServer {
             search_index: None,
             reach_gates_prepared: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             slug_index: Arc::new(RwLock::new(std::collections::HashMap::new())),
-            slug_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            slug_index_generation: Arc::new(std::sync::atomic::AtomicU64::new(
+                SLUG_INDEX_NEVER_LOADED,
+            )),
             request_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_REQUESTS)),
             read_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_READS)),
             embedded_conductor: false,
@@ -2106,6 +2111,13 @@ impl HttpServer {
         }
         info!(count = loaded.len(), "Slug index loaded");
         let mut index = self.slug_index.write().await;
+        // A load that started later may have finished first; keep its rows.
+        let in_place = self
+            .slug_index_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if in_place != SLUG_INDEX_NEVER_LOADED && in_place > generation {
+            return;
+        }
         *index = loaded;
         // Stored with the lock held, so the generation names the rows in place.
         self.slug_index_generation
@@ -5161,6 +5173,17 @@ impl HttpServer {
                             )
                             .await
                             {
+                                if matches!(e, StorageError::Connection(_)) {
+                                    error!(
+                                        hash = %hash_owned,
+                                        source_peer = %source_peer,
+                                        error = %e,
+                                        "T20: blob stored but its delivery is not booked"
+                                    );
+                                    return BlobHealOutcome::FinalizeFailed(
+                                        FinalizeFailure::PoolExhausted,
+                                    );
+                                }
                                 error!(
                                     hash = %hash_owned,
                                     source_peer = %source_peer,
@@ -22292,6 +22315,22 @@ mod tests {
             resp.headers().get("X-Content-Address").unwrap(),
             open_hash.as_str()
         );
+    }
+
+    /// A slug index load that finishes after a newer one leaves the newer rows.
+    #[tokio::test]
+    async fn an_older_slug_index_load_does_not_replace_a_newer_one() {
+        use std::sync::atomic::Ordering;
+        let (server, _) = spa_bundle_server_with_row("open-app", "open", "commons").await;
+        server.load_slug_index().await;
+        assert!(server.slug_index.read().await.contains_key("open"));
+
+        server.slug_index.write().await.clear();
+        let newer = SLUG_INDEX_NEVER_LOADED - 1;
+        server.slug_index_generation.store(newer, Ordering::Release);
+        server.load_slug_index().await;
+        assert!(server.slug_index.read().await.is_empty());
+        assert_eq!(server.slug_index_generation.load(Ordering::Acquire), newer);
     }
 
     /// ROUTE miss → 200 + the bundle's index.html + `X-SPA-Fallback: 1`.

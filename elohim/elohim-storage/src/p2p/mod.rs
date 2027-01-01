@@ -5977,7 +5977,7 @@ impl P2PNode {
         let mut published: usize = 0;
         let mut batch_delay = Duration::from_millis(1);
 
-        while (published as i64) < batch_limit {
+        'drain: while (published as i64) < batch_limit {
             let remaining = batch_limit - published as i64;
             let sub_limit = remaining.min(SUB_BATCH_SIZE);
 
@@ -6047,11 +6047,17 @@ impl P2PNode {
 
                 match put_result {
                     Ok(_) => {
-                        let marked = crate::api::get_conn(pool).and_then(|mut conn| {
-                            crate::db::content_diesel::mark_published(
+                        let marked = match pool.get() {
+                            Ok(mut conn) => crate::db::content_diesel::mark_published(
                                 &mut conn, &app_ctx, content_id,
-                            )
-                        });
+                            ),
+                            Err(e) => {
+                                // Each further row would publish and then wait
+                                // for the pool; the next tick repeats this one.
+                                warn!(id = %content_id, error = %e, "drain_publish_queue: DB connection failed, stopping");
+                                break 'drain;
+                            }
+                        };
                         match marked {
                             Ok(true) => {
                                 published += 1;

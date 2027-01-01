@@ -1,1 +1,4 @@
+# A pooled connection must go back to the pool before an await. The lint does not
+# see a wait inside `block_on`, nor a synchronous call that takes a second
+# connection while the first is held, so a clean run is not proof that there is none.
 await-holding-invalid-types = [{ path = "r2d2::PooledConnection", reason = "return the connection to the pool before waiting" }]

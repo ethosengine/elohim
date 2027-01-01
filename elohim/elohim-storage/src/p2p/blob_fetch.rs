@@ -358,8 +358,11 @@ async fn race_batches(
 /// Sequence inside this function:
 /// 1. Record the arrival, as every path that stores a blob does.
 /// 2. `blob_store.store(bytes).await` — write bytes to local filesystem.
-/// 3. Take a connection from `pool` again, then
-///    `conn.transaction(|txn| { record_fetch_success(txn, ...); insert serve-blob event })`.
+/// 3. Take a connection from `pool` again (a few tries, `api::with_conn_again`),
+///    then `conn.transaction(|txn| { record_fetch_success(txn, ...); insert serve-blob event })`.
+///
+/// The error is `StorageError::Connection` when step 3 got no connection: the
+/// bytes are stored and only the booking is missing.
 pub async fn finalize_fetch_success(
     pool: &DbPool,
     cid: &ByteCid,
@@ -370,7 +373,7 @@ pub async fn finalize_fetch_success(
 ) -> Result<(), StorageError> {
     // Under the arrival gate from the arrival record to the store, so the
     // retention pass cannot let these bytes go in between.
-    let _arriving = crate::db::blob_arrivals::arrival_gate().read().await;
+    let arriving = crate::db::blob_arrivals::arrival_gate().read().await;
 
     // Step 1: how these bytes got here: this peer fetched them. Nothing is
     // stored when it cannot be recorded.
@@ -395,6 +398,7 @@ pub async fn finalize_fetch_success(
             actual: stored.cid.to_string(),
         });
     }
+    drop(arriving);
 
     let now_iso = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let event_id = uuid::Uuid::new_v4().to_string();
@@ -413,59 +417,60 @@ pub async fn finalize_fetch_success(
     // Note: T16's custody-blob events use the opposite convention (custodian
     // is provider, content steward is receiver). Cross-event analytics joining
     // on these fields must be aware of the per-action semantics.
-    let mut pooled = crate::api::get_conn(pool)?;
-    let conn: &mut SqliteConnection = &mut pooled;
-    conn.transaction::<(), StorageError, _>(|txn| {
-        record_fetch_success(txn, source_peer, &blob_cid, &now_iso)?;
+    let book = |conn: &mut SqliteConnection| {
+        conn.transaction::<(), StorageError, _>(|txn| {
+            record_fetch_success(txn, source_peer, &blob_cid, &now_iso)?;
 
-        let new_event = NewEconomicEvent {
-            id: &event_id,
-            // "lamad" = the DEFAULT read scope of /api/v1/economic-events
-            // (X-App-Id header default) and the scope custody-blob rows (the
-            // sibling REA plane) live under. This event was born under
-            // "elohim" — a leak of the SYNC-plane DocStore namespace
-            // (PROJECTION_NAMESPACE) into REA scoping — which made every
-            // serve-blob event structurally invisible to the scoped read
-            // surface (genesis delivery.serve-blob-events read 0 across
-            // #1224-#1230 while the atomic pair worked; the dormant-scope
-            // class: written under one h_app_id, read under another).
-            h_app_id: "lamad",
-            action: "serve-blob",
-            provider: source_peer,
-            receiver: self_cid,
-            resource_conforms_to: None,
-            resource_inventoried_as: Some(&blob_cid),
-            resource_classified_as_json: None,
-            resource_quantity_value: Some(qty_value),
-            resource_quantity_unit: Some("bytes"),
-            effort_quantity_value: None,
-            effort_quantity_unit: None,
-            has_point_in_time: &now_iso,
-            has_duration: None,
-            input_of: None,
-            // The matching custody-blob commitment hash is not always known at this layer.
-            output_of: None,
-            lamad_event_type: None,
-            content_id: None,
-            contributor_presence_id: None,
-            path_id: None,
-            triggered_by: None,
-            state: "completed",
-            note: None,
-            metadata_json: None,
-            dht_anchor_hash: None,
-            at_location: None,
-            verified_at: None,
-            scope_collab_cid: None,
-            bounded_by: None,
-            substrate_signal: None,
-        };
-        diesel::insert_into(economic_events::table)
-            .values(&new_event)
-            .execute(txn)
-            .map_err(|e| StorageError::Database(format!("insert serve-blob event: {e}")))?;
-        Ok(())
-    })
+            let new_event = NewEconomicEvent {
+                id: &event_id,
+                // "lamad" = the DEFAULT read scope of /api/v1/economic-events
+                // (X-App-Id header default) and the scope custody-blob rows (the
+                // sibling REA plane) live under. This event was born under
+                // "elohim" — a leak of the SYNC-plane DocStore namespace
+                // (PROJECTION_NAMESPACE) into REA scoping — which made every
+                // serve-blob event structurally invisible to the scoped read
+                // surface (genesis delivery.serve-blob-events read 0 across
+                // #1224-#1230 while the atomic pair worked; the dormant-scope
+                // class: written under one h_app_id, read under another).
+                h_app_id: "lamad",
+                action: "serve-blob",
+                provider: source_peer,
+                receiver: self_cid,
+                resource_conforms_to: None,
+                resource_inventoried_as: Some(&blob_cid),
+                resource_classified_as_json: None,
+                resource_quantity_value: Some(qty_value),
+                resource_quantity_unit: Some("bytes"),
+                effort_quantity_value: None,
+                effort_quantity_unit: None,
+                has_point_in_time: &now_iso,
+                has_duration: None,
+                input_of: None,
+                // The matching custody-blob commitment hash is not always known at this layer.
+                output_of: None,
+                lamad_event_type: None,
+                content_id: None,
+                contributor_presence_id: None,
+                path_id: None,
+                triggered_by: None,
+                state: "completed",
+                note: None,
+                metadata_json: None,
+                dht_anchor_hash: None,
+                at_location: None,
+                verified_at: None,
+                scope_collab_cid: None,
+                bounded_by: None,
+                substrate_signal: None,
+            };
+            diesel::insert_into(economic_events::table)
+                .values(&new_event)
+                .execute(txn)
+                .map_err(|e| StorageError::Database(format!("insert serve-blob event: {e}")))?;
+            Ok(())
+        })
+    };
+    crate::api::with_conn_again(pool, book).await
 }
 
 /// Finalize a **proactive quilt-draw** (replication pull): a remote peer served
@@ -508,8 +513,27 @@ pub async fn finalize_quilt_draw(
     if let Err(e) =
         finalize_fetch_success(pool, cid, source_peer, bytes, self_cid, blob_store).await
     {
-        // The bytes are verified: keep them even when the draw was not booked.
-        let _ = blob_store.store(bytes).await;
+        // The bytes are verified: keep them even when the draw was not booked,
+        // with their arrival recorded if a connection can be had.
+        let _arriving = crate::db::blob_arrivals::arrival_gate().read().await;
+        let recorded = pool
+            .get_timeout(Duration::from_secs(1))
+            .map_err(|e| StorageError::Connection(format!("no database connection: {e}")))
+            .and_then(|mut conn| {
+                crate::db::blob_arrivals::record_arrival(
+                    &mut conn,
+                    &cid.to_string(),
+                    crate::db::blob_arrivals::ArrivalVia::SelfFetch,
+                    None,
+                    None,
+                )
+            });
+        if let Err(error) = recorded {
+            tracing::warn!(%cid, %error, "quilt draw: arrival not recorded; storing the blob without it");
+        }
+        if let Err(error) = blob_store.store(bytes).await {
+            tracing::warn!(%cid, %error, "quilt draw: verified blob not stored");
+        }
         return Err(e);
     }
     Ok(true)
@@ -821,6 +845,61 @@ mod tests {
             !rows.iter().any(|r| r.peer_id == "peer_R"),
             "got rows: {rows:?}"
         );
+    }
+
+    /// The booking waits out a connection that is briefly unavailable after the
+    /// bytes were stored.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_booking_waits_out_a_briefly_busy_pool() {
+        use diesel::r2d2::{ConnectionManager, Pool};
+        let pool: DbPool = Pool::builder()
+            .max_size(1)
+            .connection_timeout(Duration::from_millis(50))
+            .build(ConnectionManager::new(":memory:"))
+            .unwrap();
+        crate::db::run_migrations(&pool).unwrap();
+        let busy = pool.get().unwrap();
+        assert!(crate::api::get_conn(&pool).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(busy);
+        });
+        let booked = crate::api::with_conn_again(&pool, |conn| {
+            crate::db::blob_arrivals::record_arrival(
+                conn,
+                &compute_bytes_cid(b"brought here").to_string(),
+                crate::db::blob_arrivals::ArrivalVia::SelfFetch,
+                None,
+                None,
+            )
+        })
+        .await;
+        release.join().unwrap();
+        assert!(booked.is_ok(), "{booked:?}");
+    }
+
+    /// A draw that finds no connection keeps its verified bytes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the test keeps the only connection busy while the draw waits"
+    )]
+    async fn a_draw_without_a_connection_keeps_its_bytes() {
+        use crate::blob_store::Exists;
+        use diesel::r2d2::{ConnectionManager, Pool};
+        let pool: DbPool = Pool::builder()
+            .max_size(1)
+            .connection_timeout(Duration::from_millis(50))
+            .build(ConnectionManager::new(":memory:"))
+            .unwrap();
+        crate::db::run_migrations(&pool).unwrap();
+        let _busy = pool.get().unwrap();
+        let blob_store = BlobStore::new_memory();
+        let bytes = b"drawn while busy".to_vec();
+        let cid = compute_bytes_cid(&bytes);
+        let drawn = finalize_quilt_draw(&pool, &cid, "peer_B", &bytes, "self", &blob_store).await;
+        assert!(drawn.is_err());
+        assert_eq!(blob_store.exists(&cid).await, Exists::Verified);
     }
 
     /// A proactive quilt-draw books exactly one `serve-blob` event (provider = the

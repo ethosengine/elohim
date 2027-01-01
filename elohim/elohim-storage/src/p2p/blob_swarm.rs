@@ -251,14 +251,19 @@ pub async fn fetch_shards_via_swarm(
     let units = manifest.custody_units();
     let mut per_shard_hosts: HashMap<ByteCid, Vec<String>> = HashMap::new();
     // The connection is returned before the local reads and the races below.
-    if let Ok(mut conn) = crate::api::get_conn(pool) {
-        for shard_cid in &units {
-            if let Ok(rows) = lookup_hosts(&mut conn, &shard_cid.to_string(), fresh_after) {
-                if !rows.is_empty() {
-                    per_shard_hosts
-                        .insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+    match crate::api::get_conn(pool) {
+        Ok(mut conn) => {
+            for shard_cid in &units {
+                if let Ok(rows) = lookup_hosts(&mut conn, &shard_cid.to_string(), fresh_after) {
+                    if !rows.is_empty() {
+                        per_shard_hosts
+                            .insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+                    }
                 }
             }
+        }
+        Err(error) => {
+            warn!(%error, "shard holders not looked up; asking the composite's holders only");
         }
     }
 
