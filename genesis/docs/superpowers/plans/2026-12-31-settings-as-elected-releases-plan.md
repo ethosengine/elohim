@@ -9,8 +9,8 @@ author: "Claude (claude-opus-5-6), at the steward's direction of 2026-12-31"
 serves: [settings-change-by-election]
 tags: [settings, config-epr, release-channel, doorway, brit, latitude]
 cites:
-  - "settings-as-elected-releases-epic | Settings travel as elected releases: one way to turn something on, and back, that a community can account for | sha256:c483358f12bb4128 | path: genesis/docs/superpowers/specs/2026-12-31-settings-as-elected-releases-epic-design.md"
-  - "setting-declaration-and-latitude-design | What a setting declares, how a value is chosen, and who may differ | sha256:7d18298b55c52bfd | path: genesis/docs/superpowers/specs/2026-12-31-setting-declaration-and-latitude-design.md"
+  - "settings-as-elected-releases-epic | Settings travel as elected releases: one way to turn something on, and back, that a community can account for | sha256:9e2fee0bbcc97259 | path: genesis/docs/superpowers/specs/2026-12-31-settings-as-elected-releases-epic-design.md"
+  - "setting-declaration-and-latitude-design | What a setting declares, how a value is chosen, and who may differ | sha256:1afb4d8a8f96b27c | path: genesis/docs/superpowers/specs/2026-12-31-setting-declaration-and-latitude-design.md"
   - "runtime-artifacts-elected-content | Runtime Artifacts as Elected Content | sha256:d0cc4156d432ab67 | path: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md"
   - genesis/data/timeline/backlog/upgrade-propagation-p2p-design-arc.md
   - genesis/data/timeline/backlog/manifest-config-archetype-cascade.md

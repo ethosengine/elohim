@@ -13,7 +13,7 @@ graduation-trigger: >-
   Station Step-down-costs-more is accepted with the shapes of sections 2 to 5 in use, and any
   difference between this text and the shipped schemas is corrected here.
 cites:
-  - "settings-as-elected-releases-epic | Settings travel as elected releases: one way to turn something on, and back, that a community can account for | sha256:c483358f12bb4128 | path: genesis/docs/superpowers/specs/2026-12-31-settings-as-elected-releases-epic-design.md"
+  - "settings-as-elected-releases-epic | Settings travel as elected releases: one way to turn something on, and back, that a community can account for | sha256:9e2fee0bbcc97259 | path: genesis/docs/superpowers/specs/2026-12-31-settings-as-elected-releases-epic-design.md"
   - "runtime-artifacts-elected-content | Runtime Artifacts as Elected Content | sha256:d0cc4156d432ab67 | path: genesis/docs/superpowers/specs/2026-09-01-runtime-artifacts-elected-content-design.md"
   - genesis/data/timeline/backlog/manifest-config-archetype-cascade.md
 ---
@@ -26,6 +26,26 @@ cites:
 
 Design for the epic `settings-as-elected-releases-epic`. It describes what we intend. Sections marked
 **today** describe source at `58831b1a89`, read and not run.
+
+**Words used here.** The epic explains these at length. In short:
+
+| Word | Meaning |
+|---|---|
+| component | A program that reads settings, such as a peer's storage program or a doorway |
+| release | A signed, unchanging package with an address made from its content. Here it carries a set of values |
+| channel | A named feed of releases that a device may choose to follow |
+| head | The release a channel stands on now. Devices that follow the channel take it up |
+| staged release | A candidate: published on the channel, and not its head |
+| canary | A device that has agreed to try staged releases early |
+| trial | The time a canary runs a staged release before it reports |
+| witness | A canary's signed record that the release worked there |
+| bar | What a release must have before it may become the head: how many witnesses, after how long a trial |
+| election | Making a release the head. Every device applies the same rule to the same signed records. It is not a vote |
+| earned tier | The standing a release gains by being elected. An author whom the earned tier would accept is one who may elect on that channel: its creator, their delegate or the steward who founded the network |
+| `config-epr` | The name, in the code, of the kind of release that carries settings |
+| CID | A content identifier: an address computed from the bytes it names, so the same bytes have the same address everywhere |
+| `brit` | The project's version-control tool |
+| device archetype | A kind of device, such as a laptop or a home server, with defaults that suit it |
 
 ## 1. What exists today
 
@@ -57,7 +77,7 @@ A declaration ships with the code that reads the setting, so code and declaratio
 | `affects` | `device`, `members` or `public` |
 | `stewards` | The roles that answer for it. More than one is normal |
 | `bar` | How many witnesses, and how long a trial, before election |
-| `retire-when` | The condition that ends it. Required for the two temporary kinds |
+| `retire-when` | The condition that ends it. Required for the two temporary kinds, `release` and `experiment` |
 
 Rules:
 
@@ -84,12 +104,14 @@ Rules:
 { schema, values: { <component>: { <setting id>: value } }, handles: { <setting id>: <slot name> } }
 ```
 
-- Encoded as canonical dag-cbor. Its identity is that record's CID (`bafyrei…`). A release carries
+- Encoded as canonical dag-cbor, a format that gives the same values the same bytes whoever writes them.
+  Its identity is that record's CID (`bafyrei…`). A release carries
   the same bytes as an artifact, under a byte CID (`bafkr4i…`).
 - It names no community, no declaration and no date. Two communities that choose the same values get
   the same address, and an old set stays valid when the declaration moves on.
-- A secret never appears: not its value, not a file path and not a hash of it. `handles` names a slot
-  that each device fills for itself, and each slot belongs to one setting.
+- A secret never appears: not its value, not a file path and not a hash of it. `handles` names a slot,
+  an empty labelled place for a secret. Each device fills its own slots, and each slot belongs to one
+  setting.
 - Every program knows the ids that each kind of program declares, from the shared schemas. An id that
   none declares is refused everywhere. A program checks the values in its own section only, and
   reports and passes over a section belonging to another, so one release can serve a peer and its
@@ -102,7 +124,7 @@ release design's rules and adds these:
 
 - It never changes what a device follows. To follow a channel is to agree to run what it carries, so
   that is the device's own act. A release that names the follow list is refused.
-- A `config-epr` release is accepted only on a channel of class `config`, and such a channel accepts
+- A `config-epr` release is accepted only on a channel whose `<class>` is `config`, and such a channel accepts
   nothing else. Other classes keep their present rules; several live channels are not named after the
   kind they carry.
 - It is applied whole or refused whole. An unknown key, a value that does not parse and a failed
@@ -195,10 +217,15 @@ works. Except where a point says otherwise, it is about protections with `risk: 
 - An *urgent raise* skips the wait for a witness. It is a release on the same channel, by the people
   who may elect there. It carries the value set already in force, at the same address, and beside it one
   dated line: this protection, this level, until this date. It names the lasting release it stands over.
-  A device accepts it only if that is the last release, passing over urgent raises, that the channel
-  stood on before this raise was first elected, that release met its bar, the set is the same, and the line is above that layer's lasting level. So it cannot change
-  anything else, and a device that first sees it during the raise still has the lasting values. Once
-  the date has passed, the line is ignored and the release counts as the lasting one it stands over.
+- A device accepts an urgent raise only if all four of these hold:
+  1. The release it names is the last one the channel stood on before this raise was first elected,
+     passing over other urgent raises.
+  2. That release met its bar.
+  3. The value set is the same as that release's.
+  4. The level in the dated line is stricter than that layer's lasting level.
+- So an urgent raise cannot change anything else, and a device that first sees it during the raise still
+  has the lasting values. Once the date has passed, the line is ignored and the release counts as the
+  lasting one it stands over.
 - The dated line is a field of release manifest 2.1 (section 4), since the value set holds no dates.
 - A return to an urgent raise is checked as the raise was. It keeps its first end date and is not an
   extension.
@@ -315,6 +342,11 @@ the release work and not to this design.
 One output for each entity. No entry type is added and no integrity zome changes, so all are
 DNA-hash-NEUTRAL. None has an HTTP route of its own beyond node-local reports.
 
+The headings and the letters A, B and C are those of the project's `p2p-design-gate` skill, which
+explains them. The **SDO/RWA test** asks what someone who wants to dominate could see, join or compel
+if they held this record, and what would let many others carry it out for them. The letters stand for
+social dominance orientation and right-wing authoritarianism, two terms from psychology.
+
 ### Entity: Setting declaration
 - **Classification**: Notarized (A), as part of the component's release and not an entity of its own.
 - **Head-plane cost**: 0 new heads. About 150 declarations inside a handful of component releases.
@@ -395,6 +427,12 @@ DNA-hash-NEUTRAL. None has an HTTP route of its own beyond node-local reports.
 
 ## 11. Concern canon
 
+The canon is the project's list of questions that every design like this one must answer. In the last
+column, a name such as Layers-resolved is the station whose proof will settle the answer. The stations
+file, `elohim/elohim-storage/.epr-meta/settings-change-by-election.stations.md`, says what each must
+prove. `Existing` means that releases already work this way, `partial` that some of the answer is open,
+and `unbound` that nothing holds it yet.
+
 | Concern | Answer | State |
 |---|---|---|
 | C0 plane | declaration with code, election on the network, choice on the device | answered by design |
@@ -433,5 +471,5 @@ doorway is never needed for any of this.
 - **An emergency road for lowering a protection.** The same road would serve an attacker. A correction
   is meant to reach the person who is harmed while everyone else stays covered. For the network's own
   level that is not possible yet, and we accept that cost.
-- **Letting a community openly go below the network's level in an emergency.** We apply to settings the
-  manifesto's rule against a group exempting itself from a limit that protects others.
+- **Letting a community openly go below the network's level in an emergency.** The manifesto says: "What
+  no majority gets is an exemption from a limit that protects everyone else." We apply that to settings.

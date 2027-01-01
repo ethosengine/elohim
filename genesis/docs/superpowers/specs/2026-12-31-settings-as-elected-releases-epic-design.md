@@ -48,7 +48,9 @@ earlier release is the way back. This epic puts settings on that road.
 
 **A word about "elected".** Every device applies the same rule to the same signed records and so
 settles on the same head. That is an election by rule. It is not a vote. Today the person who created
-the channel moves its head, or someone they delegated, or the steward who founded the network. When
+the channel moves its head, or someone they delegated, or the steward who founded the network. (A
+steward is a person who answers for something. The steward of a device is the person it belongs to, and
+this document mostly calls them its owner.) When
 this document says a household or community chooses, it means the people who hold that community's
 channel. Choosing a head by a community's own decision is later work.
 
@@ -116,8 +118,9 @@ is called a voice here.
 - *What a device follows:* the network's channels, for code and for settings, and a settings channel for
   one community. Leaving a community's settings channel changes nothing about code.
 - *Reasons:* a release carries its author's reason, and a local choice carries its owner's. Going back
-  records who did it and when. It has no place for a reason yet. The station Withdrawn-stays-withdrawn, listed under
-  Lanes, adds one for every return, as well as for withdrawing.
+  records who did it and when. It has no place for a reason yet. The station
+  Withdrawn-stays-withdrawn, listed under Lanes, will add one for every return, as well as for
+  withdrawing.
 
 The author declares whether a setting is a protection. A declaration that leaves the question out is
 refused, and one that says "not a protection" needs a second person's review. Neither check is built
@@ -215,6 +218,11 @@ the order. The names in the last column are an index into those two files.
 | Households and communities differ safely, protections hold, and a harmful value stays gone | wants 3 and 4 | Two-households, Step-down-costs-more, Withdrawn-stays-withdrawn, One-bundle-two-communities |
 | Deploy files no longer hold values a release can carry | want 1 | Yaml-retired |
 
+Two of these names need a word. *Roles-optional* lets a peer take up a settings release even when the
+code it runs on the shared network has changed since the release was made. It also lets the peer apply a
+release it already knew of while its connection to that network is down. *One-bundle-two-communities*
+shows one version of an app serving two communities, each with its own settings.
+
 One more station, Third-slot, is bookkeeping. The project lets only two habits be marked active at a
 time, so attention is not spread thin. The steward ruled that this one may be the third.
 
@@ -272,7 +280,9 @@ web tiles: small apps whose host decides what each may do. The survey says nothi
    gap, and Step-down-costs-more must not be accepted as though it were closed.
 4. **What helps someone whom the network's own level harms?** A correction names a person, and we have no
    private way to carry one to every device. Lowering the level for everyone is slow. So today nothing
-   helps them quickly. This is the cost of rule 3, and the reason to solve it.
+   helps them quickly. This is the cost of rule 3, and the reason to solve it. No station of this epic
+   solves it: Step-down-costs-more covers a community's own level, and its report must say that the
+   network's is still open.
 5. **Who acts for the network today?** The person who created the settings channel, or their delegate.
    Rules 1 to 3 therefore rest on very few people until a community can choose a head by its own
    decision.

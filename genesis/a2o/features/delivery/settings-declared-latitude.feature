@@ -35,7 +35,7 @@ Feature: People can set their own machines differently, within limits everyone c
   The author also decides, for each setting, which of these voices may choose
   and how far they may go. That is the setting's declaration, and it comes
   with the program, so anyone can read it. For the number of past versions, a
-  household or an owner may choose anywhere from two to fifty.
+  community or an owner may choose anywhere from two to fifty.
 
   The network and a community each publish their choices as a set: a signed,
   dated list of values with the reasons for them. Making an earlier set
@@ -45,8 +45,9 @@ Feature: People can set their own machines differently, within limits everyone c
   An ordinary set from a community or the network needs one witness before
   peers take it up: a signed record from a machine that did not write the set,
   saying it ran the set on a trial copy, away from anyone's real data, and saw
-  it work. The scenarios below mention witnesses only where they matter. A
-  person's choice for their own machine needs none.
+  it work. The story in settings-elected-release.feature follows an ordinary
+  set through its witness, and the scenarios below mention witnesses only where
+  they matter. A person's choice for their own machine needs none.
 
   Some settings protect people, and their declaration calls them protections.
   One decides what a peer does with a message whose signature it cannot
@@ -108,16 +109,16 @@ Feature: People can set their own machines differently, within limits everyone c
   The owner of a peer can read every setting with its value, who chose it and
   why. Someone outside the household can learn only which of the network's
   sets a peer runs, and whether anything on that peer differs from it: yes or
-  no, and nothing about what, or whose choice it was. That has a limit: if a
-  household keeps to the network's values, a yes from one of its peers does
-  suggest that its owner, or another community they belong to, chose
-  something.
+  no, and nothing about what, or whose choice it was. This design accepts one
+  limit to that: if a household keeps to the network's values, a yes from one
+  of its peers does suggest that its owner, or another community they belong
+  to, chose something.
 
   Background:
     Given matthew, jessica and james each run a peer in one household
     And the network's own value is ten past versions
     And matthew, acting for the household, has chosen twelve
-    And the setting's declaration lets a household or an owner choose from two to fifty
+    And the setting's declaration lets a community or an owner choose from two to fifty
 
   # Station Two-households.
   Scenario: james keeps fewer versions because his disk is small
@@ -142,10 +143,22 @@ Feature: People can set their own machines differently, within limits everyone c
     Then his peer refuses, and says the number may be from two to fifty
     And his peer still keeps twelve
 
+  # Station Layers-resolved.
+  Scenario: Only one community decides for a whole machine, and the machine's owner picks it
+    Given a food co-op that matthew and jessica belong to
+    And jessica has picked the household as the community that decides for her whole machine
+    When matthew, acting for the co-op, chooses twenty past versions
+    Then jessica's peer still keeps twelve
+    When jessica tries to pick the co-op as well as the household
+    Then her peer refuses, and says that only one community can decide for a whole machine
+    When jessica picks the co-op in place of the household
+    Then jessica's peer keeps twenty, and matthew's and james's peers keep twelve
+
   # The protections below are other settings. The number of past versions plays no part in them.
   # Station Step-down-costs-more.
   Scenario: jessica makes her own machine stricter with no other machine reachable
-    Given the network's level for messages a peer cannot confirm is "report"
+    Given a protection, which is a different setting from the number of past versions, decides what a peer does with a message whose signature it cannot confirm
+    And the network's level for messages a peer cannot confirm is "report"
     And jessica's machine can reach no other machine
     When jessica raises her own peer to "enforce", with a reason and a day to look at it again
     Then her peer says it is at "enforce"
@@ -166,6 +179,19 @@ Feature: People can set their own machines differently, within limits everyone c
     When matthew, acting for the household, tries to set the household's level to "off"
     Then the peers refuse, and say that a household cannot go below the network's level
     And all three peers are still at "report"
+
+  # Station Step-down-costs-more.
+  Scenario: Until the network chooses, the author's default is the level no one may go below
+    Given another protection makes a newly added device wait before it can read what the household shares
+    And its declaration says that other people are at risk, that a longer wait is stricter, and that the default is one day
+    And neither the network nor the household has chosen a wait
+    When matthew, acting for the household, tries to set no wait at all
+    Then the peers refuse, and say that the default of one day counts as the network's level until the network chooses
+    When james tries to set no wait on his own peer
+    Then his peer refuses for the same reason
+    And all three peers still make a new device wait one day
+    When james raises his own peer to three days, with a reason and a day to look at it again
+    Then james's peer makes a new device wait three days, and matthew's and jessica's peers one day
 
   # Station Step-down-costs-more. The strictest voice here is not the nearest one.
   Scenario: A household's stricter choice covers a machine whose owner chose less
@@ -191,6 +217,20 @@ Feature: People can set their own machines differently, within limits everyone c
     Then the peers refuse, and say that a longer raise needs new evidence and the agreement of someone who had no part in it
     When the two days have passed, and james's machine can reach no other machine
     Then all three peers, james's among them, are at "report"
+
+  # Station Step-down-costs-more.
+  Scenario: An urgent raise is given one more day, for new evidence and with a second person's agreement
+    Given the network's level for messages a peer cannot confirm is "report"
+    And the setting's declaration lets urgent raises fill at most three days in any month
+    And matthew, acting for the household, has made an urgent raise to "enforce" for two days, the first this month
+    And james had no part in that raise
+    When matthew asks for one more day, showing a message sent in jessica's name that morning, and james agrees
+    Then all three peers stay at "enforce" when the two days have passed
+    And jessica and james can each read the new evidence, who agreed and the new end date
+    When matthew asks for a fourth day, with more new evidence, and james agrees
+    Then the peers refuse, and say that urgent raises have filled their three days, so only an ordinary set can keep the level
+    When the third day has passed
+    Then all three peers are at "report"
 
   # Station Step-down-costs-more.
   Scenario: A friend who was turned away is let in, and the protection stays
@@ -227,7 +267,8 @@ Feature: People can set their own machines differently, within limits everyone c
     And the author's default for that setting is "off"
     And jessica has raised her own peer to "enforce"
     When a new network set leaves the setting out, and two machines have each signed a witness for it
-    Then all three peers refuse the whole set, say that it would lower a protection without saying so, and stay at the levels they had
+    Then all three peers refuse the whole set, and say that leaving the setting out would lower a protection to the default of "off" without saying so
+    And all three peers stay at the levels they had
     When the network goes back to an earlier set that said "off", and only one witness has been signed for doing so
     Then all three peers refuse, say that lowering a protection needs two witnesses, and stay at the levels they had
     When a new network set says "off" at once, calling it an emergency, and two machines have each signed a witness for it
@@ -237,6 +278,7 @@ Feature: People can set their own machines differently, within limits everyone c
     And all three peers stay at the levels they had
     When the seven days have passed
     Then matthew's and james's peers are at "off", and jessica's peer is still at "enforce"
+    And jessica can read that the network's level is now "off", and that her own choice is stricter and so still counts
 
   # Station Withdrawn-stays-withdrawn.
   Scenario: A number found to be harmful does not come back by going back
@@ -245,11 +287,13 @@ Feature: People can set their own machines differently, within limits everyone c
     When matthew makes that earlier household set current again
     Then all three peers keep ten, the network's number
     And each peer says that forty was withdrawn, and why
+    When james sets his own peer to keep forty, with the reason "I have a bigger disk now"
+    Then james's peer keeps forty, and matthew's and jessica's peers keep ten
 
   # Station One-bundle-two-communities.
   Scenario: Two communities run the same app with different settings
     Given a food co-op that matthew and jessica belong to and james does not
-    And the household and the co-op use the same build of a rota app, for sharing out jobs
+    And the household and the co-op use the same version of a rota app, for sharing out jobs
     And the rota app's own default is to show one week
     And neither the network nor the household has chosen anything for the rota
     And matthew, acting for the co-op, has set its rota to show four weeks, with the reason "we plan by the month"
