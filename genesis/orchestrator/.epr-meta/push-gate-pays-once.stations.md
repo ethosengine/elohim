@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 10
+version: 11
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -168,3 +168,9 @@ version: 10
 - **Jenkins-miss-export** — a device exports its own open misses as one signed, expiring record that a reader outside the roster can verify
 
   Verify: a changed row, an expired record and another device's key are each refused by the verify verb; the record holds only event, project, commit, ref, closure and expiry, and no miss of another device
+
+- **Jenkins-early-warning** — a candidate on a draft pull request is checked by Jenkins as early warning: eprfs in its own pipeline when the change selects it, and the doorway device gate alone by tag, with nothing admitted to a landing
+
+  After: CD-jenkins-shadow
+
+  Verify: a pull request touching eprfs shows a real elohim-eprfs build with its publish stage skipped, a narrow doorway run ends well below the 66 to 105 minutes of PR-222 to PR-224, and a planted failure reaches the workspace before its own gate would have
