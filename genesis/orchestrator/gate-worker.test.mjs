@@ -1,9 +1,11 @@
 // The gate worker's core (gate-worker/worker.mjs) over a fixture forge, with a stand-in gate runner.
-// Here the candidate runs as this user: the separate user, the dropped capabilities and the pod are not
+// Here the candidate runs as this user. That each program is started as the other user, and what is refused
+// when that user holds too much, is asserted on the calls. The kernel's side of it, and the pod, are not
 // proven by this file. Nothing is compiled and nothing outside the fixture is fetched.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -11,15 +13,17 @@ import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
-  judge, makeRecord, outputCopier, OUTCOMES, readReport, REASONS, readRequest, recordLost, renderPage,
-  replaceable, runWorker, validRef,
+  judge, makeRecord, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
+  recordLost, renderPage, replaceable, runWorker, sweepUser, validRef, weakProgram,
 } from './gate-worker/worker.mjs';
+import { runProject } from './gate-runner.mjs';
+import { runReaderCommand } from './scripts/run-key-reader.mjs';
 
 const WORKER = fileURLToPath(new URL('./gate-worker/worker.mjs', import.meta.url));
 const READ_KEY = fileURLToPath(new URL('./gate-worker/read-key.mjs', import.meta.url));
 const KEY = 'c'.repeat(64);
 const FIELDS = ['type', 'project', 'commit', 'ref', 'closureExpected', 'closureComputed', 'outcome', 'reason', 'exit',
-  'recipeExit', 'provider', 'sponsor', 'run', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'statement'];
+  'recipeExit', 'gateChanged', 'provider', 'sponsor', 'run', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'statement'];
 const gates = { standin: { limitMinutes: 1, prepare: [] } };
 const config = { environment: { GATE_TASK: 'off' }, gates };
 
@@ -135,6 +139,250 @@ test('each way a started gate can end has its own outcome, and only the worker\'
   assert.equal(end(0, [row(0, { recordable: false })]), 'interrupted SOURCE_MOVED');
   assert.equal(end(null, [row(0)], { signal: 'SIGKILL' }), 'interrupted GATE_KILLED');
   assert.equal(end(null, [row(0)], { timedOut: true }), 'timed-out GATE_TIME_LIMIT');
+  // cargo exits 101 for a red and for a build that ran out of memory or disk. Only a red is in doubt.
+  for (const shortage of ['MEMORY_LIMIT', 'DISK_LIMIT']) {
+    assert.equal(end(1, [row(101)], { shortage }), `interrupted ${shortage}`);
+    assert.equal(end(0, [row(0)], { shortage }), 'passed');
+    assert.equal(end(null, [], { shortage, timedOut: true }), 'timed-out GATE_TIME_LIMIT');
+  }
+});
+
+test('a red style check is a failed gate, by the row the real gate runner writes', t => {
+  const root = scratch(t);
+  const said = status => {
+    const out = join(root, `row-${status}`);
+    const calls = [];
+    const exit = runProject({ name: 'standin', dir: '.', steps: [], run: { kind: 'root-just', recipe: '_gate-standin', cargo: { workspace: '.' } } }, false, false, {
+      root, env: { PATH: process.env.PATH, HOME: root, GATE_SAMPLE_RESULT: out, GATE_RECORD: 'off', GATE_READING: 'off', GATE_TASK: 'off' },
+      write: () => {}, warn: () => {}, tap: false,
+      spawn: (command, args) => {
+        calls.push(args.join(' '));
+        return { status: /rust-style\.sh/.test(args[0]) ? status : 1, stdout: '', stderr: '' };
+      },
+    });
+    assert.equal(exit, status);
+    assert.ok(!calls.some(call => call.includes('run-local-gate.sh')), 'the recipe did not run');
+    return readReport(out);
+  };
+  const end = (report, more = {}) => {
+    const { outcome, reason, recipeExit } = judge({ exit: 1, signal: null, timedOut: false, report, project: 'standin', commit: 'a'.repeat(40), closure: KEY, ...more });
+    return [outcome, reason, recipeExit ?? null];
+  };
+  const red = said(1);
+  assert.deepEqual(end(red), ['failed', 'STYLE_FAILED', null]);
+  assert.deepEqual(end(red, { shortage: 'MEMORY_LIMIT' }), ['interrupted', 'MEMORY_LIMIT', null]);
+  // 2 is a checker that could not look, and 101 one that could not be built.
+  for (const status of [2, 101]) assert.deepEqual(end(said(status)), ['interrupted', 'STYLE_UNMEASURED', null]);
+  assert.deepEqual(end(red, { exit: 0 }), ['interrupted', 'RESULT_DISAGREES', null]);
+  for (const wrong of [{ project: 'other' }, { status: 0 }, { reason: 'other' }, { commit: 'a'.repeat(40) }]) {
+    assert.deepEqual(end([{ ...red[0], ...wrong }]), ['interrupted', 'RESULT_DISAGREES', null], JSON.stringify(wrong));
+  }
+});
+
+/** A host where this process counts as root and `user` as another user. `who` overrides what that user says it holds. */
+function separated(t, who = {}, more = {}) {
+  // Root's search path here: a machine's own may hold a program that others can write, and then the run is refused.
+  const searchPath = scratch(t);
+  for (const name of ['git', 'sh', 'mkdir', 'ls', 'false']) {
+    const found = process.env.PATH.split(':').map(dir => join(dir, name)).find(path => existsSync(path));
+    symlinkSync(found, join(searchPath, name));
+  }
+  const user = { uid: process.getuid() + 1, gid: process.getgid() + 1 };
+  const seen = [];
+  const four = id => [id, id, id, id].join('\t');
+  const holds = { uids: four(user.uid), gids: four(user.gid), groups: '', powers: ['0', '0', '0', '0'], fixed: '1', writable: [], ...who };
+  const host = {
+    uid: () => 0,
+    run: (command, args, until, { uid, gid, ...options }) => {
+      const asked = args.includes('-e');
+      seen.push({ what: asked ? 'who' : 'step', command, args, uid, gid, cwd: options.cwd, env: options.env });
+      return asked ? { stdout: Buffer.from(JSON.stringify(holds)), stderr: Buffer.alloc(0) } : runReaderCommand(command, args, until, options);
+    },
+    spawn: (command, args, { uid, gid, ...options }) => {
+      seen.push({ what: 'gate', command, args, uid, gid });
+      return spawn(args[2], args.slice(3), options); // without the process limit, which would count this user's own
+    },
+    sweep: uid => {
+      seen.push({ what: 'sweep', uid });
+      return 0;
+    },
+    ...more,
+  };
+  return { user, seen, options: { user, host, searchPath } };
+}
+
+test('every program of the candidate starts as the other user, under a process limit, and that user is swept', async t => {
+  const fx = forge(t);
+  const { user, seen, options } = separated(t);
+  const { record, console } = await fx.run(fx.candidate(reports(0)), options);
+  assert.deepEqual(ends(record), ['passed', null, 0, 0], console);
+  const started = seen.filter(({ what }) => what !== 'sweep');
+  assert.ok(started.length > 8);
+  for (const { command, uid, gid } of started) assert.deepEqual([uid, gid], [user.uid, user.gid], command);
+  assert.equal(started[0].what, 'who', 'nothing of the candidate starts before the check');
+  const gate = seen.findIndex(({ what }) => what === 'gate');
+  assert.deepEqual([seen[gate].command, seen[gate].args.slice(0, 2)], ['/usr/bin/prlimit', ['--nproc=4096', '--']]);
+  assert.deepEqual(seen.slice(gate + 1).map(({ what, uid }) => [what, uid]), [['sweep', user.uid], ['sweep', user.uid]]);
+
+  // A run that ends before the gate is swept too, so nothing outlives a `not-started` record.
+  const failing = { environment: {}, gates: { standin: { limitMinutes: 1, prepare: [{ reason: 'CRATES_UNAVAILABLE', command: ['false'] }] } } };
+  const early = separated(t);
+  assert.equal((await fx.run(fx.candidate(reports(0)), { ...early.options, config: failing })).record.reason, 'CRATES_UNAVAILABLE');
+  assert.equal(early.seen.at(-1).what, 'sweep');
+  const stuck = separated(t, {}, { sweep: () => 3 });
+  assert.match((await fx.run(fx.candidate(reports(0)), stuck.options)).console, /3 processes of the candidate would not end/);
+});
+
+test('a candidate user that holds anything, or could choose a program of root, stops the run', async t => {
+  const fx = forge(t);
+  const good = fx.candidate(reports(0));
+  const refused = async ({ seen, options }, extra = {}) => {
+    const { record, console } = await fx.run(good, { ...options, ...extra });
+    assert.equal(record.reason, 'NO_SEPARATION', console);
+    assert.ok(!seen.some(({ what }) => what === 'step' || what === 'gate'));
+    return console;
+  };
+  const mine = [0, 0, 0, 0].join('\t');
+  for (const who of [{ powers: ['0', '0', 'e2', '0'] }, { fixed: '0' }, { uids: mine }, { gids: mine }, { groups: '0' }, { writable: ['/node'] }]) {
+    assert.match(await refused(separated(t, who)), /the other user holds/, JSON.stringify(who));
+  }
+  await refused(separated(t, {}, { uid: () => 1000 }));
+  // The pinned Rust image begins its PATH with a directory like this one.
+  const open = join(fx.cwd, 'open');
+  mkdirSync(open);
+  chmodSync(open, 0o777);
+  assert.match(await refused(separated(t), { searchPath: open }), new RegExp(`root looks for programs .*${open}`));
+  const out = join(fx.cwd, 'loose');
+  mkdirSync(out);
+  chmodSync(out, 0o777);
+  const set = fx.options({ ...good, WORKER_OUT: out }, separated(t).options);
+  assert.equal((await runWorker({ ...set, print: () => {} })).reason, 'NO_SEPARATION', 'the record itself');
+});
+
+test('a weak program is found through a link, a missing directory and the file itself', t => {
+  const dir = scratch(t);
+  const user = { uid: process.getuid() + 1, gid: process.getgid() + 1 };
+  const [sound, open] = ['sound', 'open'].map(name => join(dir, name));
+  for (const path of [sound, open]) mkdirSync(path);
+  chmodSync(open, 0o777);
+  writeFileSync(join(sound, 'mv'), '', { mode: 0o755 });
+  assert.equal(weakProgram(`${sound}:${join(dir, 'absent')}`, user), null);
+  assert.equal(weakProgram(join(open, 'absent'), user), open, 'the candidate could make it');
+  symlinkSync(sound, join(open, 'alias'));
+  assert.equal(weakProgram(join(open, 'alias'), user), open, 'the candidate could point it elsewhere');
+  chmodSync(open, 0o1777);
+  assert.equal(weakProgram(join(open, 'alias'), user), null, 'the sticky bit holds what is there');
+  assert.equal(weakProgram(join(open, 'absent'), user), open, 'and not what is missing');
+  for (const path of ['', `${sound}:`, 'bin']) assert.match(weakProgram(path, user), /search path entry/);
+  symlinkSync(join(open, 'later'), join(sound, 'link'));
+  assert.equal(weakProgram(sound, user), open);
+  rmSync(join(sound, 'link'));
+  chmodSync(join(sound, 'mv'), 0o757);
+  assert.equal(weakProgram(sound, user), join(sound, 'mv'));
+});
+
+test('the sweep stops all of the other user before it kills, is done by the worker itself, and always ends', t => {
+  const proc = scratch(t);
+  const put = (pid, uid, state = 'S (sleeping)', threads = 1) => {
+    mkdirSync(join(proc, String(pid)));
+    writeFileSync(join(proc, String(pid), 'status'), `Name:\tx\nState:\t${state}\nUid:\t${uid}\t${uid}\t${uid}\t${uid}\nThreads:\t${threads}\n`);
+  };
+  put(1, 0);
+  put(20, 10001);
+  put(21, 10001, 'T (stopped)');
+  put(22, 10001, 'Z (zombie)');
+  put(23, 10001, 'Z (zombie)', 2); // its first thread ended and another still runs
+  put(24, 100010);
+  mkdirSync(join(proc, '25')); // ended while it was being read
+  const sent = [];
+  const kill = (pid, name) => {
+    sent.push(`${name} ${pid}`);
+    if (name === 'SIGKILL') rmSync(join(proc, String(pid)), { recursive: true });
+  };
+  assert.equal(sweepUser(10001, { proc, kill }), 0);
+  assert.deepEqual(sent, ['SIGSTOP 20', 'SIGSTOP 21', 'SIGSTOP 23', 'SIGKILL 20', 'SIGKILL 21', 'SIGKILL 23']);
+  put(30, 10001);
+  const began = performance.now();
+  assert.equal(sweepUser(10001, { proc, ms: 50, kill: () => { throw new Error('ESRCH'); } }), 1);
+  assert.ok(performance.now() - began < 2000);
+  assert.throws(() => sweepUser(0, { proc, kill }), /another user/);
+});
+
+test('the gate is prepared outside the checkout, with dev\'s toolchain and configuration', async t => {
+  const fx = forge(t);
+  const prepare = [{ reason: 'CRATES_UNAVAILABLE', command: ['ls', '{source}/README', '{dev}/forge'] }];
+  const { seen, options } = separated(t);
+  const { record, work } = await fx.run(fx.candidate(reports(0)), { ...options, config: { environment: {}, gates: { standin: { limitMinutes: 1, prepare } } } });
+  assert.equal(record.outcome, 'passed');
+  const step = seen.find(({ command }) => command === 'ls');
+  assert.deepEqual([step.args, step.cwd], [[join(work, 'src/README'), join(fx.cwd, 'forge')], work]);
+  const pin = JSON.parse(readFileSync(new URL('../agentic/pool-policy.json', import.meta.url), 'utf8')).cargo_env_overrides['*'].RUSTUP_TOOLCHAIN;
+  assert.equal(step.env.RUSTUP_TOOLCHAIN, pin);
+});
+
+test('an address that must be closed and answers stops the run before the commit is fetched', async t => {
+  const server = createServer(socket => socket.destroy()).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const at = `127.0.0.1:${server.address().port}`;
+  const fx = forge(t);
+  const good = fx.candidate(reports(0));
+  const closed = async value => (await fx.run({ ...good, WORKER_CLOSED: value })).record;
+  const open = await closed(`absent.invalid:443,${at}`);
+  assert.deepEqual([open.outcome, open.reason, open.gateChanged], ['not-started', 'NETWORK_OPEN', null]);
+  server.close();
+  await once(server, 'close');
+  assert.equal(await reachable([at]), null);
+  assert.equal((await closed(at)).outcome, 'passed');
+  for (const value of ['no-port', 'a:0', 'a:1,', 'A b:1', 'x:1,'.repeat(17) + 'x:1']) {
+    assert.equal(readClosed(value), null, value);
+    assert.equal((await closed(value)).reason, 'ADAPTER_INVALID');
+  }
+});
+
+test('a red during which memory or disk ran out is no failed gate', async t => {
+  const fx = forge(t);
+  const red = fx.candidate(reports(101) + 'process.exit(1)');
+  const during = async (...readings) => {
+    const pressure = () => (readings.length > 1 ? readings.shift() : readings[0]);
+    return ends((await fx.run(red, { host: { pressure } })).record);
+  };
+  const free = 2 ** 40;
+  assert.deepEqual(await during({ kills: 1, free }, { kills: 2, free }), ['interrupted', 'MEMORY_LIMIT', 1, 101]);
+  assert.deepEqual(await during({ kills: 1, free }, { kills: 1, free: 4096 }), ['interrupted', 'DISK_LIMIT', 1, 101]);
+  assert.deepEqual(await during({ kills: 1, free }), ['failed', null, 1, 101]);
+  assert.deepEqual(await during({ kills: null, free: null }), ['failed', null, 1, 101]);
+  const dir = scratch(t);
+  assert.equal(readPressure(dir, dir).kills, null);
+  assert.ok(readPressure(dir, dir).free > 0);
+  writeFileSync(join(dir, 'memory.events'), 'oom 3\noom_kill 2\noom_group_kill 0\n');
+  assert.equal(readPressure(dir, dir).kills, 2);
+});
+
+test('a commit that brings other gate programs is marked, because the closure does not show it', async t => {
+  const fx = forge(t);
+  assert.equal((await fx.run(fx.candidate(reports(0)))).record.gateChanged, true);
+  const base = fx.commit({ 'genesis/orchestrator/gate-runner.mjs': reports(0) });
+  git(fx.repo, 'checkout', '-q', '-b', 'self/plain');
+  const plain = fx.commit({ README: 'changed' });
+  const { record, env } = await fx.run({ WORKER_COMMIT: plain, WORKER_REF: 'refs/heads/self/plain', WORKER_DEFINITION: base });
+  assert.deepEqual([record.outcome, record.gateChanged], ['passed', false]);
+  const page = readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
+  assert.match(page, /by the report of the gate programs of this commit/);
+  assert.match(page, /Gate programs changed by this commit<\/th><td><code>no</);
+});
+
+test('a last record that cannot be written is said, fails the run, and leaves the older pair whole', async t => {
+  const fx = forge(t);
+  const set = fx.options(fx.candidate(reports(0) + `
+    import { mkdirSync } from 'node:fs';
+    mkdirSync('../../out/index.html.part');`));
+  let console = '';
+  await assert.rejects(runWorker({ ...set, print: text => { console += text; } }), /could not be written/);
+  assert.match(console, /\[gate-worker\] passed, but the record could not be written \(EISDIR\)/);
+  const out = set.env.WORKER_OUT;
+  rmSync(join(out, 'index.html.part'), { recursive: true });
+  rmSync(join(out, 'result.json.part'));
+  assert.deepEqual(ends(valid(out)), ['interrupted', 'WORKER_LOST', null, null]);
 });
 
 test('a run records what the gate did, from its own exit', async t => {
@@ -149,7 +397,8 @@ test('a run records what the gate did, from its own exit', async t => {
   assert.match(console, /\[gate-worker\] passed\n$/);
 
   assert.deepEqual(ends((await fx.run(fx.candidate(reports(101) + 'process.exit(1)'))).record), ['failed', null, 1, 101]);
-  assert.deepEqual(ends((await fx.run(fx.candidate('process.exit(73)'))).record), ['not-started', 'GATE_BUSY', 73, null]);
+  const { record: busy } = await fx.run(fx.candidate('process.exit(73)'));
+  assert.deepEqual([...ends(busy), busy.gateStartedAt], ['not-started', 'GATE_BUSY', 73, null, null]);
   assert.deepEqual(ends((await fx.run(fx.candidate(''))).record), ['interrupted', 'RESULT_MISSING', 0, null]);
   assert.deepEqual(ends((await fx.run(fx.candidate("process.kill(process.pid, 'SIGKILL')"))).record), ['interrupted', 'GATE_KILLED', null, null]);
   // A child that keeps the output open does not hold the verdict back, and does not outlive the run.
@@ -242,7 +491,16 @@ test('the real gate list starts doorway only, and tells the runner to record and
   for (const [name, gate] of Object.entries(real.gates)) {
     assert.ok(gate.limitMinutes > 0, name);
     for (const { reason, command } of gate.prepare) assert.ok(Object.hasOwn(REASONS, reason) && command.length > 1, reason);
+    // cargo starts outside the checkout: each manifest is named from it, and the configuration is dev's.
+    for (const { command } of gate.prepare.filter(({ command: [program] }) => program === 'cargo')) {
+      assert.deepEqual(command.slice(2, 5), ['--locked', '--config', '{dev}/.cargo/config.toml']);
+      assert.match(command.at(-1), /^\{source\}\//);
+    }
   }
+  // The public word the style check itself sends, and nothing else that could be a credential.
+  const style = readFileSync(new URL('./rust-style-build-env.sh', import.meta.url), 'utf8');
+  assert.deepEqual(Object.keys(real.prepareEnvironment), ['CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS', 'CARGO_REGISTRIES_ELOHIM_TOKEN']);
+  for (const [name, value] of Object.entries(real.prepareEnvironment)) assert.ok(style.includes(`export ${name}=${value}\n`), name);
   for (const value of Object.values(real.environment)) assert.equal(value, 'off');
   for (const name of ['GATE_RECORD', 'GATE_EVIDENCE', 'GATE_TASK', 'GATE_CARRY_WAIT']) assert.ok(Object.hasOwn(real.environment, name), name);
 });

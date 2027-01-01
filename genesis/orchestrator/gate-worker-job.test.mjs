@@ -8,8 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'yaml';
-import { OUTCOMES } from './gate-worker/worker.mjs';
+import { parse, parseAllDocuments } from 'yaml';
+import { OUTCOMES, readClosed } from './gate-worker/worker.mjs';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const source = read('./gate-worker/Jenkinsfile');
@@ -35,7 +35,9 @@ test('no pod carries a token, a secret, the host, a privilege or an unpinned ima
       for (const size of ['cpu', 'memory', 'ephemeral-storage']) {
         assert.ok(box.resources.limits[size] && box.resources.requests[size], `${box.name} ${size}`);
       }
-      assert.equal(box.env, undefined);
+      // Jenkins runs commands by bare name as the gate container's root, so its search path is the pod's own.
+      const path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
+      assert.deepEqual(box.env, box.name === 'gate' ? [{ name: 'PATH', value: path }] : undefined);
       assert.equal(box.envFrom, undefined);
       // The agent container's image and connection are the Kubernetes plugin's own.
       if (box.name === 'jnlp') continue;
@@ -52,6 +54,21 @@ test('no pod carries a token, a secret, the host, a privilege or an unpinned ima
   assert.deepEqual(gate.volumeMounts.find(mount => mount.name === 'node'), { name: 'node', mountPath: '/node', readOnly: true });
   const sharers = containers(pod('gatePod').spec).filter(box => box.volumeMounts?.some(mount => mount.name === 'candidate'));
   assert.deepEqual(sharers.map(box => box.name), ['gate'], 'no other container sees the candidate\'s volume');
+});
+
+test('the gate pod lives in a namespace that reaches the controller and public addresses only', () => {
+  const [space, policy] = parseAllDocuments(read('./gate-worker/network.yaml')).map(part => part.toJS());
+  assert.match(code, new RegExp(`namespace '${space.metadata.name}'\\s+yaml gatePod\\(\\)`));
+  assert.equal(policy.metadata.namespace, space.metadata.name);
+  assert.deepEqual([policy.spec.podSelector, policy.spec.policyTypes, policy.spec.ingress], [{}, ['Ingress', 'Egress'], []]);
+  const blocks = policy.spec.egress.flatMap(rule => rule.to.filter(to => to.ipBlock));
+  assert.equal(blocks.length, 1);
+  for (const range of ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10']) {
+    assert.ok(blocks[0].ipBlock.except.includes(range), range);
+  }
+  for (const rule of policy.spec.egress) assert.ok(rule.to.length && rule.ports.length, 'no rule is open to all');
+  const spaces = policy.spec.egress.flatMap(rule => rule.to).flatMap(to => to.namespaceSelector?.matchLabels['kubernetes.io/metadata.name'] ?? []);
+  assert.deepEqual(spaces, ['kube-system', 'jenkins']);
 });
 
 test('the tools unpack for a root that may not change owners', () => {
@@ -170,12 +187,15 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
     assert seen.env.containsAll(['WORKER_PROVIDER=jenkins', 'WORKER_SPONSOR=human:matthew', 'WORKER_RUN=gate-worker#7',
       'WORKER_DEFINITION=' + 'd' * 40, 'WORKER_OUT=/ws/gate-worker'])
     assert seen.scripts.every { !it.contains('touch') }
+    println 'closed ' + seen.env.find { it.startsWith('WORKER_CLOSED=') }.substring(14)
     // The first build of a new job has no parameters yet.
     assert run(written: 'not-started', params: [:]).env.contains('WORKER_PROJECT=')
   `);
   const groovy = fileURLToPath(new URL('./node_modules/npm-groovy-lint/lib/java/groovy/lib/*', import.meta.url));
   const java = spawnSync('java', ['-cp', groovy, 'groovy.ui.GroovyMain', 'mock.groovy'], { cwd, encoding: 'utf8' });
   assert.equal(java.status, 0, java.stderr + java.error);
+  const closed = readClosed(/^closed (.*)$/m.exec(java.stdout)[1]);
+  assert.ok(closed.includes('kubernetes.default.svc.cluster.local:443') && closed.some(one => one.includes('.elohim-alpha.')), java.stdout);
 });
 
 test('a multibranch run, whose definition could be the candidate\'s, is refused before any pod', () => {

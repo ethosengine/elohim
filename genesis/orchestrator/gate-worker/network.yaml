@@ -1,0 +1,51 @@
+# The gate worker's own namespace, and the only network its pods may use. No pipeline applies this file:
+# the operator does, before the job is created, after checking the three assumptions below.
+#
+# Why it is needed: elohim-alpha admits the whole jenkins namespace, and the whole pod range without a
+# port limit, to storage, doorway and the conductor admin port (../manifests/network-policies.yaml). A
+# gate runs code of a commit nobody has read. Alpha's rule would still admit this namespace by its pod
+# addresses, so the egress rule here is the part that protects it.
+#
+# Check first:
+#   - The network plugin enforces egress. A policy it ignores looks the same as one it applies.
+#   - The controller's pods answer at the two ports named here. An agent can reach nothing else private.
+#   - Every download host resolves to a public address inside the cluster (github.com, crates.io, npm,
+#     static.rust-lang.org and nexus.ethosengine.com). A private one needs its own rule, by address and port.
+# The controller's service account also needs to create pods and exec in them in this namespace, and in no
+# other way: give it a Role here, not a ClusterRole.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gate-worker
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gate-worker-closed
+  namespace: gate-worker
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # The agent's connection to its controller. The candidate shares it, as it shares the pod's address.
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: jenkins } }
+      ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 50000 }
+    # Public addresses only: no pod, service, node, other private or metadata address, and no IPv6.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3]
+      ports:
+        - { protocol: TCP, port: 443 }

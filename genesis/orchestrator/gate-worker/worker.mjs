@@ -9,12 +9,13 @@
 // its own name, sponsor and run id as WORKER_* variables, and archives the two files. The request is
 // untrusted, and so is everything the candidate prints or writes. Nothing of either is ever put in a
 // shell string, and only values that pass the checks below reach the record and the page.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import {
-  chmodSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
-  realpathSync, renameSync, statSync, symlinkSync, writeFileSync,
+  chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
+  readlinkSync, readSync, realpathSync, renameSync, statfsSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { connect } from 'node:net';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { runReaderCommand, sessionCleanup } from '../scripts/run-key-reader.mjs';
@@ -29,12 +30,16 @@ const CANDIDATE_USER = Object.freeze({ uid: 10001, gid: 10001 });
 const OUTPUT_LIMIT = 16 * 1024 * 1024;
 const DEPTH_LIMIT = 2000;
 const BUSY_EXIT = 73; // gate-runner.mjs GATE_SLOT_BUSY_EXIT: the gate did not run
+const STYLE_RED = 'rust-style preflight failed'; // gate-runner.mjs: the style check stopped the run before the recipe
+// Processes and threads the candidate user may hold, so that it cannot use up the machine's process ids.
+const PROCESS_LIMIT = 4096;
+const LEAST_FREE = 256 * 1024 * 1024; // with less disk than this, a red may be the disk's
 // Seconds for one step before the gate, and for all of them. The gate's own limit is in gates.json.
 const SECONDS = { tools: 150, source: 240, key: 150, prepare: 240, all: 720 };
 const STATEMENT = 'Unsigned. This result counts for nothing in any gate decision.';
 
 export const OUTCOMES = Object.freeze({
-  passed: 'The gate ran and passed.',
+  passed: 'The gate ran and passed, by the report of the gate programs of this commit.',
   failed: 'The gate ran and failed.',
   'closure-differs': 'The gate did not run: this commit has another closure key than the one asked for.',
   'not-started': 'The gate did not run.',
@@ -53,6 +58,7 @@ export const REASONS = Object.freeze({
   COMMIT_INVALID: 'The commit is not a full commit id.',
   CLOSURE_INVALID: 'The expected closure is not a closure key.',
   REF_INVALID: 'The ref is not a plain branch ref.',
+  NETWORK_OPEN: 'The worker can reach an address that must be closed to a candidate.',
   NO_SEPARATION: 'The candidate could not be kept apart from the worker.',
   TOOLS_UNAVAILABLE: 'A pinned tool could not be fetched.',
   WORK_UNAVAILABLE: 'The candidate has no place to work.',
@@ -70,6 +76,10 @@ export const REASONS = Object.freeze({
   GATE_TIME_LIMIT: 'The time limit was reached.',
   GATE_KILLED: 'The gate runner was killed.',
   RECIPE_KILLED: 'The gate recipe was killed.',
+  STYLE_FAILED: 'The Rust style check failed, so the recipe did not run.',
+  STYLE_UNMEASURED: 'The Rust style check could not be made, so the recipe did not run.',
+  MEMORY_LIMIT: 'It ended red after the memory limit had killed a program, which may be the only cause.',
+  DISK_LIMIT: 'It ended red after the disk had run full, which may be the only cause.',
   RESULT_MISSING: 'The gate runner ended without reporting a run.',
   RESULT_DISAGREES: 'The report of the run does not agree with what the worker saw.',
   SOURCE_MOVED: 'The source changed while the gate ran.',
@@ -94,6 +104,13 @@ export function validRef(value) {
   return good ? ref : null;
 }
 
+/** The addresses the adapter says must be closed, `host:port` with commas between. Null when malformed. */
+export function readClosed(value) {
+  if (!plain(value)) return [];
+  const all = value.split(',');
+  return all.length <= 16 && all.every(one => /^[a-z0-9][a-z0-9.-]{0,252}:[1-9][0-9]{0,4}$/.test(one)) ? all : null;
+}
+
 /** The request as record fields, with the first thing wrong with it. A bad value becomes null. */
 export function readRequest(env, gates) {
   const fields = {
@@ -107,7 +124,7 @@ export function readRequest(env, gates) {
     definition: matching(env.WORKER_DEFINITION, /^[0-9a-f]{40}$/),
   };
   const wrong = [
-    [!fields.provider || !fields.sponsor || !fields.run || !fields.definition, 'ADAPTER_INVALID'],
+    [!fields.provider || !fields.sponsor || !fields.run || !fields.definition || !readClosed(env.WORKER_CLOSED), 'ADAPTER_INVALID'],
     [!fields.project, 'GATE_NOT_OFFERED'],
     [!fields.commit, 'COMMIT_INVALID'],
     [!fields.closureExpected, 'CLOSURE_INVALID'],
@@ -130,6 +147,7 @@ export function makeRecord(known) {
     reason: value('reason'),
     exit: value('exit'),
     recipeExit: value('recipeExit'),
+    gateChanged: value('gateChanged'),
     provider: value('provider'),
     sponsor: value('sponsor'),
     run: value('run'),
@@ -152,6 +170,7 @@ export function renderPage(record) {
     ['Commit', record.commit], ['Ref', record.ref],
     ['Closure expected', record.closureExpected], ['Closure computed', record.closureComputed],
     ['Gate runner exit', record.exit], ['Recipe exit', record.recipeExit],
+    ['Gate programs changed by this commit', record.gateChanged === null ? null : record.gateChanged ? 'yes' : 'no'],
     ['Provider', record.provider], ['Sponsor', record.sponsor], ['Run', record.run],
     ['Job definition (dev commit)', record.definition],
     ['Started', record.startedAt], ['Gate started', record.gateStartedAt], ['Finished', record.finishedAt],
@@ -174,14 +193,12 @@ ${rows.join('\n')}
 `;
 }
 
-/** Each file is replaced whole, the record first: a page cut off behind it can only say less. */
+/** Both files are written in full before either is replaced, so a full disk leaves the older pair whole. */
 export function publish(out, record) {
   mkdirSync(out, { recursive: true });
-  for (const [name, text] of [['result.json', JSON.stringify(record, null, 2) + '\n'], ['index.html', renderPage(record)]]) {
-    const path = join(out, name);
-    writeFileSync(path + '.part', text, { mode: 0o644 });
-    renameSync(path + '.part', path);
-  }
+  const files = [['result.json', JSON.stringify(record, null, 2) + '\n'], ['index.html', renderPage(record)]];
+  for (const [name, text] of files) writeFileSync(join(out, name + '.part'), text, { mode: 0o644 });
+  for (const [name] of files) renameSync(join(out, name + '.part'), join(out, name));
 }
 
 /**
@@ -244,32 +261,42 @@ export function readReport(path) {
 
 /**
  * The outcome of a gate that was started. `exit` and `signal` are the worker's own observation of its
- * child. `report` comes from the candidate: it can withhold a pass and can never make one.
+ * child. Both the child and `report` are the candidate's programs, so a pass is this commit's word about
+ * itself: the closure key does not cover the gate runner (the record's gateChanged says whether this
+ * commit brought another one). `shortage` is what the machine ran out of meanwhile, or null.
  */
-export function judge({ exit, signal, timedOut, report, project, commit, closure }) {
+export function judge({ exit, signal, timedOut, report, project, commit, closure, shortage = null }) {
+  const failed = (reason, recipeExit = null) =>
+    (shortage ? { outcome: 'interrupted', reason: shortage, recipeExit } : { outcome: 'failed', reason, recipeExit });
   if (timedOut) return { outcome: 'timed-out', reason: 'GATE_TIME_LIMIT' };
   if (signal) return { outcome: 'interrupted', reason: 'GATE_KILLED' };
-  if (exit === BUSY_EXIT) return { outcome: 'not-started', reason: 'GATE_BUSY' };
+  if (exit === BUSY_EXIT) return { outcome: 'not-started', reason: 'GATE_BUSY', gateStartedAt: null };
   if (report.length === 0) return { outcome: 'interrupted', reason: 'RESULT_MISSING' };
   const row = report[0];
-  const agrees = report.length === 1 && row && row.executed === true && row.project === project &&
-    row.commit === commit && row.closure === closure &&
+  const readable = report.length === 1 && row && row.project === project &&
     Number.isInteger(row.status) && row.status >= 0 && row.status <= 255;
+  // The runner checks the Rust style before it computes a closure, so this one row names neither. The
+  // checker exits 1 for a finding; any other code is a checker that could not be built or could not look.
+  if (readable && exit === 1 && row.executed === false && row.reason === STYLE_RED && row.status > 0 &&
+    row.commit === null && row.closure === null) {
+    return row.status === 1 ? failed('STYLE_FAILED') : { outcome: 'interrupted', reason: 'STYLE_UNMEASURED' };
+  }
+  const agrees = readable && row.executed === true && row.commit === commit && row.closure === closure;
   if (!agrees) return { outcome: 'interrupted', reason: 'RESULT_DISAGREES' };
   const recipeExit = row.status;
   if (row.signal || recipeExit >= 128) return { outcome: 'interrupted', reason: 'RECIPE_KILLED', recipeExit };
   if (row.recordable !== true || row.moved) return { outcome: 'interrupted', reason: 'SOURCE_MOVED', recipeExit };
   if (exit === 0 && recipeExit === 0) return { outcome: 'passed', reason: null, recipeExit };
-  if (exit === 1 && recipeExit > 0) return { outcome: 'failed', reason: null, recipeExit };
+  if (exit === 1 && recipeExit > 0) return failed(null, recipeExit);
   return { outcome: 'interrupted', reason: 'RESULT_DISAGREES', recipeExit };
 }
 
 /**
  * Can `user` change what `path` names? Writing the path itself, or any directory above it that lacks the
  * sticky bit, is enough: a directory above can be renamed away and replaced. Returns the weak directory.
+ * `below` is an entry of `path` that is asked about in place of the path itself.
  */
-export function replaceable(path, user) {
-  let below = null;
+export function replaceable(path, user, below = null) {
   for (let at = realpathSync(path); ; at = dirname(at)) {
     const stat = statSync(at);
     const mode = stat.uid === user.uid ? 0o200 : stat.gid === user.gid ? 0o020 : 0o002;
@@ -289,40 +316,159 @@ function holdShared(path) {
   }
 }
 
-const WHO = `const lines = require('node:fs').readFileSync('/proc/self/status', 'utf8').split('\\n');
+/** What `path` names, or the nearest directory in which a missing name could be made. */
+function nearest(path) {
+  for (;;) {
+    try { return realpathSync(path); } catch { /* missing, or a link to something missing */ }
+    try { path = resolve(dirname(path), readlinkSync(path)); } catch { path = dirname(path); }
+  }
+}
+
+/**
+ * Can `user` choose a program that root runs by its bare name? Returns the weak entry of `searchPath`. The
+ * CI service runs its own commands as root in this container, before and after the worker.
+ */
+export function weakProgram(searchPath, user) {
+  for (const dir of plain(searchPath).split(':')) {
+    if (!isAbsolute(dir)) return `the search path entry "${dir}"`;
+    // Where the entry leads, and the entry itself, which may be a link.
+    const own = lstatSync(dir, { throwIfNoEntry: false });
+    const weakDir = replaceable(nearest(dir), user) ?? (own ? replaceable(dirname(dir), user, own) : null);
+    if (weakDir) return weakDir;
+    for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+      const weak = replaceable(nearest(join(dir, name)), user);
+      if (weak) return weak;
+    }
+  }
+  return null;
+}
+
+const WHO = `const fs = require('node:fs');
+const lines = fs.readFileSync('/proc/self/status', 'utf8').split('\\n');
 const field = name => lines.find(line => line.startsWith(name + ':')).slice(name.length + 1).trim();
+const writable = path => { try { fs.accessSync(path, fs.constants.W_OK); return true; } catch { return false; } };
 console.log(JSON.stringify({ uids: field('Uid'), gids: field('Gid'), groups: field('Groups'),
-  powers: ['CapInh', 'CapPrm', 'CapEff', 'CapAmb'].map(field), fixed: field('NoNewPrivs') }));`;
+  powers: ['CapInh', 'CapPrm', 'CapEff', 'CapAmb'].map(field), fixed: field('NoNewPrivs'),
+  writable: process.argv.slice(1).filter(writable) }));`;
+
+const limited = (command, args) => ['/usr/bin/prlimit', [`--nproc=${PROCESS_LIMIT}`, '--', command, ...args]];
 
 /**
  * The candidate must be another user than the worker, with no capability and no way to regain one, and
- * must not be able to replace the record, the tools or this checkout. Otherwise it could write its own result.
+ * must not be able to replace the record, the tools, this checkout or any program root runs by name.
+ * Otherwise it could write its own result.
  */
-async function requireSeparation(user, guarded, env, say) {
+export async function requireSeparation(user, { guarded, searchPath, env, say, host }) {
   const refuse = why => {
     say(`no separation: ${why}`);
     throw new NotStarted('NO_SEPARATION');
   };
-  if (process.getuid() !== 0 || !(user.uid > 0) || !(user.gid > 0)) refuse('this needs root and another user');
+  if (host.uid() !== 0 || !(user.uid > 0) || !(user.gid > 0)) refuse('this needs root and another user');
   for (const path of guarded) {
     holdShared(path);
     const weak = replaceable(path, user);
     if (weak) refuse(`the candidate can change ${weak}`);
   }
-  const { reason, stdout } = await runReaderCommand(process.execPath, ['-e', WHO], performance.now() + 20_000, { env, cwd: '/', ...user });
+  const weak = weakProgram(searchPath, user);
+  if (weak) refuse(`root looks for programs where the candidate can write: ${weak}`);
+  // Node's own volume is world-writable and mounted read-only, which only the kernel's answer shows.
+  const node = process.execPath;
+  const { reason, stdout } = await host.run(...limited(node, ['-e', WHO, node, dirname(node)]), performance.now() + 20_000, { env, cwd: '/', ...user });
   if (reason) refuse('the other user cannot run a program');
   const who = JSON.parse(stdout.toString());
   const only = id => [id, id, id, id].join('\t');
   const apart = who.uids === only(user.uid) && who.gids === only(user.gid) &&
     (who.groups === '' || who.groups === String(user.gid)) &&
-    who.powers.every(mask => /^0+$/.test(mask)) && who.fixed === '1';
+    who.powers.every(mask => /^0+$/.test(mask)) && who.fixed === '1' && who.writable.length === 0;
   if (!apart) refuse(`the other user holds ${stdout.toString().trim()}`);
 }
 
-/** Everything the candidate user still runs, in whatever session: the kernel picks them by user. */
-function sweep(user, env) {
-  if (user) spawnSync(process.execPath, ['-e', "try { process.kill(-1, 'SIGKILL') } catch {}"], { env, cwd: '/', stdio: 'ignore', timeout: 5000, ...user });
+/** The first of these addresses that accepts a connection, or null. */
+export async function reachable(addresses, ms = 5000) {
+  const answers = await Promise.all(addresses.map(address => new Promise(done => {
+    const at = address.lastIndexOf(':');
+    const socket = connect({ host: address.slice(0, at), port: Number(address.slice(at + 1)) });
+    const settle = open => {
+      clearTimeout(timer);
+      socket.destroy();
+      done(open);
+    };
+    const timer = setTimeout(() => settle(false), ms);
+    socket.once('connect', () => settle(true));
+    socket.on('error', () => settle(false));
+  })));
+  return addresses[answers.indexOf(true)] ?? null;
 }
+
+function processesOf(uid, proc) {
+  return readdirSync(proc).filter(name => /^\d+$/.test(name)).filter(pid => {
+    let status;
+    try { status = readFileSync(`${proc}/${pid}/status`, 'utf8'); } catch { return false; } // it has ended
+    const field = name => new RegExp(`^${name}:\\s*(.*)$`, 'm').exec(status)?.[1] ?? '';
+    // A dead leader may still have running threads.
+    const ended = /^[ZX]/.test(field('State')) && field('Threads') === '1';
+    return !ended && field('Uid').split('\t').includes(String(uid));
+  }).map(Number);
+}
+
+/**
+ * End everything `uid` still runs, in whatever session. The worker does it itself, as root: a helper that
+ * ran as the candidate user could be stopped by it. Each pass stops all of them first, so that none can
+ * start another while the rest are killed. Returns how many are left at the deadline.
+ */
+export function sweepUser(uid, { proc = '/proc', kill = (pid, name) => process.kill(pid, name), ms = 5000 } = {}) {
+  if (!(uid > 0)) throw new Error('only another user is swept');
+  const deadline = performance.now() + ms;
+  for (;;) {
+    const left = processesOf(uid, proc);
+    if (left.length === 0 || performance.now() >= deadline) return left.length;
+    for (const name of ['SIGSTOP', 'SIGKILL']) {
+      for (const pid of left) try { kill(pid, name); } catch { /* it has ended */ }
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+}
+
+/** Programs killed for memory in this container so far, and the free bytes of the candidate's disk. Null: not told. */
+export function readPressure(work, cgroup = '/sys/fs/cgroup') {
+  let kills = null;
+  let free = null;
+  try {
+    const told = /^oom_kill (\d+)$/m.exec(readFileSync(join(cgroup, 'memory.events'), 'utf8'));
+    if (told) kills = Number(told[1]);
+  } catch { /* not told here */ }
+  try {
+    const disk = statfsSync(work);
+    free = disk.bavail * disk.bsize;
+  } catch { /* not told here */ }
+  return { kills, free };
+}
+
+/** Watch the two limits that end a build with cargo's ordinary exit 101. The result names the one that was hit. */
+function watchPressure(read, work) {
+  const first = read(work);
+  let lowest = first.free ?? Infinity;
+  const look = () => {
+    const now = read(work);
+    lowest = Math.min(lowest, now.free ?? Infinity);
+    return now;
+  };
+  const timer = setInterval(look, 2000).unref();
+  return () => {
+    clearInterval(timer);
+    const { kills } = look();
+    if (first.kills !== null && kills > first.kills) return 'MEMORY_LIMIT';
+    return lowest < LEAST_FREE ? 'DISK_LIMIT' : null;
+  };
+}
+
+/** What the worker does to the machine. A test may watch or replace these; the command line cannot. */
+const HOST = Object.freeze({
+  uid: () => process.getuid(), run: runReaderCommand, spawn, sweep: sweepUser, reachable, pressure: readPressure,
+});
+
+/** The run is over and its record could not be written. */
+class RecordLost extends Error {}
 
 /**
  * The whole run. Every option has the pod's value as its default. `user: null` runs the candidate as the
@@ -332,12 +478,20 @@ export async function runWorker({
   env = process.env, out = env.WORKER_OUT, work = WORK, tools = TOOLS, trusted = TRUSTED, forge = FORGE,
   user = CANDIDATE_USER, config = JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')),
   prepareTools = true, readKey = join(HERE, 'read-key.mjs'), limitMs = null, print = text => process.stdout.write(text),
+  searchPath = process.env.PATH, host: given = {},
 } = {}) {
   const { fields, reason: refused } = readRequest(env, config.gates);
   const state = { ...fields, startedAt: utc(), outcome: 'not-started', reason: 'WORKER_STOPPED_EARLY' };
-  let stopGate = () => {};
-  let finished = false;
+  const host = { ...HOST, ...given };
   const say = text => print(`[gate-worker] ${text}\n`);
+  // Ends whatever runs as the candidate user. It is in force before the first program of that user starts.
+  let endGate = () => {};
+  const stopCandidate = () => {
+    endGate();
+    const left = user && host.uid() === 0 && user.uid > 0 ? host.sweep(user.uid) : 0;
+    if (left) say(`${left} processes of the candidate would not end`);
+  };
+  let finished = false;
   const save = change => {
     Object.assign(state, change);
     publish(out, makeRecord(state));
@@ -345,15 +499,24 @@ export async function runWorker({
   const finish = change => {
     if (finished) return makeRecord(state);
     finished = true;
-    save({ recipeExit: null, ...change, finishedAt: utc() });
+    stopCandidate();
+    const last = { recipeExit: null, ...change, finishedAt: utc() };
+    try {
+      save(last);
+    } catch (error) {
+      say(`${last.outcome}, but the record could not be written (${error.code ?? error.name}). An older record stands.`);
+      throw new RecordLost('the record could not be written');
+    }
     say(`${state.outcome}${state.reason ? ` (${state.reason})` : ''}`);
     return makeRecord(state);
   };
   save({});
   const halt = () => {
-    stopGate();
-    finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_STOPPED' });
-    process.exit(0);
+    let code = 0;
+    try {
+      finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_STOPPED' });
+    } catch { code = 1; }
+    process.exit(code);
   };
   const signals = ['SIGTERM', 'SIGINT', 'SIGHUP'];
   for (const name of signals) process.on(name, halt);
@@ -362,9 +525,11 @@ export async function runWorker({
   const source = join(work, 'src');
   const report = join(work, 'report.jsonl');
   const bin = join(tools, 'bin');
+  // The toolchain's own directory is writable for everybody in its image. Only the candidate's search path has it.
+  const toolchain = process.env.CARGO_HOME ? [join(process.env.CARGO_HOME, 'bin')] : [];
   // Built from nothing: no variable of the job reaches the candidate unless it is named here.
   const base = {
-    PATH: [bin, dirname(process.execPath), process.env.PATH].join(':'), LANG: 'C.UTF-8',
+    PATH: [bin, dirname(process.execPath), ...toolchain, searchPath].join(':'), LANG: 'C.UTF-8',
     HOME: join(work, 'home'), TMPDIR: join(work, 'tmp'), CARGO_HOME: join(work, 'cargo'),
     ...(process.env.RUSTUP_HOME ? { RUSTUP_HOME: process.env.RUSTUP_HOME } : {}),
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(tools, 'gitconfig'), GIT_TERMINAL_PROMPT: '0',
@@ -376,7 +541,7 @@ export async function runWorker({
   };
   const step = async (reason, seconds, command, args, { as = user, cwd = work, env: stepEnv = base } = {}) => {
     const until = Math.min(performance.now() + seconds * 1000, began + SECONDS.all * 1000);
-    const ran = await runReaderCommand(command, args, until, { cwd, env: stepEnv, ...as });
+    const ran = await host.run(command, args, until, { cwd, env: stepEnv, ...as });
     if (ran.reason) {
       const shown = outputCopier(print, 4096);
       shown.write(ran.stderr.subarray(-4096).toString());
@@ -394,13 +559,18 @@ export async function runWorker({
     say('preparing the tools');
     mkdirSync(tools, { recursive: true });
     if (prepareTools) {
-      await step('TOOLS_UNAVAILABLE', SECONDS.tools, 'bash', [join(HERE, '../scripts/gate-tools.sh'), tools], { as: {}, cwd: tools });
+      await step('TOOLS_UNAVAILABLE', SECONDS.tools, 'bash', [join(HERE, '../scripts/gate-tools.sh'), tools], { as: {}, cwd: tools, env: { ...base, PATH: searchPath } });
       // dev's key reader finds its two packages above its own files. The candidate has its own link.
       if (!existsSync(join(trusted, 'node_modules'))) symlinkSync(join(tools, 'node_modules'), join(trusted, 'node_modules'));
     }
     // The checkout belongs to the candidate user, and a credential is never looked for.
     writeFileSync(base.GIT_CONFIG_GLOBAL, '[safe]\n\tdirectory = *\n[credential]\n\thelper =\n[gc]\n\tauto = 0\n');
-    if (user) await requireSeparation(user, [out, tools, trusted], base, say);
+    if (user) await requireSeparation(user, { guarded: [out, tools, trusted], searchPath, env: base, say, host });
+    const open = await host.reachable(readClosed(env.WORKER_CLOSED));
+    if (open) {
+      say(`${open} answers`);
+      throw new NotStarted('NETWORK_OPEN');
+    }
     await step('WORK_UNAVAILABLE', 20, 'mkdir', ['-p', base.HOME, base.TMPDIR, base.CARGO_HOME, gateEnv.CARGO_TARGET_POOL_ROOT]);
     if (prepareTools) await step('WORK_UNAVAILABLE', 20, 'ln', ['-sfn', join(tools, 'node_modules'), join(work, 'node_modules')]);
 
@@ -426,6 +596,10 @@ export async function runWorker({
     await tree('update-ref', 'refs/remotes/origin/dev', baseline);
     await tree('checkout', '-q', '-f', '--detach', commit);
     if (await tree('rev-parse', 'HEAD') !== commit) throw new NotStarted('SOURCE_UNAVAILABLE');
+    // dev's list of what judges gates. The names are only compared, and never shown.
+    const { isSiblingGovernancePath } = await import('../gate-governance-paths.mjs');
+    const changed = await tree('diff-tree', '-r', '-z', '--name-only', '--no-renames', baseline, commit);
+    save({ gateChanged: changed.split('\0').some(isSiblingGovernancePath) });
 
     say('computing the closure');
     const key = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
@@ -434,19 +608,25 @@ export async function runWorker({
     if (key !== closureExpected) return finish({ outcome: 'closure-differs', reason: null });
 
     say('preparing the gate');
-    for (const { reason, command: [command, ...args] } of gate.prepare) await step(reason, SECONDS.prepare, command, args, { cwd: source });
+    // No program of the candidate runs yet. cargo and rustup take their toolchain and configuration from the
+    // directory they start in, so they start outside the checkout, with dev's pin and dev's configuration.
+    const policy = JSON.parse(readFileSync(join(HERE, '../../agentic/pool-policy.json'), 'utf8'));
+    const prepareEnv = { ...base, ...config.prepareEnvironment, RUSTUP_TOOLCHAIN: policy.cargo_env_overrides['*'].RUSTUP_TOOLCHAIN };
+    for (const { reason, command } of gate.prepare) {
+      const [program, ...args] = command.map(part => part.replace(/^\{source\}/, source).replace(/^\{dev\}/, trusted));
+      await step(reason, SECONDS.prepare, program, args, { env: prepareEnv });
+    }
+    stopCandidate();
 
     // From here on a worker that vanishes leaves `interrupted`: the recipe may have begun.
     save({ outcome: 'interrupted', reason: 'WORKER_LOST', gateStartedAt: utc() });
     say(`running the ${project} gate`);
-    const child = spawn(process.execPath, ['genesis/orchestrator/gate-runner.mjs', '--target', project], {
+    const pressed = watchPressure(host.pressure, work);
+    const runner = [process.execPath, ['genesis/orchestrator/gate-runner.mjs', '--target', project]];
+    const child = host.spawn(...(user ? limited(...runner) : runner), {
       cwd: source, env: { ...gateEnv, GATE_SAMPLE_RESULT: report }, detached: true, stdio: ['ignore', 'pipe', 'pipe'], ...user,
     });
-    const endSession = sessionCleanup(child);
-    stopGate = () => {
-      endSession();
-      sweep(user, base);
-    };
+    endGate = sessionCleanup(child);
     const copier = outputCopier(print);
     copier.attach(child.stdout);
     copier.attach(child.stderr);
@@ -461,17 +641,18 @@ export async function runWorker({
       child.once('error', () => settle({ exit: null, signal: 'SPAWN', timedOut: false }));
       child.once('exit', (exit, signal) => settle({ exit, signal, timedOut: false }));
     });
-    stopGate();
+    const shortage = pressed();
+    stopCandidate();
     await Promise.race([drained, new Promise(done => setTimeout(done, 1000))]);
     copier.end();
     child.stdout.destroy();
     child.stderr.destroy();
     child.unref();
     return finish({
-      exit: ended.exit, ...judge({ ...ended, report: readReport(report), project, commit, closure: key }),
+      exit: ended.exit, ...judge({ ...ended, report: readReport(report), project, commit, closure: key, shortage }),
     });
   } catch (error) {
-    stopGate();
+    if (error instanceof RecordLost) throw error;
     if (error instanceof NotStarted) return finish({ outcome: 'not-started', reason: error.reason });
     say(`worker error: ${error.code ?? error.name}`);
     return finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_ERROR' });

@@ -11,6 +11,10 @@
  *     public HTTPS with no credential, branch refs/heads/dev, this script path, no submodules;
  *   - no webhook, no timer, no remote token, and no credential bound to the job or its folder;
  *   - Build and Configure for the steward, Replay for nobody: a replay can replace this text.
+ *   - before the first build, the namespace and the network policy of gate-worker/network.yaml. Without
+ *     them a candidate could reach alpha's conductor admin port, which trusts this cluster by address
+ *     alone. Without the namespace no gate pod starts, and the worker refuses to go on when one of the
+ *     addresses in WORKER_CLOSED answers. That refusal is a check of the policy and does not replace it.
  * The commit to check is a parameter. It selects no Jenkinsfile, and no value of a parameter is ever
  * part of a script's text. No build manifest names this job, so the orchestrator never starts it.
  *
@@ -21,7 +25,9 @@
 
 // Jenkins adds its own connection secret to the agent container, which the gate container cannot see.
 // The gate container starts as root with four capabilities and no way to gain more: the worker uses
-// them to run the candidate as another user that holds none. The sizes are first guesses, not measured.
+// them to run the candidate as another user that holds none. The image's own PATH begins with a directory
+// everybody may write, and Jenkins runs commands by bare name as this root, also after the worker: so PATH
+// is set here, and the worker refuses one that the candidate could write to. Sizes are guesses, not measured.
 def gatePod() {
     return '''
 apiVersion: v1
@@ -54,6 +60,8 @@ spec:
     - name: gate
       image: docker.io/library/rust:1.100.0-bookworm@sha256:30a9c647e188457aac6e0bd3f9d73ae725dc3f36e57a2808ba3dde653c7c6db8
       command: ["sleep", "infinity"]
+      env:
+        - { name: PATH, value: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }
       securityContext:
         runAsUser: 0
         privileged: false
@@ -116,6 +124,9 @@ def workerEnv(String definition) {
             'WORKER_SPONSOR=human:matthew',
             "WORKER_RUN=${env.JOB_NAME}#${env.BUILD_NUMBER}",
             "WORKER_DEFINITION=${definition}",
+            'WORKER_CLOSED=kubernetes.default.svc.cluster.local:443,' +
+                'elohim-matthew-alpha.elohim-alpha.svc.cluster.local:8090,' +
+                'elohim-matthew-alpha-conductor.elohim-alpha.svc.cluster.local:4444',
             "WORKER_OUT=${env.WORKSPACE}/gate-worker"]
 }
 
@@ -208,6 +219,7 @@ pipeline {
             options { timeout(time: 70, unit: 'MINUTES') }
             agent {
                 kubernetes {
+                    namespace 'gate-worker'
                     yaml gatePod()
                 }
             }
