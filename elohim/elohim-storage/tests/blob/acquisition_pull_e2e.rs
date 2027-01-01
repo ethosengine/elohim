@@ -72,9 +72,8 @@ async fn item_pin_completes_on_byte_arrival() {
     let content_id = "pull-e2e-1";
 
     // ── Step 1: insert an active item pin ────────────────────────────────────
-    let mut conn = pool.get().expect("pool connection");
     let pin = acquisition_pins::upsert_pin(
-        &mut conn,
+        &mut pool.get().expect("pool connection"),
         NewAcquisitionPin {
             agent_pub_key: "local-device".into(),
             head_ref: content_id.into(),
@@ -89,13 +88,16 @@ async fn item_pin_completes_on_byte_arrival() {
 
     // ── Step 2: check local presence (empty — content not yet arrived) ────────
     let want_ids = vec![content_id.to_string()];
-    let local_has = content_ids_present(&mut conn, &app_ctx, &want_ids)
-        .expect("content_ids_present query must succeed");
+    let local_has = content_ids_present(
+        &mut pool.get().expect("pool connection"),
+        &app_ctx,
+        &want_ids,
+    )
+    .expect("content_ids_present query must succeed");
     assert!(
         !local_has.contains(content_id),
         "content must NOT be present before byte-arrival"
     );
-    drop(conn); // release before async block
 
     // ── Step 3: reconcile the acquisition state (mirrors run_acquisition_reconcile) ─
     let acq = AcquisitionState::new();
@@ -120,9 +122,8 @@ async fn item_pin_completes_on_byte_arrival() {
     assert!(!pre.caught_up, "must not be caught_up before byte-arrival");
 
     // ── Step 4: byte-arrival (mirrors bulk_create_content + mark_completed) ──
-    let mut conn2 = pool.get().expect("pool connection 2");
     let result = bulk_create_content(
-        &mut conn2,
+        &mut pool.get().expect("pool connection 2"),
         &app_ctx,
         vec![CreateContentInput {
             id: content_id.to_string(),
@@ -159,8 +160,12 @@ async fn item_pin_completes_on_byte_arrival() {
     );
 
     // ── Step 6: verify content row landed in the DB ───────────────────────────
-    let present = content_ids_present(&mut conn2, &app_ctx, &[content_id.to_string()])
-        .expect("presence query must succeed");
+    let present = content_ids_present(
+        &mut pool.get().expect("pool connection 2"),
+        &app_ctx,
+        &[content_id.to_string()],
+    )
+    .expect("presence query must succeed");
     assert!(
         present.contains(content_id),
         "content must be in the local projection after byte-arrival"
@@ -185,9 +190,8 @@ async fn failed_fetch_never_increments_fetched_count() {
     let app_ctx = AppContext::default_lamad();
     let content_id = "pull-e2e-missing-1";
 
-    let mut conn = pool.get().expect("pool connection");
     let pin = acquisition_pins::upsert_pin(
-        &mut conn,
+        &mut pool.get().expect("pool connection"),
         NewAcquisitionPin {
             agent_pub_key: "local-device".into(),
             head_ref: content_id.into(),
@@ -199,10 +203,12 @@ async fn failed_fetch_never_increments_fetched_count() {
     .expect("upsert_pin must succeed");
 
     // Local presence: nothing in DB
-    let local_has: HashSet<String> =
-        content_ids_present(&mut conn, &app_ctx, &[content_id.to_string()])
-            .expect("presence query");
-    drop(conn);
+    let local_has: HashSet<String> = content_ids_present(
+        &mut pool.get().expect("pool connection"),
+        &app_ctx,
+        &[content_id.to_string()],
+    )
+    .expect("presence query");
 
     let acq = AcquisitionState::new();
     let to_dispatch = acq
@@ -260,9 +266,8 @@ async fn zero_item_resolved_set_is_not_caught_up() {
     let pool = test_pool();
     let app_ctx = AppContext::default_lamad();
 
-    let mut conn = pool.get().expect("pool connection");
     let pin = acquisition_pins::upsert_pin(
-        &mut conn,
+        &mut pool.get().expect("pool connection"),
         NewAcquisitionPin {
             agent_pub_key: "local-device".into(),
             // A head_ref that resolves to no items in this test (no content seeded)
@@ -277,8 +282,8 @@ async fn zero_item_resolved_set_is_not_caught_up() {
     // Simulate Slice-1 resolution that returned zero items (e.g. a cluster pin
     // whose closure resolved empty). In the p2p loop this would be:
     //   pin_wants = vec![(pin.id, vec![])]
-    let local_has = content_ids_present(&mut conn, &app_ctx, &[]).expect("presence query");
-    drop(conn);
+    let local_has = content_ids_present(&mut pool.get().expect("pool connection"), &app_ctx, &[])
+        .expect("presence query");
 
     let acq = AcquisitionState::new();
     // Reconcile with an empty desired set for this pin

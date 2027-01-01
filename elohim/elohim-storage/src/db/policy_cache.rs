@@ -430,6 +430,26 @@ impl PolicyCache {
 
     /// Get computed policy for an agent (hot cache -> SQLite -> default)
     pub fn get_policy(&self, agent_id: &str) -> Result<CachedPolicy, StorageError> {
+        if let Some(policy) = self.hot_policy(agent_id) {
+            return Ok(policy);
+        }
+        let mut conn = self.conn()?;
+        self.stored_policy(&mut conn, agent_id)
+    }
+
+    /// [`Self::get_policy`] for a caller that already has a connection.
+    fn get_policy_on(
+        &self,
+        conn: &mut SqliteConnection,
+        agent_id: &str,
+    ) -> Result<CachedPolicy, StorageError> {
+        match self.hot_policy(agent_id) {
+            Some(policy) => Ok(policy),
+            None => self.stored_policy(conn, agent_id),
+        }
+    }
+
+    fn hot_policy(&self, agent_id: &str) -> Option<CachedPolicy> {
         // 1. Check hot cache
         if let Some(policy) = self.hot_cache.get(agent_id) {
             let expires = DateTime::parse_from_rfc3339(&policy.computed_at)
@@ -439,15 +459,21 @@ impl PolicyCache {
             // If not expired, return from cache
             if expires > Utc::now() {
                 debug!("Policy cache hit for agent {}", agent_id);
-                return Ok(policy.clone());
+                return Some(policy.clone());
             }
         }
+        None
+    }
 
+    fn stored_policy(
+        &self,
+        conn: &mut SqliteConnection,
+        agent_id: &str,
+    ) -> Result<CachedPolicy, StorageError> {
         // 2. Check SQLite
-        let mut conn = self.conn()?;
         let result = cached_policies::table
             .filter(cached_policies::agent_id.eq(agent_id))
-            .first::<CachedPolicyRow>(&mut conn)
+            .first::<CachedPolicyRow>(conn)
             .optional()
             .map_err(|e| StorageError::Internal(format!("Query failed: {}", e)))?;
 
@@ -558,7 +584,7 @@ impl PolicyCache {
             .map_err(|e| StorageError::Internal(format!("Failed to create session: {}", e)))?;
 
         // Update daily usage session count
-        self.increment_session_count(agent_id)?;
+        self.increment_session_count(&mut conn, agent_id)?;
 
         info!("Started session {} for agent {}", session_id, agent_id);
         Ok(session_id)
@@ -594,7 +620,7 @@ impl PolicyCache {
 
         if let Some(session) = session {
             // Update daily usage with final duration
-            self.add_daily_minutes(&session.agent_id, session.duration_minutes)?;
+            self.add_daily_minutes(&mut conn, &session.agent_id, session.duration_minutes)?;
 
             // Mark session as ended
             diesel::update(policy_sessions::table.filter(policy_sessions::id.eq(session_id)))
@@ -643,8 +669,12 @@ impl PolicyCache {
     }
 
     /// Add minutes to daily usage
-    fn add_daily_minutes(&self, agent_id: &str, minutes: i32) -> Result<(), StorageError> {
-        let mut conn = self.conn()?;
+    fn add_daily_minutes(
+        &self,
+        conn: &mut SqliteConnection,
+        agent_id: &str,
+        minutes: i32,
+    ) -> Result<(), StorageError> {
         let today = Utc::now().format("%Y-%m-%d").to_string();
         let now = Utc::now().to_rfc3339();
 
@@ -661,15 +691,18 @@ impl PolicyCache {
         .bind::<diesel::sql_types::Text, _>(&today)
         .bind::<diesel::sql_types::Integer, _>(minutes)
         .bind::<diesel::sql_types::Text, _>(&now)
-        .execute(&mut conn)
+        .execute(conn)
         .map_err(|e| StorageError::Internal(format!("Failed to update daily usage: {}", e)))?;
 
         Ok(())
     }
 
     /// Increment session count for today
-    fn increment_session_count(&self, agent_id: &str) -> Result<(), StorageError> {
-        let mut conn = self.conn()?;
+    fn increment_session_count(
+        &self,
+        conn: &mut SqliteConnection,
+        agent_id: &str,
+    ) -> Result<(), StorageError> {
         let today = Utc::now().format("%Y-%m-%d").to_string();
         let now = Utc::now().to_rfc3339();
 
@@ -685,7 +718,7 @@ impl PolicyCache {
         .bind::<diesel::sql_types::Text, _>(agent_id)
         .bind::<diesel::sql_types::Text, _>(&today)
         .bind::<diesel::sql_types::Text, _>(&now)
-        .execute(&mut conn)
+        .execute(conn)
         .map_err(|e| StorageError::Internal(format!("Failed to increment session count: {}", e)))?;
 
         Ok(())
@@ -786,8 +819,23 @@ impl PolicyEnforcement {
         agent_id: &str,
         content: &ContentMetadata,
     ) -> Result<PolicyDecision, StorageError> {
-        let policy = self.cache.get_policy(agent_id)?;
+        Self::judge(&self.cache.get_policy(agent_id)?, content)
+    }
 
+    /// [`Self::can_serve`] for a caller that already has a connection.
+    pub fn can_serve_on(
+        &self,
+        conn: &mut SqliteConnection,
+        agent_id: &str,
+        content: &ContentMetadata,
+    ) -> Result<PolicyDecision, StorageError> {
+        Self::judge(&self.cache.get_policy_on(conn, agent_id)?, content)
+    }
+
+    fn judge(
+        policy: &CachedPolicy,
+        content: &ContentMetadata,
+    ) -> Result<PolicyDecision, StorageError> {
         // Check blocked hashes
         if policy.blocked_hashes.contains(&content.hash) {
             return Ok(PolicyDecision::Block {
@@ -1012,5 +1060,45 @@ mod tests {
         assert!(policy.disabled_features.is_empty());
         assert_eq!(policy.retention_days, 30);
         assert!(policy.subject_can_view);
+    }
+
+    /// A session starts and ends on the one connection each call takes.
+    #[test]
+    fn a_session_needs_one_connection_at_a_time() {
+        use diesel::r2d2::{ConnectionManager, Pool};
+        let pool = Pool::builder()
+            .max_size(1)
+            .connection_timeout(std::time::Duration::from_secs(5))
+            .build(ConnectionManager::new(":memory:"))
+            .unwrap();
+        let cache = PolicyCache::new(pool);
+        cache.init_tables().unwrap();
+
+        let session = cache.start_session("agent").unwrap();
+        cache.heartbeat(&session, 7).unwrap();
+        cache.end_session(&session).unwrap();
+        assert_eq!(cache.get_daily_usage("agent").unwrap(), 7);
+
+        // A caller that has the connection asks for the policy on it.
+        let stored = CachedPolicy {
+            blocked_hashes: vec!["blocked".to_string()],
+            ..CachedPolicy::default()
+        };
+        cache
+            .save_policy("agent", &stored, "2999-01-01T00:00:00Z", None)
+            .unwrap();
+        cache.hot_cache.clear();
+        let content = ContentMetadata {
+            hash: "blocked".to_string(),
+            categories: Vec::new(),
+            age_rating: None,
+            reach_level: None,
+        };
+        let enforcement = PolicyEnforcement::new(cache);
+        let mut conn = enforcement.cache().conn().unwrap();
+        let decision = enforcement
+            .can_serve_on(&mut conn, "agent", &content)
+            .unwrap();
+        assert!(matches!(decision, PolicyDecision::Block { .. }));
     }
 }

@@ -334,12 +334,14 @@ async fn record_one(
     candidate: &BackfillCandidate,
     h_app_id: &str,
 ) -> Result<bool, StorageError> {
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Internal(e.to_string()))?;
+    // Returned at once: the recorder takes its own connections.
+    drop(
+        pool.get()
+            .map_err(|e| StorageError::Internal(e.to_string()))?,
+    );
 
     match crate::db::shard_manifests::record_manifest_for_blob(
-        &mut conn,
+        pool,
         blob_store,
         &candidate.content_id,
         h_app_id,
@@ -439,9 +441,27 @@ async fn distribute_one(
     candidate: &BackfillCandidate,
     h_app_id: &str,
 ) {
-    let mut conn = match pool.get() {
-        Ok(c) => c,
-        Err(e) => {
+    // Returned at once: the read, the gap write and `distribute_shards` each
+    // take their own.
+    if let Err(e) = pool.get() {
+        tracing::warn!(
+            content_id = %candidate.content_id,
+            error = %e,
+            "shard_manifest_backfill: DB connection unavailable for distribution"
+        );
+        return;
+    }
+
+    let data = match crate::db::shard_manifests::read_blob_bytes_for_manifest(
+        pool,
+        blob_store,
+        &candidate.blob_cid,
+    )
+    .await
+    {
+        Ok(d) => d,
+        // No connection for the manifest lookup: says nothing about the bytes.
+        Err(e @ StorageError::Internal(_)) => {
             tracing::warn!(
                 content_id = %candidate.content_id,
                 error = %e,
@@ -449,16 +469,6 @@ async fn distribute_one(
             );
             return;
         }
-    };
-
-    let data = match crate::db::shard_manifests::read_blob_bytes_for_manifest(
-        &mut conn,
-        blob_store,
-        &candidate.blob_cid,
-    )
-    .await
-    {
-        Ok(d) => d,
         Err(_) => {
             // HONESTY (the silent-bail this closes): a redistribution candidate
             // whose bytes are NOT local (composite absent AND no manifest to
@@ -478,7 +488,10 @@ async fn distribute_one(
                 "shard_manifest_backfill: redistribution candidate bytes absent locally — \
                  cannot distribute; recording bytes-not-local placement gap"
             );
-            if let Err(e) = record_bytes_not_local_gap(&mut conn, &candidate.content_id, h_app_id) {
+            let recorded = crate::api::get_conn(pool).and_then(|mut conn| {
+                record_bytes_not_local_gap(&mut conn, &candidate.content_id, h_app_id)
+            });
+            if let Err(e) = recorded {
                 tracing::warn!(
                     content_id = %candidate.content_id,
                     error = %e,

@@ -316,15 +316,17 @@ pub async fn build_facing(
     now: &str,
     witness: Arc<dyn WitnessProbe>,
 ) -> Result<Option<(ContentChromeFacingView, Content)>, StorageError> {
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Internal(format!("pool: {e}")))?;
-    let Some(record) = resolve_record(&mut conn, ctx, id)? else {
-        return Ok(None);
+    // The connection is returned before the witness wait; the snapshot takes its own.
+    let (record, mut relation) = {
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("pool: {e}")))?;
+        let Some(record) = resolve_record(&mut conn, ctx, id)? else {
+            return Ok(None);
+        };
+        let relation = load_content_chrome_relation(&mut conn, ctx, &record);
+        (record, relation)
     };
-    let mut relation = load_content_chrome_relation(&mut conn, ctx, &record);
-    // The snapshot takes its own pooled connection; release ours first.
-    drop(conn);
     relation.witness = content_witness::witness_for(
         witness,
         &ctx.h_app_id,

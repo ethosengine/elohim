@@ -212,21 +212,24 @@ async fn update_me(
     req: Request<Incoming>,
     pool: &DbPool,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
+    // The connection is returned before the body read.
+    let human_id = {
+        let mut conn = get_conn(pool)?;
 
-    let agent_key = extract_agent_key(&req, &mut conn)?;
-    let agent_key = agent_key.ok_or_else(|| {
-        StorageError::InvalidInput(
-            "Cannot resolve current identity: no X-Agent-Id header and no active session"
-                .to_string(),
-        )
-    })?;
+        let agent_key = extract_agent_key(&req, &mut conn)?;
+        let agent_key = agent_key.ok_or_else(|| {
+            StorageError::InvalidInput(
+                "Cannot resolve current identity: no X-Agent-Id header and no active session"
+                    .to_string(),
+            )
+        })?;
 
-    // Resolve human id from agent key before consuming `req` into body parse
-    let human = humans::get_human_by_agent_key(&mut conn, &agent_key)?.ok_or_else(|| {
-        StorageError::NotFound("No human record found for current agent".to_string())
-    })?;
-    let human_id = human.id.clone();
+        // Resolve human id from agent key before consuming `req` into body parse
+        let human = humans::get_human_by_agent_key(&mut conn, &agent_key)?.ok_or_else(|| {
+            StorageError::NotFound("No human record found for current agent".to_string())
+        })?;
+        human.id
+    };
 
     let body: UpdateHumanInputView = parse_body(req).await?;
 
@@ -247,6 +250,7 @@ async fn update_me(
         profile_photo_url: body.profile_photo_url,
     };
 
+    let mut conn = get_conn(pool)?;
     let updated = humans::update_human(&mut conn, &human_id, input)?;
     Ok(response::ok(&HumanView::from(updated)))
 }

@@ -80,29 +80,29 @@ pub async fn authorize_operation(
 ) -> AuthorizeOperationResult {
     // 1. Look up the active delegates-compute grant for (performer, capability).
     //    Scope filter pushed into SQL (Review I1).
-    let mut conn = match pool.get() {
-        Ok(c) => c,
-        Err(e) => return deny(None, format!("db pool: {e}")),
-    };
+    //    The connection is returned before the async bounds-validate (which will
+    //    acquire its own via ProjectionCommitmentFetcher and DieselRateHistory).
+    let commitment = {
+        let mut conn = match pool.get() {
+            Ok(c) => c,
+            Err(e) => return deny(None, format!("db pool: {e}")),
+        };
 
-    let commitment = match crate::db::mishpat_commitments::find_active_delegates_compute(
-        &mut conn,
-        &req.performer,
-        &req.capability,
-    ) {
-        Ok(Some(c)) => c,
-        Ok(None) => {
-            return deny(
-                None,
-                "no active delegates-compute grant for (performer, capability)".into(),
-            )
+        match crate::db::mishpat_commitments::find_active_delegates_compute(
+            &mut conn,
+            &req.performer,
+            &req.capability,
+        ) {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                return deny(
+                    None,
+                    "no active delegates-compute grant for (performer, capability)".into(),
+                )
+            }
+            Err(e) => return deny(None, format!("lookup: {e}")),
         }
-        Err(e) => return deny(None, format!("lookup: {e}")),
     };
-
-    // Release connection before the async bounds-validate (which will acquire its
-    // own pool connection via ProjectionCommitmentFetcher and DieselRateHistory).
-    drop(conn);
 
     // 2. performer == recipient guard (Review C3).
     //    Structural: the lookup already filtered `recipient.eq(performer)`.

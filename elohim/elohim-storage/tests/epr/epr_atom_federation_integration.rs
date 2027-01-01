@@ -83,7 +83,6 @@ async fn epr_2b_batch_a_full_loop_rotation_then_revocation_clears_verified_at() 
     // Step 1: Build a real DbPool and run migrations.
     // -----------------------------------------------------------------------
     let pool = Arc::new(test_pool());
-    let mut conn = pool.get().expect("connection");
 
     // Time helpers — the scenario time axis:
     //   t_pre       = 50   (pre-compromise atom — must NOT be swept)
@@ -158,9 +157,8 @@ async fn epr_2b_batch_a_full_loop_rotation_then_revocation_clears_verified_at() 
             .expect("insert epr_atom");
     };
 
-    insert_atom(&mut conn, t_pre);
-    insert_atom(&mut conn, t_signed);
-    drop(conn); // release connection back to pool before block_in_place
+    insert_atom(&mut pool.get().expect("connection"), t_pre);
+    insert_atom(&mut pool.get().expect("connection"), t_signed);
 
     // -----------------------------------------------------------------------
     // Step 4: Build an InMemoryDnaSignalStream with TWO signals in order:

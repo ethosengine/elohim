@@ -716,17 +716,20 @@ async fn build_content_head_record_payload(
     let Some(p) = pool else {
         return absent(FreshnessState::Offline);
     };
-    let Ok(mut conn) = p.get() else {
-        return absent(FreshnessState::Offline);
+    // The connection is returned before the conductor is asked for the record.
+    let loaded = {
+        let Ok(mut conn) = p.get() else {
+            return absent(FreshnessState::Offline);
+        };
+        let app_ctx = crate::db::AppContext::default_lamad();
+        crate::db::content_diesel::get_content_with_tags(
+            &mut conn,
+            &app_ctx,
+            content_id,
+            crate::db::content_diesel::MinTrust::Invisible,
+        )
     };
-    let app_ctx = crate::db::AppContext::default_lamad();
-
-    let row = match crate::db::content_diesel::get_content_with_tags(
-        &mut conn,
-        &app_ctx,
-        content_id,
-        crate::db::content_diesel::MinTrust::Invisible,
-    ) {
+    let row = match loaded {
         Ok(Some(cwt)) => cwt,
         // No row, or an unreadable one — honest absence, still Live (this IS
         // this peer's truth about the id).
@@ -768,7 +771,6 @@ async fn build_content_head_record_payload(
         return absent(FreshnessState::Live);
     }
     let head_action_hash = view.head_action_hash;
-    drop(conn);
 
     // Ask this peer's own conductor for the serialized Record. Without a bridge
     // we still serve the HASH — a requester whose own conductor can retrieve the

@@ -61,9 +61,11 @@ async fn handle_peer_topology_self(
     p2p_handle: Option<&crate::p2p::P2PHandle>,
     graph_engine: Option<&std::sync::Arc<crate::graph::engine::GraphEngine>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-
-    let agent_cid = match account::extract_agent_cid(&req, &mut conn)? {
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        account::extract_agent_cid(&req, &mut conn)?
+    };
+    let agent_cid = match caller {
         Some(cid) => cid,
         None => {
             return Ok(response::json_response(

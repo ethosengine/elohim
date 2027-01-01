@@ -151,9 +151,10 @@ async fn handle_distribution_details(
     }
     let _ = graph_engine; // suppress unused warning on non-graph builds
 
-    let mut conn = get_conn(pool)?;
-
-    let (agent_cid_opt, bindings) = resolve_distribution_identity(&req, &mut conn)?;
+    let (agent_cid_opt, bindings) = {
+        let mut conn = get_conn(pool)?;
+        resolve_distribution_identity(&req, &mut conn)?
+    };
     let ctx = distribution_context_from(&agent_cid_opt, &bindings);
 
     match compose_distribution_details(pool, hash, ctx).await {
@@ -181,9 +182,10 @@ async fn handle_distribution_summary(
     pool: &DbPool,
     hash: &str,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-
-    let (agent_cid_opt, bindings) = resolve_distribution_identity(&req, &mut conn)?;
+    let (agent_cid_opt, bindings) = {
+        let mut conn = get_conn(pool)?;
+        resolve_distribution_identity(&req, &mut conn)?
+    };
     let ctx = distribution_context_from(&agent_cid_opt, &bindings);
 
     match compose_distribution_summary(pool, hash, ctx).await {

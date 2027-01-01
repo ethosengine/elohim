@@ -64,19 +64,20 @@ fn build_economic_event_epr() -> Epr {
 #[tokio::test]
 async fn projector_emits_signal_on_write() {
     let pool = test_pool();
-    let mut conn = pool.get().expect("connection");
 
     let epr = build_economic_event_epr();
     let epr_cid = epr.envelope.cid.to_string();
 
-    epr_service::ingest(&mut conn, epr).expect("ingest must succeed");
+    epr_service::ingest(&mut pool.get().expect("connection"), epr).expect("ingest must succeed");
 
     let (tx, mut rx) = mpsc::channel::<ProjectorSignal>(4);
 
     let registry = ManifestRegistry::with_shefa_economic_event();
     let projector = Projector::new(registry).with_signal_sink(tx);
 
-    projector.run_one_pass(&mut conn).expect("run_one_pass");
+    projector
+        .run_one_pass(&mut pool.get().expect("connection"))
+        .expect("run_one_pass");
 
     // The channel must have exactly one signal (one atom projected).
     let signal = rx.recv().await.expect("signal must be sent");

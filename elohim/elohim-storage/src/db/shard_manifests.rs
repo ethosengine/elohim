@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::diesel_schema::shard_manifests;
 use super::models::{NewShardManifest, ShardManifestRow};
+use super::DbPool;
 use crate::blob_store::BlobStore;
 use crate::sharding::{ChunkerDecl, ErasureDecl, ShardEncoder, ShardError, ShardManifest};
 use crate::StorageError;
@@ -93,7 +94,7 @@ pub fn record_manifest_from_bytes(
 /// the new projection key without reading a byte; otherwise the payload is read
 /// (verified) and a fresh manifest minted.
 pub async fn record_manifest_for_blob(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     blob_store: &BlobStore,
     content_id: &str,
     h_app_id: &str,
@@ -101,11 +102,23 @@ pub async fn record_manifest_for_blob(
     content_format: &str,
     reach: &str,
 ) -> Result<ShardManifestRow, StorageError> {
-    if let Some(existing) = resolve_manifest_by_cid(conn, blob_cid) {
-        return record_generated_manifest(conn, content_id, h_app_id, &existing);
+    // The connection is returned before the payload is read.
+    {
+        let mut conn = crate::api::get_conn(pool)?;
+        if let Some(existing) = resolve_manifest_by_cid(&mut conn, blob_cid) {
+            return record_generated_manifest(&mut conn, content_id, h_app_id, &existing);
+        }
     }
-    let data = read_blob_bytes_for_manifest(conn, blob_store, blob_cid).await?;
-    record_manifest_from_bytes(conn, content_id, h_app_id, &data, content_format, reach)
+    let data = read_blob_bytes_for_manifest(pool, blob_store, blob_cid).await?;
+    let mut conn = crate::api::get_conn(pool)?;
+    record_manifest_from_bytes(
+        &mut conn,
+        content_id,
+        h_app_id,
+        &data,
+        content_format,
+        reach,
+    )
 }
 
 /// The payload's bytes, for producers that need them (e.g. `p2p::distribute_shards`).
@@ -116,7 +129,7 @@ pub async fn record_manifest_for_blob(
 /// [`ShardEncoder::reconstruct`] checks every shard and the whole against its CID. With
 /// no payload and no striped manifest there is nothing to reassemble from: `NotFound`.
 pub async fn read_blob_bytes_for_manifest(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     blob_store: &BlobStore,
     blob_cid: &ByteCid,
 ) -> Result<Vec<u8>, StorageError> {
@@ -128,8 +141,11 @@ pub async fn read_blob_bytes_for_manifest(
         Err(_) => {}
     }
 
-    let manifest = resolve_manifest_by_cid(conn, blob_cid)
-        .ok_or_else(|| StorageError::NotFound(blob_cid.to_string()))?;
+    let manifest = {
+        let mut conn = crate::api::get_conn(pool)?;
+        resolve_manifest_by_cid(&mut conn, blob_cid)
+            .ok_or_else(|| StorageError::NotFound(blob_cid.to_string()))?
+    };
     if manifest.stripes.is_empty() {
         return Err(StorageError::NotFound(blob_cid.to_string()));
     }
@@ -428,14 +444,13 @@ mod tests {
     #[tokio::test]
     async fn record_manifest_for_blob_reuses_known_manifest() {
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
         let blob_store = BlobStore::new_memory();
         let data = b"<html>landing</html>".to_vec();
         let (manifest, _) = ShardEncoder::new(ShardConfig::default())
             .encode(&data, "html5-app", "commons")
             .expect("encode");
         record_generated_manifest(
-            &mut conn,
+            &mut pool.get().expect("conn"),
             &format!("blob:{}", manifest.blob_cid),
             "lamad",
             &manifest,
@@ -443,7 +458,7 @@ mod tests {
         .expect("seed");
 
         let row = record_manifest_for_blob(
-            &mut conn,
+            &pool,
             &blob_store,
             "elohim-host-landing",
             "lamad",
@@ -460,7 +475,6 @@ mod tests {
     #[tokio::test]
     async fn record_manifest_for_blob_derives_from_bytes_when_no_manifest_known() {
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
         let blob_store = BlobStore::new_memory();
         let stored = blob_store
             .store(b"<html>small composite blob</html>")
@@ -468,7 +482,7 @@ mod tests {
             .expect("store");
 
         let row = record_manifest_for_blob(
-            &mut conn,
+            &pool,
             &blob_store,
             "small-doc",
             "lamad",
@@ -489,7 +503,7 @@ mod tests {
 
     async fn seed_striped(
         blob_store: &BlobStore,
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         absent: usize,
     ) -> (ShardManifest, Vec<u8>) {
         let data: Vec<u8> = (0..1000u32).map(|i| (i % 256) as u8).collect();
@@ -501,7 +515,7 @@ mod tests {
             blob_store.store(shard).await.expect("store shard");
         }
         record_generated_manifest(
-            conn,
+            &mut pool.get().expect("conn"),
             &format!("blob:{}", manifest.blob_cid),
             "lamad",
             &manifest,
@@ -514,11 +528,10 @@ mod tests {
     #[tokio::test]
     async fn read_blob_bytes_reassembles_within_rs_parity() {
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
         let blob_store = BlobStore::new_memory();
-        let (manifest, data) = seed_striped(&blob_store, &mut conn, 2).await;
+        let (manifest, data) = seed_striped(&blob_store, &pool, 2).await;
 
-        let bytes = read_blob_bytes_for_manifest(&mut conn, &blob_store, &manifest.blob_cid)
+        let bytes = read_blob_bytes_for_manifest(&pool, &blob_store, &manifest.blob_cid)
             .await
             .expect("parity covers the missing shards");
         assert_eq!(bytes, data);
@@ -528,11 +541,10 @@ mod tests {
     #[tokio::test]
     async fn read_blob_bytes_errors_when_missing_exceeds_rs_parity() {
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
         let blob_store = BlobStore::new_memory();
-        let (manifest, _) = seed_striped(&blob_store, &mut conn, 4).await;
+        let (manifest, _) = seed_striped(&blob_store, &pool, 4).await;
 
-        match read_blob_bytes_for_manifest(&mut conn, &blob_store, &manifest.blob_cid).await {
+        match read_blob_bytes_for_manifest(&pool, &blob_store, &manifest.blob_cid).await {
             Err(StorageError::Validation(msg)) => {
                 assert!(msg.contains("need 4") && msg.contains("have 3"), "{msg}")
             }
@@ -543,11 +555,9 @@ mod tests {
     #[tokio::test]
     async fn read_blob_bytes_errors_when_truly_absent() {
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
         let blob_store = BlobStore::new_memory();
         let result =
-            read_blob_bytes_for_manifest(&mut conn, &blob_store, &compute_bytes_cid(b"never"))
-                .await;
+            read_blob_bytes_for_manifest(&pool, &blob_store, &compute_bytes_cid(b"never")).await;
         assert!(matches!(result, Err(StorageError::NotFound(_))));
     }
 }

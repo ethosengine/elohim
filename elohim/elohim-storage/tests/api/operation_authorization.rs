@@ -58,12 +58,11 @@ fn req(performer: &str, capability: &str) -> AuthorizeOperationRequest {
 #[tokio::test]
 async fn authorize_operation_gate_all_cases() {
     let pool = test_pool();
-    let mut conn = pool.get().expect("pool conn");
 
     // Seed the primary grant: matthew grants himself orchestrate-node.
     let cid = "commitment:op-gate-test-001";
     let row = perform_seed(
-        &mut conn,
+        &mut pool.get().expect("pool conn"),
         &SeedDelegatesInput {
             cid,
             scope: SCOPE,
@@ -117,7 +116,7 @@ async fn authorize_operation_gate_all_cases() {
     //     → lookup filters recipient=matthew, so alice's grant is invisible → deny.
     let alice_cid = "commitment:op-gate-alice-001";
     perform_seed(
-        &mut conn,
+        &mut pool.get().expect("pool conn"),
         &SeedDelegatesInput {
             cid: alice_cid,
             scope: "alice-only-op",
@@ -138,7 +137,7 @@ async fn authorize_operation_gate_all_cases() {
     );
 
     // (e) Revoke then re-call: set_revoked_at on matthew's grant, then re-run (a)'s request.
-    mishpat_commitments::set_revoked_at(&mut conn, &seeded_cid, NOW)
+    mishpat_commitments::set_revoked_at(&mut pool.get().expect("pool conn"), &seeded_cid, NOW)
         .expect("set_revoked_at must succeed");
 
     let result_e = authorize_operation(&pool, req(MATTHEW, SCOPE), NOW.to_string()).await;

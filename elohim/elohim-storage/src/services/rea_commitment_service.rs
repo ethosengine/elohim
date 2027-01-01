@@ -23,11 +23,13 @@ use elohim_epr::address::ByteCid;
 use diesel::SqliteConnection;
 use sha2::{Digest, Sha256};
 
+use crate::api::get_conn;
 use crate::db::context::AppContext;
 use crate::db::rea_commitments::{
     self, CreateReaCommitmentInput, ReaCommitmentQuery, UpdateReaCommitmentState,
     CONDUCTOR_SOFT_ACTIONS, PROJECT_EPR_ACTION,
 };
+use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::hc_client::HcClient;
 #[cfg(test)]
@@ -305,7 +307,7 @@ impl ReaCommitmentService {
     /// after `record_self_held_shard` has verified local bytes and passes the
     /// generated manifest's exact blob address.
     pub async fn ensure_active_self_custody(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         blob_cid: &ByteCid,
         blob_size_bytes: u64,
@@ -329,7 +331,11 @@ impl ReaCommitmentService {
             .to_string();
 
         use crate::chain_write_gate::{as_writer, with_change, ChangeWitness, WriterKind};
-        let existing = Self::get_by_id(conn, ctx, &id)?;
+        // Every connection below is returned before the next conductor call.
+        let existing = {
+            let mut conn = get_conn(pool)?;
+            Self::get_by_id(&mut conn, ctx, &id)?
+        };
         let created = existing.is_none();
         // A projection miss is not proof of a new root. The conductor ensure
         // can return an existing, even withdrawn, head under this same id.
@@ -339,7 +345,7 @@ impl ReaCommitmentService {
             let absent = ChangeWitness::absent("self-custody commitment", existing.as_ref());
             as_writer(
                 WriterKind::CustodyIntent,
-                with_change(absent, Self::create(conn, ctx, input, None, Some(hc_lamad))),
+                with_change(absent, Self::create(pool, ctx, input, None, Some(hc_lamad))),
             )
             .await?
         };
@@ -380,7 +386,7 @@ impl ReaCommitmentService {
                 WriterKind::CustodyIntent,
                 with_change(
                     activates,
-                    Self::update_state(conn, ctx, &id, &update, None, Some(hc_lamad)),
+                    Self::update_state(pool, ctx, &id, &update, None, Some(hc_lamad)),
                 ),
             )
             .await?;
@@ -417,7 +423,10 @@ impl ReaCommitmentService {
                 limit: 1_000,
                 ..Default::default()
             };
-            let stale = rea_commitments::list_commitments(conn, ctx, &query)?;
+            let stale = {
+                let mut conn = get_conn(pool)?;
+                rea_commitments::list_commitments(&mut conn, ctx, &query)?
+            };
             for row in stale {
                 if row.finished != 0
                     || !is_stale_self_custody_pledge(
@@ -450,7 +459,7 @@ impl ReaCommitmentService {
                     crate::chain_write_gate::WriterKind::CustodyIntent,
                     crate::chain_write_gate::with_change(
                         cancels,
-                        Self::update_state(conn, ctx, &row.id, &cancel, None, Some(hc_lamad)),
+                        Self::update_state(pool, ctx, &row.id, &cancel, None, Some(hc_lamad)),
                     ),
                 )
                 .await?;
@@ -461,7 +470,7 @@ impl ReaCommitmentService {
     }
 
     pub async fn create(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         input: CreateReaCommitmentInput,
         events: Option<&EventBus>,
@@ -541,24 +550,40 @@ impl ReaCommitmentService {
             // RE-CHECK + mark transactionally after the successor projects (so a
             // concurrent supersede cannot slip a second successor through).
             if input.supersedes.is_some() {
-                rea_commitments::validate_supersession(conn, ctx, &input)?;
+                {
+                    let mut conn = get_conn(pool)?;
+                    rea_commitments::validate_supersession(&mut conn, ctx, &input)?;
+                }
                 let view = if hc_lamad.is_some() {
-                    Self::create_via_conductor(conn, ctx, input.clone(), events, hc_lamad).await?
+                    Self::create_via_conductor(pool, ctx, input.clone(), events, hc_lamad).await?
                 } else {
                     // No conductor (local-dev / degraded): the diesel-direct
                     // supersession path is the single atomic truth function.
-                    return Self::create_via_supersession_diesel(conn, ctx, input, events);
+                    let mut conn = get_conn(pool)?;
+                    return Self::create_via_supersession_diesel(&mut conn, ctx, input, events);
                 };
                 // Successor projected via conductor — now mark the predecessor.
                 let predecessor_id = input
                     .supersedes
                     .as_deref()
                     .expect("supersedes.is_some() checked above");
-                rea_commitments::mark_superseded(conn, ctx, predecessor_id)?;
+                let marked = get_conn(pool).and_then(|mut conn| {
+                    rea_commitments::mark_superseded(&mut conn, ctx, predecessor_id)
+                });
+                if let Err(e) = marked {
+                    tracing::error!(
+                        predecessor = %predecessor_id,
+                        successor = %view.id,
+                        error = %e,
+                        "successor notarized but its predecessor is not marked superseded; \
+                         retry with the successor's id"
+                    );
+                    return Err(e);
+                }
                 return Ok(view);
             }
 
-            return Self::create_via_conductor(conn, ctx, input, events, hc_lamad).await;
+            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad).await;
         }
         // Soft gate: conductor round-trip when connected, diesel fallback when not.
         // custody-blob is in the elohim DNA's REA_ACTIONS vocabulary so the zome
@@ -566,11 +591,12 @@ impl ReaCommitmentService {
         // still succeed. Mishpat-discriminated actions (delegates-compute) are
         // explicitly NOT here — they need a mishpat-role client (stage-2 work).
         if CONDUCTOR_SOFT_ACTIONS.contains(&input.action.as_str()) && hc_lamad.is_some() {
-            return Self::create_via_conductor(conn, ctx, input, events, hc_lamad).await;
+            return Self::create_via_conductor(pool, ctx, input, events, hc_lamad).await;
         }
         // Legacy diesel-direct path — preserved for non-project-epr actions
         // pending follow-up migration. See module docs.
-        Self::create_via_diesel(conn, ctx, input, events)
+        let mut conn = get_conn(pool)?;
+        Self::create_via_diesel(&mut conn, ctx, input, events)
     }
 
     /// Diesel-direct supersession create (no conductor): the predecessor mark and
@@ -612,7 +638,7 @@ impl ReaCommitmentService {
     }
 
     async fn create_via_conductor(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         input: CreateReaCommitmentInput,
         events: Option<&EventBus>,
@@ -643,6 +669,8 @@ impl ReaCommitmentService {
         // called `create`: a person's POST, the custody rotation tick, the
         // node's own self-custody. Naming it at this depth made a person's
         // write read as a machine's.
+        // Notarize nothing when there is no connection to project it with.
+        drop(get_conn(pool)?);
         let output_bytes = conductor_writes::call_create_rea_commitment(hc, &shefa_input).await?;
 
         // The acknowledged action is a hint for the same authenticated
@@ -654,7 +682,7 @@ impl ReaCommitmentService {
                      output could not be decoded as ReaCommitmentOutput: {e}"
                 ))
             })?;
-        let commitment = Self::project_conductor_observation(conn, ctx, hc, &output).await?;
+        let commitment = Self::project_conductor_observation(pool, ctx, hc, &output).await?;
 
         if let Some(bus) = events {
             bus.emit(StorageEvent::ProjectionRegistered {
@@ -769,73 +797,68 @@ impl ReaCommitmentService {
     /// unchanged) takes the diesel-direct path unless an anchored project-epr
     /// update also carries a permitted current-terms change.
     pub async fn update_state(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         id: &str,
         update: &UpdateReaCommitmentState,
         events: Option<&EventBus>,
         hc_lamad: Option<&Arc<HcClient>>,
     ) -> Result<ReaCommitmentView, StorageError> {
-        // Need to know the existing commitment's action to decide path.
-        let existing = rea_commitments::get_commitment(conn, ctx, id)?
-            .ok_or_else(|| StorageError::NotFound(format!("commitment {} not found", id)))?;
+        // Need to know the existing commitment's action to decide path. The
+        // diesel-direct write happens on the connection that read the row; for
+        // the conductor path the connection is returned before the call.
+        let routed = {
+            let mut conn = get_conn(pool)?;
+            let existing = rea_commitments::get_commitment(&mut conn, ctx, id)?
+                .ok_or_else(|| StorageError::NotFound(format!("commitment {} not found", id)))?;
 
-        // Idempotency: round-trip the conductor for a lifecycle transition or
-        // an anchored project-epr current-terms change. Immutable undertaking
-        // changes fail before either persistence path.
-        let state_changes =
-            Self::state_transition_changes(&existing.state, existing.finished == 1, update);
-        if existing.action == PROJECT_EPR_ACTION
-            && Self::project_epr_requires_conductor(
-                &existing.state,
-                existing.finished == 1,
-                existing.metadata_json.as_deref(),
-                existing.dht_anchor_hash.is_some(),
-                update,
-            )?
-        {
-            return Self::update_state_via_conductor(
-                conn,
-                ctx,
-                id,
-                &existing.action,
-                update,
-                events,
-                hc_lamad,
-            )
-            .await;
-        }
-        // Soft gate mirrors the create path: custody-blob round-trips the conductor
-        // when one is connected (so state transitions are notarized on the DHT),
-        // and falls back to diesel-direct when the conductor is absent.
-        // update_state_via_conductor is action-generic (calls update_rea_commitment_state
-        // with {id, state, finished}), so no custody-blob-specific zome risk.
-        //
-        // Soft actions only round-trip the conductor for rows that were
-        // conductor-created (anchored). A rung-1 diesel row has NO DHT entry —
-        // routing its update to the zome would error "no commitment found";
-        // SQL stays authoritative for unanchored rows.
-        // The `state_changes` conjunct routes an idempotent no-op to the
-        // diesel-direct path below, never the sheddable conductor write.
-        if CONDUCTOR_SOFT_ACTIONS.contains(&existing.action.as_str())
-            && existing.dht_anchor_hash.is_some() // correctness: unanchored rows have no DHT entry
-            && hc_lamad.is_some()
-            && state_changes
-        {
-            return Self::update_state_via_conductor(
-                conn,
-                ctx,
-                id,
-                &existing.action,
-                update,
-                events,
-                hc_lamad,
-            )
-            .await;
-        }
-
-        // Legacy diesel-direct path (also the idempotent no-op path).
-        let commitment = rea_commitments::update_commitment_state(conn, ctx, id, update)?;
+            // Idempotency: round-trip the conductor for a lifecycle transition or
+            // an anchored project-epr current-terms change. Immutable undertaking
+            // changes fail before either persistence path.
+            let state_changes =
+                Self::state_transition_changes(&existing.state, existing.finished == 1, update);
+            let terms_need_conductor = existing.action == PROJECT_EPR_ACTION
+                && Self::project_epr_requires_conductor(
+                    &existing.state,
+                    existing.finished == 1,
+                    existing.metadata_json.as_deref(),
+                    existing.dht_anchor_hash.is_some(),
+                    update,
+                )?;
+            // Soft gate mirrors the create path: custody-blob round-trips the conductor
+            // when one is connected (so state transitions are notarized on the DHT),
+            // and falls back to diesel-direct when the conductor is absent.
+            // update_state_via_conductor is action-generic (calls update_rea_commitment_state
+            // with {id, state, finished}), so no custody-blob-specific zome risk.
+            //
+            // Soft actions only round-trip the conductor for rows that were
+            // conductor-created (anchored). A rung-1 diesel row has NO DHT entry —
+            // routing its update to the zome would error "no commitment found";
+            // SQL stays authoritative for unanchored rows.
+            // The `state_changes` conjunct routes an idempotent no-op to the
+            // diesel-direct path below, never the sheddable conductor write.
+            let soft_needs_conductor = CONDUCTOR_SOFT_ACTIONS.contains(&existing.action.as_str())
+                && existing.dht_anchor_hash.is_some() // correctness: unanchored rows have no DHT entry
+                && hc_lamad.is_some()
+                && state_changes;
+            if terms_need_conductor || soft_needs_conductor {
+                Err(existing.action)
+            } else {
+                // Legacy diesel-direct path (also the idempotent no-op path).
+                Ok(rea_commitments::update_commitment_state(
+                    &mut conn, ctx, id, update,
+                )?)
+            }
+        };
+        let commitment = match routed {
+            Ok(commitment) => commitment,
+            Err(action) => {
+                return Self::update_state_via_conductor(
+                    pool, ctx, id, &action, update, events, hc_lamad,
+                )
+                .await;
+            }
+        };
         if let Some(bus) = events {
             if commitment.action == PROJECT_EPR_ACTION && update.state == "cancelled" {
                 bus.emit(StorageEvent::ProjectionRevoked {
@@ -847,7 +870,7 @@ impl ReaCommitmentService {
     }
 
     async fn project_conductor_observation(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         hc: &Arc<HcClient>,
         output: &shefa_types::ReaCommitmentOutput,
@@ -855,12 +878,18 @@ impl ReaCommitmentService {
         use crate::db::rea_commitment_lifecycle::{self, ApplyOutcome};
         use crate::services::rea_commitment_projection;
         let id = &output.commitment.id;
-        let expected = rea_commitment_lifecycle::snapshot(conn, ctx, id)?;
-        if let Some(prepared) =
+        // Snapshot first, then the authority read with no connection held, then
+        // the compare in `apply_prepared`.
+        let expected = {
+            let mut conn = get_conn(pool)?;
+            rea_commitment_lifecycle::snapshot(&mut conn, ctx, id)?
+        };
+        let prepared =
             rea_commitment_projection::prepare(hc, id, &output.action_hash.to_string(), expected)
-                .await?
-        {
-            if rea_commitment_projection::apply_prepared(conn, ctx, prepared)?
+                .await?;
+        let mut conn = get_conn(pool)?;
+        if let Some(prepared) = prepared {
+            if rea_commitment_projection::apply_prepared(&mut conn, ctx, prepared)?
                 == ApplyOutcome::Deferred
             {
                 return Err(StorageError::InvalidInput(
@@ -868,13 +897,13 @@ impl ReaCommitmentService {
                 ));
             }
         }
-        rea_commitments::get_commitment(conn, ctx, id)?.ok_or_else(|| {
+        rea_commitments::get_commitment(&mut conn, ctx, id)?.ok_or_else(|| {
             StorageError::InvalidInput("REA projection unavailable after conductor write".into())
         })
     }
 
     async fn update_state_via_conductor(
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         id: &str,
         action: &str,
@@ -913,7 +942,7 @@ impl ReaCommitmentService {
         // The returned signed record is the only projection source. Never
         // overwrite metadata locally after this authority read: a delayed HTTP
         // response must not roll current terms back over a newer signal.
-        let commitment = Self::project_conductor_observation(conn, ctx, hc, &output).await?;
+        let commitment = Self::project_conductor_observation(pool, ctx, hc, &output).await?;
         if action == PROJECT_EPR_ACTION {
             if let Some(requested) = update.metadata_json.as_deref() {
                 let observed = commitment.metadata_json.as_deref().ok_or_else(|| {
@@ -982,6 +1011,7 @@ fn to_shefa_input(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::test_pool;
     use diesel::Connection;
     use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -1258,7 +1288,7 @@ mod tests {
     /// - the persisted row has `dht_anchor_hash IS NULL` (diesel path, unanchored)
     #[tokio::test]
     async fn custody_blob_routes_diesel_when_no_conductor() {
-        let mut conn = setup_conn();
+        let pool = test_pool();
         let ctx = crate::db::context::AppContext::default_lamad();
 
         let input = CreateReaCommitmentInput {
@@ -1270,16 +1300,17 @@ mod tests {
         };
 
         // hc_lamad = None → soft gate must fall through to diesel-direct
-        let result = ReaCommitmentService::create(&mut conn, &ctx, input, None, None).await;
+        let result = ReaCommitmentService::create(&pool, &ctx, input, None, None).await;
         assert!(result.is_ok(), "expected Ok, got: {:?}", result.err());
 
         let view = result.unwrap();
         assert_eq!(view.action, "custody-blob");
 
         // Confirm the row is diesel-direct (no DHT anchor)
-        let row = rea_commitments::get_commitment(&mut conn, &ctx, "custody-blob-test01")
-            .expect("db query")
-            .expect("row present");
+        let row =
+            rea_commitments::get_commitment(&mut pool.get().unwrap(), &ctx, "custody-blob-test01")
+                .expect("db query")
+                .expect("row present");
         assert!(
             row.dht_anchor_hash.is_none(),
             "diesel path must leave dht_anchor_hash unset, got: {:?}",
@@ -1296,7 +1327,7 @@ mod tests {
     /// - `dht_anchor_hash` remains `None` (row stays unanchored / diesel path)
     #[tokio::test]
     async fn custody_blob_update_state_stays_diesel_for_unanchored_rows() {
-        let mut conn = setup_conn();
+        let pool = test_pool();
         let ctx = crate::db::context::AppContext::default_lamad();
 
         // Create a custody-blob commitment via the service with hc=None (diesel, unanchored).
@@ -1307,7 +1338,7 @@ mod tests {
             receiver: "12D3KooWBBBB".to_string(),
             ..Default::default()
         };
-        let create_result = ReaCommitmentService::create(&mut conn, &ctx, input, None, None).await;
+        let create_result = ReaCommitmentService::create(&pool, &ctx, input, None, None).await;
         assert!(
             create_result.is_ok(),
             "create expected Ok, got: {:?}",
@@ -1323,7 +1354,7 @@ mod tests {
             metadata_json: None,
         };
         let update_result = ReaCommitmentService::update_state(
-            &mut conn,
+            &pool,
             &ctx,
             "custody-blob-test02",
             &update,
@@ -1340,9 +1371,10 @@ mod tests {
         assert_eq!(view.state, "active", "state should be updated");
 
         // Confirm the row remains unanchored (diesel path, no DHT entry).
-        let row = rea_commitments::get_commitment(&mut conn, &ctx, "custody-blob-test02")
-            .expect("db query")
-            .expect("row present");
+        let row =
+            rea_commitments::get_commitment(&mut pool.get().unwrap(), &ctx, "custody-blob-test02")
+                .expect("db query")
+                .expect("row present");
         assert!(
             row.dht_anchor_hash.is_none(),
             "unanchored row must stay unanchored after update_state, got: {:?}",
@@ -1388,13 +1420,14 @@ mod tests {
 
     #[tokio::test]
     async fn unanchored_project_epr_terms_change_refuses_without_mutating_the_row() {
-        let mut conn = setup_conn();
+        let pool = test_pool();
         let ctx = crate::db::context::AppContext::default_lamad();
         let input = project_epr_input("unanchored-terms", false, None);
-        rea_commitments::create_commitment(&mut conn, &ctx, input).unwrap();
-        let before = rea_commitments::get_commitment(&mut conn, &ctx, "unanchored-terms")
-            .unwrap()
-            .unwrap();
+        rea_commitments::create_commitment(&mut pool.get().unwrap(), &ctx, input).unwrap();
+        let before =
+            rea_commitments::get_commitment(&mut pool.get().unwrap(), &ctx, "unanchored-terms")
+                .unwrap()
+                .unwrap();
         let mut metadata: serde_json::Value =
             serde_json::from_str(before.metadata_json.as_deref().unwrap()).unwrap();
         metadata["reach"] = serde_json::json!("local");
@@ -1407,7 +1440,7 @@ mod tests {
             metadata_json: Some(metadata.to_string()),
         };
         assert!(ReaCommitmentService::update_state(
-            &mut conn,
+            &pool,
             &ctx,
             "unanchored-terms",
             &update,
@@ -1416,9 +1449,10 @@ mod tests {
         )
         .await
         .is_err());
-        let after = rea_commitments::get_commitment(&mut conn, &ctx, "unanchored-terms")
-            .unwrap()
-            .unwrap();
+        let after =
+            rea_commitments::get_commitment(&mut pool.get().unwrap(), &ctx, "unanchored-terms")
+                .unwrap()
+                .unwrap();
         assert_eq!(after.metadata_json, before.metadata_json);
         assert_eq!(after.dht_anchor_hash, None);
     }
@@ -1430,30 +1464,35 @@ mod tests {
     /// the service boundary the HTTP handler invokes.
     #[tokio::test]
     async fn service_regrant_supersedes_via_diesel_when_no_conductor() {
-        let mut conn = setup_conn();
+        let pool = test_pool();
         let ctx = crate::db::context::AppContext::default_lamad();
 
         // Seed the grant-less predecessor at the DB layer — this reproduces the
         // live-alpha shape (the row was seeded earlier; a plain project-epr
         // create requires a conductor, but the supersession path does not).
         let pred = project_epr_input("svc-pred", false, None);
-        rea_commitments::create_commitment(&mut conn, &ctx, pred).expect("predecessor seed");
+        rea_commitments::create_commitment(&mut pool.get().unwrap(), &ctx, pred)
+            .expect("predecessor seed");
 
         // Re-grant: supersede with a grant-bearing successor.
         let succ = project_epr_input("svc-succ", true, Some("svc-pred"));
-        let view = ReaCommitmentService::create(&mut conn, &ctx, succ, None, None)
+        let view = ReaCommitmentService::create(&pool, &ctx, succ, None, None)
             .await
             .expect("supersession create");
         assert_eq!(view.id, "svc-succ");
 
         // Predecessor is superseded; only the successor is active and carries the grant.
-        let pred_row = rea_commitments::get_commitment(&mut conn, &ctx, "svc-pred")
+        let pred_row = rea_commitments::get_commitment(&mut pool.get().unwrap(), &ctx, "svc-pred")
             .unwrap()
             .unwrap();
         assert_eq!(pred_row.state, rea_commitments::SUPERSEDED_STATE);
 
-        let active =
-            rea_commitments::find_active_projections(&mut conn, &ctx, "alpha-elohim-host").unwrap();
+        let active = rea_commitments::find_active_projections(
+            &mut pool.get().unwrap(),
+            &ctx,
+            "alpha-elohim-host",
+        )
+        .unwrap();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].commitment_id, "svc-succ");
         assert!(active[0].route_claims.is_some(), "successor carries grant");
@@ -1463,17 +1502,17 @@ mod tests {
     /// AlreadyExists error.
     #[tokio::test]
     async fn service_double_supersede_rejected() {
-        let mut conn = setup_conn();
+        let pool = test_pool();
         let ctx = crate::db::context::AppContext::default_lamad();
 
         rea_commitments::create_commitment(
-            &mut conn,
+            &mut pool.get().unwrap(),
             &ctx,
             project_epr_input("svc2-pred", false, None),
         )
         .expect("predecessor seed");
         ReaCommitmentService::create(
-            &mut conn,
+            &pool,
             &ctx,
             project_epr_input("svc2-s1", true, Some("svc2-pred")),
             None,
@@ -1483,7 +1522,7 @@ mod tests {
         .unwrap();
 
         let err = ReaCommitmentService::create(
-            &mut conn,
+            &pool,
             &ctx,
             project_epr_input("svc2-s2", true, Some("svc2-pred")),
             None,

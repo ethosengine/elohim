@@ -21,8 +21,10 @@
 
 use diesel::SqliteConnection;
 
+use crate::api::get_conn;
 use crate::db::epr_atoms::EprAtom;
 use crate::db::epr_atoms::EprListQuery;
+use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::services::epr_service::{self, EprIngestResult, EprVerifyReport, FetchedEpr};
 use elohim_epr::Epr;
@@ -104,11 +106,7 @@ pub trait EprStore: Send + Sync {
     /// returns only `[ProviderRef::local()]` when the atom is held locally,
     /// or an empty Vec when it isn't. Phase 2c extends with DHT provider
     /// records via Kad `get_providers`.
-    fn providers(
-        &self,
-        conn: &mut SqliteConnection,
-        cid: &str,
-    ) -> Result<Vec<ProviderRef>, StorageError>;
+    fn providers(&self, pool: &DbPool, cid: &str) -> Result<Vec<ProviderRef>, StorageError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,12 +178,9 @@ impl EprStore for LocalEprStore {
         epr_service::verify(conn, cid, public_key)
     }
 
-    fn providers(
-        &self,
-        conn: &mut SqliteConnection,
-        cid: &str,
-    ) -> Result<Vec<ProviderRef>, StorageError> {
-        match epr_service::fetch_by_cid(conn, cid)? {
+    fn providers(&self, pool: &DbPool, cid: &str) -> Result<Vec<ProviderRef>, StorageError> {
+        let mut conn = get_conn(pool)?;
+        match epr_service::fetch_by_cid(&mut conn, cid)? {
             Some(_) => Ok(vec![ProviderRef::local()]),
             None => Ok(vec![]),
         }
@@ -397,8 +392,8 @@ impl EprStore for FederatedEprStore {
         let reach = epr.envelope.reach;
         let signer_cid = epr.envelope.proof.signer.to_string();
         let signer_known = match self.db_pool.as_ref() {
-            Some(pool) => crate::p2p::reach_authorization::signer_is_known_agent(
-                pool,
+            Some(_) => crate::p2p::reach_authorization::signer_is_known_agent(
+                conn,
                 self.local_agent_cid.as_deref(),
                 &signer_cid,
             ),
@@ -538,12 +533,9 @@ impl EprStore for FederatedEprStore {
         self.local.verify(conn, cid, public_key)
     }
 
-    fn providers(
-        &self,
-        conn: &mut SqliteConnection,
-        cid: &str,
-    ) -> Result<Vec<ProviderRef>, StorageError> {
-        let mut providers = self.local.providers(conn, cid)?;
+    fn providers(&self, pool: &DbPool, cid: &str) -> Result<Vec<ProviderRef>, StorageError> {
+        // The connection is returned before the DHT is asked below.
+        let mut providers = self.local.providers(pool, cid)?;
 
         // D.7: extend with DHT providers from Kademlia `get_providers`.
         // Guard: skip if no swarm channel or no tokio runtime (e.g. sync unit tests).
@@ -1026,11 +1018,11 @@ mod tests {
         let pool = setup_pool();
         let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new()
-            .with_db_pool(pool)
+            .with_db_pool(pool.clone())
             .with_swarm_tx(tx);
 
         let (epr, _signer) = sample_epr_with_signer_seed(Reach::Familiar, 42);
-        let mut conn = setup_conn();
+        let mut conn = pool.get().expect("pool conn");
 
         let err = store.put(&mut conn, epr).expect_err("should be refused");
         assert!(
@@ -1059,10 +1051,10 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new()
-            .with_db_pool(pool)
+            .with_db_pool(pool.clone())
             .with_swarm_tx(tx);
 
-        let mut conn = setup_conn();
+        let mut conn = pool.get().expect("pool conn");
         let result = store.put(&mut conn, epr).expect("should succeed");
         assert!(!result.cid.is_empty());
 
@@ -1087,10 +1079,10 @@ mod tests {
 
         let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new()
-            .with_db_pool(pool)
+            .with_db_pool(pool.clone())
             .with_swarm_tx(tx);
 
-        let mut conn = setup_conn();
+        let mut conn = pool.get().expect("pool conn");
         let result = store
             .put(&mut conn, epr)
             .expect("Commons reach must succeed for anyone");
@@ -1113,14 +1105,15 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn providers_local_only_when_no_swarm_tx() {
         let store = FederatedEprStore::new(); // no swarm_tx
-        let mut conn = setup_conn();
+        let pool = setup_pool();
+        let mut conn = pool.get().expect("pool conn");
 
         // Put an atom so it has a local provider.
         let epr = sample_epr_with_reach(Reach::Commons);
         let result = store.put(&mut conn, epr).expect("put must succeed");
 
         let providers = store
-            .providers(&mut conn, &result.cid)
+            .providers(&pool, &result.cid)
             .expect("providers must not error");
         assert_eq!(
             providers.len(),
@@ -1136,7 +1129,8 @@ mod tests {
     async fn providers_includes_kad_results_when_swarm_provides() {
         let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new().with_swarm_tx(tx);
-        let mut conn = setup_conn();
+        let pool = setup_pool();
+        let mut conn = pool.get().expect("pool conn");
 
         // Put a local atom.
         let epr = sample_epr_with_reach(Reach::Commons);
@@ -1157,7 +1151,7 @@ mod tests {
         });
 
         let providers = store
-            .providers(&mut conn, &result.cid)
+            .providers(&pool, &result.cid)
             .expect("providers must not error");
 
         assert_eq!(
@@ -1183,7 +1177,8 @@ mod tests {
     async fn providers_handles_kad_timeout_gracefully() {
         let (tx, rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new().with_swarm_tx(tx);
-        let mut conn = setup_conn();
+        let pool = setup_pool();
+        let mut conn = pool.get().expect("pool conn");
 
         // Put a local atom.
         let epr = sample_epr_with_reach(Reach::Commons);
@@ -1194,7 +1189,7 @@ mod tests {
 
         // providers() must not panic, must return just the local entry.
         let providers = store
-            .providers(&mut conn, &result.cid)
+            .providers(&pool, &result.cid)
             .expect("providers must not error even when swarm is gone");
         assert_eq!(
             providers.len(),
@@ -1223,7 +1218,8 @@ mod tests {
         let store = FederatedEprStore::new()
             .with_swarm_tx(tx)
             .with_local_libp2p_peer_id(local_peer_id_str.clone());
-        let mut conn = setup_conn();
+        let pool = setup_pool();
+        let mut conn = pool.get().expect("pool conn");
 
         // Put an atom so the local store has a provider entry ("local").
         let epr = sample_epr_with_reach(Reach::Commons);
@@ -1245,7 +1241,7 @@ mod tests {
         });
 
         let providers = store
-            .providers(&mut conn, &result.cid)
+            .providers(&pool, &result.cid)
             .expect("providers must not error");
 
         assert_eq!(
@@ -1271,11 +1267,11 @@ mod tests {
         // No binding row — but signer IS the local agent.
         let (tx, mut rx) = mpsc::channel::<crate::p2p::P2PCommand>(8);
         let store = FederatedEprStore::new()
-            .with_db_pool(pool)
+            .with_db_pool(pool.clone())
             .with_local_agent_cid(signer_cid.clone())
             .with_swarm_tx(tx);
 
-        let mut conn = setup_conn();
+        let mut conn = pool.get().expect("pool conn");
         let result = store
             .put(&mut conn, epr)
             .expect("local agent must be authorized for Familiar reach");

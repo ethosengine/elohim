@@ -4,6 +4,7 @@
 //! with action='ack-projection' into the projection_events log.
 //! The DHT EconomicEvent entry remains authoritative.
 
+use diesel::sqlite::SqliteConnection;
 use thiserror::Error;
 
 use crate::db::projection_events::{append_projection_event, NewProjectionEvent};
@@ -25,7 +26,7 @@ const ACK_PROJECTION_ACTION: &str = "ack-projection";
 /// Otherwise, mirrors the event into the `projection_events` append-only log.
 /// Called from the synchronous `rea_projection::handle_rea_signal` dispatch.
 pub fn handle_projection_ack_sync(
-    pool: &DbPool,
+    conn: &mut SqliteConnection,
     action: &str,
     provider: &str,
     resource_classified_as: &str,
@@ -36,11 +37,8 @@ pub fn handle_projection_ack_sync(
         return Ok(());
     }
 
-    let mut conn = pool
-        .get()
-        .map_err(|e| ProjectionAckError::Pool(e.to_string()))?;
     append_projection_event(
-        &mut conn,
+        conn,
         &NewProjectionEvent {
             blob_cid: resource_classified_as.to_string(),
             projector_agent_cid: provider.to_string(),
@@ -71,8 +69,11 @@ pub async fn handle_projection_ack(
     action_hash: &str,
     emitted_at: &str,
 ) -> Result<(), ProjectionAckError> {
+    let mut conn = pool
+        .get()
+        .map_err(|e| ProjectionAckError::Pool(e.to_string()))?;
     handle_projection_ack_sync(
-        pool,
+        &mut conn,
         action,
         provider,
         resource_classified_as,

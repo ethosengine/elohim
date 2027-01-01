@@ -1243,7 +1243,7 @@ pub fn handle_rea_signal(
                     .clone()
                     .unwrap_or_else(|| Utc::now().to_rfc3339());
                 if let Err(e) = crate::p2p::projection_ack_handler::handle_projection_ack_sync(
-                    pool,
+                    &mut conn,
                     &event.action,
                     &event.provider,
                     &first_resource,

@@ -1068,9 +1068,14 @@ mod tests {
     async fn a_blob_younger_than_the_age_stays_however_many_passes_see_it() {
         let peer = peer().await;
         let hash = peer.bare(b"just arrived").await;
-        let mut conn = peer.pool.get().unwrap();
-        blob_arrivals::record_arrival(&mut conn, &hash, ArrivalVia::SelfFetch, None, None).unwrap();
-        drop(conn);
+        blob_arrivals::record_arrival(
+            &mut peer.pool.get().unwrap(),
+            &hash,
+            ArrivalVia::SelfFetch,
+            None,
+            None,
+        )
+        .unwrap();
         let day = Limits {
             min_age_secs: 86_400,
             min_passes: 2,
@@ -1143,9 +1148,12 @@ mod tests {
         }
         assert!(peer.holds(&hash).await);
 
-        let mut conn = peer.pool.get().unwrap();
-        assert!(blob_arrivals::withdraw_placement(&mut conn, &hash, "uhCAkPlacer").unwrap());
-        drop(conn);
+        assert!(blob_arrivals::withdraw_placement(
+            &mut peer.pool.get().unwrap(),
+            &hash,
+            "uhCAkPlacer"
+        )
+        .unwrap());
         let after = peer.pass(SOON).await;
         assert_eq!(after.own_unnamed[0].arrived_via, vec!["placed"]);
         assert!(after.released.is_empty());
@@ -1158,16 +1166,14 @@ mod tests {
         let hash = peer
             .arrived(b"put here and placed here", ArrivalVia::SelfPut, None)
             .await;
-        let mut conn = peer.pool.get().unwrap();
         blob_arrivals::record_arrival(
-            &mut conn,
+            &mut peer.pool.get().unwrap(),
             &hash,
             ArrivalVia::Placed,
             Some("uhCAkPlacer"),
             None,
         )
         .unwrap();
-        drop(conn);
         for _ in 0..3 {
             assert!(peer.pass(SOON).await.released.is_empty());
         }
@@ -1213,11 +1219,9 @@ mod tests {
         }
 
         // Once the pledges are withdrawn the blobs are this peer's own again.
-        let mut conn = peer.pool.get().unwrap();
         diesel::sql_query("UPDATE rea_commitments SET state = 'superseded'")
-            .execute(&mut conn)
+            .execute(&mut peer.pool.get().unwrap())
             .unwrap();
-        drop(conn);
         peer.pass(SOON).await;
         let mut released = peer.pass(SOON).await.released;
         released.sort();
@@ -1235,9 +1239,14 @@ mod tests {
 
         // Someone hands the same bytes over again: a fresh arrival. Without
         // this the next pass would be the blob's second and would let it go.
-        let mut conn = peer.pool.get().unwrap();
-        blob_arrivals::record_arrival(&mut conn, &hash, ArrivalVia::SelfPut, None, None).unwrap();
-        drop(conn);
+        blob_arrivals::record_arrival(
+            &mut peer.pool.get().unwrap(),
+            &hash,
+            ArrivalVia::SelfPut,
+            None,
+            None,
+        )
+        .unwrap();
 
         let after = peer.pass(SOON).await;
         assert!(
@@ -1312,16 +1321,14 @@ mod tests {
             &[b"this peer's shard", b"a shard a peer placed"],
         )
         .await;
-        let mut conn = peer.pool.get().unwrap();
         blob_arrivals::record_arrival(
-            &mut conn,
+            &mut peer.pool.get().unwrap(),
             &shards[1],
             ArrivalVia::Placed,
             Some("uhCAkPlacer"),
             None,
         )
         .unwrap();
-        drop(conn);
 
         peer.pass(SOON).await;
         let second = peer.pass(SOON).await;
@@ -1344,15 +1351,13 @@ mod tests {
         let peer = peer().await;
         let hash = peer.bare(b"present, provenance unknown").await;
         // The manifest backfill stamps a `blob:` manifest on every local blob.
-        let mut conn = peer.pool.get().unwrap();
         crate::db::shard_manifests::insert_unit_manifest(
-            &mut conn,
+            &mut peer.pool.get().unwrap(),
             &format!("blob:{hash}"),
             "lamad",
             &hash,
             &[&hash],
         );
-        drop(conn);
         for _ in 0..3 {
             let report = peer.pass(SOON).await;
             assert_eq!(tally(&report, HoldReason::Unrecorded), 1);
@@ -1382,15 +1387,13 @@ mod tests {
             .await;
         let shard = peer.bare(b"one shard of it").await;
         peer.content_row("app-two", Some(&blob), None);
-        let mut conn = peer.pool.get().unwrap();
         crate::db::shard_manifests::insert_unit_manifest(
-            &mut conn,
+            &mut peer.pool.get().unwrap(),
             "app-two",
             "lamad",
             &blob,
             &[&shard],
         );
-        drop(conn);
 
         let report = peer.pass(SOON).await;
         assert_eq!(tally(&report, HoldReason::Served), 1);
@@ -1404,7 +1407,6 @@ mod tests {
         let hash = peer
             .arrived(b"a blob with holders elsewhere", ArrivalVia::SelfPut, None)
             .await;
-        let mut conn = peer.pool.get().unwrap();
         for (holder, status) in [
             (
                 "uhCAkSelf",
@@ -1413,7 +1415,7 @@ mod tests {
             ("uhCAkOther", "announced"),
         ] {
             crate::db::shard_locations::upsert_location(
-                &mut conn,
+                &mut peer.pool.get().unwrap(),
                 &crate::db::models::NewShardLocation {
                     shard_cid: &hash,
                     peer_id: holder,
@@ -1423,7 +1425,6 @@ mod tests {
             )
             .unwrap();
         }
-        drop(conn);
 
         peer.pass(SOON).await;
         assert_eq!(peer.pass(SOON).await.released, vec![hash.clone()]);
@@ -1472,10 +1473,9 @@ mod tests {
         let peer = peer().await;
         let mine = b"fetched by this node".to_vec();
         let theirs = b"fetched by another node".to_vec();
-        let mut conn = peer.pool.get().unwrap();
         for (bytes, receiver) in [(&mine, "12D3KooWSelf"), (&theirs, "12D3KooWOther")] {
             crate::p2p::blob_fetch::finalize_fetch_success(
-                &mut conn,
+                &peer.pool,
                 &compute_bytes_cid(bytes),
                 "12D3KooWSource",
                 bytes,
@@ -1487,13 +1487,12 @@ mod tests {
         }
         // As it was before arrivals were recorded: only the fetch events.
         diesel::sql_query("DELETE FROM blob_arrivals")
-            .execute(&mut conn)
+            .execute(&mut peer.pool.get().unwrap())
             .unwrap();
         diesel::sql_query("UPDATE economic_events SET has_point_in_time = ?")
             .bind::<diesel::sql_types::Text, _>(OLD)
-            .execute(&mut conn)
+            .execute(&mut peer.pool.get().unwrap())
             .unwrap();
-        drop(conn);
 
         let report = peer.pass(SOON).await;
         assert_eq!(tally(&report, HoldReason::OwnUnnamed), 1);

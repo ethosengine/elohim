@@ -485,19 +485,19 @@ async fn get_providers(
         None,
         ctx.local_libp2p_peer_id.clone(),
     );
-    let mut conn = get_conn(pool)?;
 
     // Reach check: we need to know the atom's reach to enforce, but if the
     // atom isn't locally known and we can't reach peers yet (Phase 2c), we
     // can't enforce reach before returning providers. For Phase 2a: if the
     // atom isn't local, return [] (no-op disclosure).
-    if let Some(outcome) = store.fetch(&mut conn, cid)? {
+    let fetched = get_conn(pool).and_then(|mut conn| store.fetch(&mut conn, cid))?;
+    if let Some(outcome) = fetched {
         if !reach_visible_to(&outcome.fetched.atom.reach, &req) {
             return Ok(response::not_found(&format!("epr not found: {cid}")));
         }
     }
 
-    let providers = store.providers(&mut conn, cid)?;
+    let providers = store.providers(pool, cid)?;
     let provider_strings: Vec<String> = providers.into_iter().map(|p| p.peer_id).collect();
 
     let view = crate::views::EprProvidersView {

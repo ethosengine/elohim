@@ -17,6 +17,7 @@ use elohim_views::replicates_commons::ReplicatesContentPayload;
 use elohim_views::MishpatCommitmentView;
 
 use crate::db::context::AppContext;
+use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::hc_client::HcClient;
 use crate::mishpat_projection::CommitmentProjection;
@@ -138,25 +139,32 @@ fn is_exact_live_pledge(
 
 /// Author one explicit capacity pledge and eagerly project the notarized entry.
 pub async fn author_capacity_pledge(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     ctx: &AppContext,
     payload: ReplicatesContentPayload,
     hc: &Arc<HcClient>,
 ) -> Result<MishpatCommitmentView, StorageError> {
     let _guard = CAPACITY_PLEDGE_AUTHOR_LOCK.lock().await;
-    let provider = resolve_provider(conn, hc).ok_or_else(|| {
-        StorageError::Auth("no canonical agent_cid available for the pledging steward".to_string())
-    })?;
-    let payload_json = build_capacity_payload(&provider, &payload)?;
+    // The connection is returned before the conductor call.
+    let payload_json = {
+        let mut conn = crate::api::get_conn(pool)?;
+        let provider = resolve_provider(&mut conn, hc).ok_or_else(|| {
+            StorageError::Auth(
+                "no canonical agent_cid available for the pledging steward".to_string(),
+            )
+        })?;
+        let payload_json = build_capacity_payload(&provider, &payload)?;
 
-    if let Some(existing) = crate::db::mishpat_commitments::list_all(conn)?
-        .into_iter()
-        .find(|row| is_exact_live_pledge(row, &provider, &payload))
-    {
-        return Ok(crate::services::mishpat_commitment_facing::to_view(
-            existing,
-        ));
-    }
+        if let Some(existing) = crate::db::mishpat_commitments::list_all(&mut conn)?
+            .into_iter()
+            .find(|row| is_exact_live_pledge(row, &provider, &payload))
+        {
+            return Ok(crate::services::mishpat_commitment_facing::to_view(
+                existing,
+            ));
+        }
+        payload_json
+    };
 
     // Midnight UTC is deterministic within the retry window. If the conductor
     // accepted the first call but the client lost the response, retrying today
@@ -208,10 +216,15 @@ pub async fn author_capacity_pledge(
 
     // Mirror before consuming the row, exactly like signals.rs. Both writes are
     // idempotent with the eventual post-commit signal.
+    let mut conn = crate::api::get_conn(pool)?;
     if let Some(mirror) = crate::mishpat_projection::replication_mirror_for(&new_row) {
-        crate::db::rea_commitments::mirror_replication_commitment(conn, ctx.h_app_id(), &mirror)?;
+        crate::db::rea_commitments::mirror_replication_commitment(
+            &mut conn,
+            ctx.h_app_id(),
+            &mirror,
+        )?;
     }
-    let row = crate::db::mishpat_commitments::upsert_with_anchor(conn, new_row)?;
+    let row = crate::db::mishpat_commitments::upsert_with_anchor(&mut conn, new_row)?;
     Ok(crate::services::mishpat_commitment_facing::to_view(row))
 }
 

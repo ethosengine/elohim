@@ -116,12 +116,12 @@ pub async fn build_dashboard(
     };
 
     // 2. Load places
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
-
-    let places = crate::db::places::list_places(&mut conn, ctx, &place_query)?;
-    drop(conn);
+    let places = {
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
+        crate::db::places::list_places(&mut conn, ctx, &place_query)?
+    };
 
     if places.is_empty() {
         let queried_at = crate::db::models::current_timestamp();

@@ -2745,25 +2745,24 @@ async fn async_main(
                             loop {
                                 tokio::select! {
                                     _ = ticker.tick() => {
-                                        let mut conn = match rotation_pool.get() {
-                                            Ok(c) => c,
-                                            Err(e) => {
-                                                tracing::warn!(error = %e, "custody rotation tick: db conn failed (retry next tick)");
-                                                continue;
-                                            }
-                                        };
                                         // Same per-tick identity contract the salvage author
                                         // applies: the provider we WRITE must be a truthful
                                         // agent_cid, never a transport id — a junk provider
                                         // could never join the custody fold's holder key.
                                         // Re-resolved each tick so a session that logs in
-                                        // after boot is picked up.
-                                        let Some(self_agent_cid) =
-                                            elohim_storage::services::salvage_commitment_author::resolve_self_agent_cid(
+                                        // after boot is picked up. The connection is
+                                        // returned here; the pass takes its own.
+                                        let resolved = match rotation_pool.get() {
+                                            Ok(mut conn) => elohim_storage::services::salvage_commitment_author::resolve_self_agent_cid(
                                                 &mut conn,
                                                 &rotation_hc,
-                                            )
-                                        else {
+                                            ),
+                                            Err(e) => {
+                                                tracing::warn!(error = %e, "custody rotation tick: db conn failed (retry next tick)");
+                                                continue;
+                                            }
+                                        };
+                                        let Some(self_agent_cid) = resolved else {
                                             tracing::debug!(
                                                 target: "custody_rotation",
                                                 "custody rotation tick: no agent_cid self-provider resolvable — skipping this tick"
@@ -2776,7 +2775,7 @@ async fn async_main(
                                             &rotation_blob_store,
                                         );
                                         match elohim_storage::services::custody_rotation::run_rotation_pass(
-                                            &mut conn,
+                                            &rotation_pool,
                                             &ctx,
                                             std::slice::from_ref(&self_agent_cid),
                                             &pantry,

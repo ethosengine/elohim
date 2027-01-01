@@ -113,11 +113,11 @@ pub fn classify_reach_authorization(
 ///   2. there is at least one row in `peer_identity_bindings` whose
 ///      `agent_cid` equals the signer_cid.
 ///
-/// Returns true on db pool errors (fail-open at Stage 1 to avoid refusing
+/// Returns true on db errors (fail-open at Stage 1 to avoid refusing
 /// legitimate puts during projection-rebuild windows). Stage 2 tightens
 /// to fail-closed.
 pub fn signer_is_known_agent(
-    pool: &crate::db::DbPool,
+    conn: &mut diesel::SqliteConnection,
     local_agent_cid: Option<&str>,
     signer_cid: &str,
 ) -> bool {
@@ -126,20 +126,10 @@ pub fn signer_is_known_agent(
     }
     use crate::db::diesel_schema::peer_identity_bindings::dsl as p;
     use diesel::prelude::*;
-    let mut conn = match pool.get() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "reach_authorization: db pool get failed; failing open at Stage 1"
-            );
-            return true;
-        }
-    };
     p::peer_identity_bindings
         .filter(p::agent_cid.eq(signer_cid))
         .select(p::peer_id)
-        .first::<String>(&mut conn)
+        .first::<String>(conn)
         .map(|_| true)
         .unwrap_or_else(|e| match e {
             diesel::result::Error::NotFound => false,

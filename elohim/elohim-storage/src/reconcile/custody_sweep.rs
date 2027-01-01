@@ -336,20 +336,18 @@ impl FetchKicker for RaceFetchKicker {
 
             match outcome {
                 FetchOutcome::Hit { bytes, source_peer } => {
-                    let mut conn = match pool.get() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            warn!(
-                                target: "elohim_storage::reconcile",
-                                hash = %hash_owned,
-                                error = %e,
-                                "T23: pool exhausted; cannot finalize kicked fetch"
-                            );
-                            return;
-                        }
-                    };
+                    // No connection to book with: store nothing.
+                    if let Err(e) = pool.get() {
+                        warn!(
+                            target: "elohim_storage::reconcile",
+                            hash = %hash_owned,
+                            error = %e,
+                            "T23: pool exhausted; cannot finalize kicked fetch"
+                        );
+                        return;
+                    }
                     if let Err(e) = finalize_fetch_success(
-                        &mut conn,
+                        &pool,
                         &cid_owned,
                         &source_peer,
                         &bytes,

@@ -105,7 +105,6 @@ async fn stewarded_bytes_empty_when_no_commitments() {
 async fn stewarded_bytes_ignores_non_custody_blob_actions() {
     let pool = test_pool();
     // Insert a project-blob commitment — must NOT be counted.
-    let mut conn = pool.get().unwrap();
     diesel::insert_or_ignore_into(rea_commitments::table)
         .values(&NewReaCommitment {
             id: "non-custody",
@@ -131,7 +130,7 @@ async fn stewarded_bytes_ignores_non_custody_blob_actions() {
             metadata_json: None,
             dht_anchor_hash: None,
         })
-        .execute(&mut conn)
+        .execute(&mut pool.get().unwrap())
         .expect("seed non-custody");
 
     let peers = vec!["peer_X".to_string()];

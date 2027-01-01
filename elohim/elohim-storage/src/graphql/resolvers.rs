@@ -944,18 +944,19 @@ impl Viewer {
     /// `genesis/docs/plans/2026-05-19-topology-resilience-qahal-synthesis.md` §2.
     async fn reciprocity(&self, ctx: &Context<'_>) -> FieldResult<ReciprocityViewGql> {
         let pool = ctx.data::<DbPool>()?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| async_graphql::Error::new(format!("pool error: {}", e)))?;
-        let now_iso = chrono::Utc::now().to_rfc3339();
-        // Attribution cut — same rule as the REST reciprocity handler.
-        let bindings = crate::db::peer_identity_bindings::list_attributable_for_agent(
-            &mut conn,
-            &self.agent_cid,
-            &now_iso,
-        )
-        .map_err(|e| async_graphql::Error::new(format!("bindings lookup failed: {}", e)))?;
-        drop(conn);
+        let bindings = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| async_graphql::Error::new(format!("pool error: {}", e)))?;
+            let now_iso = chrono::Utc::now().to_rfc3339();
+            // Attribution cut — same rule as the REST reciprocity handler.
+            crate::db::peer_identity_bindings::list_attributable_for_agent(
+                &mut conn,
+                &self.agent_cid,
+                &now_iso,
+            )
+            .map_err(|e| async_graphql::Error::new(format!("bindings lookup failed: {}", e)))?
+        };
         let connected_peers = std::collections::HashSet::new();
         let view = crate::services::reciprocity_view::aggregate_reciprocity_view(
             pool,

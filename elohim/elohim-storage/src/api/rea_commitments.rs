@@ -157,12 +157,12 @@ async fn handle_create_capacity_pledge(
             "lamad/mishpat bridge unavailable — capacity pledges require notarization".to_string(),
         )
     })?;
-    let mut conn = get_conn(pool)?;
+    // An unreachable database answers before the pledge waits its turn; the author
+    // takes its own connections around the conductor call.
+    drop(get_conn(pool)?);
     Ok(from_create_result(
-        crate::services::capacity_pledge_author::author_capacity_pledge(
-            &mut conn, ctx, payload, hc,
-        )
-        .await,
+        crate::services::capacity_pledge_author::author_capacity_pledge(pool, ctx, payload, hc)
+            .await,
     ))
 }
 
@@ -196,12 +196,14 @@ async fn handle_create(
     // the legacy diesel-direct path.
     let raw: serde_json::Value = parse_body(req).await?;
     let input = normalize_create_input(raw)?;
-    let mut conn = get_conn(pool)?;
+    // An unreachable database answers first; the service takes its own
+    // connections around the conductor call.
+    drop(get_conn(pool)?);
     let events = services.as_ref().map(|s| s.events.as_ref());
     Ok(from_create_result(
         crate::chain_write_gate::as_writer(
             crate::chain_write_gate::WriterKind::HttpAuthor,
-            ReaCommitmentService::create(&mut conn, ctx, input, events, hc_lamad),
+            ReaCommitmentService::create(pool, ctx, input, events, hc_lamad),
         )
         .await,
     ))
@@ -385,12 +387,14 @@ async fn handle_update_state(
                     .map(String::from)
             }),
     };
-    let mut conn = get_conn(pool)?;
+    // An unreachable database answers first; the service takes its own
+    // connections around the conductor call.
+    drop(get_conn(pool)?);
     let events = services.as_ref().map(|s| s.events.as_ref());
     Ok(from_result(
         crate::chain_write_gate::as_writer(
             crate::chain_write_gate::WriterKind::HttpAuthor,
-            ReaCommitmentService::update_state(&mut conn, ctx, id, &update, events, hc_lamad),
+            ReaCommitmentService::update_state(pool, ctx, id, &update, events, hc_lamad),
         )
         .await,
     ))

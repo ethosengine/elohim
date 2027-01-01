@@ -457,10 +457,10 @@ impl BlobPuller for RaceFetchPuller {
         );
         let connected_set: std::collections::HashSet<String> = connected.into_iter().collect();
 
-        let mut conn = match self.pool.get() {
-            Ok(c) => c,
-            Err(e) => return PullOutcome::Failed(format!("db pool exhausted: {e}")),
-        };
+        // No connection to record with: ask no peer.
+        if let Err(e) = self.pool.get() {
+            return PullOutcome::Failed(format!("db pool exhausted: {e}"));
+        }
         let fresh_after = self.fresh_after();
         let params = SwarmFetchParams {
             cmd_tx: &self.command_tx,
@@ -485,7 +485,7 @@ impl BlobPuller for RaceFetchPuller {
         let deadline = per_peer * (Self::MAX_BATCHES as u32 + 1);
         let outcome = match tokio::time::timeout(
             deadline,
-            race_fetch_with_swarm(blob_cid, candidates, &mut conn, &fresh_after, &params),
+            race_fetch_with_swarm(blob_cid, candidates, &self.pool, &fresh_after, &params),
         )
         .await
         {
@@ -533,7 +533,7 @@ impl BlobPuller for RaceFetchPuller {
             SwarmRaceOutcome::Hit { bytes, source_peer } => {
                 let len = bytes.len() as u64;
                 match finalize_fetch_success(
-                    &mut conn,
+                    &self.pool,
                     blob_cid,
                     &source_peer,
                     &bytes,

@@ -695,8 +695,12 @@ async fn handle_self_revocation(
     hc_registry: Option<&std::sync::Arc<crate::hc_client_registry::HcClientRegistry>>,
     pool: &DbPool,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-    let agent_key = match extract_agent_key(&req, &mut conn)? {
+    // The connection is returned before the body read and the zome call.
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        extract_agent_key(&req, &mut conn)?
+    };
+    let agent_key = match caller {
         Some(k) => k,
         None => {
             return Ok(response::bad_request(
@@ -760,8 +764,12 @@ async fn handle_revocation_vote(
     pool: &DbPool,
     revocation_id: String,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-    let agent_key = match extract_agent_key(&req, &mut conn)? {
+    // The connection is returned before the body read and the zome call.
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        extract_agent_key(&req, &mut conn)?
+    };
+    let agent_key = match caller {
         Some(k) => k,
         None => {
             return Ok(response::bad_request(
@@ -823,8 +831,12 @@ async fn handle_add_portal_host(
     hc_registry: Option<&std::sync::Arc<crate::hc_client_registry::HcClientRegistry>>,
     pool: &DbPool,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-    let agent_key = match extract_agent_key(&req, &mut conn)? {
+    // The connection is returned before the body read and the zome call.
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        extract_agent_key(&req, &mut conn)?
+    };
+    let agent_key = match caller {
         Some(k) => k,
         None => {
             return Ok(response::bad_request(
@@ -883,8 +895,12 @@ async fn handle_remove_portal_host(
     pool: &DbPool,
     url_b64: String,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-    let agent_key = match extract_agent_key(&req, &mut conn)? {
+    // The connection is returned before the body read and the zome call.
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        extract_agent_key(&req, &mut conn)?
+    };
+    let agent_key = match caller {
         Some(k) => k,
         None => {
             return Ok(response::bad_request(

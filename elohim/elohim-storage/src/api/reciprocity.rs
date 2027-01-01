@@ -63,9 +63,11 @@ async fn handle_reciprocity_self(
     pool: &DbPool,
     graph_engine: Option<&std::sync::Arc<crate::graph::engine::GraphEngine>>,
 ) -> Result<Response<Full<Bytes>>, StorageError> {
-    let mut conn = get_conn(pool)?;
-
-    let agent_cid = match account::extract_agent_cid(&req, &mut conn)? {
+    let caller = {
+        let mut conn = get_conn(pool)?;
+        account::extract_agent_cid(&req, &mut conn)?
+    };
+    let agent_cid = match caller {
         Some(cid) => cid,
         None => {
             return Ok(response::json_response(
@@ -92,9 +94,11 @@ async fn handle_reciprocity_self(
     // Attribution cut: a reciprocity ledger says who owes whom bytes. It may
     // only join through bindings that passed the cross-signature check (habit
     // `identity-cross-signed`); the routing set is not admissible here.
-    let bindings =
+    let bindings = {
+        let mut conn = get_conn(pool)?;
         peer_identity_bindings::list_attributable_for_agent(&mut conn, &agent_cid, &now_iso)
-            .map_err(|e| StorageError::Internal(format!("bindings lookup failed: {}", e)))?;
+            .map_err(|e| StorageError::Internal(format!("bindings lookup failed: {}", e)))?
+    };
 
     // HTTP callers have no live P2P swarm — pass empty snapshot.
     // Per Phase 4 T10 design: online will be Some(false) for all rows,

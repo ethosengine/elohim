@@ -36,14 +36,16 @@ pub async fn handle(
 
 async fn handle_forecast(place_id: &str, pool: &DbPool, ctx: &AppContext) -> Response<Full<Bytes>> {
     // Look up the Place to get its coordinates
-    let mut conn = match get_conn(pool) {
-        Ok(c) => c,
-        Err(e) => return response::error_response(e),
-    };
+    let place = {
+        let mut conn = match get_conn(pool) {
+            Ok(c) => c,
+            Err(e) => return response::error_response(e),
+        };
 
-    let place = match crate::db::places::get_place_by_id(&mut conn, ctx, place_id) {
-        Ok(p) => p,
-        Err(e) => return response::error_response(e),
+        match crate::db::places::get_place_by_id(&mut conn, ctx, place_id) {
+            Ok(p) => p,
+            Err(e) => return response::error_response(e),
+        }
     };
 
     let forecast =

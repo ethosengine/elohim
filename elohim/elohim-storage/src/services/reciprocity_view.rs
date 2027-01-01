@@ -51,13 +51,14 @@ pub async fn aggregate_reciprocity_view(
     bindings: &AttributableBindings,
     connected_peers: &HashSet<String>,
 ) -> Result<ReciprocityView, ReciprocityViewError> {
-    let mut conn = pool
-        .get()
-        .map_err(|e| ReciprocityViewError::Pool(e.to_string()))?;
-
     let my_peers: Vec<&str> = bindings.peer_ids();
 
     if my_peers.is_empty() {
+        // An unreachable database is an error here too, never an empty ledger.
+        drop(
+            pool.get()
+                .map_err(|e| ReciprocityViewError::Pool(e.to_string()))?,
+        );
         return Ok(ReciprocityView {
             agent_cid: agent_cid.to_string(),
             inflow: vec![],
@@ -67,22 +68,9 @@ pub async fn aggregate_reciprocity_view(
         });
     }
 
-    let outflow = compute_flow_rows(
-        &mut conn,
-        &my_peers,
-        FlowDirection::Outflow,
-        pool,
-        connected_peers,
-    )
-    .await?;
-    let inflow = compute_flow_rows(
-        &mut conn,
-        &my_peers,
-        FlowDirection::Inflow,
-        pool,
-        connected_peers,
-    )
-    .await?;
+    let outflow =
+        compute_flow_rows(pool, &my_peers, FlowDirection::Outflow, connected_peers).await?;
+    let inflow = compute_flow_rows(pool, &my_peers, FlowDirection::Inflow, connected_peers).await?;
 
     let total_outflow_delivered: i64 = outflow.iter().map(|r| r.delivered_bytes as i64).sum();
     let total_inflow_delivered: i64 = inflow.iter().map(|r| r.delivered_bytes as i64).sum();
@@ -175,35 +163,39 @@ enum FlowDirection {
 /// - `display_name`: resolved via `imagodei_lookup::resolve_display_name` per counterparty.
 /// - `online`: computed via `connectivity::any_online_in` against the connected-peers snapshot.
 async fn compute_flow_rows(
-    conn: &mut diesel::SqliteConnection,
+    pool: &DbPool,
     my_peers: &[&str],
     direction: FlowDirection,
-    pool: &DbPool,
     connected_peers: &HashSet<String>,
 ) -> Result<Vec<ReciprocityRow>, ReciprocityViewError> {
     use crate::db::diesel_schema::economic_events::dsl as ev;
     use crate::db::diesel_schema::rea_commitments::dsl as rc;
 
     // Step 1: per-counterparty SUM of committed bytes.
-    let committed_rows: Vec<(String, Option<f32>)> = match direction {
-        FlowDirection::Outflow => rc::rea_commitments
-            .filter(rc::action.eq("custody-blob"))
-            .filter(rc::provider.eq_any(my_peers))
-            .group_by(rc::receiver)
-            .select((
-                rc::receiver,
-                sql::<Nullable<Float>>("SUM(resource_quantity_value)"),
-            ))
-            .load::<(String, Option<f32>)>(conn)?,
-        FlowDirection::Inflow => rc::rea_commitments
-            .filter(rc::action.eq("custody-blob"))
-            .filter(rc::receiver.eq_any(my_peers))
-            .group_by(rc::provider)
-            .select((
-                rc::provider,
-                sql::<Nullable<Float>>("SUM(resource_quantity_value)"),
-            ))
-            .load::<(String, Option<f32>)>(conn)?,
+    let committed_rows: Vec<(String, Option<f32>)> = {
+        let mut conn = pool
+            .get()
+            .map_err(|e| ReciprocityViewError::Pool(e.to_string()))?;
+        match direction {
+            FlowDirection::Outflow => rc::rea_commitments
+                .filter(rc::action.eq("custody-blob"))
+                .filter(rc::provider.eq_any(my_peers))
+                .group_by(rc::receiver)
+                .select((
+                    rc::receiver,
+                    sql::<Nullable<Float>>("SUM(resource_quantity_value)"),
+                ))
+                .load::<(String, Option<f32>)>(&mut conn)?,
+            FlowDirection::Inflow => rc::rea_commitments
+                .filter(rc::action.eq("custody-blob"))
+                .filter(rc::receiver.eq_any(my_peers))
+                .group_by(rc::provider)
+                .select((
+                    rc::provider,
+                    sql::<Nullable<Float>>("SUM(resource_quantity_value)"),
+                ))
+                .load::<(String, Option<f32>)>(&mut conn)?,
+        }
     };
 
     // Step 2: for each counterparty, SUM delivered bytes from economic_events.
@@ -211,19 +203,36 @@ async fn compute_flow_rows(
     for (counterparty, committed_opt) in committed_rows {
         let committed_bytes = committed_opt.unwrap_or(0.0).max(0.0) as u64;
 
-        let delivered_opt: Option<f32> = match direction {
-            FlowDirection::Outflow => ev::economic_events
-                .filter(ev::action.eq("serve-blob"))
-                .filter(ev::provider.eq_any(my_peers))
-                .filter(ev::receiver.eq(&counterparty))
-                .select(sql::<Nullable<Float>>("SUM(resource_quantity_value)"))
-                .first::<Option<f32>>(conn)?,
-            FlowDirection::Inflow => ev::economic_events
-                .filter(ev::action.eq("serve-blob"))
-                .filter(ev::receiver.eq_any(my_peers))
-                .filter(ev::provider.eq(&counterparty))
-                .select(sql::<Nullable<Float>>("SUM(resource_quantity_value)"))
-                .first::<Option<f32>>(conn)?,
+        // Both reads share one connection, returned before the name lookup.
+        let (delivered_opt, counterparty_peers) = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| ReciprocityViewError::Pool(e.to_string()))?;
+            let delivered_opt: Option<f32> = match direction {
+                FlowDirection::Outflow => ev::economic_events
+                    .filter(ev::action.eq("serve-blob"))
+                    .filter(ev::provider.eq_any(my_peers))
+                    .filter(ev::receiver.eq(&counterparty))
+                    .select(sql::<Nullable<Float>>("SUM(resource_quantity_value)"))
+                    .first::<Option<f32>>(&mut conn)?,
+                FlowDirection::Inflow => ev::economic_events
+                    .filter(ev::action.eq("serve-blob"))
+                    .filter(ev::receiver.eq_any(my_peers))
+                    .filter(ev::provider.eq(&counterparty))
+                    .select(sql::<Nullable<Float>>("SUM(resource_quantity_value)"))
+                    .first::<Option<f32>>(&mut conn)?,
+            };
+            // Look up counterparty's peer_ids from peer_identity_bindings.
+            let counterparty_peers: Vec<String> = {
+                use crate::db::diesel_schema::peer_identity_bindings::dsl as bind;
+                bind::peer_identity_bindings
+                    .filter(bind::agent_cid.eq(&counterparty))
+                    .filter(bind::superseded_by.is_null())
+                    .select(bind::peer_id)
+                    .load::<String>(&mut conn)
+                    .unwrap_or_default()
+            };
+            (delivered_opt, counterparty_peers)
         };
         let delivered_bytes = delivered_opt.unwrap_or(0.0).max(0.0) as u64;
 
@@ -238,16 +247,6 @@ async fn compute_flow_rows(
             crate::services::imagodei_lookup::resolve_display_name(pool, &counterparty).await;
 
         // Phase 4: determine online status via connected-peers snapshot.
-        // Look up counterparty's peer_ids from peer_identity_bindings.
-        let counterparty_peers: Vec<String> = {
-            use crate::db::diesel_schema::peer_identity_bindings::dsl as bind;
-            bind::peer_identity_bindings
-                .filter(bind::agent_cid.eq(&counterparty))
-                .filter(bind::superseded_by.is_null())
-                .select(bind::peer_id)
-                .load::<String>(conn)
-                .unwrap_or_default()
-        };
         let counterparty_peer_strs: Vec<&str> =
             counterparty_peers.iter().map(String::as_str).collect();
         let online = Some(crate::services::connectivity::any_online_in(

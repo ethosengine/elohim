@@ -335,6 +335,9 @@ pub async fn compose_distribution_details(
     let summary_ctx = ctx_for_summary(&ctx);
     let summary = compose_distribution_summary(pool, blob_cid, summary_ctx).await?;
 
+    // Read before the connection below is taken: it takes its own.
+    let placement_gaps = load_placement_gaps_for(pool, blob_cid)?;
+
     let mut conn = pool
         .get()
         .map_err(|e| DistributionViewError::Pool(e.to_string()))?;
@@ -378,8 +381,6 @@ pub async fn compose_distribution_details(
         }
         out
     };
-
-    let placement_gaps = load_placement_gaps_for(pool, &mut conn, blob_cid)?;
 
     // recent_projection_events: last 20 events as open-shape JSON.
     let recent_projection_events: Vec<JsonVal> = {
@@ -556,7 +557,6 @@ fn parse_archetype(s: &str) -> DeviceArchetype {
 /// emitted here.
 fn load_placement_gaps_for(
     pool: &DbPool,
-    _conn: &mut diesel::SqliteConnection,
     blob_cid: &str,
 ) -> Result<Vec<PlacementGapRow>, DistributionViewError> {
     // Minimum distinct hubs required for content to survive a single-hub failure.

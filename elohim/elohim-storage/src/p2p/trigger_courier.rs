@@ -84,11 +84,12 @@ impl NodeBytePresence {
                 tracing::debug!(origin = %origin, hash = %hash, "iroh byte request: no bytes");
                 return;
             };
-            let Ok(mut conn) = pool.get() else {
+            // No connection to book with: store nothing.
+            if pool.get().is_err() {
                 return;
-            };
+            }
             if let Err(error) = crate::p2p::blob_fetch::finalize_fetch_success(
-                &mut conn,
+                &pool,
                 &hash,
                 &source_peer,
                 &bytes,

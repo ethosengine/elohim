@@ -58,8 +58,10 @@
 use diesel::prelude::*;
 use diesel::SqliteConnection;
 
+use crate::api::get_conn;
 use crate::db::context::AppContext;
 use crate::db::models::ReaCommitment;
+use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::metrics::CustodyRotationSkip;
 use crate::reconcile::custody::LocalBlobStore;
@@ -137,13 +139,14 @@ pub struct RotationCandidate {
 ///
 /// A seam, not a convenience: the production impl needs a live conductor, so
 /// [`run_rotation_pass`] stays unit-testable by injecting a double. Takes the
-/// connection because a notarized create projects eagerly (and the successor
-/// must be ACTIVATED before the custody fold can see it — see
-/// [`ConductorRotationAuthor`]).
+/// pool because a notarized create projects eagerly (and the successor must be
+/// ACTIVATED before the custody fold can see it — see
+/// [`ConductorRotationAuthor`]), and holds no connection while the conductor
+/// answers. The caller holds none either.
 pub trait RotationAuthor: Send + Sync {
     fn author_rotation_successor(
         &self,
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         candidate: &RotationCandidate,
     ) -> Result<(), StorageError>;
@@ -377,13 +380,17 @@ pub fn select_rotation_candidates(
 /// ladder — a failed author or supersede is counted and retried on the next
 /// tick.
 pub fn run_rotation_pass(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     ctx: &AppContext,
     self_agent_cids: &[String],
     local_store: &dyn LocalBlobStore,
     author: &dyn RotationAuthor,
 ) -> Result<RotationOutcome, StorageError> {
-    let candidates = select_rotation_candidates(conn, &ctx.h_app_id, self_agent_cids)?;
+    // The connection is returned before any successor is authored.
+    let candidates = {
+        let mut conn = get_conn(pool)?;
+        select_rotation_candidates(&mut conn, &ctx.h_app_id, self_agent_cids)?
+    };
     let mut outcome = RotationOutcome {
         examined: candidates.len() as u32,
         ..Default::default()
@@ -409,7 +416,7 @@ pub fn run_rotation_pass(
                 continue;
             }
 
-            if let Err(e) = author.author_rotation_successor(conn, ctx, &candidate) {
+            if let Err(e) = author.author_rotation_successor(pool, ctx, &candidate) {
                 outcome.author_failed += 1;
                 crate::metrics::inc_custody_rotation_skipped(CustodyRotationSkip::AuthorFailed);
                 tracing::warn!(
@@ -427,9 +434,14 @@ pub fn run_rotation_pass(
         // `superseded` is the current-view materialization. `mark_superseded`
         // re-checks the not-already-superseded invariant inside its own
         // transaction (first-write-wins) and is idempotent.
-        if let Err(e) =
-            crate::db::rea_commitments::mark_superseded(conn, ctx, &candidate.old_commitment_id)
-        {
+        let superseded = get_conn(pool).and_then(|mut conn| {
+            crate::db::rea_commitments::mark_superseded(
+                &mut conn,
+                ctx,
+                &candidate.old_commitment_id,
+            )
+        });
+        if let Err(e) = superseded {
             outcome.supersede_failed += 1;
             crate::metrics::inc_custody_rotation_skipped(CustodyRotationSkip::SupersedeFailed);
             tracing::warn!(
@@ -502,7 +514,7 @@ impl ConductorRotationAuthor {
 impl RotationAuthor for ConductorRotationAuthor {
     fn author_rotation_successor(
         &self,
-        conn: &mut SqliteConnection,
+        pool: &DbPool,
         ctx: &AppContext,
         candidate: &RotationCandidate,
     ) -> Result<(), StorageError> {
@@ -541,7 +553,10 @@ impl RotationAuthor for ConductorRotationAuthor {
         // Idempotent by state, so a crash between create and activate converges
         // on the next tick instead of stranding a `created` row forever (the
         // detector routes such rows back here with `author_needed: true`).
-        let existing = successor_state(conn, &ctx.h_app_id, &successor_id)?;
+        let existing = {
+            let mut conn = get_conn(pool)?;
+            successor_state(&mut conn, &ctx.h_app_id, &successor_id)?
+        };
 
         tokio::task::block_in_place(|| {
             handle.block_on(async move {
@@ -566,7 +581,7 @@ impl RotationAuthor for ConductorRotationAuthor {
                         WriterKind::CustodyRotation,
                         with_change(
                             absent,
-                            ReaCommitmentService::create(conn, ctx, input, None, Some(&hc)),
+                            ReaCommitmentService::create(pool, ctx, input, None, Some(&hc)),
                         ),
                     )
                     .await?;
@@ -587,7 +602,7 @@ impl RotationAuthor for ConductorRotationAuthor {
                         with_change(
                             activates,
                             ReaCommitmentService::update_state(
-                                conn,
+                                pool,
                                 ctx,
                                 &successor_id,
                                 &activate,
@@ -664,10 +679,12 @@ mod tests {
     impl RotationAuthor for RecordingAuthor {
         fn author_rotation_successor(
             &self,
-            conn: &mut SqliteConnection,
+            pool: &DbPool,
             ctx: &AppContext,
             candidate: &RotationCandidate,
         ) -> Result<(), StorageError> {
+            let mut conn = get_conn(pool)?;
+            let conn: &mut SqliteConnection = &mut conn;
             if self.fail {
                 return Err(StorageError::Internal("author refused".into()));
             }
@@ -1112,7 +1129,7 @@ mod tests {
         );
 
         let author = RecordingAuthor::default();
-        let outcome = run_rotation_pass(&mut conn, &ctx(), &selves(), &holding_new_blob(), &author)
+        let outcome = run_rotation_pass(&pool, &ctx(), &selves(), &holding_new_blob(), &author)
             .expect("pass");
 
         assert_eq!(outcome.rotated, 1);
@@ -1151,8 +1168,8 @@ mod tests {
 
         let author = RecordingAuthor::default();
         // Deliberately EMPTY pantry: convergence must not gate on bytes.
-        let outcome = run_rotation_pass(&mut conn, &ctx(), &selves(), &FakeStore(vec![]), &author)
-            .expect("pass");
+        let outcome =
+            run_rotation_pass(&pool, &ctx(), &selves(), &FakeStore(vec![]), &author).expect("pass");
 
         assert!(
             author.authored.lock().unwrap().is_empty(),
@@ -1169,7 +1186,7 @@ mod tests {
         assert_eq!(predecessor.state, "superseded");
 
         // Settled: nothing active diverges any more — replay examines nothing.
-        let again = run_rotation_pass(&mut conn, &ctx(), &selves(), &FakeStore(vec![]), &author)
+        let again = run_rotation_pass(&pool, &ctx(), &selves(), &FakeStore(vec![]), &author)
             .expect("pass 2");
         assert_eq!(
             again.examined, 0,
@@ -1199,7 +1216,7 @@ mod tests {
         seed_stale_pledge(&mut conn, "custody-blob-stale", "c1");
         let author = RecordingAuthor::default();
 
-        let outcome = run_rotation_pass(&mut conn, &ctx(), &selves(), &holding_new_blob(), &author)
+        let outcome = run_rotation_pass(&pool, &ctx(), &selves(), &holding_new_blob(), &author)
             .expect("pass");
 
         assert_eq!(outcome.examined, 1);
@@ -1218,7 +1235,7 @@ mod tests {
         // Second pass: the successor exists and the predecessor is superseded —
         // nothing further is authored (first-write-wins; at most one
         // non-superseded successor per predecessor).
-        let again = run_rotation_pass(&mut conn, &ctx(), &selves(), &holding_new_blob(), &author)
+        let again = run_rotation_pass(&pool, &ctx(), &selves(), &holding_new_blob(), &author)
             .expect("pass");
         assert_eq!(again.rotated, 0);
         assert_eq!(
@@ -1239,7 +1256,7 @@ mod tests {
         let _w = counter_window();
         let before = skip_count(CustodyRotationSkip::BytesAbsent);
         let outcome = run_rotation_pass(
-            &mut conn,
+            &pool,
             &ctx(),
             &selves(),
             &FakeStore(vec![
@@ -1274,7 +1291,7 @@ mod tests {
             ..Default::default()
         };
 
-        let outcome = run_rotation_pass(&mut conn, &ctx(), &selves(), &holding_new_blob(), &author)
+        let outcome = run_rotation_pass(&pool, &ctx(), &selves(), &holding_new_blob(), &author)
             .expect("pass");
 
         assert_eq!(outcome.author_failed, 1);
@@ -1342,7 +1359,7 @@ mod tests {
         );
 
         run_rotation_pass(
-            &mut conn,
+            &pool,
             &ctx(),
             &selves(),
             &store,
@@ -1392,7 +1409,7 @@ mod tests {
         let author = RecordingAuthor::default();
         let _w = counter_window();
         let outcome = run_rotation_pass(
-            &mut conn,
+            &pool,
             &ctx(),
             &selves(),
             &VerifiedPantry::new(&store),

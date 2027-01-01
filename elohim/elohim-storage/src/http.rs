@@ -2028,13 +2028,6 @@ impl HttpServer {
         // Read the generation BEFORE the rows, so a move that lands during the
         // load is seen as newer on the next request rather than lost.
         let generation = db::content_diesel::pointer_generation();
-        let mut conn = match self.get_conn() {
-            Ok(c) => c,
-            Err(e) => {
-                warn!("Failed to get DB connection for slug index: {}", e);
-                return;
-            }
-        };
         let app_ctx = db::AppContext::default_lamad();
         // Startup slug index refresh. This cache backs external HTML5 app
         // routing, so it must only index content that has a provenance
@@ -2048,59 +2041,73 @@ impl HttpServer {
         // (b62c5ff2c) — a spa-bundle-only row (lamad-spa) was 404ing here.
         const APP_BUNDLE_FORMATS: [&str; 2] = ["html5-app", "spa-bundle"];
 
-        let mut index = self.slug_index.write().await;
-        index.clear();
-        for fmt in APP_BUNDLE_FORMATS {
-            let query = ContentQuery {
-                content_format: Some(fmt.to_string()),
-                limit: 100,
-                ..Default::default()
+        // The rows are read before the index lock is taken, so readers keep the
+        // loaded index meanwhile, and keep it when there is no connection.
+        let mut loaded = std::collections::HashMap::new();
+        {
+            let mut conn = match self.get_conn() {
+                Ok(c) => c,
+                Err(e) => {
+                    warn!("Failed to get DB connection for slug index: {}", e);
+                    return;
+                }
             };
-            // External slug index — require the Amber serving floor on every row.
-            match db::content_diesel::list_content(
-                &mut conn,
-                &app_ctx,
-                &query,
-                db::content_diesel::MinTrust::Amber,
-            ) {
-                Ok(items) => {
-                    for item in items {
-                        // Only a byte CID (full decode) names a servable bundle.
-                        let Some(blob_cid) = item
-                            .content
-                            .blob_cid
-                            .as_deref()
-                            .and_then(|text| ByteCid::parse(text).ok())
-                            .map(|cid| cid.to_string())
-                        else {
-                            continue;
-                        };
-                        // Index by row id (the slug the EPR router requests via
-                        // /apps/{epr_id}) AND by the inner content_body slug, so a
-                        // row whose inner slug differs from its id (lamad-spa's
-                        // inner slug is "lamad") still resolves by either key.
-                        let entry = SlugEntry {
-                            blob_cid: blob_cid.clone(),
-                            content_id: item.content.id.clone(),
-                        };
-                        index.insert(item.content.id.clone(), entry.clone());
-                        if let Some(ref content_body) = item.content.content_body {
-                            if let Ok(obj) = serde_json::from_str::<serde_json::Value>(content_body)
-                            {
-                                if let Some(slug) = obj.get("slug").and_then(|v| v.as_str()) {
-                                    index.insert(slug.to_string(), entry);
+            for fmt in APP_BUNDLE_FORMATS {
+                let query = ContentQuery {
+                    content_format: Some(fmt.to_string()),
+                    limit: 100,
+                    ..Default::default()
+                };
+                // External slug index — require the Amber serving floor on every row.
+                match db::content_diesel::list_content(
+                    &mut conn,
+                    &app_ctx,
+                    &query,
+                    db::content_diesel::MinTrust::Amber,
+                ) {
+                    Ok(items) => {
+                        for item in items {
+                            // Only a byte CID (full decode) names a servable bundle.
+                            let Some(blob_cid) = item
+                                .content
+                                .blob_cid
+                                .as_deref()
+                                .and_then(|text| ByteCid::parse(text).ok())
+                                .map(|cid| cid.to_string())
+                            else {
+                                continue;
+                            };
+                            // Index by row id (the slug the EPR router requests via
+                            // /apps/{epr_id}) AND by the inner content_body slug, so a
+                            // row whose inner slug differs from its id (lamad-spa's
+                            // inner slug is "lamad") still resolves by either key.
+                            let entry = SlugEntry {
+                                blob_cid: blob_cid.clone(),
+                                content_id: item.content.id.clone(),
+                            };
+                            loaded.insert(item.content.id.clone(), entry.clone());
+                            if let Some(ref content_body) = item.content.content_body {
+                                if let Ok(obj) =
+                                    serde_json::from_str::<serde_json::Value>(content_body)
+                                {
+                                    if let Some(slug) = obj.get("slug").and_then(|v| v.as_str()) {
+                                        loaded.insert(slug.to_string(), entry);
+                                    }
                                 }
                             }
+                            info!(id = %item.content.id, blob_cid = %blob_cid, "Indexed app bundle");
                         }
-                        info!(id = %item.content.id, blob_cid = %blob_cid, "Indexed app bundle");
                     }
-                }
-                Err(e) => {
-                    warn!(format = fmt, "Failed to load slug index: {}", e);
+                    Err(e) => {
+                        warn!(format = fmt, "Failed to load slug index: {}", e);
+                    }
                 }
             }
         }
-        info!(count = index.len(), "Slug index loaded");
+        info!(count = loaded.len(), "Slug index loaded");
+        let mut index = self.slug_index.write().await;
+        *index = loaded;
+        // Stored with the lock held, so the generation names the rows in place.
         self.slug_index_generation
             .store(generation, std::sync::atomic::Ordering::Release);
     }
@@ -4328,8 +4335,10 @@ impl HttpServer {
         }
         let cid = ByteCid::parse(hash).ok()?;
         let pool = self.db_pool.as_ref()?;
-        let mut conn = pool.get().ok()?;
-        let manifest = crate::db::shard_manifests::resolve_manifest_by_cid(&mut conn, &cid)?;
+        let manifest = {
+            let mut conn = pool.get().ok()?;
+            crate::db::shard_manifests::resolve_manifest_by_cid(&mut conn, &cid)?
+        };
         debug!(
             cid = %cid,
             chunks = manifest.chunks.len(),
@@ -5054,17 +5063,17 @@ impl HttpServer {
                     // that case; `race_fetch_with_swarm` accepts a
                     // manifest-only reply, persists it, and spreads the shard
                     // fetch across the known holder set instead of dead-ending.
-                    let mut conn = match pool_bg.get() {
-                        Ok(c) => c,
-                        Err(e) => {
-                            error!(
-                                hash = %hash_owned,
-                                error = %e,
-                                "T20/Q3: pool exhausted, cannot race-fetch"
-                            );
-                            return BlobHealOutcome::FinalizeFailed(FinalizeFailure::PoolExhausted);
-                        }
-                    };
+                    //
+                    // The fetch takes its own connections from the pool; this
+                    // only checks that one can be taken before any peer is asked.
+                    if let Err(e) = pool_bg.get() {
+                        error!(
+                            hash = %hash_owned,
+                            error = %e,
+                            "T20/Q3: pool exhausted, cannot race-fetch"
+                        );
+                        return BlobHealOutcome::FinalizeFailed(FinalizeFailure::PoolExhausted);
+                    }
                     let swarm_params = crate::p2p::blob_swarm::SwarmFetchParams {
                         cmd_tx: &cmd_tx,
                         connected: &connected_set,
@@ -5083,12 +5092,11 @@ impl HttpServer {
                     let outcome = crate::p2p::blob_swarm::race_fetch_with_swarm(
                         &cid_owned,
                         candidates,
-                        &mut conn,
+                        &pool_bg,
                         &fresh_after_task,
                         &swarm_params,
                     )
                     .await;
-                    drop(conn);
 
                     match outcome {
                         crate::p2p::blob_swarm::SwarmRaceOutcome::Hit { bytes, source_peer } => {
@@ -5132,21 +5140,19 @@ impl HttpServer {
                                 };
                             }
 
-                            let mut conn = match pool_bg.get() {
-                                Ok(c) => c,
-                                Err(e) => {
-                                    error!(
-                                        hash = %hash_owned,
-                                        error = %e,
-                                        "T20: pool exhausted, cannot finalize fetch"
-                                    );
-                                    return BlobHealOutcome::FinalizeFailed(
-                                        FinalizeFailure::PoolExhausted,
-                                    );
-                                }
-                            };
+                            // Likewise, reported before the bytes are stored.
+                            if let Err(e) = pool_bg.get() {
+                                error!(
+                                    hash = %hash_owned,
+                                    error = %e,
+                                    "T20: pool exhausted, cannot finalize fetch"
+                                );
+                                return BlobHealOutcome::FinalizeFailed(
+                                    FinalizeFailure::PoolExhausted,
+                                );
+                            }
                             if let Err(e) = crate::p2p::blob_fetch::finalize_fetch_success(
-                                &mut conn,
+                                &pool_bg,
                                 &cid_owned,
                                 &source_peer,
                                 &bytes,
@@ -6341,10 +6347,12 @@ impl HttpServer {
         };
 
         // Read the authorizing grant from the projection.
-        let mut conn = self.get_diesel_conn()?;
-        let row = match crate::db::mishpat_commitments::get_by_cid(&mut conn, &body.commitment_cid)
-            .map_err(|e| StorageError::Database(e.to_string()))?
-        {
+        let row = {
+            let mut conn = self.get_diesel_conn()?;
+            crate::db::mishpat_commitments::get_by_cid(&mut conn, &body.commitment_cid)
+                .map_err(|e| StorageError::Database(e.to_string()))?
+        };
+        let row = match row {
             Some(r) => r,
             None => {
                 return Ok(response::json_response(
@@ -8036,9 +8044,10 @@ impl HttpServer {
                         let blob_store = self.blob_store.clone();
                         let pool = pool.clone();
                         tokio::spawn(async move {
-                            if let Ok(mut conn) = pool.get() {
+                            // Returned at once: the recorder takes its own connections.
+                            if pool.get().is_ok() {
                                 match crate::db::shard_manifests::record_manifest_for_blob(
-                                    &mut conn,
+                                    &pool,
                                     &blob_store,
                                     &content_id,
                                     "lamad",
@@ -8074,12 +8083,13 @@ impl HttpServer {
                             let content_id = content_id.clone();
                             let blob_store = self.blob_store.clone();
                             tokio::spawn(async move {
-                                let Ok(mut conn) = pool.get() else {
+                                // Returned at once: the read and the distribution take their own.
+                                if pool.get().is_err() {
                                     return;
-                                };
+                                }
                                 if let Ok(data) =
                                     crate::db::shard_manifests::read_blob_bytes_for_manifest(
-                                        &mut conn,
+                                        &pool,
                                         &blob_store,
                                         &blob_cid,
                                     )
@@ -8217,12 +8227,13 @@ impl HttpServer {
                     if !items_with_blobs.is_empty() {
                         tokio::spawn(async move {
                             for (content_id, blob_cid, content_format, reach) in items_with_blobs {
-                                let Ok(mut conn) = pool.get() else {
+                                // Returned at once: the recorder takes its own connections.
+                                if pool.get().is_err() {
                                     continue;
-                                };
+                                }
                                 if let Err(e) =
                                     crate::db::shard_manifests::record_manifest_for_blob(
-                                        &mut conn,
+                                        &pool,
                                         &blob_store,
                                         &content_id,
                                         "lamad",
@@ -8253,12 +8264,13 @@ impl HttpServer {
                         let blob_store = self.blob_store.clone();
                         tokio::spawn(async move {
                             for (content_id, blob_cid) in distribution_items {
-                                let Ok(mut conn) = pool.get() else {
+                                // Returned at once: the read and the distribution take their own.
+                                if pool.get().is_err() {
                                     continue;
-                                };
+                                }
                                 if let Ok(data) =
                                     crate::db::shard_manifests::read_blob_bytes_for_manifest(
-                                        &mut conn,
+                                        &pool,
                                         &blob_store,
                                         &blob_cid,
                                     )
@@ -8292,12 +8304,12 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::GET => {
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 match db::schedules::get_schedule(&mut conn, app_ctx, "content", content_id) {
                     Ok(schedule) => Ok(response::ok(&ScheduleView::from(schedule))),
                     Err(e) => Ok(response::error_response(e)),
@@ -8311,6 +8323,9 @@ impl HttpServer {
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
                     .to_bytes();
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 let input_view: CreateScheduleInputView = serde_json::from_slice(&body_bytes)
                     .map_err(|e| StorageError::Parse(format!("Invalid JSON: {}", e)))?;
 
@@ -9121,9 +9136,6 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::GET => {
@@ -9136,12 +9148,20 @@ impl HttpServer {
                 // Internal read (Invisible): the notary answer is authority data —
                 // surface it regardless of serving trust tier, then let `trust`
                 // label it honestly.
-                match db::content_diesel::get_content_with_tags(
-                    &mut conn,
-                    app_ctx,
-                    content_id,
-                    db::content_diesel::MinTrust::Invisible,
-                )? {
+                //
+                // The connection is returned before the conductor is asked below.
+                let row = {
+                    let mut conn = pool.get().map_err(|e| {
+                        StorageError::Internal(format!("Failed to get connection: {}", e))
+                    })?;
+                    db::content_diesel::get_content_with_tags(
+                        &mut conn,
+                        app_ctx,
+                        content_id,
+                        db::content_diesel::MinTrust::Invisible,
+                    )?
+                };
+                match row {
                     None => Ok(response::not_found(&format!(
                         "Content not found: {}",
                         content_id
@@ -9154,10 +9174,6 @@ impl HttpServer {
                             // the row — it is a pure function of the
                             // canonical-head link set — so only the conductor
                             // can answer it.
-                            // The conductor call below does not use this SQL connection.
-                            // Release it before awaiting so concurrent `/head` readers do
-                            // not reserve the projection pool for their whole 2s budget.
-                            drop(conn);
                             let request_id = CANDIDATE_HEAD_REQUEST_SEQUENCE
                                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let span = tracing::info_span!(
@@ -9313,58 +9329,62 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
+        // The connection is returned once the caller is resolved, before the
+        // conductor is asked; the stamp below takes its own.
+        let caller_agent_key = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
-        // (a) AUTH FIRST — before any existence check, and (per the exemption in
-        // `is_head_declare_write` / `handle_request`) before any admission-shed
-        // decision. Caller identity is derived EXCLUSIVELY from the request: the
-        // `X-Agent-Cid` header (doorway injects it only after validating a
-        // bearer; Tauri-direct callers set it themselves). We deliberately do NOT
-        // use `extract_agent_cid`'s `local_sessions` fallback here — genesis pods
-        // mint an ambient active session at boot (genesis_self_heal_identity,
-        // GENESIS_SELF_HEAL_IDENTITY=1 on the alpha manifests), so an anonymous
-        // probe would be silently authenticated on those pods and fall through to
-        // a 404 instead of 401. A notarization write requires a request-borne
-        // credential: no header → 401, before any DB/conductor access.
-        let caller_cid = match headers
-            .get("X-Agent-Cid")
-            .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
-        {
-            Some(cid) => cid,
-            None => {
-                return Ok(response::json_response(
-                    StatusCode::UNAUTHORIZED,
-                    &serde_json::json!({
-                        "error": "authentication required: only the author may move a declared HEAD"
-                    }),
-                ));
-            }
-        };
-
-        // (a2) Resolve the caller value to an agent key BEFORE any authorship
-        // comparison. `X-Agent-Cid` may carry either a Holochain agent key
-        // (uhCA…, Tauri-direct) OR a human slug (doorway forwards
-        // `claims.human_id`, e.g. "human-matthew-manager"). These are DISTINCT
-        // identity namespaces — a raw slug-vs-agent-key string compare always
-        // fails (see "Identity & Transport-Identity Coherence" in this crate's
-        // CLAUDE.md: never cross-namespace string-compare; resolve slug →
-        // agent_cid first). Resolve a slug to its `humans.agent_pub_key`; fail
-        // closed (403) on a write when the caller cannot be proven to own an
-        // agent key.
-        let caller_agent_key = if caller_cid.starts_with("uhCA") {
-            caller_cid.clone()
-        } else {
-            match crate::db::humans::get_human_by_id(&mut conn, &caller_cid)?
-                .and_then(|h| h.agent_pub_key)
+            // (a) AUTH FIRST — before any existence check, and (per the exemption in
+            // `is_head_declare_write` / `handle_request`) before any admission-shed
+            // decision. Caller identity is derived EXCLUSIVELY from the request: the
+            // `X-Agent-Cid` header (doorway injects it only after validating a
+            // bearer; Tauri-direct callers set it themselves). We deliberately do NOT
+            // use `extract_agent_cid`'s `local_sessions` fallback here — genesis pods
+            // mint an ambient active session at boot (genesis_self_heal_identity,
+            // GENESIS_SELF_HEAL_IDENTITY=1 on the alpha manifests), so an anonymous
+            // probe would be silently authenticated on those pods and fall through to
+            // a 404 instead of 401. A notarization write requires a request-borne
+            // credential: no header → 401, before any DB/conductor access.
+            let caller_cid = match headers
+                .get("X-Agent-Cid")
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
             {
-                Some(key) => key,
+                Some(cid) => cid,
                 None => {
-                    return Ok(response::forbidden(&serde_json::json!({
-                        "error": "caller identity cannot be resolved to an agent key; cannot prove authorship"
-                    })));
+                    return Ok(response::json_response(
+                        StatusCode::UNAUTHORIZED,
+                        &serde_json::json!({
+                            "error": "authentication required: only the author may move a declared HEAD"
+                        }),
+                    ));
+                }
+            };
+
+            // (a2) Resolve the caller value to an agent key BEFORE any authorship
+            // comparison. `X-Agent-Cid` may carry either a Holochain agent key
+            // (uhCA…, Tauri-direct) OR a human slug (doorway forwards
+            // `claims.human_id`, e.g. "human-matthew-manager"). These are DISTINCT
+            // identity namespaces — a raw slug-vs-agent-key string compare always
+            // fails (see "Identity & Transport-Identity Coherence" in this crate's
+            // CLAUDE.md: never cross-namespace string-compare; resolve slug →
+            // agent_cid first). Resolve a slug to its `humans.agent_pub_key`; fail
+            // closed (403) on a write when the caller cannot be proven to own an
+            // agent key.
+            if caller_cid.starts_with("uhCA") {
+                caller_cid.clone()
+            } else {
+                match crate::db::humans::get_human_by_id(&mut conn, &caller_cid)?
+                    .and_then(|h| h.agent_pub_key)
+                {
+                    Some(key) => key,
+                    None => {
+                        return Ok(response::forbidden(&serde_json::json!({
+                            "error": "caller identity cannot be resolved to an agent key; cannot prove authorship"
+                        })));
+                    }
                 }
             }
         };
@@ -9594,6 +9614,9 @@ impl HttpServer {
             &content.tags,
             &content.metadata_json,
         );
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
         let stamp = match stamp_policy {
             HeadDeclareStampPolicy::Canonical(ordering) => {
                 db::content_diesel::stamp_declared_head_mode(
@@ -9708,9 +9731,9 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
+        // Refuse here when there is no connection to stamp with: later the
+        // conductor has already declared the head.
+        drop(self.get_conn()?);
 
         // (a) Parse body { headActionHash: String, record?: base64 } —
         // headActionHash missing or empty → 400. `record` is optional; a
@@ -9830,16 +9853,21 @@ impl HttpServer {
             &content.tags,
             &content.metadata_json,
         );
-        let stamp = db::content_diesel::stamp_declared_head_mode(
-            &mut conn,
-            app_ctx,
-            content_id,
-            declared.head_action_hash.as_str(),
-            Some(declared.declared_at),
-            Some(patch),
-            db::content_diesel::StampMode::HealCanonical,
-            canonical_ordering,
-        )?;
+        let stamp = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
+            db::content_diesel::stamp_declared_head_mode(
+                &mut conn,
+                app_ctx,
+                content_id,
+                declared.head_action_hash.as_str(),
+                Some(declared.declared_at),
+                Some(patch),
+                db::content_diesel::StampMode::HealCanonical,
+                canonical_ordering,
+            )?
+        };
         match stamp {
             db::content_diesel::StampOutcome::Stamped
             | db::content_diesel::StampOutcome::Refreshed => {}
@@ -9868,7 +9896,6 @@ impl HttpServer {
         // until its next restart — converged on the wire, divergent in what the
         // human actually sees. Adopting the declaration is exactly the moment
         // that split must not open, so refresh here too.
-        drop(conn);
         self.load_slug_index().await;
         let mut conn = pool
             .get()
@@ -9937,20 +9964,22 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
-        info!(phase = "db_pool_acquired", "head-record request phase");
 
         // (a) Resolve the head action hash from the projection — the SAME
         // answer GET /db/content/{id}/head gives, so the carried record always
         // matches the hash the caller read from this peer a moment earlier.
-        let query = db::content_diesel::get_content_with_tags(
-            &mut conn,
-            app_ctx,
-            content_id,
-            db::content_diesel::MinTrust::Invisible,
-        );
+        let query = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
+            info!(phase = "db_pool_acquired", "head-record request phase");
+            db::content_diesel::get_content_with_tags(
+                &mut conn,
+                app_ctx,
+                content_id,
+                db::content_diesel::MinTrust::Invisible,
+            )
+        };
         let cwt = match query {
             Ok(result) => {
                 info!(
@@ -10000,7 +10029,6 @@ impl HttpServer {
                 ))
             }
         };
-        drop(conn);
 
         // (b) Resolve the lamad conductor bridge.
         let hc = match self.hc_registry.as_ref().and_then(|r| r.lamad_client()) {
@@ -10128,78 +10156,77 @@ impl HttpServer {
                     .db_pool
                     .as_ref()
                     .ok_or_else(|| StorageError::Internal("Database pool not available".into()))?;
-                let mut conn = pool.get().map_err(|e| {
-                    StorageError::Internal(format!("Failed to get connection: {}", e))
-                })?;
                 let app_ctx = db::AppContext::default_lamad();
-                let result = db::content_diesel::get_content_with_tags(
-                    &mut conn,
-                    &app_ctx,
-                    content_id,
-                    db::content_diesel::MinTrust::Amber, // external HTTP boundary → serving floor
-                )
-                .map(|opt| opt.map(ContentView::from));
+                // The connection is returned at the end of this block, before any
+                // peer is asked.
+                let result = {
+                    let mut conn = pool.get().map_err(|e| {
+                        StorageError::Internal(format!("Failed to get connection: {}", e))
+                    })?;
+                    let result = db::content_diesel::get_content_with_tags(
+                        &mut conn,
+                        &app_ctx,
+                        content_id,
+                        db::content_diesel::MinTrust::Amber, // external HTTP boundary → serving floor
+                    )
+                    .map(|opt| opt.map(ContentView::from));
 
-                // Layers 1 / 1.5 (reach): enforced by the `/db` dispatch's read
-                // reach gate before this route runs — one gate for the body and
-                // every sibling read (`api::content_reach_gate`).
-                if let Ok(Some(ref view)) = result {
-                    // Policy enforcement: check device policy ceiling
-                    let agent_id = Self::extract_agent_id(&req);
-                    if let (Some(ref enforcement), Some(ref agent)) =
-                        (&self.policy_enforcement, &agent_id)
-                    {
-                        // Shared mapping, not a hand-rolled copy: this duplicate
-                        // still carried the pre-2026-08-20 `_ => 0` fail-open, so
-                        // an unrecognized tier read as commons for device-policy
-                        // purposes. `can_serve` blocks on
-                        // `content_reach > max_reach`, so the shared fail-closed
-                        // u8::MAX is the safe direction here.
-                        let reach_level_num = crate::epr_service::reach_level_index(&view.reach);
-                        let content_meta = ContentMetadata {
-                            hash: content_id.to_string(),
-                            categories: Vec::new(),
-                            age_rating: None,
-                            reach_level: Some(reach_level_num),
-                        };
-                        match enforcement.can_serve(agent, &content_meta) {
-                            Ok(PolicyDecision::Block { reason }) => {
-                                return Ok(Response::builder()
-                                    .status(StatusCode::FORBIDDEN)
-                                    .header(header::CONTENT_TYPE, "application/json")
-                                    .body(Full::new(Bytes::from(format!(
-                                        r#"{{"error":"Policy blocked","reason":"{}"}}"#,
-                                        reason
-                                    ))))
-                                    .unwrap());
+                    // Layers 1 / 1.5 (reach): enforced by the `/db` dispatch's read
+                    // reach gate before this route runs — one gate for the body and
+                    // every sibling read (`api::content_reach_gate`).
+                    if let Ok(Some(ref view)) = result {
+                        // Policy enforcement: check device policy ceiling
+                        let agent_id = Self::extract_agent_id(&req);
+                        if let (Some(ref enforcement), Some(ref agent)) =
+                            (&self.policy_enforcement, &agent_id)
+                        {
+                            // Shared mapping, not a hand-rolled copy: this duplicate
+                            // still carried the pre-2026-08-20 `_ => 0` fail-open, so
+                            // an unrecognized tier read as commons for device-policy
+                            // purposes. `can_serve` blocks on
+                            // `content_reach > max_reach`, so the shared fail-closed
+                            // u8::MAX is the safe direction here.
+                            let reach_level_num =
+                                crate::epr_service::reach_level_index(&view.reach);
+                            let content_meta = ContentMetadata {
+                                hash: content_id.to_string(),
+                                categories: Vec::new(),
+                                age_rating: None,
+                                reach_level: Some(reach_level_num),
+                            };
+                            match enforcement.can_serve_on(&mut conn, agent, &content_meta) {
+                                Ok(PolicyDecision::Block { reason }) => {
+                                    return Ok(Response::builder()
+                                        .status(StatusCode::FORBIDDEN)
+                                        .header(header::CONTENT_TYPE, "application/json")
+                                        .body(Full::new(Bytes::from(format!(
+                                            r#"{{"error":"Policy blocked","reason":"{}"}}"#,
+                                            reason
+                                        ))))
+                                        .unwrap());
+                                }
+                                Ok(PolicyDecision::Allow) => {}
+                                Err(_) => {} // Policy lookup failure is non-blocking
                             }
-                            Ok(PolicyDecision::Allow) => {}
-                            Err(_) => {} // Policy lookup failure is non-blocking
                         }
-                    }
 
-                    // Layer 2: Prerequisite-mastery gate — EPR Heads (discovery)
-                    // flow freely; body access requires mastery of every direct
-                    // PREREQUISITE of this content. The requirement is a content
-                    // graph edge (*epr_edge{rel_type:'PREREQUISITE'}); this path
-                    // calls the SAME shared gate as the P2P path
-                    // (`epr_service::check_prerequisite_mastery`) so the two can
-                    // never drift. No graph engine (tests) → no-op allow.
-                    #[cfg(feature = "graph-native")]
-                    if let (Some(ref agent), Some(ref graph)) =
-                        (Self::extract_agent_id(&req), &self.graph_engine)
-                    {
-                        if let Ok(mut att_conn) = self.get_conn() {
+                        // Layer 2: Prerequisite-mastery gate — EPR Heads (discovery)
+                        // flow freely; body access requires mastery of every direct
+                        // PREREQUISITE of this content. The requirement is a content
+                        // graph edge (*epr_edge{rel_type:'PREREQUISITE'}); this path
+                        // calls the SAME shared gate as the P2P path
+                        // (`epr_service::check_prerequisite_mastery`) so the two can
+                        // never drift. No graph engine (tests) → no-op allow.
+                        #[cfg(feature = "graph-native")]
+                        if let (Some(ref agent), Some(ref graph)) =
+                            (Self::extract_agent_id(&req), &self.graph_engine)
+                        {
                             let app_ctx = db::AppContext::default_lamad();
                             if let Ok(Some(human)) =
-                                crate::db::humans::get_human_by_agent_key(&mut att_conn, agent)
+                                crate::db::humans::get_human_by_agent_key(&mut conn, agent)
                             {
                                 if crate::epr_service::check_prerequisite_mastery(
-                                    graph,
-                                    &mut att_conn,
-                                    &app_ctx,
-                                    &human.id,
-                                    content_id,
+                                    graph, &mut conn, &app_ctx, &human.id, content_id,
                                 )
                                 .is_err()
                                 {
@@ -10215,46 +10242,48 @@ impl HttpServer {
                             }
                         }
                     }
-                }
 
-                // If content found locally or DB error, return immediately
-                if !matches!(&result, Ok(None)) {
-                    return Ok(response::from_option(
-                        result,
-                        &format!("Content not found: {}", content_id),
-                    ));
-                }
+                    // If content found locally or DB error, return immediately
+                    if !matches!(&result, Ok(None)) {
+                        return Ok(response::from_option(
+                            result,
+                            &format!("Content not found: {}", content_id),
+                        ));
+                    }
 
-                // Demand-driven auto-pin (self-healing opportunity map row 15):
-                // a CONFIRMED local read-miss for content this node was asked
-                // for IS a demand signal. Author an `item` DevicePin (head_ref ==
-                // content id) via the shared idempotent upsert so the acquisition
-                // loop fetches it and the provide loop authors a
-                // replicates-commons commitment — the runtime input the
-                // provide-loop was starved of. Config-gated + throttled (off the
-                // hot path); the DOWNSTREAM provide-eligibility gate decides
-                // whether anything is ever provided, so we do NOT reach-gate
-                // here. Non-fatal: the read path continues regardless.
-                //
-                // A head whose pin is RETIRED: if the auto-pin admits this read
-                // the pin is re-activated here, as it always was (its rung is
-                // kept); if it does not (throttled, window full, ceiling) the
-                // row is only marked as read, which caps its hold at 6 h.
-                // A head whose pin was REMOVED stays removed: only an explicit
-                // re-pin (`POST /api/v1/pins`) restores a removed pin — an
-                // operator decision of 2026-10-14. This read then has only the
-                // P2P fallback below, which asks a single peer.
-                if self.demand_autopin.is_enabled() {
-                    match self.demand_autopin.record_demand(&mut conn, content_id) {
-                        Ok(Some(pin)) => {
-                            debug!(id = %content_id, pin_id = pin.id, "demand auto-pin authored on read-miss");
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            debug!(id = %content_id, error = %e, "demand auto-pin upsert failed (non-fatal)");
+                    // Demand-driven auto-pin (self-healing opportunity map row 15):
+                    // a CONFIRMED local read-miss for content this node was asked
+                    // for IS a demand signal. Author an `item` DevicePin (head_ref ==
+                    // content id) via the shared idempotent upsert so the acquisition
+                    // loop fetches it and the provide loop authors a
+                    // replicates-commons commitment — the runtime input the
+                    // provide-loop was starved of. Config-gated + throttled (off the
+                    // hot path); the DOWNSTREAM provide-eligibility gate decides
+                    // whether anything is ever provided, so we do NOT reach-gate
+                    // here. Non-fatal: the read path continues regardless.
+                    //
+                    // A head whose pin is RETIRED: if the auto-pin admits this read
+                    // the pin is re-activated here, as it always was (its rung is
+                    // kept); if it does not (throttled, window full, ceiling) the
+                    // row is only marked as read, which caps its hold at 6 h.
+                    // A head whose pin was REMOVED stays removed: only an explicit
+                    // re-pin (`POST /api/v1/pins`) restores a removed pin — an
+                    // operator decision of 2026-10-14. This read then has only the
+                    // P2P fallback below, which asks a single peer.
+                    if self.demand_autopin.is_enabled() {
+                        match self.demand_autopin.record_demand(&mut conn, content_id) {
+                            Ok(Some(pin)) => {
+                                debug!(id = %content_id, pin_id = pin.id, "demand auto-pin authored on read-miss");
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                debug!(id = %content_id, error = %e, "demand auto-pin upsert failed (non-fatal)");
+                            }
                         }
                     }
-                }
+
+                    result
+                };
 
                 // Content not found locally — try P2P EPR resolution + shard fetch
                 #[cfg(feature = "p2p")]
@@ -10269,14 +10298,18 @@ impl HttpServer {
                         // same Layers 1 / 1.5 — before persisting or serving
                         // anything. A head stating no reach is refused (it used
                         // to be defaulted to commons here, widening it).
-                        if let Some(refusal) = crate::api::content_reach_gate::resolved_head_refusal(
-                            &mut conn,
-                            &app_ctx,
-                            content_id,
-                            head.qahal.reach.as_deref(),
-                            crate::api::account::extract_agent_cid_explicit(&req).as_deref(),
-                            self.memo_store.clone(),
-                        ) {
+                        let refusal = {
+                            let mut conn = self.get_conn()?;
+                            crate::api::content_reach_gate::resolved_head_refusal(
+                                &mut conn,
+                                &app_ctx,
+                                content_id,
+                                head.qahal.reach.as_deref(),
+                                crate::api::account::extract_agent_cid_explicit(&req).as_deref(),
+                                self.memo_store.clone(),
+                            )
+                        };
+                        if let Some(refusal) = refusal {
                             info!(id = %content_id, "P2P-resolved content refused by the reach gate; not persisted");
                             return Ok(refusal);
                         }
@@ -11821,7 +11854,6 @@ impl HttpServer {
 
     /// Look up an app's index entry by querying DB and updating slug_index.
     async fn lookup_slug_entry(&self, slug: &str) -> Result<Option<SlugEntry>, StorageError> {
-        let mut conn = self.get_conn()?;
         let app_ctx = db::AppContext::default_lamad();
         // External HTTP slug resolution — only consider rows that carry a
         // provenance marker (Holochain dht_anchor_hash or libp2p Kad publish).
@@ -11838,12 +11870,15 @@ impl HttpServer {
             };
             // REQ-F7: the slug→blob_hash lookup serves at the Amber floor so a
             // converged-only (amber) row resolves instead of 404-ing.
-            let items = db::content_diesel::list_content(
-                &mut conn,
-                &app_ctx,
-                &query,
-                db::content_diesel::MinTrust::Amber,
-            )?;
+            let items = {
+                let mut conn = self.get_conn()?;
+                db::content_diesel::list_content(
+                    &mut conn,
+                    &app_ctx,
+                    &query,
+                    db::content_diesel::MinTrust::Amber,
+                )?
+            };
             for item in items {
                 // Only a parseable byte CID is indexed.
                 let Some(cid) = item
@@ -11906,10 +11941,9 @@ impl HttpServer {
         method: Method,
         ctx: &AppContext,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: human_relationships::HumanRelationshipQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -11931,7 +11965,10 @@ impl HttpServer {
                 //
                 // C1 write-side gate (spec §3 fix-2): a caller may consent ONLY for the
                 // party they authenticate as. Resolve the caller BEFORE consuming `req`.
-                let caller = crate::api::account::extract_agent_cid(&req, &mut conn)?;
+                let caller = {
+                    let mut conn = self.get_diesel_conn()?;
+                    crate::api::account::extract_agent_cid(&req, &mut conn)?
+                };
                 let body = req
                     .collect()
                     .await
@@ -11969,6 +12006,7 @@ impl HttpServer {
                     )));
                 }
 
+                let mut conn = self.get_diesel_conn()?;
                 match human_relationships::create_human_relationship(&mut conn, ctx, input) {
                     Ok(rel) => Ok(response::created(&rel)),
                     Err(e) => Ok(response::error_response(e)),
@@ -12023,11 +12061,13 @@ impl HttpServer {
             return Ok(response::method_not_allowed());
         }
 
-        let mut conn = self.get_diesel_conn()?;
         // C1 write-side gate: you may set consent ONLY for YOUR OWN party — a caller cannot
         // flip the counterparty's consent flag (which is how a half-consented edge would be
         // completed into a leaking both-consented one). Resolve the caller before `req` is consumed.
-        let caller = crate::api::account::extract_agent_cid(&req, &mut conn)?;
+        let caller = {
+            let mut conn = self.get_diesel_conn()?;
+            crate::api::account::extract_agent_cid(&req, &mut conn)?
+        };
         let body = req
             .collect()
             .await
@@ -12060,6 +12100,7 @@ impl HttpServer {
             consent_given: input.consent,
         };
 
+        let mut conn = self.get_diesel_conn()?;
         match human_relationships::update_consent(
             &mut conn,
             ctx,
@@ -12084,11 +12125,11 @@ impl HttpServer {
             return Ok(response::method_not_allowed());
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         #[derive(Deserialize)]
         struct CustodyInput {
@@ -12128,10 +12169,9 @@ impl HttpServer {
         method: Method,
         ctx: &AppContext,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: contributor_presences::ContributorPresenceQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -12154,6 +12194,7 @@ impl HttpServer {
                     .collect()
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+                let mut conn = self.get_diesel_conn()?;
                 // Deserialize camelCase InputView, convert to internal DB type
                 let input_view: CreateContributorPresenceInputView =
                     serde_json::from_slice(&body.to_bytes())
@@ -12217,11 +12258,11 @@ impl HttpServer {
             return Ok(response::method_not_allowed());
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         let input: contributor_presences::InitiateStewardshipInput =
             serde_json::from_slice(&body.to_bytes())
@@ -12248,11 +12289,11 @@ impl HttpServer {
             return Ok(response::method_not_allowed());
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         // Deserialize camelCase InputView, convert to internal DB type
         let input_view: InitiateClaimInputView = serde_json::from_slice(&body.to_bytes())
@@ -12298,10 +12339,9 @@ impl HttpServer {
         method: Method,
         ctx: &AppContext,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: economic_events::EconomicEventQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -12324,6 +12364,7 @@ impl HttpServer {
                     .collect()
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+                let mut conn = self.get_diesel_conn()?;
                 // Deserialize camelCase InputView, convert to internal DB type
                 let input_view: CreateEconomicEventInputView =
                     serde_json::from_slice(&body.to_bytes())
@@ -12372,10 +12413,9 @@ impl HttpServer {
         method: Method,
         ctx: &AppContext,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: content_mastery::MasteryQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -12398,6 +12438,7 @@ impl HttpServer {
                     .collect()
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+                let mut conn = self.get_diesel_conn()?;
                 let input: content_mastery::CreateMasteryInput =
                     serde_json::from_slice(&body.to_bytes())
                         .map_err(|e| StorageError::Parse(format!("Invalid JSON: {}", e)))?;
@@ -12488,11 +12529,11 @@ impl HttpServer {
             return Ok(response::error_response(StorageError::InvalidInput(msg)));
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         // Deserialize camelCase InputView array, convert to internal DB types
         let input_views: Vec<CreateContributorPresenceInputView> =
@@ -12526,11 +12567,11 @@ impl HttpServer {
             return Ok(response::error_response(StorageError::InvalidInput(msg)));
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         // Deserialize camelCase InputView array, convert to internal DB types
         let input_views: Vec<CreateEconomicEventInputView> =
@@ -12564,11 +12605,11 @@ impl HttpServer {
             return Ok(response::error_response(StorageError::InvalidInput(msg)));
         }
 
-        let mut conn = self.get_diesel_conn()?;
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+        let mut conn = self.get_diesel_conn()?;
 
         // Deserialize camelCase InputView array, convert to internal DB types
         let input_views: Vec<CreateMasteryInputView> = serde_json::from_slice(&body.to_bytes())
@@ -12601,12 +12642,12 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::GET => {
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: stewardship_allocations::AllocationQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -12626,6 +12667,9 @@ impl HttpServer {
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
                     .to_bytes();
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 // Deserialize camelCase InputView, convert to internal DB type
                 let input_view: CreateAllocationInputView = serde_json::from_slice(&body)
                     .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
@@ -12655,12 +12699,12 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::GET => {
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 match stewardship_allocations::get_allocation_by_id(&mut conn, app_ctx, id) {
                     Ok(allocation) => {
                         let view: StewardshipAllocationView = allocation.into();
@@ -12675,6 +12719,9 @@ impl HttpServer {
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
                     .to_bytes();
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 // Deserialize camelCase InputView, convert to internal DB type
                 let input_view: UpdateAllocationInputView = serde_json::from_slice(&body)
                     .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
@@ -12689,6 +12736,9 @@ impl HttpServer {
                 }
             }
             Method::DELETE => {
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 match stewardship_allocations::delete_allocation(&mut conn, app_ctx, id) {
                     Ok(()) => Ok(response::no_content()),
                     Err(e) => Ok(response::error_response(e)),
@@ -12773,9 +12823,6 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         #[derive(serde::Deserialize)]
         struct DisputeInput {
@@ -12789,6 +12836,9 @@ impl HttpServer {
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
             .to_bytes();
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
         let input: DisputeInput = serde_json::from_slice(&body)
             .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
 
@@ -12824,9 +12874,6 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         #[derive(serde::Deserialize)]
         struct ResolveInput {
@@ -12839,6 +12886,9 @@ impl HttpServer {
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
             .to_bytes();
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
         let input: ResolveInput = serde_json::from_slice(&body)
             .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
 
@@ -12876,15 +12926,15 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         let body = req
             .collect()
             .await
             .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
             .to_bytes();
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
         // Deserialize camelCase InputView array, convert to internal DB types
         let input_views: Vec<CreateAllocationInputView> = serde_json::from_slice(&body)
             .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
@@ -12939,12 +12989,12 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::GET => {
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 let query_str = req.uri().query().unwrap_or("");
                 let params: std::collections::HashMap<String, String> =
                     url::form_urlencoded::parse(query_str.as_bytes())
@@ -12967,6 +13017,9 @@ impl HttpServer {
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
                     .to_bytes();
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 let input_view: CreateStewardedNodeInputView = serde_json::from_slice(&body)
                     .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
                 // Inject h_app_id from context
@@ -13067,9 +13120,6 @@ impl HttpServer {
             .db_pool
             .as_ref()
             .ok_or_else(|| StorageError::Internal("Database pool not initialized".into()))?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Failed to get connection: {}", e)))?;
 
         match method {
             Method::POST => {
@@ -13078,6 +13128,9 @@ impl HttpServer {
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?
                     .to_bytes();
+                let mut conn = pool.get().map_err(|e| {
+                    StorageError::Internal(format!("Failed to get connection: {}", e))
+                })?;
                 let mut input_view: CreateNodeStewardshipInputView = serde_json::from_slice(&body)
                     .map_err(|e| StorageError::InvalidInput(format!("Invalid JSON: {}", e)))?;
                 // Override node_id from URL path segment (authoritative)
@@ -15374,14 +15427,15 @@ impl HttpServer {
     {
         use crate::services::session_exchange as ex;
 
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("Pool error: {}", e)))?;
-
         // --- Stage 1: TOFU allowlist -----------------------------------------
         // The doorwayUrl is attacker-controllable; it MUST already appear in the
         // steward's local_sessions history (the trust-on-first-use record).
-        let history = db::local_sessions::list_all_sessions(&mut conn)?;
+        let history = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Internal(format!("Pool error: {}", e)))?;
+            db::local_sessions::list_all_sessions(&mut conn)?
+        };
         let known = ex::known_doorway_urls(&history);
         if !ex::is_doorway_allowlisted(&input.doorway_url, known.iter().map(String::as_str)) {
             warn!(
@@ -15427,6 +15481,11 @@ impl HttpServer {
         // Always stamp the session with the *validated* doorway URL, never with
         // whatever the redeem response asserts about itself.
         let create_input = ex::build_create_input(&snapshot, &input.doorway_url);
+        // The token is already redeemed here: say so when the session is not kept.
+        let mut conn = pool.get().map_err(|e| {
+            warn!(error = %e, "session/exchange — token redeemed, session not stored");
+            StorageError::Internal(format!("Pool error: {}", e))
+        })?;
         let session = db::local_sessions::create_session(&mut conn, create_input)?;
         let session_id = session.id.clone();
 
@@ -15784,8 +15843,9 @@ impl HttpServer {
                 .unwrap());
         }
 
-        // Look up EPR Head from content DB by ID
-        if let Ok(mut conn) = self.get_conn() {
+        // Look up EPR Head from content DB by ID. The connection is returned
+        // before the conductor is asked below.
+        let view = if let Ok(mut conn) = self.get_conn() {
             let app_ctx = db::AppContext::default_lamad();
 
             // Check Accept header for content negotiation
@@ -15826,6 +15886,7 @@ impl HttpServer {
                         }
                     }
                 }
+                None
             } else {
                 // Default: JSON response. The body is a function of the declared
                 // head alone (epr-head-envelope-design.md, Option A) — no
@@ -15835,36 +15896,36 @@ impl HttpServer {
                 // peers. `compose_head_view` is the single pure
                 // derive+encode+stamp path (same provenance gate, no pillar
                 // enrichment) this branch has always run.
-                if let Some(mut view) =
-                    crate::epr_head::compose_head_view(&mut conn, &app_ctx, id, true)?
-                {
-                    // `?election=live`: name the ELECTOR of the election the
-                    // witness records, from this peer's own conductor. Never
-                    // projected, never addressed — the dag-cbor arm above is
-                    // untouched and `cid` was minted before this.
-                    let live_election = req.uri().query().is_some_and(|query| {
-                        url::form_urlencoded::parse(query.as_bytes())
-                            .any(|(key, value)| key == "election" && value == "live")
-                    });
-                    if live_election && view.election.is_some() {
-                        drop(conn);
-                        let deadline = tokio::time::Instant::now()
-                            + crate::services::live_earned::LIVE_ELECTION_BUDGET;
-                        let (_hc, live) = self.ask_local_election(id, deadline).await;
-                        if let Some(witness) = view.election.as_mut() {
-                            witness.elector =
-                                crate::epr_head::live_elector_for_witness(witness, &live);
-                        }
-                    }
-                    return Ok(Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, "application/json")
-                        .body(Full::new(Bytes::from(
-                            serde_json::to_string(&view).unwrap(),
-                        )))
-                        .unwrap());
+                crate::epr_head::compose_head_view(&mut conn, &app_ctx, id, true)?
+            }
+        } else {
+            None
+        };
+
+        if let Some(mut view) = view {
+            // `?election=live`: name the ELECTOR of the election the
+            // witness records, from this peer's own conductor. Never
+            // projected, never addressed — the dag-cbor arm above is
+            // untouched and `cid` was minted before this.
+            let live_election = req.uri().query().is_some_and(|query| {
+                url::form_urlencoded::parse(query.as_bytes())
+                    .any(|(key, value)| key == "election" && value == "live")
+            });
+            if live_election && view.election.is_some() {
+                let deadline = tokio::time::Instant::now()
+                    + crate::services::live_earned::LIVE_ELECTION_BUDGET;
+                let (_hc, live) = self.ask_local_election(id, deadline).await;
+                if let Some(witness) = view.election.as_mut() {
+                    witness.elector = crate::epr_head::live_elector_for_witness(witness, &live);
                 }
             }
+            return Ok(Response::builder()
+                .status(StatusCode::OK)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Full::new(Bytes::from(
+                    serde_json::to_string(&view).unwrap(),
+                )))
+                .unwrap());
         }
 
         Ok(Response::builder()
@@ -16114,10 +16175,9 @@ impl HttpServer {
         method: Method,
         ctx: &AppContext,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 let query_str = req.uri().query().unwrap_or("");
                 let query: collectives::CollectiveQuery =
                     serde_urlencoded::from_str(query_str).unwrap_or_default();
@@ -16140,6 +16200,7 @@ impl HttpServer {
                     .collect()
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+                let mut conn = self.get_diesel_conn()?;
                 let input_view: CreateCollectiveInputView =
                     serde_json::from_slice(&body.to_bytes())
                         .map_err(|e| StorageError::Parse(format!("Invalid JSON: {}", e)))?;
@@ -16187,10 +16248,9 @@ impl HttpServer {
         method: Method,
         collective_id: &str,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = self.get_diesel_conn()?;
-
         match method {
             Method::GET => {
+                let mut conn = self.get_diesel_conn()?;
                 match collectives::get_participants_of_collective(&mut conn, collective_id) {
                     Ok(items) => {
                         let views: Vec<CollectiveParticipationView> = items
@@ -16211,6 +16271,7 @@ impl HttpServer {
                     .collect()
                     .await
                     .map_err(|e| StorageError::Internal(format!("Failed to read body: {}", e)))?;
+                let mut conn = self.get_diesel_conn()?;
 
                 #[derive(Deserialize)]
                 #[serde(rename_all = "camelCase")]
@@ -16910,13 +16971,14 @@ impl HttpServer {
         session_id: &str,
         pool: &DbPool,
     ) -> Result<Response<Full<Bytes>>, StorageError> {
-        let mut conn = pool
-            .get()
-            .map_err(|e| StorageError::Internal(format!("DB connection failed: {}", e)))?;
-
         // Guard: session must be active
-        let is_active = db::observation_sessions::is_session_active(&mut conn, session_id)
-            .map_err(|e| StorageError::Internal(format!("Session check failed: {}", e)))?;
+        let is_active = {
+            let mut conn = pool
+                .get()
+                .map_err(|e| StorageError::Internal(format!("DB connection failed: {}", e)))?;
+            db::observation_sessions::is_session_active(&mut conn, session_id)
+                .map_err(|e| StorageError::Internal(format!("Session check failed: {}", e)))?
+        };
 
         if !is_active {
             return Ok(response::bad_request(&format!(
@@ -16941,6 +17003,9 @@ impl HttpServer {
             vec![single]
         };
 
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("DB connection failed: {}", e)))?;
         for entry in &entries {
             let context_str = entry
                 .context
@@ -17004,6 +17069,8 @@ impl HttpServer {
         // Read all entries for this session
         let entries = db::observation_sessions::get_entries(&mut conn, session_id)
             .map_err(|e| StorageError::Internal(format!("Get entries failed: {}", e)))?;
+        // Returned here: the content service takes its own connection below.
+        drop(conn);
 
         // Build summary counts
         let total_entries = entries.len();
@@ -17131,6 +17198,9 @@ impl HttpServer {
         }
 
         // Close session and purge entries
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("DB connection failed: {}", e)))?;
         db::observation_sessions::close_session(&mut conn, session_id, Some(&content_id))
             .map_err(|e| StorageError::Internal(format!("Close session failed: {}", e)))?;
 
@@ -17536,9 +17606,11 @@ impl HttpServer {
     async fn handle_list_pins(&self) -> Result<Response<Full<Bytes>>, StorageError> {
         // Wire shape {pins, pull}: clients correlate pull[].pinId → pins[].id
         // (two parallel lists, joined by pin id; pull is null without p2p).
-        let mut conn = self.get_diesel_conn()?;
-        let pins = db::acquisition_pins::list_all_pins(&mut conn)
-            .map_err(|e| StorageError::Database(e.to_string()))?;
+        let pins = {
+            let mut conn = self.get_diesel_conn()?;
+            db::acquisition_pins::list_all_pins(&mut conn)
+                .map_err(|e| StorageError::Database(e.to_string()))?
+        };
         let pin_views: Vec<_> = pins.into_iter().map(pin_to_view).collect();
 
         // Per-pin pull enrichment: read from the live AcquisitionState when p2p is
@@ -17600,10 +17672,11 @@ impl HttpServer {
         // reason the query is: legacy rows written before handle_create_pin
         // stripped the prefix still carry `epr:`, and a stored-vs-queried
         // prefix mismatch would silently drop them out of the group.
-        let mut conn = self.get_diesel_conn()?;
-        let pins = db::acquisition_pins::list_all_pins(&mut conn)
-            .map_err(|e| StorageError::Database(e.to_string()))?;
-        drop(conn);
+        let pins = {
+            let mut conn = self.get_diesel_conn()?;
+            db::acquisition_pins::list_all_pins(&mut conn)
+                .map_err(|e| StorageError::Database(e.to_string()))?
+        };
         let bare = |head_ref: &str| -> String {
             head_ref
                 .strip_prefix("epr:")
@@ -17681,19 +17754,20 @@ impl HttpServer {
             .parse()
             .map_err(|_| StorageError::InvalidInput(format!("invalid pin id: '{}'", id_str)))?;
 
-        let mut conn = self.get_diesel_conn()?;
+        let removed_pin = {
+            let mut conn = self.get_diesel_conn()?;
 
-        let rows = db::acquisition_pins::set_pin_status(&mut conn, id, "removed")
-            .map_err(|e| StorageError::Database(e.to_string()))?;
+            let rows = db::acquisition_pins::set_pin_status(&mut conn, id, "removed")
+                .map_err(|e| StorageError::Database(e.to_string()))?;
 
-        if rows == 0 {
-            return Ok(response::not_found(&format!("pin {} not found", id)));
-        }
-        // The pin as removed: its scope and the removal time the status flip
-        // just wrote, the evidence the revocation is claimed and signed with.
-        let removed_pin = db::acquisition_pins::get_pin_by_id(&mut conn, id)
-            .map_err(|e| StorageError::Database(e.to_string()))?;
-        drop(conn);
+            if rows == 0 {
+                return Ok(response::not_found(&format!("pin {} not found", id)));
+            }
+            // The pin as removed: its scope and the removal time the status flip
+            // just wrote, the evidence the revocation is claimed and signed with.
+            db::acquisition_pins::get_pin_by_id(&mut conn, id)
+                .map_err(|e| StorageError::Database(e.to_string()))?
+        };
 
         // Withdraw the scope's offers, through the same claim protocol as the
         // reconciler's removed-pin arm (`provide_reconcile::submit_revocation`):
@@ -23962,8 +24036,7 @@ mod session_exchange_tests {
         assert_eq!(status_of(&resp), StatusCode::UNAUTHORIZED);
         // A session made by POST /session or the exchange still answers to its
         // own cookie, from anywhere.
-        let mut conn = pool.get().unwrap();
-        let active = db::local_sessions::get_active_session(&mut conn)
+        let active = db::local_sessions::get_active_session(&mut pool.get().unwrap())
             .unwrap()
             .unwrap();
         let resp = server
@@ -24631,6 +24704,188 @@ mod content_head_record_reach_gate_tests {
                  step, not be turned away as not-found: {body:?}"
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "p2p"))]
+mod waiting_requests_hold_no_connection_tests {
+    use super::*;
+    use crate::p2p::{P2PCommand, P2PHandle, PeerInfoView};
+    use crate::test_util::test_pool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::sync::mpsc::Receiver;
+
+    /// A served peer, with the commands it would send to its own peers.
+    async fn serve(
+        pool: &DbPool,
+    ) -> (
+        std::net::SocketAddr,
+        Receiver<P2PCommand>,
+        tempfile::TempDir,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(BlobStore::new(dir.path().to_path_buf()).await.unwrap());
+        let (handle, asked) = P2PHandle::for_testing_capturing_commands("uhCAk-self".into());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = Arc::new(
+            HttpServer::new(store, "127.0.0.1:0".parse().unwrap())
+                .with_db_pool(pool.clone())
+                .with_services(Arc::new(Services::new(pool.clone())))
+                .with_p2p_handle(handle),
+        );
+        tokio::spawn(server.serve(listener));
+        (addr, asked, dir)
+    }
+
+    fn lent(pool: &DbPool) -> u32 {
+        let state = pool.state();
+        state.connections - state.idle_connections
+    }
+
+    /// A lookup that misses locally returns its database connection before it
+    /// asks peers.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lookup_waiting_on_peers_holds_no_database_connection() {
+        let pool = test_pool();
+        let (addr, mut asked, _dir) = serve(&pool).await;
+        let visitor = tokio::spawn(reqwest::get(format!(
+            "http://{addr}/db/content/nobody-has-this"
+        )));
+
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                if let Some(P2PCommand::ResolveEpr { reply, .. }) = asked.recv().await {
+                    break reply;
+                }
+            }
+        })
+        .await
+        .expect("the lookup asks peers");
+        assert_eq!(lent(&pool), 0, "the waiting lookup keeps a connection");
+
+        assert!(reply.send(None).is_ok(), "the lookup still waits");
+        let answer = visitor.await.unwrap().unwrap();
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// The same for a blob this peer does not hold, while a peer is asked for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_blob_miss_waiting_on_a_peer_holds_no_database_connection() {
+        let pool = test_pool();
+        let (addr, mut asked, _dir) = serve(&pool).await;
+        let cid = elohim_epr::address::compute_bytes_cid(b"held elsewhere");
+        let visitor = tokio::spawn(reqwest::get(format!("http://{addr}/blob/{cid}")));
+
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                match asked.recv().await {
+                    Some(P2PCommand::ListPeers { reply }) => {
+                        let _ = reply.send(vec![PeerInfoView {
+                            peer_id: libp2p::PeerId::random().to_string(),
+                            multiaddrs: vec![],
+                            protocols: vec![],
+                            agent_version: String::new(),
+                            direction: "outbound".into(),
+                            rtt_ms: None,
+                            last_seen_ms: None,
+                            remote_nat_status: None,
+                            bandwidth_in: None,
+                            bandwidth_out: None,
+                        }]);
+                    }
+                    Some(P2PCommand::FetchBlob { reply, .. }) => break reply,
+                    Some(_) => {}
+                    None => panic!("the server went away"),
+                }
+            }
+        })
+        .await
+        .expect("the miss asks a peer");
+        assert_eq!(lent(&pool), 0, "the waiting fetch keeps a connection");
+
+        let _ = reply.send(Err("not held here either".into()));
+        let answer = visitor.await.unwrap().unwrap();
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+    }
+
+    /// A route takes its connection after the request body has arrived. The server
+    /// answers `100 Continue` when the route starts to read the body, so the check
+    /// runs while the route waits for the second half.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_body_still_arriving_holds_no_database_connection() {
+        let pool = test_pool();
+        let (addr, _asked, _dir) = serve(&pool).await;
+        for path in [
+            "events",
+            "mastery",
+            "allocations",
+            "presences",
+            "collectives",
+            "nodes",
+        ] {
+            let mut visitor = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let head = format!(
+                "POST /db/{path} HTTP/1.1\r\nHost: peer\r\nContent-Type: application/json\r\n\
+                 Content-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n"
+            );
+            visitor.write_all(head.as_bytes()).await.unwrap();
+            let mut go_on = [0u8; "HTTP/1.1 100 Continue\r\n\r\n".len()];
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                visitor.read_exact(&mut go_on),
+            )
+            .await
+            .expect("the route reads the body")
+            .unwrap();
+            assert!(go_on.starts_with(b"HTTP/1.1 100"), "{path}");
+
+            visitor.write_all(b"{").await.unwrap();
+            assert_eq!(lent(&pool), 0, "{path} keeps a connection while reading");
+
+            visitor.write_all(b"}").await.unwrap();
+            let mut answer = String::new();
+            visitor.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.starts_with("HTTP/1.1 "), "{path}: {answer}");
+        }
+    }
+
+    /// The report returns its connection before the content service takes one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_observation_report_needs_one_connection_at_a_time() {
+        use diesel::r2d2::{ConnectionManager, Pool};
+        let pool: DbPool = Pool::builder()
+            .max_size(1)
+            .connection_timeout(std::time::Duration::from_secs(2))
+            .build(ConnectionManager::new(":memory:"))
+            .unwrap();
+        db::run_migrations(&pool).unwrap();
+        let session =
+            db::observation_sessions::begin_session(&mut pool.get().unwrap(), "a test", 600, None)
+                .unwrap();
+        let (addr, _asked, _dir) = serve(&pool).await;
+
+        let answer = reqwest::get(format!(
+            "http://{addr}/api/v1/observations/{}/report",
+            session.id
+        ))
+        .await
+        .unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+
+        let mut conn = pool.get().unwrap();
+        let record = format!("obs-report-{}", session.id);
+        let closed = db::observation_sessions::get_session(&mut conn, &session.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(closed.report_content_id, Some(record.clone()));
+        let present = db::content_diesel::content_ids_present(
+            &mut conn,
+            &AppContext::default_lamad(),
+            std::slice::from_ref(&record),
+        )
+        .unwrap();
+        assert!(present.contains(&record), "the report was not recorded");
     }
 }
 

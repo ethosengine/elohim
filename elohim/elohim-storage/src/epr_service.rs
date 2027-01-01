@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use tracing::{debug, info, warn};
 
-use crate::db::{AppContext, DbPool, PooledConn};
+use crate::db::{AppContext, DbPool};
 use crate::p2p::epr_protocol::{EprRequest, EprResponse};
 use crate::p2p::trust_cache::PeerTrustCache;
 
@@ -160,9 +160,12 @@ impl EprService {
                     )
                 {
                     let reach = &content_with_tags.content.reach;
-                    if let Err(reason) =
-                        self.check_reach_authorization(reach, agent_pubkey.as_deref(), &id)
-                    {
+                    if let Err(reason) = self.check_reach_authorization(
+                        &mut conn,
+                        reach,
+                        agent_pubkey.as_deref(),
+                        &id,
+                    ) {
                         info!(id = %id, reach = %reach, reason = %reason, "EPR access denied");
                         return EprResponse::AccessDenied {
                             required_reach: reach.clone(),
@@ -181,7 +184,7 @@ impl EprService {
                             age_rating: None,
                             reach_level: Some(reach_level_num),
                         };
-                        match enforcement.can_serve(agent, &content_meta) {
+                        match enforcement.can_serve_on(&mut conn, agent, &content_meta) {
                             Ok(crate::db::policy_cache::PolicyDecision::Block { reason }) => {
                                 info!(id = %id, reason = %reason, "P2P content blocked by policy");
                                 return EprResponse::AccessDenied {
@@ -372,6 +375,7 @@ impl EprService {
     /// skip DB lookups entirely (ambient authorization).
     pub fn check_reach_authorization(
         &self,
+        conn: &mut diesel::SqliteConnection,
         reach: &str,
         agent_pubkey: Option<&str>,
         content_id: &str,
@@ -406,7 +410,7 @@ impl EprService {
         // transport path resolves by Holochain agent key (here); the HTTP serve
         // path resolves by the reliable `humans.id` column and calls
         // `authorize_reach_for_human` directly. The tier arms live in ONE place.
-        let (mut conn, app_ctx, human) = self.resolve_agent(agent_pubkey)?;
+        let (app_ctx, human) = self.resolve_agent(conn, agent_pubkey)?;
         // T9: this is the ONE call site `EprService` builds for its own use
         // (the http.rs handler builds its own `TrustGradient` directly and is
         // untouched by this task — see its own T9 breadcrumb comment). When
@@ -419,7 +423,7 @@ impl EprService {
             }
             _ => crate::trust::TrustGradient::inert(),
         };
-        self.authorize_reach_for_human(&mut conn, &app_ctx, reach, &human, content_id, &trust)
+        self.authorize_reach_for_human(conn, &app_ctx, reach, &human, content_id, &trust)
     }
 
     /// Build a `TrustGradient` identical to [`crate::trust::TrustGradient::inert`]
@@ -613,25 +617,19 @@ impl EprService {
         }
     }
 
-    /// Resolve an agent pubkey to a DB connection, app context, and Human record.
+    /// Resolve an agent pubkey to an app context and Human record.
     fn resolve_agent(
         &self,
+        conn: &mut diesel::SqliteConnection,
         agent_pubkey: Option<&str>,
-    ) -> Result<(PooledConn, AppContext, crate::db::models::Human), String> {
+    ) -> Result<(AppContext, crate::db::models::Human), String> {
         let agent_key = agent_pubkey
             .ok_or_else(|| "Agent identity required for restricted content".to_string())?;
-        let pool = self
-            .db_pool
-            .as_ref()
-            .ok_or_else(|| "Database not available for authorization".to_string())?;
-        let mut conn = pool
-            .get()
-            .map_err(|e| format!("DB connection failed: {}", e))?;
         let app_ctx = AppContext::default_lamad();
-        let human = crate::db::humans::get_human_by_agent_key(&mut conn, agent_key)
+        let human = crate::db::humans::get_human_by_agent_key(conn, agent_key)
             .map_err(|e| format!("Agent lookup failed: {}", e))?
             .ok_or_else(|| "Unknown agent — no human identity found".to_string())?;
-        Ok((conn, app_ctx, human))
+        Ok((app_ctx, human))
     }
 
     /// Get human IDs of all active stewards for a content item.

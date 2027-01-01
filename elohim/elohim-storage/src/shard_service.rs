@@ -594,10 +594,6 @@ impl ShardService {
             Some(p) => p,
             None => return ShardResponse::Error("No database pool".to_string()),
         };
-        let mut conn = match pool.get() {
-            Ok(c) => c,
-            Err(e) => return ShardResponse::Error(format!("DB connection failed: {}", e)),
-        };
         let app_ctx = crate::db::AppContext::default_lamad();
         let query = crate::db::content_diesel::ContentQuery {
             reach: reach_filter,
@@ -608,26 +604,32 @@ impl ShardService {
         // P2P shard inventory — internal peer-to-peer protocol, not
         // web2 HTTP. Peers must see all local rows so replication can
         // cover pre-drain content.
-        // Read the page, then DROP the connection before the gate awaits — the
-        // custody resolver may make one bounded conductor call, and a pooled
-        // diesel connection must never be held across an await point.
-        let loaded = crate::db::content_diesel::list_content(
-            &mut conn,
-            &app_ctx,
-            &query,
-            crate::db::content_diesel::MinTrust::Invisible,
-        )
-        .map(|items| {
-            let total = crate::db::content_diesel::count_content(
+        // Read the page in its own block, so the connection is returned before
+        // the gate awaits — the custody resolver may make one bounded conductor
+        // call, and a pooled diesel connection must never be held across an
+        // await point.
+        let loaded = {
+            let mut conn = match pool.get() {
+                Ok(c) => c,
+                Err(e) => return ShardResponse::Error(format!("DB connection failed: {}", e)),
+            };
+            crate::db::content_diesel::list_content(
                 &mut conn,
                 &app_ctx,
                 &query,
                 crate::db::content_diesel::MinTrust::Invisible,
             )
-            .unwrap_or(items.len() as i64) as u64;
-            (items, total)
-        });
-        drop(conn);
+            .map(|items| {
+                let total = crate::db::content_diesel::count_content(
+                    &mut conn,
+                    &app_ctx,
+                    &query,
+                    crate::db::content_diesel::MinTrust::Invisible,
+                )
+                .unwrap_or(items.len() as i64) as u64;
+                (items, total)
+            })
+        };
 
         match loaded {
             Ok((items, total)) => {
@@ -710,18 +712,19 @@ impl ShardService {
             Some(p) => p,
             None => return ShardResponse::Error("No database pool".to_string()),
         };
-        let mut conn = match pool.get() {
-            Ok(c) => c,
-            Err(e) => return ShardResponse::Error(format!("DB connection failed: {}", e)),
+        let loaded = {
+            let mut conn = match pool.get() {
+                Ok(c) => c,
+                Err(e) => return ShardResponse::Error(format!("DB connection failed: {}", e)),
+            };
+            let app_ctx = crate::db::AppContext::default_lamad();
+            crate::db::content_diesel::get_content_with_tags(
+                &mut conn,
+                &app_ctx,
+                &id,
+                crate::db::content_diesel::MinTrust::Invisible,
+            )
         };
-        let app_ctx = crate::db::AppContext::default_lamad();
-        let loaded = crate::db::content_diesel::get_content_with_tags(
-            &mut conn,
-            &app_ctx,
-            &id,
-            crate::db::content_diesel::MinTrust::Invisible,
-        );
-        drop(conn);
         match loaded {
             Ok(Some(cwt)) => {
                 // A refusal is not an absence (C4): never ContentNotFound here.

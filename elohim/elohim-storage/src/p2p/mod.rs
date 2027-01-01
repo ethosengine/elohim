@@ -2734,14 +2734,18 @@ impl P2PHandle {
                 } else {
                     VerifiedRead::of(store, hash).await
                 };
-                let Ok(mut conn) = pool.get() else { continue };
-                match crate::services::self_stewardship::record_self_held_shard(
-                    &mut conn,
-                    &held,
-                    hash,
-                    &peer.peer_id,
-                    h_app_id,
-                ) {
+                // The connection is returned before the announcement below.
+                let recorded = {
+                    let Ok(mut conn) = pool.get() else { continue };
+                    crate::services::self_stewardship::record_self_held_shard(
+                        &mut conn,
+                        &held,
+                        hash,
+                        &peer.peer_id,
+                        h_app_id,
+                    )
+                };
+                match recorded {
                     Ok(crate::services::self_stewardship::SelfHeldOutcome::Recorded) => {
                         tracing::info!(
                             content_id,
@@ -2905,10 +2909,14 @@ impl P2PHandle {
                         continue;
                     }
                     let held = VerifiedRead::of(store, unit_cid).await;
-                    let Ok(mut conn) = pool.get() else { continue };
-                    match crate::services::self_stewardship::record_self_held_shard(
-                        &mut conn, &held, unit_cid, me, h_app_id,
-                    ) {
+                    // The connection is returned before the announcement below.
+                    let recorded = {
+                        let Ok(mut conn) = pool.get() else { continue };
+                        crate::services::self_stewardship::record_self_held_shard(
+                            &mut conn, &held, unit_cid, me, h_app_id,
+                        )
+                    };
+                    match recorded {
                         Ok(crate::services::self_stewardship::SelfHeldOutcome::Recorded) => {
                             tracing::info!(
                                 content_id,
@@ -2963,11 +2971,13 @@ impl P2PHandle {
         // and earns its own row and announcement above, never the blob's pledge.
         if self_full_copy_verified {
             match (self_agent_cid.as_deref(), self.hc_lamad.as_ref()) {
-                (Some(provider), Some(hc)) => match pool.get() {
-                    Ok(mut conn) => {
+                (Some(provider), Some(hc)) => match pool.get().map(drop) {
+                    // Returned at once: the method takes its own connections
+                    // around the conductor calls.
+                    Ok(()) => {
                         let ctx = crate::db::AppContext::new(h_app_id);
                         match crate::services::rea_commitment_service::ReaCommitmentService::ensure_active_self_custody(
-                            &mut conn,
+                            pool,
                             &ctx,
                             &manifest.blob_cid,
                             manifest.byte_len,
@@ -5234,9 +5244,10 @@ impl P2PNode {
                 .await;
 
                 if let FetchOutcome::Hit { bytes, source_peer } = outcome {
-                    if let Ok(mut c) = pool.get() {
+                    // No connection to book with: store nothing.
+                    if pool.get().is_ok() {
                         if let Err(e) = finalize_fetch_success(
-                            &mut c,
+                            &pool,
                             &cid_owned,
                             &source_peer,
                             &bytes,
@@ -6431,15 +6442,15 @@ impl P2PNode {
                                     // p2p-design-gate 2026-06-18 (see blob_fetch::finalize_quilt_draw).
                                     // Falls back to a bare store only when no db pool is wired.
                                     if let Some(ref pool) = self.db_pool {
-                                        match pool.get() {
-                                            Ok(mut conn) => {
+                                        match pool.get().map(drop) {
+                                            Ok(()) => {
                                                 let self_cid = self
                                                     .config
                                                     .self_cid
                                                     .clone()
                                                     .unwrap_or_default();
                                                 match crate::p2p::blob_fetch::finalize_quilt_draw(
-                                                    &mut conn,
+                                                    pool,
                                                     &blob_hash,
                                                     &peer.to_string(),
                                                     &data,
@@ -9669,16 +9680,13 @@ impl P2PNode {
             // as shards on connected peers with no minted composite manifest
             // cache; `race_fetch_with_swarm` accepts a manifest-only reply
             // and completes the pull by racing shards across the holder set.
-            let mut conn = match pool.get() {
-                Ok(c) => c,
-                Err(e) => {
-                    warn!(
-                        doc_id = %doc_id_owned, hash = %hash, error = %e,
-                        "bytes-heal/Q3: pool exhausted, cannot race-fetch"
-                    );
-                    return;
-                }
-            };
+            if let Err(e) = pool.get() {
+                warn!(
+                    doc_id = %doc_id_owned, hash = %hash, error = %e,
+                    "bytes-heal/Q3: pool exhausted, cannot race-fetch"
+                );
+                return;
+            }
             let swarm_params = SwarmFetchParams {
                 cmd_tx: &cmd_tx,
                 connected: &connected_set,
@@ -9692,9 +9700,7 @@ impl P2PNode {
                 blob_store: &blob_store,
             };
             let outcome =
-                race_fetch_with_swarm(&cid, candidates, &mut conn, &fresh_after, &swarm_params)
-                    .await;
-            drop(conn);
+                race_fetch_with_swarm(&cid, candidates, &pool, &fresh_after, &swarm_params).await;
 
             match outcome {
                 SwarmRaceOutcome::Hit { bytes, source_peer } => {
@@ -9728,9 +9734,10 @@ impl P2PNode {
                         );
                         return;
                     }
-                    if let Ok(mut c) = pool.get() {
+                    // No connection to book with: store nothing.
+                    if pool.get().is_ok() {
                         match finalize_fetch_success(
-                            &mut c,
+                            &pool,
                             &cid,
                             &source_peer,
                             &bytes,
@@ -11654,15 +11661,12 @@ pub(crate) async fn store_acquired_record(
             return StoredRecord::Failed;
         }
     };
-    let mut conn = match pool.get() {
-        Ok(c) => c,
-        Err(_) => {
-            ctx.replication_state.mark_failed(&content_id).await;
-            crate::metrics::inc_acquisition_outcome("no_db_conn");
-            ctx.acquisition.mark_failed(&content_id).await;
-            return StoredRecord::Failed;
-        }
-    };
+    if pool.get().is_err() {
+        ctx.replication_state.mark_failed(&content_id).await;
+        crate::metrics::inc_acquisition_outcome("no_db_conn");
+        ctx.acquisition.mark_failed(&content_id).await;
+        return StoredRecord::Failed;
+    }
 
     // Station 3b receiver-side pre-authorization (M9): a `private` record is
     // kept only when THIS peer already holds custody standing for the
@@ -11713,7 +11717,11 @@ pub(crate) async fn store_acquired_record(
     };
     let app_ctx = crate::db::AppContext::default_lamad();
     let _write = ctx.write_gate.lock().await;
-    match crate::db::content_diesel::bulk_create_content(&mut conn, &app_ctx, vec![input]) {
+    // Taken under the write gate, and returned before the trackers are awaited.
+    let stored = crate::api::get_conn(pool).and_then(|mut conn| {
+        crate::db::content_diesel::bulk_create_content(&mut conn, &app_ctx, vec![input])
+    });
+    match stored {
         Ok(result) => {
             if result.inserted > 0 || result.skipped > 0 {
                 ctx.replication_state.mark_completed(&content_id).await;
@@ -11956,10 +11964,10 @@ pub(crate) async fn acquire_over_iroh(
                 match tokio::time::timeout(BLOB_TIMEOUT, client.request(addr, &pull)).await {
                     Ok(Ok(ShardResponse::Data(data))) => {
                         let _write = ctx.write_gate.lock().await;
-                        let landed = match ctx.db_pool.as_ref().map(|p| p.get()) {
-                            Some(Ok(mut conn)) => {
+                        let landed = match ctx.db_pool.as_ref().filter(|p| p.get().is_ok()) {
+                            Some(pool) => {
                                 crate::p2p::blob_fetch::finalize_quilt_draw(
-                                    &mut conn,
+                                    pool,
                                     &hash,
                                     &label,
                                     &data,

@@ -28,9 +28,9 @@
 
 use crate::blob_store::BlobStore;
 use crate::db::peer_blob_inventory::lookup_hosts;
+use crate::db::DbPool;
 use crate::p2p::blob_fetch::{finalize_fetch_success, race_fetch, FetchOutcome};
 use crate::sharding::{ShardEncoder, ShardManifest};
-use diesel::SqliteConnection;
 use elohim_epr::address::{compute_bytes_cid, ByteCid};
 use futures::stream::{FuturesUnordered, StreamExt};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -226,7 +226,7 @@ fn reassemble(manifest: &ShardManifest, fetched: &mut HashMap<usize, Vec<u8>>) -
 pub async fn fetch_shards_via_swarm(
     manifest: &ShardManifest,
     composite_holders: &[String],
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmFetchOutcome {
@@ -250,10 +250,14 @@ pub async fn fetch_shards_via_swarm(
     // manifest; no retry, no growth, one DB read per shard, once.
     let units = manifest.custody_units();
     let mut per_shard_hosts: HashMap<ByteCid, Vec<String>> = HashMap::new();
-    for shard_cid in &units {
-        if let Ok(rows) = lookup_hosts(conn, &shard_cid.to_string(), fresh_after) {
-            if !rows.is_empty() {
-                per_shard_hosts.insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+    // The connection is returned before the local reads and the races below.
+    if let Ok(mut conn) = crate::api::get_conn(pool) {
+        for shard_cid in &units {
+            if let Ok(rows) = lookup_hosts(&mut conn, &shard_cid.to_string(), fresh_after) {
+                if !rows.is_empty() {
+                    per_shard_hosts
+                        .insert(*shard_cid, rows.into_iter().map(|r| r.peer_id).collect());
+                }
             }
         }
     }
@@ -341,7 +345,7 @@ pub async fn fetch_shards_via_swarm(
         match outcome {
             FetchOutcome::Hit { bytes, source_peer } => {
                 if let Err(e) = finalize_fetch_success(
-                    conn,
+                    pool,
                     &shard_cid,
                     &source_peer,
                     &bytes,
@@ -452,14 +456,19 @@ pub enum SwarmRaceOutcome {
 pub async fn race_fetch_with_swarm(
     blob_cid: &ByteCid,
     candidates: Vec<String>,
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     fresh_after: &str,
     params: &SwarmFetchParams<'_>,
 ) -> SwarmRaceOutcome {
     // The publisher can disappear immediately after placement. A survivor
     // with a striped layout can go straight to the missing unit races.
     let budget = crate::p2p::blob_fetch::FetchBudget::for_stall(params.per_peer_timeout);
-    let local = crate::db::shard_manifests::resolve_manifest_by_cid(conn, blob_cid)
+    let local = crate::api::get_conn(pool)
+        .map_err(|e| warn!(blob_cid = %blob_cid, error = %e, "local shard layout not read"))
+        .ok()
+        .and_then(|mut conn| {
+            crate::db::shard_manifests::resolve_manifest_by_cid(&mut conn, blob_cid)
+        })
         .filter(|m| !m.stripes.is_empty() && budget.admits_manifest(m));
     let manifest = if let Some(layout) = local {
         Box::new(layout)
@@ -486,12 +495,15 @@ pub async fn race_fetch_with_swarm(
                     return SwarmRaceOutcome::Miss;
                 }
                 let content_id = format!("blob:{}", manifest.blob_cid);
-                if let Err(e) = crate::db::shard_manifests::record_generated_manifest(
-                    conn,
-                    &content_id,
-                    "lamad",
-                    &manifest,
-                ) {
+                let recorded = crate::api::get_conn(pool).and_then(|mut conn| {
+                    crate::db::shard_manifests::record_generated_manifest(
+                        &mut conn,
+                        &content_id,
+                        "lamad",
+                        &manifest,
+                    )
+                });
+                if let Err(e) = recorded {
                     warn!(
                         target: "elohim_storage::blob_swarm",
                         blob_cid = %manifest.blob_cid,
@@ -507,7 +519,7 @@ pub async fn race_fetch_with_swarm(
         }
     };
     let swarm_outcome =
-        fetch_shards_via_swarm(&manifest, &candidates, conn, fresh_after, params).await;
+        fetch_shards_via_swarm(&manifest, &candidates, pool, fresh_after, params).await;
     match swarm_outcome.bytes {
         Some(bytes) if swarm_outcome.shards_failed > 0 => SwarmRaceOutcome::Reconstructible {
             bytes,
@@ -1039,7 +1051,6 @@ mod tests {
             store.store(bytes).await.unwrap();
         }
         let pool = crate::test_util::test_pool();
-        let mut conn = pool.get().unwrap();
         let peer = libp2p::PeerId::from(libp2p::identity::Keypair::generate_ed25519().public())
             .to_string();
         let (tx, mut rx) = mpsc::channel(4);
@@ -1060,13 +1071,16 @@ mod tests {
             requested
         });
         crate::db::shard_manifests::record_generated_manifest(
-            &mut conn, "layout", "lamad", &manifest,
+            &mut pool.get().unwrap(),
+            "layout",
+            "lamad",
+            &manifest,
         )
         .unwrap();
         let result = race_fetch_with_swarm(
             &manifest.blob_cid,
             vec![peer.clone()],
-            &mut conn,
+            &pool,
             "2020-01-01T00:00:00Z",
             &SwarmFetchParams {
                 cmd_tx: &tx,
@@ -1112,12 +1126,11 @@ mod tests {
         store.store(&data).await.unwrap();
         assert!(store.get(&manifest.chunks[0].cid).await.is_err());
         let pool = crate::test_util::test_pool();
-        let mut conn = pool.get().unwrap();
         let (tx, mut rx) = mpsc::channel(1);
         let result = fetch_shards_via_swarm(
             &manifest,
             &[],
-            &mut conn,
+            &pool,
             "2020-01-01T00:00:00Z",
             &SwarmFetchParams {
                 cmd_tx: &tx,

@@ -25,6 +25,7 @@ use crate::config::Config;
 use crate::db::diesel_schema::economic_events;
 use crate::db::models::NewEconomicEvent;
 use crate::db::peer_blob_inventory::record_fetch_success;
+use crate::db::DbPool;
 use crate::error::StorageError;
 use crate::sharding::ShardManifest;
 use chrono::Utc;
@@ -355,22 +356,38 @@ async fn race_batches(
 /// `serve-blob` REA event also exists.
 ///
 /// Sequence inside this function:
-/// 1. `blob_store.store(bytes).await` — write bytes to local filesystem.
-/// 2. `conn.transaction(|txn| { record_fetch_success(txn, ...); insert serve-blob event })`.
+/// 1. Record the arrival, as every path that stores a blob does.
+/// 2. `blob_store.store(bytes).await` — write bytes to local filesystem.
+/// 3. Take a connection from `pool` again, then
+///    `conn.transaction(|txn| { record_fetch_success(txn, ...); insert serve-blob event })`.
 pub async fn finalize_fetch_success(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     cid: &ByteCid,
     source_peer: &str,
     bytes: &[u8],
     self_cid: &str,
     blob_store: &BlobStore,
 ) -> Result<(), StorageError> {
-    // Under the arrival gate from the store to the arrival record, so the
+    // Under the arrival gate from the arrival record to the store, so the
     // retention pass cannot let these bytes go in between.
     let _arriving = crate::db::blob_arrivals::arrival_gate().read().await;
 
-    // Step 1: persist to filesystem first. On error, return without writing
-    // any SQL — leaving inventory clean.
+    // Step 1: how these bytes got here: this peer fetched them. Nothing is
+    // stored when it cannot be recorded.
+    let blob_cid = cid.to_string();
+    {
+        let mut conn = crate::api::get_conn(pool)?;
+        crate::db::blob_arrivals::record_arrival(
+            &mut conn,
+            &blob_cid,
+            crate::db::blob_arrivals::ArrivalVia::SelfFetch,
+            None,
+            None,
+        )?;
+    }
+
+    // Step 2: persist to filesystem. On error, return without writing the
+    // inventory row or the event — leaving inventory clean.
     let stored = blob_store.store(bytes).await?;
     if stored.cid != *cid {
         return Err(StorageError::HashMismatch {
@@ -378,7 +395,6 @@ pub async fn finalize_fetch_success(
             actual: stored.cid.to_string(),
         });
     }
-    let blob_cid = cid.to_string();
 
     let now_iso = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let event_id = uuid::Uuid::new_v4().to_string();
@@ -388,7 +404,7 @@ pub async fn finalize_fetch_success(
     // separately from this T20 review pass.
     let qty_value = bytes.len() as f32;
 
-    // Step 2 + 3 (atomic): record fetch-success AND emit the serve-blob REA
+    // Step 3 (atomic): record fetch-success AND emit the serve-blob REA
     // event in a single transaction so a crash between them cannot leave a
     // peer_blob_inventory row without its matching event (or vice versa).
     //
@@ -397,16 +413,10 @@ pub async fn finalize_fetch_success(
     // Note: T16's custody-blob events use the opposite convention (custodian
     // is provider, content steward is receiver). Cross-event analytics joining
     // on these fields must be aware of the per-action semantics.
+    let mut pooled = crate::api::get_conn(pool)?;
+    let conn: &mut SqliteConnection = &mut pooled;
     conn.transaction::<(), StorageError, _>(|txn| {
         record_fetch_success(txn, source_peer, &blob_cid, &now_iso)?;
-        // How these bytes got here: this peer fetched them.
-        crate::db::blob_arrivals::record_arrival(
-            txn,
-            &blob_cid,
-            crate::db::blob_arrivals::ArrivalVia::SelfFetch,
-            None,
-            None,
-        )?;
 
         let new_event = NewEconomicEvent {
             id: &event_id,
@@ -477,7 +487,7 @@ pub async fn finalize_fetch_success(
 /// their real (different) CID. Returns `Ok(false)` when the bytes fail
 /// verification (discarded, no writes); `Ok(true)` when stocked + booked.
 pub async fn finalize_quilt_draw(
-    conn: &mut SqliteConnection,
+    pool: &DbPool,
     cid: &ByteCid,
     source_peer: &str,
     bytes: &[u8],
@@ -495,7 +505,13 @@ pub async fn finalize_quilt_draw(
     // Verified: same atomic pair as an on-demand serve (store + inventory row +
     // serve-blob delivery event). Reuse — do not fork — to keep the T18 parity
     // contract (inventory row ⟺ serve-blob event) coherent across both paths.
-    finalize_fetch_success(conn, cid, source_peer, bytes, self_cid, blob_store).await?;
+    if let Err(e) =
+        finalize_fetch_success(pool, cid, source_peer, bytes, self_cid, blob_store).await
+    {
+        // The bytes are verified: keep them even when the draw was not booked.
+        let _ = blob_store.store(bytes).await;
+        return Err(e);
+    }
     Ok(true)
 }
 
@@ -731,18 +747,18 @@ mod tests {
 
         let blob_store = BlobStore::new_memory();
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
 
         let bytes = b"finalize-test-payload".to_vec();
         let cid = compute_bytes_cid(&bytes);
         let cid_text = cid.to_string();
 
-        finalize_fetch_success(&mut conn, &cid, "peer_X", &bytes, "self_cid_Y", &blob_store)
+        finalize_fetch_success(&pool, &cid, "peer_X", &bytes, "self_cid_Y", &blob_store)
             .await
             .expect("finalize ok");
 
         assert_eq!(blob_store.exists(&cid).await, Exists::Verified);
 
+        let mut conn = pool.get().expect("conn");
         let rows = lookup_hosts(&mut conn, &cid_text, "2020-01-01T00:00:00Z").unwrap();
         assert!(
             rows.iter()
@@ -786,21 +802,20 @@ mod tests {
 
         let blob_store = BlobStore::new_memory();
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
 
         let bytes = b"rollback-test-payload".to_vec();
         let cid = compute_bytes_cid(&bytes);
 
         diesel::sql_query("DROP TABLE economic_events;")
-            .execute(&mut conn)
+            .execute(&mut pool.get().expect("conn"))
             .expect("drop economic_events");
 
         let result =
-            finalize_fetch_success(&mut conn, &cid, "peer_R", &bytes, "self_cid_R", &blob_store)
-                .await;
+            finalize_fetch_success(&pool, &cid, "peer_R", &bytes, "self_cid_R", &blob_store).await;
         assert!(result.is_err());
         assert_eq!(blob_store.exists(&cid).await, Exists::Verified);
 
+        let mut conn = pool.get().expect("conn");
         let rows = lookup_hosts(&mut conn, &cid.to_string(), "2020-01-01T00:00:00Z").unwrap();
         assert!(
             !rows.iter().any(|r| r.peer_id == "peer_R"),
@@ -819,19 +834,18 @@ mod tests {
 
         let blob_store = BlobStore::new_memory();
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
 
         let bytes = b"quilt-draw-payload".to_vec();
         let cid = compute_bytes_cid(&bytes);
         let cid_text = cid.to_string();
 
-        let booked =
-            finalize_quilt_draw(&mut conn, &cid, "peer_Q", &bytes, "self_cid_Q", &blob_store)
-                .await
-                .expect("finalize_quilt_draw ok");
+        let booked = finalize_quilt_draw(&pool, &cid, "peer_Q", &bytes, "self_cid_Q", &blob_store)
+            .await
+            .expect("finalize_quilt_draw ok");
         assert!(booked);
         assert_eq!(blob_store.exists(&cid).await, Exists::Verified);
 
+        let mut conn = pool.get().expect("conn");
         let inv = lookup_hosts(&mut conn, &cid_text, "2020-01-01T00:00:00Z").unwrap();
         assert!(inv.iter().any(|r| r.peer_id == "peer_Q"), "got: {inv:?}");
 
@@ -858,24 +872,18 @@ mod tests {
 
         let blob_store = BlobStore::new_memory();
         let pool = test_pool();
-        let mut conn = pool.get().expect("conn");
 
         let claimed = compute_bytes_cid(b"the-content-we-asked-for");
         let claimed_text = claimed.to_string();
         let bytes = b"a-different-payload-entirely".to_vec();
 
-        let booked = finalize_quilt_draw(
-            &mut conn,
-            &claimed,
-            "peer_M",
-            &bytes,
-            "self_cid_M",
-            &blob_store,
-        )
-        .await
-        .expect("finalize_quilt_draw ok");
+        let booked =
+            finalize_quilt_draw(&pool, &claimed, "peer_M", &bytes, "self_cid_M", &blob_store)
+                .await
+                .expect("finalize_quilt_draw ok");
         assert!(!booked);
         assert_ne!(blob_store.exists(&claimed).await, Exists::Verified);
+        let mut conn = pool.get().expect("conn");
         let inv = lookup_hosts(&mut conn, &claimed_text, "2020-01-01T00:00:00Z").unwrap();
         assert!(!inv.iter().any(|r| r.peer_id == "peer_M"), "got: {inv:?}");
         use crate::db::diesel_schema::economic_events::dsl as ee;
