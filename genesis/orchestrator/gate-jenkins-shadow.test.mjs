@@ -62,22 +62,23 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
   const env = { GATE_JENKINS_SPONSOR: steward, GATE_JENKINS_GRANT: grant, GATE_JENKINS_SERVICE: runner, EPR_STORE: root };
   const bound = { kind: 'service-grant@1', service: 'service:jenkins', mode: 'gate-only', steward,
     runner, projects: [project], refs: [branch], validFrom: '2026-01-01T00:00:00Z', validUntil: '2100-01-01T00:00:00Z' };
-  function read({ change, scope, sponsoredGate, status = 0, checks = [{ passed: true }], pins, success = true, corrupt = false } = {}) {
+  function read({ pipeline = 'elohim-edge', noted = pipeline, change, scope, sponsoredGate, status = 0, checks = [{ passed: true }], pins, success = true, corrupt = false } = {}) {
     const payload = Buffer.from(JSON.stringify({
-      ...green, method: jenkinsMethod(material), type: 'jenkins-gate-execution@1', pipeline: 'elohim-edge',
+      ...green, method: jenkinsMethod(material), type: 'jenkins-gate-execution@1', pipeline,
       runner, grant, branch, build, validFrom: bound.validFrom, validUntil: bound.validUntil, startedAt: bound.validFrom, exitedAt: '2026-01-02T00:00:00Z', ...change,
     }));
     const signature = sign(null, payload, privateKey);
     if (corrupt) signature[0] ^= 1;
     const receipt = payload.toString('base64url') + '.' + signature.toString('base64url');
     const graph = { commitSha: commit, buildNumber: 52, results: {
-      'elohim-edge': { result: 'SUCCESS', buildNumber: build, sponsoredGate, gateExecution: { branch, receipt } },
+      [noted]: { result: 'SUCCESS', buildNumber: build, sponsoredGate, gateExecution: { branch, receipt } },
     } };
     const { planned: [{ args }] } = planAttestations(graph, { commit, manifestBytes: () => manifest, tree: 'c'.repeat(40) });
     const node = {
-      epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit, stepName: 'ci:elohim-edge', success,
+      epoch: 3, scheme: 0, key: [237, 1], sig: [1, 2], commit, stepName: `ci:${noted}`, success,
       hardwareProfile: args[args.indexOf('--hardware') + 1],
     };
+    writeFileSync(join(root, 'build-manifest.json'), JSON.stringify({ pipeline: noted }));
     const spawn = (command, argv) => {
       if (command === 'brit') return { status: 0, stdout: JSON.stringify(node) };
       if (command === 'git') return { status: 0, stdout: join(root, '.git') };
@@ -89,6 +90,8 @@ test('an archived supervisor receipt survives harvest, requires a separate scope
       project: { name: project, manifestPath: 'build-manifest.json' }, evidence: { key, material, dirty: false, buildRefBin: 'brit' } });
   }
   assert.match(read(), /holds a green/);
+  assert.match(read({ pipeline: 'gate-worker' }), /holds a green/);
+  assert.match(read({ pipeline: 'gate-worker', noted: 'elohim-edge' }), /execution binding unavailable/);
   const sponsoredGate = { branch, receipt: JSON.stringify({ ...green, branch, build, pipeline: 'elohim-edge',
     type: 'jenkins-sponsored-gate@1', method: jenkinsMethod(material), result: 'FAILURE' }) };
   assert.match(read({ sponsoredGate }), /holds a green.*counted zero.*exact closure red/);
@@ -140,6 +143,9 @@ test('trusted executor must return fresh matching material before signing', asyn
   await assert.rejects(exportExecution({ ...options, execute }, root), /EEXIST/);
   const run = change => superviseGate({ ...options, execute: job => ({ ...job, material, reused: false, exitCode: 0, ...change }) });
   for (const change of [{ reused: true }, { material: '{}' }, { exitCode: 2 }, { gateOnly: false }]) await assert.rejects(run(change));
+  const worker = await superviseGate({ ...options, execute, request: { ...request, pipeline: 'gate-worker' } });
+  assert.equal(JSON.parse(Buffer.from(worker.split('.')[0], 'base64url')).pipeline, 'gate-worker');
+  await assert.rejects(superviseGate({ ...options, execute, request: { ...request, pipeline: '' } }), /invalid gate request/);
   for (const exitCode of [0, 1]) {
     const [body, signature] = (await run({ exitCode })).split('.').map(part => Buffer.from(part, 'base64url'));
     assert.ok(verify(null, body, publicKey, signature));
@@ -163,4 +169,26 @@ test('unsigned Doorway execution has zero standing', () => {
   }
   assert.equal(sponsoredReceipt({ ...request, evidence: { ...evidence, key: 'fake' } }), null);
   assert.equal(sponsoredReceipt({ ...request, env: { ...env, BRANCH_NAME: 'dev' } }), null);
+});
+
+test('the pipeline is a field of both receipts, and a note of another pipeline does not carry them', () => {
+  const material = JSON.stringify({ v: 3, project: 'storage', run: {}, runner: 'r', recipeFile: 'f', manifest: 'm' });
+  const evidence = { dirty: false, material, key: createHash('sha256').update(material).digest('hex') };
+  const env = { BRANCH_NAME: 'self/one', BUILD_NUMBER: '3', JENKINS_GATE_OBSERVATION: 'storage', JENKINS_GATE_PIPELINE: 'gate-worker' };
+  const ask = more => sponsoredReceipt({ project: 'storage', commit: local.commit, evidence, status: 0, env: { ...env, ...more } });
+  const row = ask();
+  assert.equal(row.pipeline, 'gate-worker');
+  assert.equal(ask({ JENKINS_GATE_PIPELINE: 'a b' }), null);
+  assert.equal(ask({ JENKINS_GATE_PIPELINE: '' }).pipeline, 'elohim-edge');
+  const gate = { row, build: 3, branch: 'self/one' };
+  assert.match(sponsoredReading(row, gate, 'gate-worker'), /exact closure green/);
+  assert.match(sponsoredReading(row, gate), /invalid build binding/);
+
+  const receipt = 'abc.' + 'a'.repeat(86);
+  const graph = { commitSha: local.commit, buildNumber: 1, results: { 'gate-worker': { result: 'SUCCESS', buildNumber: 3,
+    gateExecution: { branch: 'self/one', receipt }, sponsoredGate: { branch: 'self/one', receipt: JSON.stringify(row) } } } };
+  const { planned: [{ args }] } = planAttestations(graph, { commit: local.commit, manifestBytes: () => '{}', tree: 'c'.repeat(40) });
+  const hardware = JSON.parse(args[args.indexOf('--hardware') + 1]);
+  assert.equal(hardware.gateExecution.receipt, receipt);
+  assert.deepEqual(hardware.sponsoredGate, { row, build: 3, branch: 'self/one' });
 });

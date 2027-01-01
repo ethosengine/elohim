@@ -410,7 +410,7 @@ export function planAttestations(graph, ctx) {
     // Relay only opaque, bounded gate-only artifacts. This device signs provenance,
     // not execution. The shadow independently checks the supervisor and its grant.
     const sponsor = r.sponsoredGate;
-    if (pipeline === 'elohim-edge' && buildNumber(r.buildNumber) && object(sponsor)
+    if (buildNumber(r.buildNumber) && object(sponsor)
         && typeof sponsor.receipt === 'string' && sponsor.receipt.length <= 4096
         && typeof sponsor.branch === 'string' && /^[a-zA-Z0-9_./-]{1,200}$/.test(sponsor.branch)
         && !['dev', 'main'].includes(sponsor.branch)) {
@@ -419,7 +419,7 @@ export function planAttestations(graph, ctx) {
       } catch { /* a malformed observation cannot interrupt the harvest */ }
     }
     const gate = r.gateExecution;
-    if (pipeline === 'elohim-edge' && buildNumber(r.buildNumber) && object(gate)
+    if (buildNumber(r.buildNumber) && object(gate)
         && typeof gate.receipt === 'string' && gate.receipt.length <= 4096
         && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{86}$/.test(gate.receipt)
         && typeof gate.branch === 'string' && /^[a-zA-Z0-9_./-]{1,200}$/.test(gate.branch)

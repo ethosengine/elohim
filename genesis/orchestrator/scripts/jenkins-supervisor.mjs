@@ -3,13 +3,14 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash, verify } from 'node:crypto';
-import { auditJenkins, jenkinsMethod, publicKey } from '../gate-jenkins-shadow.mjs';
+import { DEFAULT_PIPELINE, auditJenkins, jenkinsMethod, pipelineName, publicKey } from '../gate-jenkins-shadow.mjs';
 
 export async function superviseGate({ root, env, spawn, execute, sign, request }) {
   const { project, branch, commit, build, material } = request;
+  const pipeline = request.pipeline ?? DEFAULT_PIPELINE;
   const method = jenkinsMethod(material);
   const key = createHash('sha256').update(material).digest('hex');
-  if (!method || JSON.parse(material).project !== project || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(commit)
+  if (!method || !pipelineName(pipeline) || JSON.parse(material).project !== project || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(commit)
       || !Number.isSafeInteger(build) || build < 1 || request.gateOnly !== true
       || request.key !== key || request.method !== method || typeof sign !== 'function') throw Error('invalid gate request');
   const audit = () => auditJenkins({ root, env, spawn, project, branch });
@@ -24,7 +25,7 @@ export async function superviseGate({ root, env, spawn, execute, sign, request }
     throw Error('unverified gate execution');
   }
   const bytes = Buffer.from(JSON.stringify({
-    type: 'jenkins-gate-execution@1', pipeline: 'elohim-edge', project, branch, commit, build, key, method,
+    type: 'jenkins-gate-execution@1', pipeline, project, branch, commit, build, key, method,
     runner: bound.runner, grant: env.GATE_JENKINS_GRANT, gateOnly: true, result: actual.exitCode ? 'FAILURE' : 'SUCCESS',
     validFrom: bound.validFrom, validUntil: bound.validUntil, startedAt, exitedAt,
   }));

@@ -245,7 +245,7 @@
     },
     "genesis/orchestrator/gate-jenkins-shadow.mjs": {
       "mode": "100644",
-      "sha256": "57cd7153327d6c374858708642b14f3556cefee0c9525a03652b26871bee4277",
+      "sha256": "3d68c38011e11fec01ac295b1b0f141479822884196822117bcc42f7d213ea5e",
       "site": "literal live-stop and cost imports, and the default berth path at 860"
     },
     "genesis/orchestrator/gate-late-news.mjs": {
@@ -470,7 +470,7 @@
     },
     "genesis/orchestrator/scripts/brit-attest.mjs": {
       "mode": "100644",
-      "sha256": "47d490ee8ef94fb3ca3ccb1c6a0790fbad725657602ac882718020bc8bbaebb5",
+      "sha256": "9b2265fe70ec0c0fc642f51a134a178d59b4d60fd5cb7f62ba3a896891bcefd3",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/station-check-guard.mjs": {
