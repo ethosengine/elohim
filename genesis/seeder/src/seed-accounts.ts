@@ -152,10 +152,15 @@ export function resolveTargetUrl(pkg: AccountPackageInputView, targetPeers: stri
 // =============================================================================
 
 async function importAgainst(targetUrl: string, pkg: AccountPackageInputView): Promise<{ ok: true; result: AccountImportResultView } | { ok: false; error: string }> {
+  // A doorway takes its operator's key for this import.
+  const apiKey = process.env.DOORWAY_API_KEY;
   try {
     const res = await sendRetryingShed(() => fetch(`${targetUrl}/account/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiKey ? { 'X-API-Key': apiKey } : {}),
+      },
       body: JSON.stringify(pkg),
     }), 'POST /account/import');
     if (!res.ok) {

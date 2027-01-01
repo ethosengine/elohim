@@ -154,7 +154,8 @@ pub(crate) fn at_or_under(path: &str, root: &str) -> bool {
 
 /// Is this a write the doorway carries to the steward's peer that only the
 /// doorway's operator makes: promises, collaborations, pins, feedback records,
-/// bulk import and identity healing? These need Admin.
+/// bulk and account import, identity healing and the peer's sync controls?
+/// These need Admin.
 ///
 /// Matched on the raw path, exactly as the router and storage match it.
 /// `/api/v1/commitments` has no trailing boundary because storage's own
@@ -174,6 +175,9 @@ pub(crate) fn is_steward_signing_write(method: &hyper::Method, path: &str) -> bo
         || at_or_under(path, "/api/v1/collab")
         || at_or_under(path, "/api/v1/pins")
         || at_or_under(path, "/api/v1/identity/heal")
+        || at_or_under(path, "/account/import")
+        || at_or_under(path, "/p2p/sync-mode")
+        || at_or_under(path, "/p2p/network-class")
 }
 
 /// Is this the deploy pipeline's canonical-head declaration? It takes the seed
@@ -495,6 +499,9 @@ mod tests {
             ("POST", "/api/v1/pins"),
             ("DELETE", "/api/v1/pins/p-1"),
             ("POST", "/api/v1/identity/heal"),
+            ("POST", "/account/import"),
+            ("POST", "/p2p/sync-mode"),
+            ("POST", "/p2p/network-class"),
         ] {
             assert!(
                 is_steward_signing_write(&m(method), path),
@@ -507,6 +514,8 @@ mod tests {
             ("HEAD", "/api/v1/commitments/c-1"),
             ("OPTIONS", "/api/v1/commitments"),
             ("GET", "/api/v1/pins"),
+            ("GET", "/p2p/sync-mode"),
+            ("GET", "/p2p/sync-mode/history"),
             ("POST", "/api/v1/collectives"),
             ("POST", "/api/v1/challenge"),
             ("POST", "/api/v1/identity/register"),

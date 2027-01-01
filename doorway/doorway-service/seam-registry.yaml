@@ -6334,7 +6334,8 @@ decisionPoints:
       line: 165
     summary: >
       Names the writes only the doorway's operator makes through it (promises, collaborations,
-      pins, feedback records, bulk import, identity healing). handle_request asks it beside
+      pins, feedback records, bulk and account import, identity healing, the peer's sync
+      controls). handle_request asks it beside
       is_operator_actuator, before any body is read, and requires Admin when it is true.
       Its sibling is_canonical_head_write names the deploy pipeline's head declaration, which
       takes require_seed_authority instead (that row's evidence, no outcome of its own).

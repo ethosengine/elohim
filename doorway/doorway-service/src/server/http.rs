@@ -13418,6 +13418,9 @@ mod root_projection_shadow_regression_tests {
                 (HttpMethod::Post, "/api/v1/collective"),
                 (HttpMethod::Post, "/api/v1/collab/agreement"),
                 (HttpMethod::Delete, "/api/v1/pins/:id"),
+                (HttpMethod::Post, "/account/import"),
+                (HttpMethod::Post, "/p2p/sync-mode"),
+                (HttpMethod::Post, "/p2p/network-class"),
                 (HttpMethod::Post, "/db/content/:id/canonical-head"),
             ],
         )
@@ -13430,6 +13433,9 @@ mod root_projection_shadow_regression_tests {
             ("POST", "/api/v1/collab/agreement"),
             ("DELETE", "/api/v1/pins/p-1"),
             ("POST", "/api/v1/identity/heal"),
+            ("POST", "/account/import"),
+            ("POST", "/p2p/sync-mode"),
+            ("POST", "/p2p/network-class"),
             ("POST", "/db/content/x/canonical-head"),
         ] {
             seen.lock().unwrap().clear();

@@ -1879,7 +1879,9 @@ Seed IDs: ${params.SEED_IDS ?: '(all)'}
                         }
                         catchError(buildResult: 'UNSTABLE', stageResult: 'UNSTABLE') {
                             dir('genesis/seeder') {
-                                sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-accounts.sh' '${doorwayHost}' '${targetPeers}'"
+                                withEnv(["DOORWAY_API_KEY=${resolveE2eAdminKey()}"]) {
+                                    sh "bash '${env.WORKSPACE}/genesis/scripts/ci/seed-accounts.sh' '${doorwayHost}' '${targetPeers}'"
+                                }
                             }
                         }
                     }
