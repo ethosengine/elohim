@@ -478,6 +478,40 @@ impl Fixture {
             .to_string()
     }
 
+    /// Store a grantsCarry clause with this payload without asking the issuer. Returns its CID.
+    fn plant_grant(&self, payload: Value) -> String {
+        let out = Command::new(self.tools.path().join("brit-build-ref"))
+            .args(["covenant", "put", "--session", SESSION, "--kind"])
+            .args(["grantsCarry", "--party", MATTHEW, "--quote", "planted"])
+            .args(["--payload-json", &payload.to_string()])
+            .args(["--valid-until", &grant_until(TimeDelta::hours(1))])
+            .env("COVENANT_STUB_STORE", self.tools.path().join("store"))
+            .output()
+            .expect("the stub runs");
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    fn throwaway_key(&self, name: &str) -> DeviceKey {
+        DeviceKey::load_or_generate(&self.tools.path().join(name).join("ed25519.seed")).unwrap()
+    }
+
+    /// What a service's reader answers about one grant.
+    fn service_reading(&self, commitment: &str, runner: &str) -> (bool, Value) {
+        let out = self.flow(&[
+            "carry",
+            "verify-grant",
+            commitment,
+            "--jenkins-runner",
+            runner,
+            "--root",
+            self.root().to_str().unwrap(),
+            "--json",
+        ]);
+        let report = serde_json::from_slice(&out.stdout).expect("one JSON object");
+        (out.status.success(), report)
+    }
+
     fn vary(&self, extra: &[&str]) -> String {
         let mut args = vec![
             "--kind",
@@ -529,10 +563,6 @@ fn grant_until(delta: TimeDelta) -> String {
 }
 
 fn grant_verification_fixture(quote: &str) -> (Fixture, String) {
-    scoped_verification_fixture(quote, "eprfs", "self/*")
-}
-
-fn scoped_verification_fixture(quote: &str, project: &str, branch: &str) -> (Fixture, String) {
     let f = Fixture::new();
     f.stand(MATTHEW);
     f.affirm();
@@ -549,9 +579,9 @@ fn scoped_verification_fixture(quote: &str, project: &str, branch: &str) -> (Fix
             "--valid-until",
             &until,
             "--project",
-            project,
+            "eprfs",
             "--ref",
-            branch,
+            "self/*",
         ],
     );
     f.bind_envelope(SESSION, MATTHEW);
@@ -566,7 +596,20 @@ fn verify_grant_jenkins_observation_is_scoped_and_read_only() {
         ("service:jenkins:gate-only:doorway", "review/*", false),
         ("doorway", "review/topic", false),
     ] {
-        let (f, commitment) = scoped_verification_fixture("fixture observation", project, branch);
+        // The issuer no longer writes a service scope for this device's own key. One that exists
+        // must read as before, so the clause is stored directly and its Commitment repaired.
+        let f = Fixture::new();
+        f.stand(MATTHEW);
+        f.affirm();
+        let clause = f.plant_grant(json!({
+            "runner": f.did, "projects": [project], "refs": [branch],
+        }));
+        let repaired = f.json(
+            "record",
+            &["--kind", "grantsCarry", "--commitment-for", &clause],
+        );
+        f.bind_envelope(SESSION, MATTHEW);
+        let commitment = repaired["commitment"].as_str().unwrap().to_string();
         let ledger = f.root().join(".eprfs/status/flows.jsonl");
         let before = std::fs::read(&ledger).unwrap();
         for runner in [f.did.as_str(), "other"] {
@@ -1243,6 +1286,244 @@ fn grants_carry_refuses_missing_unknown_or_unbound_moorings() {
     assert!(why.contains("grantsCarry"), "{why}");
     assert!(why.contains("could not be read"), "{why}");
     assert_eq!(f.stored(), 1);
+}
+
+/// The arguments of a good service grant.
+fn service_grant<'a>(key: &'a str, until: &'a str) -> Vec<&'a str> {
+    vec![
+        "--kind",
+        "grantsCarry",
+        "--party",
+        MATTHEW,
+        "--quote",
+        "run the doorway gate for me until tonight",
+        "--valid-until",
+        until,
+        "--project",
+        "service:jenkins:gate-only:doorway",
+        "--ref",
+        "self/topic",
+        "PR-7",
+        "--service-key",
+        key,
+        "--direct-steward-response",
+    ]
+}
+
+/// [`service_grant`] with the value after `flag` replaced.
+fn service_grant_with<'a>(
+    key: &'a str,
+    until: &'a str,
+    flag: &str,
+    value: &'a str,
+) -> Vec<&'a str> {
+    let mut args = service_grant(key, until);
+    let at = args.iter().position(|arg| *arg == flag).unwrap();
+    args[at + 1] = value;
+    args
+}
+
+#[test]
+fn a_service_grant_is_issued_and_verifies_for_that_key_only() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let service = f.throwaway_key("service").did_key();
+    let other = f.throwaway_key("other").did_key();
+    let until = grant_until(TimeDelta::hours(1));
+    let grant = f.json("record", &service_grant(&service, &until));
+    f.bind_envelope(SESSION, MATTHEW);
+    let commitment = grant["commitment"].as_str().unwrap();
+    assert_eq!(grant["clause"]["payload"]["runner"], service);
+    // The steward gives it. The service is named as the runner and as nothing else.
+    assert_eq!(grant["clause"]["party"], MATTHEW);
+    let records = SidecarFlowStore::open(f.root()).unwrap().records().unwrap();
+    assert_eq!(records.len(), 2, "the Commitment and its crossing");
+    for (_, record) in &records {
+        let (provider, receiver) = match record {
+            FlowRecord::Commitment(commitment) => (&commitment.provider.0, &commitment.receiver.0),
+            FlowRecord::Event(event) => (&event.provider.0, &event.receiver.0),
+            _ => panic!("unexpected record"),
+        };
+        assert!(!provider.contains(&service) && !receiver.contains(&service));
+    }
+
+    let ledger = f.root().join(".eprfs/status/flows.jsonl");
+    let before = std::fs::read(&ledger).unwrap();
+    let (verified, report) = f.service_reading(commitment, &service);
+    assert!(verified, "{report}");
+    let bound = &report["verifiedBound"];
+    assert_eq!(bound["kind"], "service-grant@1");
+    assert_eq!(bound["service"], "service:jenkins");
+    assert_eq!(bound["steward"], MATTHEW);
+    assert_eq!(bound["runner"], service);
+    assert_eq!(bound["projects"], json!(["doorway"]), "only what was named");
+    assert_eq!(bound["refs"], json!(["self/topic", "PR-7"]));
+
+    // No other key has it, and this device does not either.
+    for key in [&other, &f.did] {
+        let (verified, report) = f.service_reading(commitment, key);
+        assert!(!verified, "{report}");
+        assert!(report.get("verifiedBound").is_none());
+    }
+    let out = f.flow(&[
+        "carry",
+        "verify-grant",
+        commitment,
+        "--root",
+        f.root().to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(!out.status.success(), "it is no device grant");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report.get("verifiedBound").is_none());
+    let failed: Vec<&Value> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|check| check["passed"] == false)
+        .map(|check| &check["check"])
+        .collect();
+    assert_eq!(failed, vec!["clause runner is this device"]);
+    assert_eq!(std::fs::read(ledger).unwrap(), before);
+}
+
+#[test]
+fn a_service_grant_needs_the_stewards_direct_response_and_a_short_life() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let service = f.throwaway_key("service").did_key();
+    let until = grant_until(TimeDelta::hours(1));
+
+    let mut relayed = service_grant(&service, &until);
+    relayed.retain(|arg| *arg != "--direct-steward-response");
+    let why = f.refusal("record", &relayed);
+    assert!(why.contains("needs --direct-steward-response"), "{why}");
+
+    let why = f.refusal(
+        "record",
+        &service_grant(&service, &grant_until(TimeDelta::hours(25))),
+    );
+    assert!(why.contains("too long"), "{why}");
+
+    // A service key gives nothing itself.
+    let why = f.refusal(
+        "record",
+        &service_grant_with(&service, &until, "--party", &service),
+    );
+    assert!(why.contains("only a human answers a covenant"), "{why}");
+    assert_eq!(f.stored(), 1, "only the prerequisite affirmation is stored");
+}
+
+#[test]
+fn a_service_grant_names_its_gates_and_exact_branches() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let service = f.throwaway_key("service").did_key();
+    let until = grant_until(TimeDelta::hours(1));
+    for (flag, value) in [
+        ("--ref", "dev"),
+        ("--ref", "main"),
+        ("--ref", "self/*"),
+        ("--ref", "refs/heads/self/topic"),
+        ("--project", "*"),
+        ("--project", "doorway"),
+        ("--project", "service:jenkins:gate-only:*"),
+        ("--project", "service:jenkins:publish:doorway"),
+        // No reader verifies a second provider yet, so none is signed.
+        ("--project", "service:github:gate-only:doorway"),
+    ] {
+        let why = f.refusal("record", &service_grant_with(&service, &until, flag, value));
+        assert!(
+            why.contains("it may be granted only"),
+            "{flag} {value}: {why}"
+        );
+    }
+
+    // Without the key the same words would name this device.
+    let mut keyless = service_grant(&service, &until);
+    keyless.retain(|arg| *arg != "--service-key" && *arg != service);
+    let why = f.refusal("record", &keyless);
+    assert!(why.contains("needs --service-key"), "{why}");
+    assert_eq!(f.stored(), 1, "only the prerequisite affirmation is stored");
+}
+
+#[test]
+fn a_service_key_is_no_device_and_no_signer_of_this_repository() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    f.affirm();
+    let until = grant_until(TimeDelta::hours(1));
+
+    let why = f.refusal("record", &service_grant(&f.did, &until));
+    assert!(why.contains("this device's own key"), "{why}");
+
+    let sibling = f.throwaway_key("sibling");
+    elohim_epr_cli::actor::witness(
+        f.root(),
+        "human:matthew",
+        "agent:fixture@fixture-model",
+        "sibling-session",
+        "fixture roster",
+        false,
+        &sibling,
+    )
+    .unwrap();
+    let why = f.refusal("record", &service_grant(&sibling.did_key(), &until));
+    assert!(why.contains("it is a device of human:matthew"), "{why}");
+
+    let signer = f.throwaway_key("signer").did_key();
+    let hex: String = did_bridge::codec::did_key_to_core32(&signer)
+        .unwrap()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let out = f
+        .cmd("record", &service_grant(&signer, &until))
+        .env("COVENANT_STUB_AGENT_ID", hex)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let why = String::from_utf8_lossy(&out.stderr);
+    assert!(why.contains("signs this repository's clauses"), "{why}");
+
+    for bad in ["human:matthew", "service:jenkins", "did:key:zShort"] {
+        let why = f.refusal("record", &service_grant(bad, &until));
+        assert!(why.contains("is no Ed25519 did:key"), "{bad}: {why}");
+    }
+    assert_eq!(f.stored(), 1, "only the prerequisite affirmation is stored");
+}
+
+#[test]
+fn a_service_key_belongs_only_to_a_new_grant() {
+    let f = Fixture::new();
+    f.stand(MATTHEW);
+    let service = f.throwaway_key("service").did_key();
+    for args in [
+        vec![
+            "--kind",
+            "affirmsStewardOfRecord",
+            "--party",
+            MATTHEW,
+            "--quote",
+            "yes",
+            "--service-key",
+            &service,
+        ],
+        vec![
+            "--kind",
+            "grantsCarry",
+            "--commitment-for",
+            "any",
+            "--service-key",
+            &service,
+        ],
+    ] {
+        let why = f.refusal("record", &args);
+        assert!(why.contains("--service-key applies only to a new"), "{why}");
+    }
 }
 
 /// One instant has one spelling: a grant recorded at a whole millisecond (its microseconds end in
@@ -2874,6 +3155,9 @@ fn real_brit_grant_requires_this_repositories_signing_key() {
         ],
     );
     std::fs::write(&key, local_seed).unwrap();
+    // Real Brit takes a service key as the runner, and the service's reader verifies it.
+    let service = f.throwaway_key("service").did_key();
+    let granted = f.real_json(&brit, SESSION, "record", &service_grant(&service, &until));
     // This test isolates Brit's real signer boundary; a minimal device-local envelope supplies
     // the independent carrier audit facts that are otherwise outside the covenant fixture.
     f.bind_envelope(SESSION, MATTHEW);
@@ -2913,6 +3197,26 @@ fn real_brit_grant_requires_this_repositories_signing_key() {
         .as_str()
         .unwrap()
         .contains("repositorySigner="));
+
+    let out = f
+        .flow_cmd(&[
+            "carry",
+            "verify-grant",
+            granted["commitment"].as_str().unwrap(),
+            "--jenkins-runner",
+            &service,
+            "--root",
+            f.root().to_str().unwrap(),
+            "--json",
+        ])
+        .env("BRIT_BUILD_REF_BIN", &brit)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
 }
 
 // ── check ───────────────────────────────────────────────────────────────────────────────────────

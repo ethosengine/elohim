@@ -900,10 +900,10 @@ fn service_projects(projects: &[String]) -> Option<Vec<String>> {
         .collect()
 }
 
-fn jenkins_projects(bound: &VerifiedGrantBound, runner: &str) -> Option<Vec<String>> {
-    if bound.runner != runner
-        || bound.refs.is_empty()
-        || bound.refs.iter().any(|branch| {
+/// Exact short branch names, never a pattern and never dev or main.
+fn service_refs(refs: &[String]) -> bool {
+    !refs.is_empty()
+        && !refs.iter().any(|branch| {
             branch.is_empty()
                 || matches!(branch.as_str(), "dev" | "main")
                 || branch.starts_with("refs/")
@@ -912,7 +912,16 @@ fn jenkins_projects(bound: &VerifiedGrantBound, runner: &str) -> Option<Vec<Stri
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
         })
-    {
+}
+
+/// What a service key may be granted. The issuer asks the reader's own rule, so it signs nothing
+/// that [`jenkins_audit`] would refuse for its scope.
+pub(crate) fn is_service_scope(projects: &[String], refs: &[String]) -> bool {
+    service_refs(refs) && service_projects(projects).is_some()
+}
+
+fn jenkins_projects(bound: &VerifiedGrantBound, runner: &str) -> Option<Vec<String>> {
+    if bound.runner != runner || !service_refs(&bound.refs) {
         return None;
     }
     service_projects(&bound.projects)

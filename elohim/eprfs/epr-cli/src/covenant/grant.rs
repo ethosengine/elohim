@@ -237,6 +237,58 @@ fn require_issuer(
     Ok(())
 }
 
+/// The `--project` names that only a service key may be granted.
+const SERVICE_SCOPE: &str = "service:";
+
+/// The key a new grant names: this device's own, or the one service key given by `--service-key`.
+///
+/// A service key runs gates and is nobody: it is no device of any human here and does not sign
+/// this repository's clauses. Every refusal is made before anything is signed.
+fn grant_runner(root: &Path, signer: &str, args: &Args) -> CovResult<String> {
+    let device = current_device()?;
+    let Some(key) = args.service_key.as_deref() else {
+        if args
+            .projects
+            .iter()
+            .any(|project| project.starts_with(SERVICE_SCOPE))
+        {
+            return Err(
+                "service key: a service: project needs --service-key DID; without it the grant \
+                 would name this device"
+                    .into(),
+            );
+        }
+        return Ok(device);
+    };
+    if !args.direct_steward_response {
+        return Err("service key: a grant to a service needs --direct-steward-response, and only when the steward spoke directly in this main conversation. Never relay a grant through a task.".into());
+    }
+    let core = did_bridge::codec::did_key_to_core32(key)
+        .map_err(|error| format!("service key: `{key}` is no Ed25519 did:key: {error}"))?;
+    elohim_epr_rea::refuse_degenerate_did_key("the service's", key)
+        .map_err(|error| format!("service key: {error}"))?;
+    if key == device {
+        return Err("service key: it is this device's own key".into());
+    }
+    if let Some(human) = crate::actor::device_human(root, key)
+        .map_err(|error| format!("service key: the rosters could not be read: {error}"))?
+    {
+        return Err(format!("service key: it is a device of human:{human}"));
+    }
+    let hex: String = core.iter().map(|byte| format!("{byte:02x}")).collect();
+    if signer.eq_ignore_ascii_case(&hex) {
+        return Err("service key: it is the key that signs this repository's clauses".into());
+    }
+    if !flow::carry::grant::is_service_scope(&args.projects, &args.refs) {
+        return Err(
+            "service key: it may be granted only --project service:jenkins:gate-only:<project>, \
+             each by name, on exact --ref branch names"
+                .into(),
+        );
+    }
+    Ok(key.to_string())
+}
+
 pub(super) fn payload(
     root: &Path,
     session: &str,
@@ -253,10 +305,10 @@ pub(super) fn payload(
     let valid_until = DateTime::parse_from_rfc3339(valid_until)
         .map_err(|error| format!("--valid-until is not RFC3339: {error}"))?;
     let now = Utc::now();
-    let runner = current_device()?;
     let agent_id = brit
         .repository_signer()?
         .ok_or("clause signer: this repository has no Brit agent key")?;
+    let runner = grant_runner(root, &agent_id, args)?;
     let candidate = GrantClause {
         cid: "pending grantsCarry clause".into(),
         session: facet_session.into(),

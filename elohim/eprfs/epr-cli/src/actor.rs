@@ -1449,6 +1449,20 @@ pub fn device_enrolled(root: &Path, handle: &str, did: &str) -> bool {
     read_roster(root, handle).is_ok_and(|roster| roster.members(&verifier()).contains(did))
 }
 
+/// The human whose tracked roster here lists `did` as a device, if any does. A roster that cannot
+/// be read is an error, because its answer is then unknown. Read-only.
+pub(crate) fn device_human(root: &Path, did: &str) -> ActorResult<Option<String>> {
+    for handle in roster_handles(root) {
+        if read_roster(root, &handle)?
+            .members(&verifier())
+            .contains(did)
+        {
+            return Ok(Some(handle));
+        }
+    }
+    Ok(None)
+}
+
 /// The other devices `handle`'s tracked roster here lists beside `did`, sorted. Honest absence (no
 /// roster, an unreadable one) is empty. Read-only: never creates a roster or a pin.
 pub(crate) fn roster_siblings(root: &Path, handle: &str, did: &str) -> Vec<String> {

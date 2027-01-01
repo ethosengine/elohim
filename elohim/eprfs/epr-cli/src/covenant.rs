@@ -39,7 +39,7 @@ type CovResult<T> = Result<T, String>;
 pub fn usage() -> String {
     "usage: epr covenant <offer|show|check --rule ID --path P|record --kind K --party human:<h> \
      --quote Q [--purpose T --write-set GLOB…] [--rule ID --paths GLOB…] [--revokes CID] \
-     [--valid-until RFC3339] [--project NAME]… [--ref GLOB]… \
+     [--valid-until RFC3339] [--project NAME]… [--ref GLOB]… [--service-key DID] \
      [--direct-steward-response | --commitment-for CLAUSE-CID]> --repo R --session S [--json]"
         .into()
 }
@@ -63,6 +63,7 @@ struct Args {
     valid_until: Option<String>,
     projects: Vec<String>,
     refs: Vec<String>,
+    service_key: Option<String>,
     direct_steward_response: bool,
     commitment_for: Option<String>,
     path: Option<String>,
@@ -108,6 +109,7 @@ fn parse_args(args: &[String]) -> CovResult<Args> {
             "--valid-until" => out.valid_until = Some(single()),
             "--project" => out.projects.extend(values),
             "--ref" => out.refs.extend(values),
+            "--service-key" => out.service_key = Some(single()),
             "--commitment-for" => out.commitment_for = Some(single()),
             "--path" => out.path = Some(single()),
             other => return Err(format!("unknown argument `{other}`\n{}", usage())),
@@ -132,12 +134,13 @@ pub fn run(args: &[String]) -> CovResult<ExitCode> {
         return Err(format!("unknown covenant command `{verb}`\n{}", usage()));
     }
     let args = parse_args(&args[1..])?;
-    if args.direct_steward_response
-        && (verb != "record"
-            || args.kind.as_deref() != Some(GRANTS)
-            || args.commitment_for.is_some())
-    {
+    let new_grant =
+        verb == "record" && args.kind.as_deref() == Some(GRANTS) && args.commitment_for.is_none();
+    if args.direct_steward_response && !new_grant {
         return Err("--direct-steward-response applies only to a new grantsCarry clause".into());
+    }
+    if args.service_key.is_some() && !new_grant {
+        return Err("--service-key applies only to a new grantsCarry clause".into());
     }
     let start = match &args.repo {
         Some(repo) => repo.clone(),
