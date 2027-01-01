@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: sprint-lands-each-closure-once
-version: 16
+version: 17
 ---
 
 - **C** — brit signs `DerivationRecord` bodies and its notes carry them; a brit push keeps the fast-forward check under an explicit lease
@@ -200,3 +200,7 @@ version: 16
   After: F3
 
   Verify: the hold of ten landings on dev is measured, split into the judgement, the move and the hooked push (the settle log gives only the total); then either the judgement and the push run outside the hold and the partition interleaving of design §8 passes again, or the report says which of them cannot leave it and why.
+
+- **F4-handoff** — a session hands a finished commit over with one command and goes on committing, and the same device lands it with the normal gates and hook
+
+  Verify: one candidate handed over with `just dev handoff` while the session commits something unrelated lands with `[pre-push]` lines and a `landed` settle line, and a second with a planted red reaches the session and does not land. The seconds until the session was free are recorded.
