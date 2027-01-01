@@ -8,10 +8,10 @@ const { gateChildEnv } = await moduleAt('gate-runner.mjs');
 const { loadGateRegistry } = await moduleAt('pipeline-registry.mjs');
 const { resolveGateInputs } = await moduleAt('gate-inputs.mjs');
 const [name, commit] = process.argv.slice(2);
-if (!['doorway', 'orchestrator', 'eprfs'].includes(name) || !/^[0-9a-f]{40}$/.test(commit ?? '')) {
-  throw new Error('usage: node read-material.mjs <doorway|orchestrator|eprfs> <full checked-out commit>');
-}
 const project = loadGateRegistry(root).get(name);
+if (!project || !/^[0-9a-f]{40}$/.test(commit ?? '')) {
+  throw new Error('usage: node read-material.mjs <gate project> <full checked-out commit>');
+}
 const env = gateChildEnv(project, process.env, root);
 // The runner drops a caller's selection before it computes a key (gate-runner.mjs).
 delete env.GATE_CARGO_PACKAGES;

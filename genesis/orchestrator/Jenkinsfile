@@ -2819,11 +2819,12 @@ def archiveRunnerGateKeys() {
                         reason = readFile('runner-gate-keys/collector-error.txt').trim()
                     }
                     def files = ['runner-gate-keys/reading.json']
+                    def projects = readJSON(file: 'genesis/orchestrator/scripts/runner-gate-projects.json', returnPojo: true)
                     dir('runner-gate-keys') {
                         def reading = cleared && fileExists('reading.json') ? readJSON(file: 'reading.json', returnPojo: true) :
                             [commit: env.GIT_COMMIT_FULL, agent: env.NODE_NAME,
                              runner: cleared && fileExists('runner-node.txt') ? readFile('runner-node.txt').trim() : null, projects: [:]]
-                        for (String project in ['doorway', 'eprfs', 'orchestrator']) {
+                        for (String project in projects) {
                             def entry = reading.projects[project]
                             if (entry?.file == "${project}.json") {
                                 files << "runner-gate-keys/${project}.json"

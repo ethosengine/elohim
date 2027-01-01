@@ -2,12 +2,15 @@
 // cannot observe Jenkins build-result changes or validate the declarative pipeline.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { runKeyReader } from './scripts/run-key-reader.mjs';
 import { fileURLToPath } from 'node:url';
+
+const PROJECTS = JSON.parse(readFileSync(new URL('./scripts/runner-gate-projects.json', import.meta.url), 'utf8'));
 
 test('the shadow archives exact bytes and preserves a reading when the other project is unavailable', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-keys-'));
@@ -43,10 +46,64 @@ test('the shadow archives exact bytes and preserves a reading when the other pro
   assert.equal(bothFailed.status, 0, bothFailed.stderr);
   assert.equal(bothFailed.stderr, '');
   const failed = JSON.parse(readFileSync(join(cwd, 'both/reading.json')));
-  for (const project of ['doorway', 'eprfs', 'orchestrator']) {
+  assert.deepEqual(Object.keys(failed.projects).sort(), ['doorway', 'elohim-storage', 'eprfs', 'orchestrator', 'steward-node']);
+  for (const project of PROJECTS) {
+    assert.equal(typeof failed.projects[project].seconds, 'number');
     assert.equal(failed.projects[project].unavailable, 'READER_EXIT (Error)');
     assert.equal(readFileSync(join(cwd, 'both', project + '-error.txt'), 'utf8'), 'READER_EXIT (Error)\n');
   }
+});
+
+// A stand-in checkout whose reader is `body`, for the collector's own behaviour.
+function collectorFixture(t, body) {
+  const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-collector-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const commit = 'a'.repeat(40);
+  const reader = join(cwd, 'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs');
+  mkdirSync(dirname(reader), { recursive: true });
+  writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho ' + commit + '\n', { mode: 0o755 });
+  writeFileSync(reader, body);
+  const script = fileURLToPath(new URL('./scripts/runner-gate-keys.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, commit, 'out', '8'], { cwd, env: { ...process.env, PATH: cwd }, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  return { cwd, projects: JSON.parse(readFileSync(join(cwd, 'out/reading.json'), 'utf8')).projects };
+}
+
+test("each missing prerequisite keeps its own fixed reason and none of the reader's words", t => {
+  const { projects } = collectorFixture(t, `
+    const said = {
+      doorway: 'unavailable (suite-run: module js-yaml is not installed in .; run: just dev prep)',
+      eprfs: 'native evaluator /private/epr did not run (ENOENT)',
+      'elohim-storage': 'offline native resolution fell back to the whole checkout; check rustc and restore the cache',
+      orchestrator: 'suite-run: submodule elohim/rakia at 0 is in no object store here',
+      'steward-node': 'toolchain pin 1.0 is not installed',
+    };
+    throw Error(said[process.argv[2]]);
+  `);
+  assert.deepEqual(Object.fromEntries(Object.entries(projects).map(([name, entry]) => [name, entry.unavailable])), {
+    doorway: 'PACKAGE_MISSING (Error)', eprfs: 'EVALUATOR_UNAVAILABLE (Error)', 'elohim-storage': 'CRATES_UNAVAILABLE (Error)',
+    orchestrator: 'SUBMODULE_UNAVAILABLE (Error)', 'steward-node': 'TOOLCHAIN_UNAVAILABLE (Error)',
+  });
+});
+
+test('at most two readers run at once, and a late one that hangs costs only itself', t => {
+  const last = PROJECTS.at(-1);
+  const { cwd, projects } = collectorFixture(t, `
+    import { createHash } from 'node:crypto';
+    import { appendFileSync } from 'node:fs';
+    const project = process.argv[2];
+    appendFileSync('order', '+');
+    await new Promise(done => setTimeout(done, project === ${JSON.stringify(last)} ? 60_000 : 200));
+    appendFileSync('order', '-');
+    console.error(project, createHash('sha256').update(project).digest('hex'));
+    process.stdout.write(project);
+  `);
+  for (const name of PROJECTS.slice(0, -1)) assert.equal(projects[name].file, name + '.json');
+  assert.equal(projects[last].unavailable, 'READER_TIMEOUT (Error)');
+  let running = 0;
+  let most = 0;
+  for (const step of readFileSync(join(cwd, 'order'), 'utf8')) most = Math.max(most, running += step === '+' ? 1 : -1);
+  assert.equal(most, 2);
 });
 
 test('the stage reports collection and archive outcomes with at most one warning', t => {
@@ -74,7 +131,9 @@ test('the stage reports collection and archive outcomes with at most one warning
   assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collection-id'), 'utf8'), '123\n');
   assert.equal(failed.stderr, '');
   assert.equal(readFileSync(join(cwd, 'runner-gate-keys/collector-error.txt'), 'utf8').trim(), 'NODE_UNAVAILABLE (CommandNotFound)');
+  const names = JSON.stringify(PROJECTS).replaceAll('"', "'");
   const mock = `
+    def names = ${names}
     // Count actual Pipeline step calls, including those in unexercised branches.
     // The coreutils timeout inside the shell command is a string literal.
     def ast = new org.codehaus.groovy.ast.builder.AstBuilder().buildFromString(
@@ -98,10 +157,7 @@ test('the stage reports collection and archive outcomes with at most one warning
         def deadlines = [], warnings = [], archived = [], written = [:]
         def report = [commit:'built', runner:'edge', projects:[:]]
         if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
-        if (collection == 'ok') {
-          report.projects.orchestrator = [file:'orchestrator.json', key:'example']
-          report.projects.doorway = [file:'doorway.json', key:'example']
-        }
+        if (collection == 'ok') names.each { report.projects[it] = [file:it + '.json', key:'example'] }
         def stamp, inside, toolsFrom, readFrom, prepared
         def binding = new Binding([env:env, params:[:], timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
           container:{name, body -> inside = name; body()}, dir:{name, body -> body()},
@@ -122,7 +178,7 @@ test('the stage reports collection and archive outcomes with at most one warning
             if (collection == 'unprepared') return true
             if (path.endsWith('collector-error.txt')) return collection == 'failed'
             return path != 'reading.json' || collection != 'failed'
-          }, readJSON:{opts -> report},
+          }, readJSON:{opts -> opts.file == 'genesis/orchestrator/scripts/runner-gate-projects.json' ? names : report},
           readFile:{path ->
             if (path.endsWith('collection-id')) return stamp ?: 'an earlier build'
             return path.endsWith('runner-node.txt') ? 'edge' : reason
@@ -141,6 +197,7 @@ test('the stage reports collection and archive outcomes with at most one warning
           assert written['reading.json'].projects.every { it.value.unavailable == 'TOOLS_NOT_PREPARED (Error)' }
         }
         assert written['reading.json'].stageSeconds >= 0
+        assert written['reading.json'].projects.keySet() == names as Set
         if (collection == 'interrupted') {
           assert archived[0].contains('runner-gate-keys/eprfs.json')
           assert written['reading.json'].projects.eprfs.key == 'example'
@@ -152,7 +209,7 @@ test('the stage reports collection and archive outcomes with at most one warning
         if (collection == 'failed') {
           assert written['reading.json'].commit == 'built'
           assert written['reading.json'].runner == 'edge'
-          for (p in ['doorway', 'eprfs', 'orchestrator']) {
+          for (p in names) {
             assert archived[0].contains(p + '-error.txt')
             assert written[p+'-error.txt'] == reason
             assert written['reading.json'].projects[p].unavailable == reason.trim()
@@ -230,6 +287,7 @@ test('the script takes only pinned bytes, leaves files another user can replace,
     import { existsSync, writeFileSync } from 'node:fs';
     writeFileSync(process.argv[3] + '/seen.json', JSON.stringify({
       node: process.execPath, runner: process.env.EDGE_RUNNER_NODE, brit: process.env.BRIT_BIN,
+      epr: process.env.EPR_BIN, eprHeld: existsSync(process.env.EPR_BIN ?? ''),
       britHeld: existsSync(process.env.BRIT_BIN ?? ''), token: process.env.NPM_TOKEN ?? null,
       packages: existsSync('node_modules/yaml') || existsSync('node_modules/picomatch') }));
   `);
@@ -242,7 +300,7 @@ test('the script takes only pinned bytes, leaves files another user can replace,
   chmodSync(join(bin, 'curl'), 0o755);
   const temporary = join(cwd, 'tmp');
   const env = { ...process.env, PATH: bin + ':' + process.env.PATH, WORKSPACE_TMP: temporary, NPM_TOKEN: 'private',
-    BRIT_BIN: '/somewhere/else/brit', EDGE_RUNNER_NODE: 'edge-one', GIT_COMMIT_FULL: 'a'.repeat(40) };
+    BRIT_BIN: '/somewhere/else/brit', EPR_BIN: '/somewhere/else/epr', EDGE_RUNNER_NODE: 'edge-one', GIT_COMMIT_FULL: 'a'.repeat(40) };
   const run = (...args) => spawnSync('bash', [script, ...args], { cwd, env, encoding: 'utf8' });
   const seen = () => JSON.parse(readFileSync(join(cwd, 'runner-gate-keys/seen.json'), 'utf8'));
   assert.equal(run('--tools', '7').status, 0);
@@ -250,11 +308,25 @@ test('the script takes only pinned bytes, leaves files another user can replace,
   const result = run('7');
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(seen(), { node: realpathSync(join(temporary, 'runner-gate-tools/bin/node')), runner: 'edge-one',
-    brit: join(temporary, 'runner-gate-tools/bin/brit'), britHeld: false, token: null, packages: false });
+    brit: join(temporary, 'runner-gate-tools/bin/brit'), britHeld: false,
+    epr: join(temporary, 'runner-gate-tools/bin/epr'), eprHeld: false, token: null, packages: false });
   assert.equal(existsSync(join(cwd, 'node_modules')), false);
   assert.equal(statSync(join(cwd, 'runner-gate-keys')).mode & 0o777, 0o777);
   assert.equal(statSync(join(cwd, 'runner-gate-keys/seen.json')).mode & 0o666, 0o666);
   assert.equal(statSync(join(temporary, 'runner-gate-tools/bin/node')).mode & 0o002, 0, 'a tool is not everyone\'s to write');
+  // A supplied evaluator is taken with its pinned bytes and refused with any others.
+  const evaluator = join(cwd, 'supplied-epr');
+  writeFileSync(evaluator, 'evaluator');
+  env.RUNNER_GATE_EPR = evaluator;
+  for (const pin of ['', createHash('sha256').update('another').digest('hex')]) {
+    env.RUNNER_GATE_EPR_SHA256 = pin;
+    assert.equal(run('7').status, 0);
+    assert.equal(seen().eprHeld, false);
+  }
+  env.RUNNER_GATE_EPR_SHA256 = createHash('sha256').update('evaluator').digest('hex');
+  assert.equal(run('7').status, 0);
+  assert.equal(seen().eprHeld, true);
+  assert.equal(statSync(seen().epr).mode & 0o777, 0o755);
   // A hand-over left by another build is not used.
   assert.equal(run('8').status, 0);
   assert.equal(seen().brit, '/somewhere/else/brit');
