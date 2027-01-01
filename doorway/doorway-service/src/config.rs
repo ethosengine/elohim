@@ -951,4 +951,9 @@ mod tls_config_tests {
         assert!(!args.tls_enabled());
         assert!(args.validate().is_err());
     }
+
+    #[test]
+    fn planted_failure_of_the_early_warning_trial() {
+        assert_eq!(std::env::args().count(), 0, "planted on purpose");
+    }
 }
