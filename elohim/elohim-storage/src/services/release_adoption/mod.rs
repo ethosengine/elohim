@@ -130,6 +130,7 @@ pub mod artifact_pull;
 /// the trailing bridge sweep (Task 12).
 pub mod carry;
 pub mod path_evidence;
+pub mod publisher_standing;
 /// The `readopt_from` wire mirror + cursor fold — the storage side of Station
 /// 7's "the window-time v2 facts come home" (Task 13c).
 pub mod readopt;
@@ -946,6 +947,22 @@ pub enum RefusalReason {
     /// a release cannot capture a slug that did not choose it. Terminal until
     /// the slug is bound (`release-ceremony.ts channel bind`).
     AppSlugNotBoundToChannel,
+
+    // ── whose declaration is installed (see `publisher_standing`) ──────────
+    /// This device's follow entry names no root author for the channel.
+    /// Terminal: only the device's steward changes the entry.
+    RootAuthorUnpinned,
+    /// The channel's root author is not the one the follow entry names.
+    /// Terminal: a new pin, or a recorded succession, changes it.
+    RootAuthorMismatch,
+    /// Whose declaration this is could not be told yet: the conductor reports
+    /// no root author, holds no declaration of the head, or could not be read.
+    /// Transient, and never read as standing.
+    RootAuthorUnreported,
+    /// A head that is not earned was declared only by agents without earned
+    /// standing. Terminal for this head: only a declaration by the root author
+    /// or the bootstrap steward changes it.
+    DeclarerWithoutStanding,
 }
 
 impl ReasonLabel for RefusalReason {
@@ -988,6 +1005,10 @@ impl ReasonLabel for RefusalReason {
         RefusalReason::AppBundleNotJudged,
         RefusalReason::AppSlugRowAbsent,
         RefusalReason::AppSlugNotBoundToChannel,
+        RefusalReason::RootAuthorUnpinned,
+        RefusalReason::RootAuthorMismatch,
+        RefusalReason::RootAuthorUnreported,
+        RefusalReason::DeclarerWithoutStanding,
     ];
 
     fn label(&self) -> &'static str {
@@ -1030,6 +1051,10 @@ impl ReasonLabel for RefusalReason {
             RefusalReason::AppBundleNotJudged => "app_bundle_not_judged",
             RefusalReason::AppSlugRowAbsent => "app_slug_row_absent",
             RefusalReason::AppSlugNotBoundToChannel => "app_slug_not_bound_to_channel",
+            RefusalReason::RootAuthorUnpinned => "root_author_unpinned",
+            RefusalReason::RootAuthorMismatch => "root_author_mismatch",
+            RefusalReason::RootAuthorUnreported => "root_author_unreported",
+            RefusalReason::DeclarerWithoutStanding => "declarer_without_standing",
         }
     }
 }
@@ -1069,7 +1094,11 @@ impl RefusalReason {
             | RefusalReason::QuorumUnmet
             | RefusalReason::RootMismatch
             | RefusalReason::AppBundleCannotBoot
-            | RefusalReason::AppBundleNotJudged => DecisionArm::Verify,
+            | RefusalReason::AppBundleNotJudged
+            | RefusalReason::RootAuthorUnpinned
+            | RefusalReason::RootAuthorMismatch
+            | RefusalReason::RootAuthorUnreported
+            | RefusalReason::DeclarerWithoutStanding => DecisionArm::Verify,
 
             RefusalReason::NoVehicleForClass
             | RefusalReason::ApplyNotPermitted
@@ -1134,6 +1163,9 @@ impl RefusalReason {
                 // so they are terminal.
                 | RefusalReason::AppBundleNotJudged
                 | RefusalReason::AppSlugRowAbsent
+                // The conductor may simply not hold the root or the
+                // declaration yet.
+                | RefusalReason::RootAuthorUnreported
         )
     }
 }

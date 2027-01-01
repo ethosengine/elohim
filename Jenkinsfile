@@ -686,11 +686,22 @@ def appReleasePeers() {
     return 'matthew,adam,jessica'
 }
 
+// The one doorway a release is published through: the doorway whose storage peer
+// created the channel, so the agent whose staged releases canaries accept
+// (elohim-storage release_adoption/publisher_standing.rs). Another ready doorway
+// never stands in; app-release-stage.sh defers instead (exit 5). On dev that is
+// doorway A, the first default, which is where the channel was created.
+// APP_RELEASE_PUBLISH_DOORWAY overrides it for an ad-hoc run.
+def appReleasePublishDoorway(List<String> doorwayEprUrls) {
+    return env.APP_RELEASE_PUBLISH_DOORWAY ?: doorwayEprUrls[0]
+}
+
 // Native path (native-delivery N6): one release, peers adopt. The retired per-host
 // path stays behind APP_DELIVERY_LEGACY for exactly one release as rollback.
 // Readiness changes meaning here: election needs ONE writable doorway, so the
 // same single probe (fleetWriteReady, electOne) refuses only when NO doorway is
-// write-ready, and this publishes through the first ready one. Exit 1 (a peer
+// write-ready. This publishes only through appReleasePublishDoorway(); when it
+// is not among the ready ones the stage defers (exit 5, counted, intent written). Exit 1 (a peer
 // judged the release unable to boot) is a hard FAILURE, as the legacy broken|
 // gate; 3 (a peer not adopted inside the bound) and 2 (refused) are UNSTABLE.
 // Exit 5 (the ceremony's catching-up budget ran out on the conductor path behind
@@ -708,6 +719,7 @@ def publishReleaseAndVerifyAdoption(List<String> doorwayEprUrls, String adminKey
         return
     }
     def ready = outcomes['readiness|doorways']
+    def publisher = appReleasePublishDoorway(doorwayEprUrls)
     def manifest = "${env.WORKSPACE}/app-release-manifest.json"
     def stageOut = "${env.WORKSPACE}/.ci-app-release-stage.txt"
     def started = System.currentTimeMillis()
@@ -729,14 +741,15 @@ def publishReleaseAndVerifyAdoption(List<String> doorwayEprUrls, String adminKey
              "APP_RELEASE_STAGE_OUT=${stageOut}", "APP_RELEASE_CHANNEL_CREATE=${createChannel ? '1' : '0'}",
              "APP_RELEASE_BRANCH=${branch}", "DEPLOY_INTENT_OUT=${env.WORKSPACE}/deploy-intent.json",
              "DEPLOY_INTENT_ENV=${branch}", "DEPLOY_INTENT_DOORWAYS=${doorwayEprUrls.join(' ')}",
+             "APP_RELEASE_READY_DOORWAYS=${ready.join(' ')}",
              // push-delivers-within-budget: a 5-min bounded wait on catching-up is cheaper than a
              // ~9-min re-dispatch, and the stage still defers in seconds once it is spent.
              "RELEASE_CEREMONY_RETRY_SECS=300"]) {
         sh "rm -f '${stageOut}' '${manifest}' '${manifest}.publish.json'"
-        rc = sh(returnStatus: true, script: "bash '${env.WORKSPACE}/scripts/ci/app-release-stage.sh' '${ready[0]}' '${manifest}' '${appReleasePeers()}'")
+        rc = sh(returnStatus: true, script: "bash '${env.WORKSPACE}/scripts/ci/app-release-stage.sh' '${publisher}' '${manifest}' '${appReleasePeers()}'")
     }
     outcomes['ms|release'] = System.currentTimeMillis() - started
-    outcomes['release|doorway'] = ready[0]
+    outcomes['release|doorway'] = publisher
     recordReleaseOutcomes(fileExists(stageOut) ? readFile(stageOut) : '', rc, outcomes)
     archiveArtifacts(artifacts: 'app-release-manifest.json*', allowEmptyArchive: true)
     if (rc == 1) {
@@ -746,7 +759,7 @@ def publishReleaseAndVerifyAdoption(List<String> doorwayEprUrls, String adminKey
         unstable("App release ${outcomes['release|cid']} published; a peer has not adopted inside the bound (delivered, not yet proven) — ${outcomes['release|detail']}")
     } else if (rc == 5 && fileExists('deploy-intent.json')) {
         archiveArtifacts(artifacts: 'deploy-intent.json', allowEmptyArchive: true)
-        unstable("app release deferred: upstream catching-up on ${ready[0]}; re-dispatch when ready")
+        unstable("app release deferred, nothing published: ${outcomes['release|detail']}; re-dispatch when ready")
     } else if (rc != 0) {
         // Delivered nothing: the DEPLOY-REFUSED: prefix makes the orchestrator
         // hold App's baseline (dispatchResult.deployRefused), as edge does.

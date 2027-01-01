@@ -105,6 +105,7 @@ fn release_pin_requires_the_content_identity_even_when_the_head_exists() {
         channel: "runtime:app-bundle:alpha:dev".into(),
         mode: FollowMode::Apply,
         pin: Some(pin.clone()),
+        root_author: None,
     });
     assert!(require_release_pin(&manifest, "runtime:app-bundle:alpha:dev", None).is_err());
     assert!(
@@ -517,4 +518,126 @@ fn a_process_name_never_captures_another_tools_process() {
     assert!(run(&with_brit, false, named("epr")).is_err());
     assert!(run(&with_brit, true, named("epr")).is_err());
     assert!(run(&with_brit, true, RunLaunch::default()).is_err());
+}
+
+const ROOT: &str = "uhCAkAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+const OTHER: &str = "uhCAkBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+const CHANNEL: &str = "runtime:app-bundle:alpha:dev";
+
+fn with_root_author(author: Option<&str>) -> RuntimeManifest {
+    let mut manifest = base();
+    manifest.follows.push(Follow {
+        channel: CHANNEL.into(),
+        mode: FollowMode::Canary,
+        pin: None,
+        root_author: author.map(str::to_owned),
+    });
+    manifest
+}
+
+#[test]
+fn an_entry_without_a_root_author_keeps_its_historical_bytes() {
+    let manifest = with_root_author(None);
+    let wire = serde_json::to_value(&manifest).unwrap();
+    let entry = wire["follows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["channel"] == CHANNEL)
+        .unwrap();
+    assert!(entry.get("root_author").is_none());
+    assert_eq!(
+        RuntimeManifest::from_json(&serde_json::to_string(&manifest).unwrap())
+            .unwrap()
+            .cid()
+            .unwrap(),
+        manifest.cid().unwrap()
+    );
+}
+
+#[test]
+fn a_follow_act_keeps_the_declared_root_author() {
+    let next = supersede(
+        &with_root_author(Some(ROOT)),
+        ManifestAct::Follow {
+            channel: CHANNEL.into(),
+            mode: Some(FollowMode::Apply),
+            pin: None,
+        },
+    )
+    .unwrap();
+    let entry = next.follows.iter().find(|f| f.channel == CHANNEL).unwrap();
+    assert_eq!(entry.mode, FollowMode::Apply);
+    assert_eq!(entry.root_author.as_deref(), Some(ROOT));
+}
+
+#[test]
+fn a_follow_set_replacement_keeps_the_declared_root_author() {
+    let head = with_root_author(Some(ROOT));
+    let offered = vec![
+        Follow {
+            channel: CHANNEL.into(),
+            mode: FollowMode::Apply,
+            pin: None,
+            root_author: Some(OTHER.into()),
+        },
+        Follow {
+            channel: "runtime:coordinators:elohim:workspace".into(),
+            mode: FollowMode::Observe,
+            pin: None,
+            root_author: Some(OTHER.into()),
+        },
+    ];
+    let next = supersede(&head, ManifestAct::ReplaceFollows(offered)).unwrap();
+    let kept = next.follows.iter().find(|f| f.channel == CHANNEL).unwrap();
+    assert_eq!(kept.root_author.as_deref(), Some(ROOT));
+    let added = next
+        .follows
+        .iter()
+        .find(|f| f.channel == "runtime:coordinators:elohim:workspace")
+        .unwrap();
+    assert_eq!(added.root_author, None);
+}
+
+#[test]
+fn the_root_author_check_names_each_answer() {
+    let pinned = with_root_author(Some(ROOT));
+    assert_eq!(
+        check_root_author(&pinned, CHANNEL, Some(ROOT)),
+        RootAuthorCheck::Matches
+    );
+    assert_eq!(
+        check_root_author(&pinned, CHANNEL, Some(ROOT)).reason(),
+        None
+    );
+    assert_eq!(
+        check_root_author(&pinned, CHANNEL, Some(OTHER)).reason(),
+        Some("root_author_mismatch")
+    );
+    assert_eq!(
+        check_root_author(&pinned, CHANNEL, None).reason(),
+        Some("root_author_unreported")
+    );
+    let unpinned = with_root_author(None);
+    assert_eq!(
+        check_root_author(&unpinned, CHANNEL, Some(ROOT)).reason(),
+        Some("root_author_unpinned")
+    );
+    assert_eq!(
+        check_root_author(&pinned, "runtime:app-bundle:alpha:other", Some(ROOT)),
+        RootAuthorCheck::Unpinned
+    );
+}
+
+#[test]
+fn a_malformed_root_author_is_refused() {
+    assert!(validate(&with_root_author(Some(ROOT))).is_ok());
+    for bad in [
+        "",
+        "uhCAk",
+        "uhC0kAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "uhCAk/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ] {
+        assert!(validate(&with_root_author(Some(bad))).is_err(), "{bad}");
+    }
 }

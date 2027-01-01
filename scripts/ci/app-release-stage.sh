@@ -62,6 +62,16 @@
 #   APP-RELEASE-STAGE refused=internal-error line=<n>   (this script's own failure)
 #   APP-RELEASE-STAGE refused=<publish's last line | verify-exit-N | no-release-line>
 #   APP-RELEASE-STAGE not-ready=upstream-catching-up doorway=<url> elapsed=<s>
+#   APP-RELEASE-STAGE not-ready=publish-doorway-not-ready doorway=<url> ready=<n>
+#
+# PUBLISHING DOORWAY. A release is published through the doorway named as the
+# first argument, and only through it: that doorway's storage peer is the agent
+# peers accept a staged release from, so publishing through another one would
+# make a release its canaries refuse. When APP_RELEASE_READY_DOORWAYS is set
+# (the doorways readiness found write-ready) and does not include it, the stage
+# publishes nothing, prints the not-ready line above (<n> is how many other
+# doorways were ready), writes a deploy intent naming only that doorway, and
+# exits 5. Unset (a household or hand run): no check.
 #
 # NOT READY (exit 5). When the ceremony's last line (a create, a bind or the
 # publish — for the publish, the line before publish-app-release.sh's own
@@ -85,6 +95,8 @@
 #   APP_RELEASE_STAGE_OUT       also write every APP-* line to this file (the
 #                               Jenkinsfile parses it into junit outcomes)
 #   APP_RELEASE_BRANCH          the pipeline branch (the gate above)
+#   APP_RELEASE_READY_DOORWAYS  whitespace-separated write-ready doorways (the
+#                               publishing-doorway check above); unset: no check
 #   APP_RELEASE_CHANNEL_CREATE  1 = the steward act above. Unset: an absent channel
 #                               is publish-app-release.sh's own refusal, unchanged.
 #   APP_RELEASE_CHANNEL_VISIBLE_SECS
@@ -164,19 +176,20 @@ json_str() {
 # The deferral's deploy intent: the fields timer-dispatch.mjs readinessRefusal
 # requires (kind, full commit, doorways, a non-empty notReady), elect one.
 write_deferral_intent() {
-    local out="${DEPLOY_INTENT_OUT:-}" ra="$1" commit doorways="" sep="" d
+    local out="${DEPLOY_INTENT_OUT:-}" ra="$1" face="${2:-upstream-catching-up}" commit doorways="" sep="" d
+    local probe="${3:-${DEPLOY_INTENT_DOORWAYS:-${DOORWAY}}}"
     [ -n "${out}" ] || return 0
     commit="${DEPLOY_INTENT_COMMIT:-$(git -C "${REPO_ROOT}" rev-parse HEAD 2>/dev/null || true)}"
-    for d in ${DEPLOY_INTENT_DOORWAYS:-${DOORWAY}}; do
+    for d in ${probe}; do
         doorways+="${sep}$(json_str "${d%/}")"; sep=","
     done
     {
         printf '{"kind":"deploy-intent","version":1,"elect":"one","phase":"release",'
         printf '"commit":%s,' "$(json_str "${commit}")"
         printf '"env":%s,' "$(json_str "${DEPLOY_INTENT_ENV:-${APP_RELEASE_BRANCH:-dev}}")"
-        printf '"doorway":%s,"face":"upstream-catching-up","retryAfter":%s,' "$(json_str "${DOORWAY%/}")" "${ra}"
-        printf '"doorways":[%s],"notReady":[{"doorway":%s,"face":"upstream-catching-up","retryAfter":%s}],' \
-            "${doorways}" "$(json_str "${DOORWAY%/}")" "${ra}"
+        printf '"doorway":%s,"face":%s,"retryAfter":%s,' "$(json_str "${DOORWAY%/}")" "$(json_str "${face}")" "${ra}"
+        printf '"doorways":[%s],"notReady":[{"doorway":%s,"face":%s,"retryAfter":%s}],' \
+            "${doorways}" "$(json_str "${DOORWAY%/}")" "$(json_str "${face}")" "${ra}"
         printf '"bundles":[],"recordedAt":%s}\n' "$(json_str "$(date -u '+%Y-%m-%dT%H:%M:%SZ')")"
     } > "${out}.tmp.$$" 2>/dev/null && mv -f "${out}.tmp.$$" "${out}" \
         || echo "app-release-stage: could not write the deploy intent to ${out}" >&2
@@ -206,6 +219,20 @@ BRANCH="${APP_RELEASE_BRANCH:-}"
 if [ -n "${BRANCH}" ] && [ "${BRANCH}" != "dev" ]; then
     say "APP-RELEASE-STAGE skipped=branch-${BRANCH//[^A-Za-z0-9._-]/-}-has-no-channel"
     exit 0
+fi
+
+# ── the publishing doorway must be ready; no other doorway stands in ─────────
+if [ -n "${APP_RELEASE_READY_DOORWAYS+set}" ]; then
+    publisher_ready=0
+    others_ready=0
+    for d in ${APP_RELEASE_READY_DOORWAYS}; do
+        if [ "${d%/}" = "${DOORWAY%/}" ]; then publisher_ready=1; else others_ready=$(( others_ready + 1 )); fi
+    done
+    if [ "${publisher_ready}" -ne 1 ]; then
+        write_deferral_intent 60 publish-doorway-not-ready "${DOORWAY%/}"
+        say "APP-RELEASE-STAGE not-ready=publish-doorway-not-ready doorway=${DOORWAY%/} ready=${others_ready}"
+        exit 5
+    fi
 fi
 
 # ── the steward act: create the channel, bind the slugs (only when asked) ────

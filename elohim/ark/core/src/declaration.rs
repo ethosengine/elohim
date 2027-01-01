@@ -54,6 +54,11 @@ pub struct Follow {
     /// Optional content-addressed release constraint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+    /// The agent this device expects as the channel's root author (`uhCAk…`). A device
+    /// choice made by its steward: a follow act or a verified follow-set replacement keeps
+    /// it, and only a new declaration of the entry changes it. See [`check_root_author`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_author: Option<String>,
 }
 /// Tool source provenance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +172,7 @@ pub fn parse_followed_channels(raw: &str) -> ParsedFollows {
                         channel: channel.into(),
                         mode,
                         pin: None,
+                        root_author: None,
                     });
                 }
             }
@@ -212,6 +218,14 @@ pub fn validate(manifest: &RuntimeManifest) -> Result<(), ManifestError> {
                 .map_err(|e| invalid(e.to_string()))?;
             if cid.to_string() != *pin {
                 return Err(invalid("pin must be a canonical CID".into()));
+            }
+        }
+        if let Some(author) = &follow.root_author {
+            if !valid_agent_key(author) {
+                return Err(invalid(format!(
+                    "root_author for {} must be an agent key (uhCAk…)",
+                    follow.channel
+                )));
             }
         }
     }
@@ -423,8 +437,21 @@ pub fn supersede(
             validate_channel(&channel).map_err(ManifestError::Invalid)?;
             let pos = next.follows.iter().position(|f| f.channel == channel);
             match (pos, mode) {
-                (Some(i), Some(mode)) => next.follows[i] = Follow { channel, mode, pin },
-                (None, Some(mode)) => next.follows.push(Follow { channel, mode, pin }),
+                (Some(i), Some(mode)) => {
+                    let root_author = next.follows[i].root_author.take();
+                    next.follows[i] = Follow {
+                        channel,
+                        mode,
+                        pin,
+                        root_author,
+                    };
+                }
+                (None, Some(mode)) => next.follows.push(Follow {
+                    channel,
+                    mode,
+                    pin,
+                    root_author: None,
+                }),
                 (Some(i), None) => {
                     next.follows.remove(i);
                 }
@@ -468,7 +495,18 @@ pub fn supersede(
                 next.processes.push(launch.child(&tool)?);
             }
         }
-        ManifestAct::ReplaceFollows(follows) => next.follows = follows,
+        ManifestAct::ReplaceFollows(mut follows) => {
+            // A verified follow-set release chooses channels and modes, never whose releases
+            // this device accepts: each channel keeps the root author its steward declared.
+            for follow in &mut follows {
+                follow.root_author = head
+                    .follows
+                    .iter()
+                    .find(|f| f.channel == follow.channel)
+                    .and_then(|f| f.root_author.clone());
+            }
+            next.follows = follows;
+        }
     }
     next.validate()?;
     // AV: a new declaration is refused above the grace bound; what the head already carries
@@ -524,6 +562,73 @@ pub fn require_release_pin(
         }
     }
     Ok(())
+}
+
+/// What a channel's declared root author says about the one the network reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootAuthorCheck {
+    /// The entry names no root author.
+    Unpinned,
+    /// The reported root author is the declared one.
+    Matches,
+    /// The network reports no root author for the channel.
+    Unreported {
+        /// The declared root author.
+        declared: String,
+    },
+    /// The network reports a different root author.
+    Mismatch {
+        /// The declared root author.
+        declared: String,
+        /// The root author the network reports.
+        reported: String,
+    },
+}
+
+impl RootAuthorCheck {
+    /// Stable reason code for status and refusals; `None` when the check holds.
+    pub fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Matches => None,
+            Self::Unpinned => Some("root_author_unpinned"),
+            Self::Unreported { .. } => Some("root_author_unreported"),
+            Self::Mismatch { .. } => Some("root_author_mismatch"),
+        }
+    }
+}
+
+/// Compare a channel's declared root author with the one the network reports. A channel
+/// this manifest does not follow reads as unpinned.
+pub fn check_root_author(
+    manifest: &RuntimeManifest,
+    channel: &str,
+    reported: Option<&str>,
+) -> RootAuthorCheck {
+    let declared = manifest
+        .follows
+        .iter()
+        .find(|f| f.channel == channel)
+        .and_then(|f| f.root_author.as_deref());
+    match (declared, reported) {
+        (None, _) => RootAuthorCheck::Unpinned,
+        (Some(declared), None) => RootAuthorCheck::Unreported {
+            declared: declared.to_owned(),
+        },
+        (Some(declared), Some(reported)) if declared == reported => RootAuthorCheck::Matches,
+        (Some(declared), Some(reported)) => RootAuthorCheck::Mismatch {
+            declared: declared.to_owned(),
+            reported: reported.to_owned(),
+        },
+    }
+}
+
+/// An agent key in its base64 string form: `uhCAk` and 48 URL-safe base64 characters.
+pub fn valid_agent_key(key: &str) -> bool {
+    key.len() == 53
+        && key.starts_with("uhCAk")
+        && key
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 /// CamelCase view of the device declaration; existing native manifest bytes retain their ABI.

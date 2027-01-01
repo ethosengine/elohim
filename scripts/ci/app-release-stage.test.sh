@@ -446,3 +446,37 @@ set +e; out="$(STUB_PUBLISH=catching-up STUB_VERIFY=adopted defer_run)"; rc=$?; 
 assert_deferred "publish catching-up" "$rc" "$out" 300 2
 ! grep -q '^verify ' "${TEST_ROOT}/stub.log" || fail "publish catching-up: no adoption measure"
 echo "ok 21 - a publish whose catching-up budget ran out is NOT READY (exit 5, intent)"
+
+# 22. the publishing doorway is among the ready ones → publish through it, as before.
+rm -f "${TEST_ROOT}/stub.log" "${INTENT}"
+set +e; out="$(APP_RELEASE_READY_DOORWAYS="https://other.example ${DOORWAY}/" STUB_PUBLISH=published STUB_VERIFY=adopted defer_run)"; rc=$?; set -e
+[ "$rc" -eq 0 ] || fail "publisher ready: expected exit 0, got $rc: $out"
+grep -qx "publish ${DOORWAY} ${TEST_ROOT}/manifest.json" "${TEST_ROOT}/stub.log" \
+  || fail "publisher ready: publish goes through the publishing doorway"
+[ ! -e "${INTENT}" ] || fail "publisher ready: no deferral intent"
+echo "ok 22 - a ready publishing doorway publishes as before"
+
+# 23. the publishing doorway is not ready while another is → defer, publish nothing.
+rm -f "${TEST_ROOT}/stub.log" "${INTENT}"
+set +e; out="$(APP_RELEASE_READY_DOORWAYS="https://other.example" APP_RELEASE_CHANNEL_CREATE=1 STUB_PUBLISH=published STUB_VERIFY=adopted defer_run)"; rc=$?; set -e
+[ "$rc" -eq 5 ] || fail "publisher not ready: expected exit 5, got $rc: $out"
+[ "$(tail -n1 <<<"$out")" = "APP-RELEASE-STAGE not-ready=publish-doorway-not-ready doorway=${DOORWAY} ready=1" ] \
+  || fail "publisher not ready: expected the not-ready summary with its count last: $out"
+grep -qx "APP-RELEASE-STAGE not-ready=publish-doorway-not-ready doorway=${DOORWAY} ready=1" "${TEST_ROOT}/stage.out" \
+  || fail "publisher not ready: the line reaches APP_RELEASE_STAGE_OUT"
+[ ! -e "${TEST_ROOT}/stub.log" ] || ! grep -q -e '^publish ' -e '^tsx ' -e '^verify ' "${TEST_ROOT}/stub.log" \
+  || fail "publisher not ready: nothing created, bound, published or measured: $(cat "${TEST_ROOT}/stub.log")"
+node -e '
+  const i = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  if (i.face !== "publish-doorway-not-ready" || i.doorway !== process.argv[2]) throw new Error("face/doorway");
+  if (i.doorways.length !== 1 || i.doorways[0] !== process.argv[2]) throw new Error(`doorways=${JSON.stringify(i.doorways)}`);
+  if (i.notReady.length !== 1 || i.notReady[0].face !== "publish-doorway-not-ready") throw new Error("notReady");
+' "${INTENT}" "${DOORWAY}" || fail "publisher not ready: the deploy intent names only the publishing doorway: $(cat "${INTENT}")"
+echo "ok 23 - an unready publishing doorway defers (exit 5, counted, intent), never another doorway"
+
+# 24. no doorway is ready at all → the same deferral, ready=0.
+rm -f "${TEST_ROOT}/stub.log" "${INTENT}"
+set +e; out="$(APP_RELEASE_READY_DOORWAYS="" STUB_PUBLISH=published STUB_VERIFY=adopted run)"; rc=$?; set -e
+[ "$rc" -eq 5 ] && [ "$(tail -n1 <<<"$out")" = "APP-RELEASE-STAGE not-ready=publish-doorway-not-ready doorway=${DOORWAY} ready=0" ] \
+  || fail "none ready: expected exit 5 and ready=0, got $rc: $out"
+echo "ok 24 - an empty ready list defers with ready=0"

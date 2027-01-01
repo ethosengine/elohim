@@ -263,6 +263,7 @@ fn follow_record_reports_observed_and_a_pinned_current_as_unchanged() {
         channel: "bin:epr".into(),
         mode: FollowMode::Observe,
         pin: None,
+        root_author: None,
     };
     f.store
         .follow_declared(f.tmp.path(), None, &follow)

@@ -1698,6 +1698,7 @@ fn declared_selection_prefers_identical_bytes_reingested_after_a_newer_build() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Observe,
                 pin: None,
+                root_author: None,
             },
         )
         .unwrap();
@@ -5447,6 +5448,7 @@ fn declared_follow_and_arrival_keep_the_installed_head_for_a_held_incompatible_c
         channel: "bin:epr".into(),
         mode: FollowMode::Apply,
         pin: None,
+        root_author: None,
     };
 
     let refusal = f
@@ -5480,6 +5482,7 @@ fn pinned_arrival_keeps_the_installed_head_for_a_held_incompatible_candidate() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Apply,
                 pin: Some(candidate.cid.clone()),
+                root_author: None,
             },
         )
         .unwrap_err();
@@ -5509,6 +5512,7 @@ fn compatible_held_candidate_still_lands_through_declared_follow() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Apply,
                 pin: Some(candidate.cid.clone()),
+                root_author: None,
             },
         )
         .unwrap();
@@ -5521,6 +5525,7 @@ fn apply_follow() -> ark_core::declaration::Follow {
         channel: "bin:epr".into(),
         mode: ark_core::declaration::FollowMode::Apply,
         pin: None,
+        root_author: None,
     }
 }
 
@@ -5635,11 +5640,13 @@ fn non_builder_observe_and_pinned_follows_refuse_before_calling_cargo() {
             channel: "bin:epr".into(),
             mode: FollowMode::Observe,
             pin: None,
+            root_author: None,
         },
         Follow {
             channel: "bin:epr".into(),
             mode: FollowMode::Apply,
             pin: Some("bafyreifixturepin".into()),
+            root_author: None,
         },
     ] {
         let f = follow_fixture_without_release();
@@ -5681,6 +5688,7 @@ fn following_a_paired_declaration_upgrades_same_commit_legacy_custody() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Apply,
                 pin: None,
+                root_author: None,
             },
         )
         .unwrap();
@@ -5693,6 +5701,7 @@ fn following_a_paired_declaration_upgrades_same_commit_legacy_custody() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Apply,
                 pin: Some(pair.cid.clone()),
+                root_author: None,
             },
         )
         .unwrap();
@@ -5723,6 +5732,7 @@ fn declared_apply_follow_cannot_rebase_a_non_descendant() {
                 channel: "bin:epr".into(),
                 mode: FollowMode::Apply,
                 pin: Some(candidate.cid.clone()),
+                root_author: None,
             },
         )
         .unwrap_err();
@@ -5746,6 +5756,7 @@ fn observe_verifies_without_landing_and_pin_refuses_another_release() {
         channel: "bin:epr".into(),
         mode: FollowMode::Observe,
         pin: None,
+        root_author: None,
     };
     let result = f
         .store
@@ -5917,6 +5928,7 @@ fn repeated_landings_preserve_the_head_and_notice_only_transitions() {
                     channel: "bin:epr".into(),
                     mode,
                     pin: Some(b.cid.clone()),
+                    root_author: None,
                 },
             )
             .unwrap();

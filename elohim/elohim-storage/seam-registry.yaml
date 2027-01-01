@@ -5725,3 +5725,29 @@ decisionPoints:
       - { path: elohim/elohim-storage/src/http.rs, testName: runtime_follow_a_browser_page_could_send_is_refused, kind: unit }
       - { path: elohim/elohim-storage/src/http.rs, testName: runtime_follow_as_json_from_this_machine_is_answered, kind: unit }
     gapNote: C12 proves this machine only; C8 is uncounted.
+
+  - name: decide_publisher_standing
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/services/release_adoption/publisher_standing.rs
+      modulePath: services::release_adoption::publisher_standing::decide_publisher_standing
+    summary: >
+      May this peer install a verified release? The channel's root author must be the one this
+      device's follow entry names, and a head that is not earned must carry a declaration by the
+      root author or the bootstrap steward. Under report (the default) a failure is counted and
+      the release is installed; under enforce it is refused and the peer keeps what it runs.
+    concernIds:
+      - { id: C0, status: answered, justification: "The pin is a private device choice in the runtime manifest; standing is read from the DHT election through a coordinator-only call." }
+      - { id: C1, status: answered, justification: "A declarer cannot make its own staging head installable: standing comes from the channel's identity root and the bootstrap steward, not from the declaration." }
+      - { id: C4, status: answered, justification: "An unread answer, an empty declarer list and an unreported root author each name root_author_unreported and never read as standing." }
+      - { id: C5, status: answered, justification: "Verification of the bytes stays necessary and is not sufficient: who declared them is checked separately." }
+      - { id: C6a, status: answered, justification: "One conductor call per install decision, after verify; a converged sweep takes the idempotence exit before it." }
+      - { id: C8, status: answered, justification: "elohim_release_publisher_findings_total{reason,posture}, pre-touched; enforce refusals also count in the decisions series." }
+      - { id: C9, status: partial, justification: "A replaced root-author key needs a steward to re-pin each device until a succession record exists." }
+      - { id: C12, status: partial, justification: "Enforce is a per-process environment posture, default report; a settings release cannot change it." }
+    contractTests:
+      - { path: elohim/elohim-storage/src/services/release_adoption/publisher_standing.rs, testName: a_staging_head_declared_only_by_another_agent_is_refused_under_enforce, kind: unit }
+      - { path: elohim/elohim-storage/src/services/release_adoption/publisher_standing.rs, testName: an_unpinned_entry_is_refused_with_its_own_reason_under_enforce_only, kind: unit }
+      - { path: elohim/elohim-storage/src/services/release_adoption/publisher_standing.rs, testName: an_unread_or_empty_answer_never_reads_as_standing, kind: unit }
+      - { path: elohim/ark/core/tests/declaration_contract.rs, testName: the_root_author_check_names_each_answer, kind: unit }
+    gapNote: No household scenario covers this check yet; C9 succession is not built.

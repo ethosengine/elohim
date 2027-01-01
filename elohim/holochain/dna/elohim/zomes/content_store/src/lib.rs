@@ -62,6 +62,9 @@ pub use attention_tending::{
 // Z.D substrate-correct deploy: republish-epr EconomicEvent action validator.
 pub mod republish_epr;
 
+// Who declared one head and whether that declaration holds earned standing.
+pub mod declaration_standing;
+
 pub use bootstrap_steward::{
     am_i_bootstrap_steward, bootstrap_steward, maybe_bootstrap_steward, BootstrapStewardError,
     DnaProperties as BootstrapStewardDnaProperties,

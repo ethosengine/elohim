@@ -834,6 +834,20 @@ lazy_static! {
     )
     .unwrap();
 
+    /// Installs whose declarer or root author failed the publisher check
+    /// (`release_adoption::publisher_standing`), by reason and posture. Under
+    /// `report` the release was installed anyway, so this series is where those
+    /// findings are counted; under `enforce` each one is also a refusal in
+    /// `elohim_release_adoption_decisions_total`.
+    pub static ref RELEASE_PUBLISHER_FINDINGS: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_release_publisher_findings_total",
+            "Release installs whose declarer or root author failed the publisher check.",
+        ),
+        &["reason", "posture"],
+    )
+    .unwrap();
+
     /// Ghost-witness re-author call FAILURES, by class — the two per-row
     /// failure modes minted as saga-06-heads-converge stations (2026-07-26
     /// story-harvest of live Loki evidence, elohim-alpha namespace): previously
@@ -3501,6 +3515,8 @@ pub fn register_all() {
         // family and delegates the honesty.
         let _ = REGISTRY.register(Box::new(RELEASE_ADOPTION_DECISIONS.clone()));
         crate::services::release_adoption::watch::pretouch_metrics();
+        let _ = REGISTRY.register(Box::new(RELEASE_PUBLISHER_FINDINGS.clone()));
+        crate::services::release_adoption::publisher_standing::pretouch_metrics();
         let _ = REGISTRY.register(Box::new(VIEW_FEDERATION_OUTBOUND.clone()));
         let _ = REGISTRY.register(Box::new(VIEW_FEDERATION_INBOUND_SERVED.clone()));
         let _ = REGISTRY.register(Box::new(CONTENT_HEAD_RECORD_DEGRADED.clone()));

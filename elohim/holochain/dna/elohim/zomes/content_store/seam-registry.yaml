@@ -1203,3 +1203,22 @@ decisionPoints:
       - { path: elohim/holochain/dna/elohim/zomes/content_store/src/head_delegation.rs, testName: new_act_verdict_is_unchanged_by_the_statement_contract, kind: unit }
       - { path: elohim/holochain/dna/elohim/zomes/content_store/src/head_delegation.rs, testName: legacy_refusal_names_who_is_behind_from_the_contract, kind: unit }
       - { path: elohim/holochain/dna/elohim/zomes/content_store/src/statement_contract.rs, testName: lockfile_pins_the_table, kind: unit }
+
+  - name: fold_declaration_standing
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/declaration_standing.rs
+      modulePath: content_store::declaration_standing::fold_declaration_standing
+    summary: >
+      Who declared one head of an id, and does any of those declarations hold earned standing
+      (an authenticated earned declaration, or one signed by the root author or the bootstrap
+      steward)? Served read-only by read_declaration_standing from the local view.
+    concernIds:
+      - { id: C0, status: answered, justification: "Coordinator-only read of the existing canonical-head links; no entry, link or commit, no DNA-hash move." }
+      - { id: C1, status: answered, justification: "A staging declaration carries no delegation, so only the root author or the bootstrap steward holds standing through one." }
+      - { id: C4, status: answered, justification: "No declarers means this conductor holds none of the head, never that the network holds none; has_standing is then false." }
+      - { id: C6a, status: partial, justification: "Reuses the election's link gather for one id plus one local get of the identity root; the gather is not paginated." }
+    contractTests:
+      - { path: elohim/holochain/dna/elohim/zomes/content_store/src/declaration_standing.rs, testName: a_staging_declaration_by_another_agent_holds_no_standing, kind: unit }
+      - { path: elohim/holochain/dna/elohim/zomes/content_store/src/declaration_standing.rs, testName: the_fold_keeps_each_declarer_once_and_any_standing_counts, kind: unit }
+    gapNote: The extern itself is exercised by no sweettest yet.

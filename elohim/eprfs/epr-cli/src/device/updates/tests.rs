@@ -572,6 +572,7 @@ fn pinned_observed_and_submodule_tools_are_skipped_in_words() {
         channel: "bin:epr".into(),
         mode,
         pin: pin.map(str::to_owned),
+        root_author: None,
     };
     let why = |tool, follow: &Follow| skipped(&registry, tool, follow);
     assert_eq!(

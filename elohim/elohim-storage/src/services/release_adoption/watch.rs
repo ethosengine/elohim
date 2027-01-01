@@ -44,6 +44,7 @@ use elohim_epr::address::{compute_bytes_cid, ByteCid};
 use seam_contracts::{Answer, ReasonLabel};
 
 use super::apply::{ApplyRegistry, SoakAttestor};
+use super::publisher_standing::{self, PublisherDecision};
 use super::state::{
     self, AdoptionMode, AppliedRelease, FollowedChannel, FollowedChannels, HeadTier, ResolvedHead,
     Verdict, WaitReason,
@@ -1118,6 +1119,82 @@ impl AdoptionController {
     /// Every failure returns `None`, and `None` means "keep following the
     /// winner" — a canary that cannot read the candidate does exactly what it
     /// does today, never a guess.
+    /// Ask this peer's conductor whose declarations stand behind `release_cid`
+    /// and decide the publisher check on it. Called only when a verified
+    /// release is about to be installed, so a converged sweep never pays it.
+    async fn publisher_decision(
+        &self,
+        channel_id: &str,
+        release_cid: &str,
+        tier: HeadTier,
+        declaration: Option<&ark_core::RuntimeManifest>,
+    ) -> PublisherDecision {
+        let posture = publisher_standing::publisher_posture();
+        let answer = self
+            .read_declaration_standing(channel_id, release_cid)
+            .await;
+        let root_check = match declaration {
+            Some(manifest) => {
+                ark_core::declaration::check_root_author(manifest, channel_id, answer.root_author())
+            }
+            None => ark_core::declaration::RootAuthorCheck::Unpinned,
+        };
+        let decision =
+            publisher_standing::decide_publisher_standing(posture, tier, &root_check, &answer);
+        if let PublisherDecision::ProceedReported(finding) | PublisherDecision::Refuse(finding) =
+            &decision
+        {
+            publisher_standing::record_finding(finding, posture);
+            tracing::warn!(
+                channel = %channel_id,
+                release_cid = %release_cid,
+                reason = %finding.reason,
+                posture = posture.label(),
+                detail = %finding.detail,
+                "release-adoption: publisher check failed — installed anyway under report, \
+                 refused under enforce"
+            );
+        }
+        decision
+    }
+
+    async fn read_declaration_standing(
+        &self,
+        channel_id: &str,
+        release_cid: &str,
+    ) -> publisher_standing::StandingAnswer {
+        use publisher_standing::{
+            DeclarationStandingInput, DeclarationStandingWire, StandingAnswer,
+        };
+        let Some(hc) = self.hc.as_ref() else {
+            return StandingAnswer::Unread("this peer has no conductor".to_string());
+        };
+        let payload = match rmp_serde::to_vec_named(&DeclarationStandingInput {
+            id: channel_id.to_string(),
+            target: release_cid.to_string(),
+        }) {
+            Ok(payload) => payload,
+            Err(e) => return StandingAnswer::Unread(format!("could not encode the request: {e}")),
+        };
+        match hc
+            .call_zome_timed(
+                "content_store",
+                "read_declaration_standing",
+                payload,
+                AdmissionClass::Background,
+            )
+            .await
+        {
+            Ok((bytes, _timing)) => {
+                match rmp_serde::from_slice::<DeclarationStandingWire>(&bytes) {
+                    Ok(wire) => StandingAnswer::from(wire),
+                    Err(e) => StandingAnswer::Unread(format!("the answer did not decode: {e}")),
+                }
+            }
+            Err(e) => StandingAnswer::Unread(format!("the conductor call failed: {e}")),
+        }
+    }
+
     async fn resolve_candidate_head(
         &self,
         channel_id: &str,
@@ -2044,7 +2121,20 @@ impl AdoptionController {
             Ok(verify::VerifyOutcome::Verified(verified)) => {
                 match decide_post_verify_action(channel.mode, resolved.tier, true) {
                     PostVerifyAction::Apply => {
-                        self.apply_verified(&channel.channel_id, *verified).await
+                        match self
+                            .publisher_decision(
+                                &channel.channel_id,
+                                &verified.release_cid,
+                                resolved.tier,
+                                declaration.as_ref(),
+                            )
+                            .await
+                        {
+                            PublisherDecision::Refuse(refusal) => Verdict::Refused { refusal },
+                            PublisherDecision::Proceed | PublisherDecision::ProceedReported(_) => {
+                                self.apply_verified(&channel.channel_id, *verified).await
+                            }
+                        }
                     }
                     PostVerifyAction::Waiting => Verdict::Waiting {
                         release_cid: verified.release_cid,

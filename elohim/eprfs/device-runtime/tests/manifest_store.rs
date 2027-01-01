@@ -176,6 +176,7 @@ fn fleet_route_reads_saved_base_and_never_guesses_workspace_defaults() {
         channel: "runtime:coordinators:elohim:workspace".into(),
         mode: FollowMode::Canary,
         pin: None,
+        root_author: None,
     }];
     fs::write(
         dir.path().join("runtime-manifest.json"),
