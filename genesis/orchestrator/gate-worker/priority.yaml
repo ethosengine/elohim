@@ -1,0 +1,29 @@
+# The gate worker's place in the queue: behind every build. No pipeline applies this file. The operator does,
+# together with network.yaml and before the first run. A class belongs to the whole cluster, not to a namespace.
+#
+# What it does:
+#   - Every build pod of this repository names no class, so its priority is the default, 0. When one of them
+#     finds no room, the scheduler may remove a worker pod for it. preemptionPolicy Never means that a worker
+#     pod removes nobody: it waits for room that is free.
+#   - A node that runs short of memory ends first the pods that use more than they asked for, and among those
+#     the ones with the lowest priority.
+#   - It does not reorder Jenkins' own queue, and it does not slow the worker's processor or disk use.
+#
+# Without this class the API refuses the worker's pods ("no PriorityClass with name gate-worker was found") and
+# Jenkins ends the wait for them at once. The run ends as not-started, and no record can be written either,
+# because the record pod names the same class. Nothing runs at a higher priority by mistake.
+#
+# Check first:
+#   - No class in the cluster has `globalDefault: true`. Build pods would then have that class's priority and
+#     its preemptionPolicy, and a Never there would let no build displace the worker.
+#   - Jenkins' Kubernetes cloud has room in its own limit of agent pods (container cap) for one worker beside
+#     the builds. That limit does not know priorities: at the limit, a worker pod would make a build wait.
+# Check in the first run: the pod has `spec.priority: -1000` and `spec.preemptionPolicy: Never`.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: gate-worker
+value: -1000
+preemptionPolicy: Never
+globalDefault: false
+description: A gate run that counts for nothing. Any build may displace it, and it displaces nobody.

@@ -466,7 +466,7 @@ test('the material and the execution root are kept before any program of the can
   const page = readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
   assert.match(page, new RegExp(`Execution root \\(dev commit of the programs that measured\\)</th><td><code>${fx.base}<`));
   // A record that names no material leaves none of an earlier run beside it.
-  recordLost({ env, outcome: 'not-started', gates });
+  recordLost({ env, lostAs: 'not-started', gates });
   assert.equal(valid(env.WORKER_OUT).material, null);
 });
 
@@ -797,20 +797,22 @@ test('a stop, a kill and the time limit each leave one true record, and end what
   for (const pid of JSON.parse(readFileSync(join(work, 'pids'), 'utf8'))) await gone(pid);
 });
 
-test('a run that left no record gets one, and only with the two outcomes that can be true', t => {
+test('a run that left no record gets one, and only with an outcome that can be true', t => {
   const out = join(scratch(t), 'out');
   const env = { ...process.env, WORKER_PROJECT: 'doorway', WORKER_COMMIT: 'a'.repeat(40), WORKER_CLOSURE: KEY, WORKER_GIT_REF: 'refs/heads/dev',
     WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew', WORKER_RUN_ID: 'x#1', WORKER_SOURCE_REF: 'refs/heads/dev', WORKER_DEFINITION: 'b'.repeat(40), WORKER_OUT: out };
-  for (const [outcome, reason] of [['not-started', 'WORKER_NEVER_STARTED'], ['interrupted', 'WORKER_LOST']]) {
-    const ran = spawnSync(process.execPath, [WORKER, 'record', outcome], { env, encoding: 'utf8' });
+  for (const [lostAs, outcome, reason] of [['not-started', 'not-started', 'WORKER_NEVER_STARTED'],
+    ['interrupted', 'interrupted', 'WORKER_LOST'], ['pod-lost', 'interrupted', 'POD_LOST']]) {
+    const ran = spawnSync(process.execPath, [WORKER, 'record', lostAs], { env, encoding: 'utf8' });
     assert.equal(ran.status, 0, ran.stderr);
     const record = valid(out);
     assert.deepEqual([record.outcome, record.reason, record.project, record.commit], [outcome, reason, 'doorway', 'a'.repeat(40)]);
   }
+  assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /may have displaced it, but the worker cannot know that/);
   // A bad request would have started no gate, whatever became of its pod.
-  const refused = recordLost({ env: { ...env, WORKER_EVENT: 'x' }, out, outcome: 'interrupted', gates: { doorway: {} } });
+  const refused = recordLost({ env: { ...env, WORKER_EVENT: 'x' }, out, lostAs: 'pod-lost', gates: { doorway: {} } });
   assert.deepEqual([valid(out).event, refused.outcome, refused.reason], [null, 'not-started', 'EVENT_INVALID']);
-  for (const outcome of ['passed', 'constructor', undefined]) assert.throws(() => recordLost({ env, outcome, gates }), /usage/);
+  for (const lostAs of ['passed', 'constructor', undefined]) assert.throws(() => recordLost({ env, lostAs, gates }), /usage/);
   // Without root there is no other user to run a candidate as, and the command line offers no way round it.
   if (process.getuid() !== 0) assert.doesNotMatch(readFileSync(WORKER, 'utf8').split('process.argv[1] &&')[1], /user|limitMs/);
 });

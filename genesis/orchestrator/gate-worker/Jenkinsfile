@@ -12,6 +12,8 @@
  *     public HTTPS with no credential, branch refs/heads/dev, this script path, no submodules;
  *   - no webhook, no timer, no remote token, and no credential bound to the job or its folder;
  *   - Build and Configure for the steward, Replay for nobody: a replay can replace this text.
+ *   - before the first build, the priority class of gate-worker/priority.yaml. Without it the cluster refuses
+ *     both pods, so a run ends as not-started and without a record;
  *   - before the first build, the namespace and the network policy of gate-worker/network.yaml. Without
  *     them a candidate could reach alpha's conductor admin port, which trusts this cluster by address
  *     alone. Without the namespace no gate pod starts, and the worker refuses to go on when one of the
@@ -24,11 +26,36 @@
  * holds no record is no result.
  */
 
+// THE SIZE OF THE GATE: the one place to edit when the doorway gate's peak memory has been measured.
+//
+// Memory is NOT measured; 4Gi and 8Gi are guesses. What is known is a time from another pod and recipe step:
+// the stage Quality Gate: Doorway took 513 s in the large build pod (Edge PR-226, build 2).
+//   - Set the request to the measured peak with some room, and the limit at or above it.
+//   - The request was not lowered, because nothing measured supports less. It does not make a build wait: the
+//     pod gives way whatever it asked for. A request below the real use hides the pod from the scheduler, which
+//     then puts a build beside it instead of in its place. The node can run out of memory, and the kernel may
+//     then end the build, or alpha's doorway on that node, and not the worker. 4Gi with a limit of 8Gi already
+//     carries this risk for the 4Gi between them.
+//   - A request above what the node has free keeps the pod waiting until the stage's limit: not-started.
+// cpu: under contention processor time is shared by request. 500m is half of the 1 that the smallest Rust build
+// pods ask for, so the builds get the larger share. Too little ends as timed-out, never as a failed gate.
+def gateSize() {
+    return '{ requests: { cpu: 500m, memory: 4Gi, ephemeral-storage: 10Gi }, limits: { cpu: "4", memory: 8Gi, ephemeral-storage: 20Gi } }'
+}
+
 // Jenkins adds its own connection secret to the agent container, which the gate container cannot see.
 // The gate container starts as root with four capabilities and no way to gain more: the worker uses
 // them to run the candidate as another user that holds none. The image's own PATH begins with a directory
 // everybody may write, and Jenkins runs commands by bare name as this root, also after the worker: so PATH
-// is set here, and the worker refuses one that the candidate could write to. Sizes are guesses, not measured.
+// is set here, and the worker refuses one that the candidate could write to.
+//
+// A build that needs the room displaces this pod (gate-worker/priority.yaml). Nothing in it can use a grace
+// period: the agent ends at once and takes the way out for a record with it. So it gets 5 seconds, not 30,
+// and the build waits that much less.
+//
+// It names one pool, operations, which takes the edge, App and DNA builds. With none named it could also land
+// on performance, beside alpha's conductors, the Jenkins controller and the workspaces, or on edge, whose
+// nodes have 7.6 GB: less than this pod's memory limit. It tolerates no taint.
 def gatePod() {
     return '''
 apiVersion: v1
@@ -38,6 +65,9 @@ spec:
   enableServiceLinks: false
   restartPolicy: Never
   activeDeadlineSeconds: 4800
+  terminationGracePeriodSeconds: 5
+  priorityClassName: gate-worker
+  nodeSelector: { node-type: operations }
   initContainers:
     - name: node
       image: docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
@@ -71,9 +101,7 @@ spec:
           drop: ["ALL"]
           add: ["SETUID", "SETGID", "KILL", "DAC_OVERRIDE"]
         seccompProfile: { type: RuntimeDefault }
-      resources:
-        requests: { cpu: "2", memory: 4Gi, ephemeral-storage: 10Gi }
-        limits: { cpu: "4", memory: 8Gi, ephemeral-storage: 20Gi }
+      resources: GATE_SIZE
       volumeMounts:
         - { name: node, mountPath: /node, readOnly: true }
         - { name: candidate, mountPath: /candidate }
@@ -82,10 +110,13 @@ spec:
       emptyDir: { sizeLimit: 256Mi }
     - name: candidate
       emptyDir: { sizeLimit: 18Gi }
-'''
+'''.replace('GATE_SIZE', gateSize())
 }
 
 // Writes the record of a run whose own pod never came or was lost. The candidate is never fetched here.
+// It has the worker's class too, so it makes no build wait either, and the pool of the orchestrator's own small
+// pods, away from the node where the run was displaced. If it is displaced itself, the build keeps its fixed
+// word and has no record.
 def recordPod() {
     return '''
 apiVersion: v1
@@ -95,6 +126,9 @@ spec:
   enableServiceLinks: false
   restartPolicy: Never
   activeDeadlineSeconds: 900
+  terminationGracePeriodSeconds: 5
+  priorityClassName: gate-worker
+  nodeSelector: { node-type: edge }
   containers:
     - name: jnlp
       resources:
@@ -136,7 +170,15 @@ def workerEnv(String definition) {
 
 // Archive what the worker left and take the build's result from the record. False when there is no record.
 def keepRecord() {
-    if (!fileExists('gate-worker/result.json')) return false
+    def left
+    try {
+        left = fileExists('gate-worker/result.json')
+    } catch (Exception e) {
+        // The pod does not even answer whether the file is there. Jenkins is not told why it went.
+        env.WORKER_POD_GONE = 'true'
+        throw e
+    }
+    if (!left) return false
     archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html,gate-worker/material.json', followSymlinks: false
     env.WORKER_RECORD_KEPT = 'true'
     showOutcome(readJSON(file: 'gate-worker/result.json').outcome.toString())
@@ -165,17 +207,19 @@ def runGate() {
     }
 }
 
+// A lost run is recorded and never started again: whether to ask once more is the requester's decision.
 def recordLostRun() {
     if (env.WORKER_ACCEPTED != 'true' || env.WORKER_RECORD_KEPT == 'true') return
     // Fixed words, chosen here. They stand in the build even if the pod below never comes either.
     def outcome = env.WORKER_BEGAN == 'true' ? 'interrupted' : 'not-started'
+    def lostAs = outcome == 'interrupted' && env.WORKER_POD_GONE == 'true' ? 'pod-lost' : outcome
     showOutcome(outcome)
     try {
         timeout(time: 20, unit: 'MINUTES') {
             podTemplate(yaml: recordPod()) {
                 node(POD_LABEL) {
                     def source = checkout scm
-                    withEnv(workerEnv(source.GIT_COMMIT) + ["WORKER_LOST_AS=${outcome}"]) {
+                    withEnv(workerEnv(source.GIT_COMMIT) + ["WORKER_LOST_AS=${lostAs}"]) {
                         container('node') {
                             sh 'node genesis/orchestrator/gate-worker/worker.mjs record "$WORKER_LOST_AS"'
                         }

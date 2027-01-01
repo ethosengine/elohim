@@ -14,8 +14,9 @@ import { OUTCOMES, readClosed } from './gate-worker/worker.mjs';
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const source = read('./gate-worker/Jenkinsfile');
 const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-const methods = source.slice(source.indexOf('\ndef gatePod('), source.indexOf('\npipeline {'));
-const pod = name => parse(source.slice(source.indexOf(`def ${name}(`)).split("'''")[1]);
+const methods = source.slice(source.indexOf('\ndef gateSize('), source.indexOf('\npipeline {'));
+const gateSize = /def gateSize\(\) \{\s+return '(.*)'\s+\}/.exec(source)[1];
+const pod = name => parse(source.slice(source.indexOf(`def ${name}(`)).split("'''")[1].replace('GATE_SIZE', gateSize));
 const containers = spec => [...(spec.initContainers ?? []), ...spec.containers];
 
 test('no pod carries a token, a secret, the host, a privilege or an unpinned image, and every container is bounded', () => {
@@ -71,6 +72,26 @@ test('the gate pod lives in a namespace that reaches the controller and public a
   assert.deepEqual(spaces, ['kube-system', 'jenkins']);
 });
 
+test('every build may displace the worker\'s pods, and they displace nobody', () => {
+  const classes = parseAllDocuments(read('./gate-worker/priority.yaml')).map(part => part.toJS());
+  assert.equal(classes.length, 1);
+  const [own] = classes;
+  assert.deepEqual([own.kind, own.preemptionPolicy, own.globalDefault], ['PriorityClass', 'Never', false]);
+  assert.ok(own.value < 0, 'below the default of a pod that names no class');
+  const gate = pod('gatePod').spec;
+  for (const spec of [gate, pod('recordPod').spec]) {
+    assert.equal(spec.priorityClassName, own.metadata.name);
+    assert.deepEqual([spec.priority, spec.preemptionPolicy, spec.tolerations], [undefined, undefined, undefined]);
+    assert.ok(spec.terminationGracePeriodSeconds <= 5, 'the build that displaces it waits no longer');
+  }
+  assert.deepEqual(gate.nodeSelector, { 'node-type': 'operations' });
+  assert.deepEqual(pod('recordPod').spec.nodeSelector, { 'node-type': 'edge' });
+  // One place holds the gate's size, and no build applies the class.
+  assert.equal(code.split('GATE_SIZE').length, 3);
+  assert.doesNotMatch(code, /kubectl|priority\.yaml/);
+  assert.doesNotMatch(code, /\bretry|\bretries\b|kubernetesAgent|nonresumable/, 'a displaced run is not started again');
+});
+
 test('the tools unpack for a root that may not change owners', () => {
   // Found in a container of this shape: tar as root restores an archive's owner and fails without CHOWN.
   const unpacks = read('./scripts/gate-tools.sh').match(/^\s*tar .*$/gm);
@@ -124,8 +145,9 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
   writeFileSync(join(cwd, 'outcomes'), Object.keys(OUTCOMES).join('\n'));
   writeFileSync(join(cwd, 'mock.groovy'), `
     // written: what the worker leaves in the gate pod. fails: what its step throws. lostPod: no pod at all.
+    // gone: the pod is removed while the step runs, with all it held, and no step reaches it after that.
     def run = { Map how ->
-      def seen = [archived: [], pods: 0, env: [], scripts: []]
+      def seen = [archived: [], pods: 0, env: [], scripts: [], reachable: true]
       def files = [:]
       def build = new Expando(result: null, description: null)
       def env = new Expando(JOB_NAME: 'gate-worker', BUILD_NUMBER: '7', WORKSPACE: '/ws', WORKER_ACCEPTED: how.accepted == false ? null : 'true')
@@ -134,18 +156,20 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
         scm: 'dev', checkout: { from -> assert from == 'dev'; [GIT_COMMIT: 'd' * 40] },
         withEnv: { values, body -> seen.env = values*.toString(); body() },
         container: { name, body -> body() }, timeout: { Map m, body -> body() },
-        podTemplate: { Map m, body -> seen.pods++; files.clear(); if (how.noSecondPod) throw new IOException('no node'); body() },
+        podTemplate: { Map m, body -> seen.pods++; seen.yaml = m.yaml; seen.reachable = true; files.clear(); if (how.noSecondPod) throw new IOException('no node'); body() },
         node: { label, body -> body() }, echo: { },
-        fileExists: { files.containsKey(it) },
+        fileExists: { if (!seen.reachable) throw new IOException('agent was marked offline'); files.containsKey(it) },
         readJSON: { Map m -> [outcome: files[m.file]] },
         archiveArtifacts: { Map m -> seen.archived << [m.artifacts, files['gate-worker/result.json']]; assert m.followSymlinks == false },
         sh: { script ->
           seen.scripts << script
           if (script.contains(' record ')) {
-            files['gate-worker/result.json'] = seen.env.find { it.startsWith('WORKER_LOST_AS=') }.substring(15)
+            seen.lostAs = seen.env.find { it.startsWith('WORKER_LOST_AS=') }.substring(15)
+            files['gate-worker/result.json'] = seen.lostAs == 'pod-lost' ? 'interrupted' : seen.lostAs
             return
           }
           if (how.written) files['gate-worker/result.json'] = how.written
+          if (how.gone) seen.reachable = false
           if (how.fails) throw how.fails
         }])
       def shell = new GroovyShell(binding).evaluate(new File('methods.groovy').text + '\\nreturn this')
@@ -168,11 +192,25 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
     def abort = new Exception('FlowInterruptedException')
     def seen = run(written: 'interrupted', fails: abort)
     assert seen.thrown.is(abort) && seen.archived == [[kept, 'interrupted']] && seen.pods == 0 && seen.result == 'ABORTED'
-    // The pod went away with its record, or never came: the other pod writes the one record.
-    seen = run(fails: new IOException('pod deleted'))
-    assert [seen.archived, seen.pods, seen.result] == [[[kept, 'interrupted']], 1, 'ABORTED']
+    // The pod was displaced while the gate ran. What the worker had written went with it, so the other pod
+    // writes the one record. The gate is started once, and never again.
+    for (how in [[written: 'interrupted', fails: abort, gone: true], [written: 'passed', gone: true]]) {
+      seen = run(how)
+      assert [seen.archived, seen.pods, seen.result, seen.said] == [[[kept, 'interrupted']], 1, 'ABORTED', 'interrupted']
+      assert seen.lostAs == 'pod-lost' && seen.thrown != null
+      assert seen.scripts.count { it.endsWith('worker.mjs run') } == 1 && seen.scripts.size() == 2
+    }
+    // No room for the record pod either, or it was displaced too: the fixed word, no record and no green.
+    seen = run(written: 'passed', gone: true, noSecondPod: true)
+    assert [seen.archived, seen.pods, seen.result, seen.said] == [[], 1, 'ABORTED', 'interrupted']
+    // The pod still answers and holds no record: nothing is said about its pod.
+    seen = run(fails: new IOException('worker ended'))
+    assert [seen.archived, seen.pods, seen.result, seen.lostAs] == [[[kept, 'interrupted']], 1, 'ABORTED', 'interrupted']
+    // No pod ever came: no room, or a class that the cluster does not have.
     seen = run(lostPod: true)
-    assert [seen.archived, seen.pods, seen.result] == [[[kept, 'not-started']], 1, 'NOT_BUILT']
+    assert [seen.archived, seen.pods, seen.result, seen.lostAs] == [[[kept, 'not-started']], 1, 'NOT_BUILT', 'not-started']
+    new File('recordPod.yaml').text = seen.yaml
+    new File('gatePod.yaml').text = new GroovyShell(new Binding()).evaluate(new File('methods.groovy').text + '\\nreturn this').gatePod()
     // Nothing could write one: a fixed word, no archive, and no green.
     seen = run(lostPod: true, noSecondPod: true)
     assert [seen.archived, seen.result, seen.said] == [[], 'NOT_BUILT', 'not-started']
@@ -195,6 +233,7 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
   const groovy = fileURLToPath(new URL('./node_modules/npm-groovy-lint/lib/java/groovy/lib/*', import.meta.url));
   const java = spawnSync('java', ['-cp', groovy, 'groovy.ui.GroovyMain', 'mock.groovy'], { cwd, encoding: 'utf8' });
   assert.equal(java.status, 0, java.stderr + java.error);
+  for (const name of ['gatePod', 'recordPod']) assert.deepEqual(parse(readFileSync(join(cwd, `${name}.yaml`), 'utf8')), pod(name), name);
   const closed = readClosed(/^closed (.*)$/m.exec(java.stdout)[1]);
   assert.ok(closed.includes('kubernetes.default.svc.cluster.local:443') && closed.some(one => one.includes('.elohim-alpha.')), java.stdout);
 });

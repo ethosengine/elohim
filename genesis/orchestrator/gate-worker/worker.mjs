@@ -4,7 +4,7 @@
 // Once the key is computed, material.json stands beside them: the exact bytes whose SHA-256 is the key.
 //
 //   worker.mjs run                                   in the pod, as root with a separate candidate user
-//   worker.mjs record not-started|interrupted        where no run left a record (the pod was lost)
+//   worker.mjs record not-started|interrupted|pod-lost   where no run left a record
 //
 // This file is the whole worker. The CI service that starts it is an adapter: it passes the request and
 // what it says of itself as WORKER_* variables, and archives what is left. The request is untrusted, and
@@ -74,6 +74,8 @@ export const REASONS = Object.freeze({
   WORKER_STOPPED_EARLY: 'The worker ended before the gate began.',
   WORKER_NEVER_STARTED: 'No worker was available for this run.',
   WORKER_LOST: 'The worker was lost while the gate could be running.',
+  POD_LOST: 'The pod of the worker was lost or stopped answering before its record could be kept. A build that needed ' +
+    'the room may have displaced it, but the worker cannot know that.',
   WORKER_STOPPED: 'Somebody or something asked the worker to stop.',
   WORKER_ERROR: 'The worker itself failed.',
   ADAPTER_INVALID: 'The job did not say who runs and sponsors this run.',
@@ -762,26 +764,30 @@ export async function runWorker({
  * The record of a run that left none, because its pod never came or was lost. A bad request would never
  * have started a gate, so its own reason is the one recorded.
  */
-export function recordLost({ env = process.env, out = env.WORKER_OUT, outcome, gates }) {
-  const reason = new Map([['not-started', 'WORKER_NEVER_STARTED'], ['interrupted', 'WORKER_LOST']]).get(outcome);
-  if (!reason) throw new Error('usage: worker.mjs record not-started|interrupted');
+export function recordLost({ env = process.env, out = env.WORKER_OUT, lostAs, gates }) {
+  const known = new Map([
+    ['not-started', { outcome: 'not-started', reason: 'WORKER_NEVER_STARTED' }],
+    ['interrupted', { outcome: 'interrupted', reason: 'WORKER_LOST' }],
+    ['pod-lost', { outcome: 'interrupted', reason: 'POD_LOST' }],
+  ]).get(lostAs);
+  if (!known) throw new Error('usage: worker.mjs record not-started|interrupted|pod-lost');
   const { fields, reason: refused } = readRequest(env, gates);
-  const ended = refused ? { outcome: 'not-started', reason: refused } : { outcome, reason };
+  const ended = refused ? { outcome: 'not-started', reason: refused } : known;
   const record = makeRecord({ ...fields, ...ended, finishedAt: utc() });
   publish(out, record);
   return record;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, outcome] = process.argv.slice(2);
+  const [command, lostAs] = process.argv.slice(2);
   process.stdout.on('error', () => {}); // a lost console loses text, never the record
   if (!process.env.WORKER_OUT) throw new Error('WORKER_OUT names the directory for the record');
   if (command === 'run') {
     await runWorker();
     process.exit(0);
   } else if (command === 'record') {
-    recordLost({ outcome, gates: JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')).gates });
+    recordLost({ lostAs, gates: JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')).gates });
   } else {
-    throw new Error('usage: worker.mjs run | record not-started|interrupted');
+    throw new Error('usage: worker.mjs run | record not-started|interrupted|pod-lost');
   }
 }
