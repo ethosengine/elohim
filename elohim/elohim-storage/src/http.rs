@@ -1255,6 +1255,19 @@ fn epr_head_put_refusal<B>(req: &Request<B>) -> Option<Response<Full<Bytes>>> {
     crate::services::device_consent::remote_caller_refusal(caller_is_local(req))
 }
 
+/// POST /admin/runtime-config/follow changes which release channels this node
+/// follows, and so which releases it takes. It is a this-machine write, answered
+/// before the body is read with the device steps' two refusals in their order:
+/// a caller that is not on this machine (`caller_is_local`), then a request a
+/// browser page could send (`cross_site_refusal`: not JSON, or an `Origin` other
+/// than this server's own). This proves the machine, not the person: an
+/// install-token dial that would prove more is recorded, not built
+/// (arch-device-recognition-backlog).
+fn runtime_follow_refusal<B>(req: &Request<B>) -> Option<Response<Full<Bytes>>> {
+    use crate::services::device_consent::{cross_site_refusal, remote_caller_refusal};
+    remote_caller_refusal(caller_is_local(req)).or_else(|| cross_site_refusal(req.headers()))
+}
+
 /// A content row's sync document is a projection of that row. It is written by
 /// the row's own projection and by peer sync, both inside this process; over
 /// HTTP it is read. Changing the content means editing the content.
@@ -2814,11 +2827,12 @@ impl HttpServer {
             // route projects nothing. It writes the SAME file the boot config
             // and the Jenkins ConfigMap render write, so there is exactly one
             // config home, not a second one.
-            // Node-local (deliberately NOT in build_manifest); same posture as
-            // the other /admin routes.
-            (Method::POST, "/admin/runtime-config/follow") => {
-                crate::api::runtime_config_follow::handle(req).await
-            }
+            // Node-local (deliberately NOT in build_manifest), and answered only
+            // for a JSON request from this machine (`runtime_follow_refusal`).
+            (Method::POST, "/admin/runtime-config/follow") => match runtime_follow_refusal(&req) {
+                Some(refused) => Ok(refused),
+                None => crate::api::runtime_config_follow::handle(req).await,
+            },
 
             // Rung 5 of the same snowball: the release-adoption controller's
             // report. Per followed channel — the resolved head (cid + election
@@ -24225,6 +24239,66 @@ mod session_exchange_tests {
             let body = body_json(refused).await;
             assert_eq!(body["code"], "device_caller_not_local", "{body}");
         }
+    }
+
+    fn runtime_follow_from(addr: &str, headers: &[(&str, &str)]) -> Request<()> {
+        let mut req = Request::builder()
+            .method(Method::POST)
+            .uri("/admin/runtime-config/follow")
+            .body(())
+            .unwrap();
+        req.extensions_mut()
+            .insert(CallerAddr(addr.parse().unwrap()));
+        for (name, value) in headers {
+            req.headers_mut().insert(
+                hyper::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                value.parse().unwrap(),
+            );
+        }
+        req
+    }
+
+    const JSON: (&str, &str) = ("content-type", "application/json");
+
+    #[tokio::test]
+    async fn runtime_follow_from_another_host_is_refused() {
+        for (addr, headers) in [
+            ("10.1.19.170:5000", &[JSON][..]),
+            ("192.168.1.20:5000", &[JSON][..]),
+            // A proxy on the machine (the doorway) forwards from anywhere.
+            (
+                "127.0.0.1:5000",
+                &[JSON, ("x-forwarded-for", "198.51.100.7")][..],
+            ),
+        ] {
+            let refused = runtime_follow_refusal(&runtime_follow_from(addr, headers))
+                .unwrap_or_else(|| panic!("{addr} {headers:?} must be refused"));
+            assert_eq!(status_of(&refused), StatusCode::FORBIDDEN);
+            let body = body_json(refused).await;
+            assert_eq!(body["code"], "device_caller_not_local", "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn runtime_follow_a_browser_page_could_send_is_refused() {
+        for headers in [
+            // A page on another site, with the JSON a script can set.
+            &[JSON, ("origin", "https://elsewhere.example")][..],
+            // A plain cross-site form, which cannot send JSON.
+            &[("content-type", "text/plain")][..],
+        ] {
+            let refused = runtime_follow_refusal(&runtime_follow_from("127.0.0.1:5000", headers))
+                .unwrap_or_else(|| panic!("{headers:?} must be refused"));
+            assert_eq!(status_of(&refused), StatusCode::FORBIDDEN);
+            let body = body_json(refused).await;
+            assert_eq!(body["code"], "consent_origin_refused", "{body}");
+        }
+    }
+
+    #[test]
+    fn runtime_follow_as_json_from_this_machine_is_answered() {
+        assert!(runtime_follow_refusal(&runtime_follow_from("127.0.0.1:5000", &[JSON])).is_none());
+        assert!(runtime_follow_refusal(&runtime_follow_from("[::1]:5000", &[JSON])).is_none());
     }
 
     #[tokio::test]

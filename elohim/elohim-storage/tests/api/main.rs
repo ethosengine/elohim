@@ -29,6 +29,7 @@ mod qahal_http_contract;
 mod rea_commitment_camelcase_input;
 mod rea_commitments_http_route;
 mod reach_vocabulary_contract;
+mod runtime_follow_caller;
 mod schema_contract_recovery_v2;
 mod serve_routing;
 mod ssr_direct;

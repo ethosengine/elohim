@@ -5703,3 +5703,25 @@ decisionPoints:
       - { path: elohim/elohim-storage/tests/api/sync_document_ids.rs, testName: a_content_document_is_read_over_http_and_not_written, kind: integration }
       - { path: elohim/elohim-storage/tests/api/sync_document_ids.rs, testName: a_document_that_is_not_a_content_row_is_still_written_over_http, kind: integration }
     gapNote: C7 is stated in a comment only and C8 is uncounted.
+
+  - name: runtime_follow_refusal
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/http.rs
+      modulePath: http::runtime_follow_refusal
+    summary: >
+      May this request change the release channels the node follows? It is answered only
+      for a JSON request from this machine, with no forwarding header and no foreign Origin:
+      the device steps' two refusals, in their order, before the body is read.
+    concernIds:
+      - { id: C0, status: answered, justification: "Node-local operator configuration (Ephemeral C); the route is not in build_manifest and the predicate decides nothing about the network." }
+      - { id: C4, status: answered, justification: "Each refusal has its own code, device_caller_not_local or consent_origin_refused, never an empty success." }
+      - { id: C6a, status: answered, justification: "Header and address reads only, before the body is read." }
+      - { id: C8, status: unbound, justification: "No counter. A refusal is visible as the caller's HTTP status." }
+      - { id: C12, status: partial, justification: "It proves the machine, not the person. The install-token dial that would prove more is recorded, not built (arch-device-recognition-backlog)." }
+    contractTests:
+      - { path: elohim/elohim-storage/tests/api/runtime_follow_caller.rs, testName: only_a_json_request_from_this_machine_changes_the_follow_set, kind: integration }
+      - { path: elohim/elohim-storage/src/http.rs, testName: runtime_follow_from_another_host_is_refused, kind: unit }
+      - { path: elohim/elohim-storage/src/http.rs, testName: runtime_follow_a_browser_page_could_send_is_refused, kind: unit }
+      - { path: elohim/elohim-storage/src/http.rs, testName: runtime_follow_as_json_from_this_machine_is_answered, kind: unit }
+    gapNote: C12 proves this machine only; C8 is uncounted.
