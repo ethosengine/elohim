@@ -260,8 +260,12 @@ The only refusals in three days of `doorway_membrane_verdict_total` were in two 
   when `X-Forwarded-For` holds a single address.
 - Done when: ten openings of that lesson in a minute from one address are all answered, and a flood is still refused.
 
-- State on 2026-12-31: the fix went ahead of these page repairs, in that day's release. What remains is the check above,
-  on alpha, once the doorways have restarted.
+- Outcome on 2027-01-01: fixed, as far as a visitor can see. On alpha at `1528cabe79`, ten signed-out openings of that
+  lesson from one address in 59 seconds, each with an empty cache, got 1573 answers, none of them a 429 and none an
+  error, and every page had its styles. Whether a flood is still refused was not tried on alpha.
+- Left open: in openings 2 to 5 of that run the game had not appeared when the page was closed, about 6 seconds after it
+  was opened. Openings 6 to 10 had it, and five visits about 15 seconds apart, right after, each had it within 3.1
+  seconds. The cause is not known.
 
 ## The doorway's own pages: what its server sends
 
