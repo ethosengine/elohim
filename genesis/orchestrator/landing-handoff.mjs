@@ -1,10 +1,11 @@
 #!/usr/bin/env node
-// Hand one finished commit over and go on working: `just dev handoff`, as one background command of a session.
+// Hand one finished commit over and go on working: `node genesis/orchestrator/landing-handoff.mjs` from the worktree
+// that holds it, as one background command of a session.
 //
 // HEAD of the caller's clean worktree is read once, and everything after that is about that commit. This process
 // then waits its turn, makes a worktree of its own for the commit, prepares it (`just dev prep`), and makes the
 // repository's ordinary push to dev from there, with the hook and every gate. It says landed only when the forge
-// has the commit, the hook spoke in this push, and the hook's settle line for the commit says so.
+// has the commit, the hook let this very push go, and the hook's settle line for the commit says so.
 //
 // It does not detach itself: berth finds the session by the ancestry of this process. One of these runs at a time
 // for a repository. The turn is a socket name that the kernel gives back however its holder ends. The order is
@@ -34,11 +35,13 @@ import { britEnv, britRunner, forgeTip } from './landing-mirror.mjs';
 
 const REF = 'refs/heads/dev';
 const PUSHES = 3;
+/** Settings of a caller with which the hook can select or test less. */
+const FEWER = ['GATE_RECIPE_SELECT', 'GATE_NARROW', 'GATE_ORACLE'];
 const EXIT = { landed: 0, refused: 3, red: 4, moved: 5, unknown: 6 };
 /** What the hook says when only the lane was refused. It prints CLAIMING once every check and gate has passed. */
 const CLAIMING = '[pre-push] Phase L: claiming dev-integration';
 const LANE_REFUSED = /^\[pre-push\] REFUSED: (?:this push needs dev-integration \(reason above\)|berth claim dev-integration failed|dev-integration was lost while)/;
-const RED = /^ {2}PRE-PUSH GATE: FAILED|^\[pre-push\] REFUSED: red before/m;
+const RED = /^ {2}PRE-PUSH GATE: FAILED|^\[pre-push\] REFUSED: (?:red before|candidate rebased to \S+ is red on the moved base)/m;
 const seconds = (name, usual) => 1000 * (/^\d+(\.\d+)?$/.test(process.env[name] ?? '') ? Number(process.env[name]) : usual);
 const short = oid => oid.slice(0, 12);
 
@@ -120,6 +123,8 @@ async function collect({ turn, commit, main, run, ask, stop, say, log, worktree,
   const stillAhead = async () => {
     const { tip, why } = await readForge();
     if (!tip) end('refused', `nothing was pushed: ${why}`);
+    // A tip that is not here yet can hold this commit too.
+    if (tip !== commit && !descends(tip, commit)) run(['fetch', 'origin', 'dev']);
     if (tip === commit || descends(commit, tip)) end('refused', `dev has this commit already (dev is at ${tip}); nothing was pushed`);
     if (!descends(tip, commit)) end('moved', `dev is at ${tip}, which this commit does not have; nothing was pushed. Rebase onto it and hand over again`);
     return tip;
@@ -130,7 +135,7 @@ async function collect({ turn, commit, main, run, ask, stop, say, log, worktree,
   if (existsSync(worktree)) end('refused', `${worktree} is there already`);
   const env = britEnv({ GATE_EVIDENCE: 'reuse', BRIT_MUTATION_WAIT: process.env.BRIT_MUTATION_WAIT || '600' });
   // A session's pinned epr can be older than the device's. Nothing that skips a check is handed on.
-  for (const name of Object.keys(env)) if (name === 'EPR_BIN' || name.startsWith('SKIP_')) delete env[name];
+  for (const name of Object.keys(env)) if (name === 'EPR_BIN' || name.startsWith('SKIP_') || FEWER.includes(name)) delete env[name];
   const logged = (command, args, more = {}) => {
     appendFileSync(log, `\n$ ${command} ${args.join(' ')}\n`);
     return start(command, args, { cwd: worktree, env, stop, heard: text => appendFileSync(log, text), ...more });
@@ -170,6 +175,8 @@ async function collect({ turn, commit, main, run, ask, stop, say, log, worktree,
     const said = `${push.out}\n${push.err}`;
     const lines = said.split('\n');
     const claimed = lines.some(line => line.startsWith(CLAIMING));
+    const letGo = `[pre-push] Phase L: landing ${short(commit)} on `;
+    const refusal = () => lines.filter(line => /REFUSED|step-failed|^ {2}Failed: /.test(line)).slice(-4).map(line => line.trim().slice(0, 260)).join(' | ') || tail(said) || 'it said nothing';
 
     // The forge is read before anything is said or done about this push.
     const { tip, why } = await readForge();
@@ -177,15 +184,18 @@ async function collect({ turn, commit, main, run, ask, stop, say, log, worktree,
     if (tip !== commit && tip !== base) run(['fetch', 'origin', 'dev']);
     if (tip === commit || descends(commit, tip)) {
       if (!lines.some(line => line.startsWith('[pre-push]'))) fail('unknown', 'dev has the commit, but the hook said nothing in this push, so no gate is known to have run');
+      // Another push can land the same commit meanwhile. Its settle line says nothing about this one.
+      if (RED.test(said)) fail('red', `dev has the commit, but not by this push, which was red: ${refusal()}`);
+      if (!lines.some(line => line.startsWith(letGo))) fail('unknown', `dev has the commit, but the hook did not let this push go, so another push landed it: ${refusal()}`);
       const line = await settleLine(settled, from, commit);
       if (!line?.includes(` settle ${commit} landed dev=`)) fail('unknown', `dev has the commit, but ${line ? `the hook settled it otherwise: ${line}` : `no settle line for it came to ${settled}`}`);
       return { state: 'landed', why: `dev is at ${short(tip)}. ${await tidy({ worktree, run })}Log: ${log}` };
     }
-    const reasons = lines.filter(line => /REFUSED|step-failed|^ {2}Failed: /.test(line)).slice(-4).map(line => line.trim().slice(0, 260)).join(' | ') || tail(said) || 'it said nothing';
+    const reasons = refusal();
     // A red is told as one, also when dev went on during the gates.
     if (RED.test(said)) fail('red', `did not land: ${reasons}${tip === base ? '' : ` (dev went to ${tip} meanwhile)`}`);
     if (tip !== base) fail('moved', `dev went to ${tip} during the push; this commit is not on it. The worktree is at ${inside(['rev-parse', 'HEAD']).stdout?.trim()}. Rebase and hand over again`);
-    if (push.status === 0 || lines.some(line => line.startsWith(`[pre-push] Phase L: landing ${short(commit)} on `))) fail('unknown', `the hook let the push go and dev is still at ${tip}. It is not sent again: read dev on the forge first. ${reasons}`);
+    if (push.status === 0 || lines.some(line => line.startsWith(letGo))) fail('unknown', `the hook let the push go and dev is still at ${tip}. It is not sent again: read dev on the forge first. ${reasons}`);
     stopped();
     if (!claimed || !LANE_REFUSED.test(lines.findLast(line => line.startsWith('[pre-push] REFUSED')) ?? '')) fail('refused', `did not land: ${reasons}`);
     if (pushes === PUSHES) fail('refused', `the gates passed and the lane was refused ${PUSHES} times; did not land: ${reasons}`);
