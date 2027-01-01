@@ -61,7 +61,7 @@ overrides:
   semver@7: ^7.8.6
   serialize-javascript@6: 7.1.5
   shell-quote: ^1.12.0
-  sonarqube-scanner>node-forge: ^1.4.4
+  sonarqube-scanner>node-forge: ~1.5.0
   storybook: ^10.6.2
   tar: ^8.0.2
   uuid@>=8 <12: ^11.1.1
@@ -11156,6 +11156,10 @@ packages:
 
   node-forge@1.4.4:
     resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
+    engines: {node: '>= 6.13.0'}
+
+  node-forge@1.5.0:
+    resolution: {integrity: sha512-tgu4P1sZf7VLoFb6MYApMTG1R2wEItBN7GFtY180fgwO7ePGH7yIzRK97YsRiRJJZZTwEFOHnz+naCvz8DJgMQ==}
     engines: {node: '>= 6.13.0'}
 
   node-gyp-build-optional-packages@5.2.2:
@@ -26556,6 +26560,8 @@ snapshots:
 
   node-forge@1.4.4: {}
 
+  node-forge@1.5.0: {}
+
   node-gyp-build-optional-packages@5.2.2:
     dependencies:
       detect-libc: 2.1.2
@@ -28337,7 +28343,7 @@ snapshots:
       commander: 13.1.0
       fs-extra: 11.3.3
       hpagent: 1.2.0
-      node-forge: 1.4.4
+      node-forge: 1.5.0
       properties-file: 3.6.3
       proxy-from-env: 1.1.0
       semver: 7.8.6
