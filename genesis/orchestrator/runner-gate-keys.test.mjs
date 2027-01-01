@@ -357,3 +357,110 @@ test('the reader deadline terminates a descendant holding a pipe after its paren
     }
   }, { interval: 10, timeout: 2000 });
 });
+
+const COMMIT = 'c'.repeat(40);
+const MATERIAL = {
+  v: 3, project: 'doorway', rustc: 'one', gitlinks: [], env: { JOBS: 'private-one' },
+  reads: { oids: [{ path: 'a.rs', oid: '1' }, { path: 'b.rs', oid: null }] },
+};
+
+/** Writes one side's reading; each project is its material, or the reason it has none. */
+function side(t, projects, commit = COMMIT) {
+  const directory = mkdtempSync(join(tmpdir(), 'compare-gate-keys-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const reading = { commit, projects: {} };
+  for (const [name, material] of Object.entries(projects)) {
+    if (typeof material === 'string') {
+      reading.projects[name] = { unavailable: material };
+      continue;
+    }
+    const bytes = JSON.stringify(material);
+    writeFileSync(join(directory, name + '.json'), bytes);
+    reading.projects[name] = { key: createHash('sha256').update(bytes).digest('hex'), file: name + '.json' };
+  }
+  writeFileSync(join(directory, 'reading.json'), JSON.stringify(reading));
+  return directory;
+}
+
+function compare(...directories) {
+  const script = fileURLToPath(new URL('./scripts/compare-gate-keys.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [script, ...directories], { encoding: 'utf8' });
+  return { status: result.status, lines: result.stdout.trimEnd().split('\n').slice(1), stderr: result.stderr };
+}
+
+test('the comparison passes equal material and names a changed field by its path', t => {
+  const runner = side(t, { doorway: MATERIAL });
+  const equal = compare(runner, side(t, { doorway: MATERIAL }));
+  assert.equal(equal.status, 0, equal.stderr);
+  assert.match(equal.lines.join(), /^doorway: same [a-f0-9]{64}$/);
+  const changed = structuredClone(MATERIAL);
+  changed.reads.oids[0].oid = '2';
+  const result = compare(runner, side(t, { doorway: changed }));
+  assert.equal(result.status, 1);
+  assert.match(result.lines[0], /^doorway: differs, runner [a-f0-9]{64}, device [a-f0-9]{64}$/);
+  assert.deepEqual(result.lines.slice(1), ['  reads.oids[a.rs].oid: runner "1", device "2"']);
+});
+
+test('the comparison names a field only one side has, apart from null, and shows no environment value', t => {
+  const device = structuredClone(MATERIAL);
+  delete device.rustc;
+  device.suite = { node: 'v24' };
+  device.gitlinks = [{ path: 'sophia', oid: '3' }];
+  device.reads.oids.pop();
+  device.reads.oids[0].oid = null;
+  device.env.JOBS = 'private-two';
+  const result = compare(side(t, { doorway: MATERIAL }), side(t, { doorway: device }));
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.lines.slice(1), [
+    '  env.JOBS: values differ (not shown)',
+    '  gitlinks[sophia]: absent on runner',
+    '  reads.oids[a.rs].oid: runner "1", device null',
+    '  reads.oids[b.rs]: absent on device',
+    '  rustc: absent on device',
+    '  suite: absent on runner',
+  ]);
+  const reordered = { project: 'doorway', ...structuredClone(MATERIAL) };
+  assert.deepEqual(compare(side(t, { doorway: MATERIAL }), side(t, { doorway: reordered })).lines.slice(1),
+    ['  material: same fields in another order']);
+});
+
+test('the comparison names an unavailable side with its reason and every field it lacks', t => {
+  const result = compare(side(t, { doorway: 'EVALUATOR_UNAVAILABLE (Error)', eprfs: 'X (Error)' }),
+    side(t, { doorway: MATERIAL, eprfs: 'Y (Error)', orchestrator: { project: 'orchestrator' } }));
+  assert.equal(result.status, 1);
+  assert.deepEqual(result.lines, [
+    'doorway: unavailable on runner: EVALUATOR_UNAVAILABLE (Error)',
+    '  absent on runner: env, gitlinks, project, reads, rustc, v',
+    'eprfs: unavailable on runner: X (Error); unavailable on device: Y (Error)',
+    'orchestrator: unavailable on runner: not in its reading',
+    '  absent on runner: project',
+  ]);
+});
+
+test('the comparison refuses what it cannot compare', t => {
+  const good = side(t, { doorway: MATERIAL });
+  const refused = (directory, expected) => {
+    const result = compare(good, directory);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, expected);
+    assert.doesNotMatch(result.stderr, /private/);
+  };
+  const broken = (file, text) => {
+    const directory = side(t, { doorway: MATERIAL });
+    writeFileSync(join(directory, file), text);
+    return directory;
+  };
+  const reading = projects => broken('reading.json', JSON.stringify({ commit: COMMIT, projects }));
+  refused(side(t, { doorway: MATERIAL }, 'd'.repeat(40)), /of two commits/);
+  refused(join(good, 'nowhere'), /device reading\.json cannot be read \(ENOENT\)/);
+  refused(broken('reading.json', '{"private'), /not a JSON object/);
+  refused(broken('reading.json', '{"commit":"abc","projects":{}}'), /no full commit/);
+  refused(reading({}), /names no project/);
+  refused(reading({ '../doorway': { unavailable: 'X' } }), /malformed project name/);
+  refused(reading({ doorway: { key: 'f'.repeat(64), file: '../private.json' } }), /has neither a key with its file nor a reason/);
+  refused(reading({ doorway: null }), /has neither a key with its file nor a reason/);
+  refused(broken('doorway.json', '{"private":1}'), /does not hash to the key/);
+  refused(side(t, { doorway: { project: 'eprfs' } }), /is not the material of doorway/);
+  refused(side(t, { doorway: [] }), /not a JSON object/);
+  assert.equal(compare(good).status, 2);
+});
