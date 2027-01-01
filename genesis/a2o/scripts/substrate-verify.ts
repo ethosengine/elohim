@@ -1354,83 +1354,142 @@ export const PROJECTION_POLL_SECS = 10;
  * for minutes; three 10 s reads mistook that drain for a defect.
  */
 export const PROJECTION_SYNC_TIMEOUT_SECS = 300;
-// The bound is SHARED across peers (one deadline for the whole stage, as the
-// custody poll shares its budget): peers are read in turn, so a per-peer
-// 300 s would let a freshly rolled 7-peer fleet hold the stage for 35 min.
-// Once spent, every remaining peer still gets one read.
+// One wait covers every peer: each pass reads all undecided peers, then sleeps
+// once. So every peer is watched from the start of the stage, and a fleet costs
+// the wait of its slowest peer, not the sum.
 /**
  * Stall window, seconds: while `pull.fetched` keeps advancing the peer is SLOW
  * and the probe keeps waiting; no advance for this long means STUCK and fails
- * before the bound. A stream that is not pull (replication / reconcile false,
+ * before the bound, unless a round is under way ({@link PULL_RECONCILE_SECS}). A stream that is not pull (replication / reconcile false,
  * unreachable) has no progress counter, so it fails at this window too.
  */
 export const PROJECTION_STALL_SECS = 90;
 
-/** `pull.fetched` / `pull.total` from one /p2p/status body, when numeric. */
-function pullProgress(body: unknown): { fetched: number | null; total: number | null } {
+/**
+ * One acquisition ROUND, mirrored from elohim-storage `p2p/acquisition.rs`. A
+ * wanted item that no peer serves is asked for once per reconcile tick
+ * (`DEFAULT_RECONCILE_SECS`), `max(MIN_RETRIES, connected peers)` times
+ * (`retry_budget_for_peers`). The next tick sets it aside and the one after
+ * drops it from `pull.total`, which is when caughtUp can read true again.
+ */
+const PULL_RECONCILE_SECS = 60;
+const PULL_MIN_ATTEMPTS = 3;
+/** Ticks past the last attempt: set aside, dropped from `total` (one is slack). */
+const PULL_SETTLE_TICKS = 2;
+
+/** The pull numbers from one /p2p/status body, when numeric. */
+interface PullProgress {
+  fetched: number | null;
+  total: number | null;
+  /** Seconds of one whole round, when the body shows one under way; else null. */
+  roundSecs: number | null;
+}
+
+function pullProgress(body: unknown): PullProgress {
   const pull = asObject(asObject(body)['pull']);
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null;
-  return { fetched: num(pull['fetched']), total: num(pull['total']) };
+  const fetched = num(pull['fetched']);
+  const total = num(pull['total']);
+  const failed = num(pull['failed']) ?? 0;
+  const pending = num(pull['pending']) ?? 0;
+  // Under way = every missing item has been asked for, and at least one was
+  // refused. An item that is neither pending nor failed is not being asked for
+  // at all; that is a stall at the ordinary window.
+  const underWay =
+    fetched !== null && total !== null && failed > 0 && total - fetched <= failed + pending;
+  const attempts = Math.max(PULL_MIN_ATTEMPTS, num(asObject(body)['connectedPeers']) ?? 0);
+  return {
+    fetched,
+    total,
+    roundSecs: underWay ? (attempts + PULL_SETTLE_TICKS) * PULL_RECONCILE_SECS : null,
+  };
+}
+
+/** What the probe knows about one peer's sync streams. */
+interface StreamWatch {
+  name: string;
+  client: StorageClientLike;
+  attempt: number;
+  ok: boolean;
+  detail: string;
+  progress: PullProgress;
+  lastAdvanceAt: number;
+  /** Why the probe stopped waiting; empty while undecided or passed. */
+  reason: string;
+  decidedAt: number | null;
 }
 
 /**
- * Sync streams: wait a BOUNDED time, distinguishing slow from stuck. Keeps
- * polling while `pull.fetched` advances; fails when it has not advanced for
- * `stallSecs`, or when `timeoutSecs` is reached, quoting fetched/total.
+ * True when the peer's pull moved since the last read: an item arrived, or the
+ * node finished asking for one and set it aside (total fell, fetched did not).
  */
-async function assertSyncStreams(
+function pullMoved(before: PullProgress, now: PullProgress): boolean {
+  if (before.fetched === null || now.fetched === null) return false;
+  if (now.fetched > before.fetched) return true;
+  return (
+    before.total !== null &&
+    now.total !== null &&
+    now.total < before.total &&
+    now.fetched === before.fetched
+  );
+}
+
+/** Read one peer once, `waited` seconds into the stage, and decide it if possible. */
+async function pollSyncStreams(
   run: Run,
-  name: string,
-  client: StorageClientLike,
+  watch: StreamWatch,
+  waited: number,
   timeoutSecs: number,
   stallSecs: number
-): Promise<number> {
-  let attempt = 0;
-  let waited = 0;
-  let ok = false;
-  let detail = '';
-  let progress: { fetched: number | null; total: number | null } = { fetched: null, total: null };
-  let lastFetched: number | null = null;
-  let lastAdvanceAt = 0;
-  let reason = '';
-  for (;;) {
-    attempt++;
-    const statusRes = await run.call(async () => client.dataplane.getP2pStatus());
-    if (statusRes.ok) {
-      const rendered = streamDetail(run, statusRes.value);
-      detail = rendered.detail;
-      progress = pullProgress(statusRes.value);
-      if (rendered.ok) {
-        ok = true;
-        break;
-      }
-      if (progress.fetched !== null && lastFetched !== null && progress.fetched > lastFetched) {
-        lastAdvanceAt = waited;
-      }
-      if (progress.fetched !== null) lastFetched = progress.fetched;
-    } else {
-      detail = `p2p/status unreachable (${run.lastStatus})`;
+): Promise<void> {
+  watch.attempt++;
+  // Replication or reconcile false has no round to wait for.
+  let roundSecs: number | null = null;
+  const statusRes = await run.call(async () => watch.client.dataplane.getP2pStatus());
+  if (statusRes.ok) {
+    const rendered = streamDetail(run, statusRes.value);
+    watch.detail = rendered.detail;
+    if (rendered.ok) {
+      watch.ok = true;
+      watch.decidedAt = waited;
+      return;
     }
-    if (waited >= timeoutSecs) {
-      reason = `wait bound reached (${timeoutSecs}s remained of the shared ${PROJECTION_SYNC_TIMEOUT_SECS}s budget)`;
-      break;
-    }
-    if (waited - lastAdvanceAt >= stallSecs) {
-      reason = `stalled: pull.fetched did not advance in ${stallSecs}s`;
-      break;
-    }
-    await run.ctx.sleep(PROJECTION_POLL_SECS);
-    waited += PROJECTION_POLL_SECS;
+    const progress = pullProgress(statusRes.value);
+    if (pullMoved(watch.progress, progress)) watch.lastAdvanceAt = waited;
+    watch.progress = progress;
+    const onlyPull =
+      rendered.detail.startsWith('replication=true ') &&
+      !rendered.detail.endsWith('projection_reconcile=false');
+    if (onlyPull) roundSecs = progress.roundSecs;
+  } else {
+    watch.detail = `p2p/status unreachable (${run.lastStatus})`;
   }
 
-  const assertionName = `projection.${name}.streams`;
-  if (!ok) {
+  // A round under way is judged whole: its window is the round, and the bound
+  // leaves room for a second one when the first set an item aside. A bound of
+  // 0 still means one read.
+  const window = Math.max(stallSecs, roundSecs ?? 0);
+  const bound = timeoutSecs > 0 ? Math.max(timeoutSecs, 2 * (roundSecs ?? 0)) : 0;
+  if (waited >= bound) {
+    watch.reason = `wait bound reached (${bound}s)`;
+  } else if (waited - watch.lastAdvanceAt >= window) {
+    const round =
+      roundSecs === null ? '' : ', a whole round of asking, and no item was fetched or set aside';
+    watch.reason = `stalled: pull.fetched did not advance in ${window}s${round}`;
+  }
+  if (watch.reason) watch.decidedAt = waited;
+}
+
+function reportSyncStreams(run: Run, watch: StreamWatch): void {
+  const { detail, progress } = watch;
+  const assertionName = `projection.${watch.name}.streams`;
+  if (!watch.ok) {
     const fetched = progress.fetched ?? '?';
     const total = progress.total ?? '?';
     run.fail(
       assertionName,
-      `${detail} fetched=${fetched}/${total} — ${reason} after ${waited}s, ${attempt} attempt(s)`
+      `${detail} fetched=${fetched}/${total} — ${watch.reason} after ${watch.decidedAt}s, ${watch.attempt} attempt(s)`
     );
   } else if (detail.includes('null')) {
     // bash `case "$detail"` — null is tested BEFORE idle.
@@ -1448,7 +1507,43 @@ async function assertSyncStreams(
   } else {
     run.pass(assertionName, detail);
   }
-  return waited;
+}
+
+/**
+ * Sync streams: wait a BOUNDED time, distinguishing slow from stuck. A peer
+ * passes on the first read that is caught up. It fails when its pull has not
+ * moved for its window (`stallSecs`, or one whole round while the node is still
+ * asking its peers), or when the bound is reached, quoting fetched/total.
+ */
+async function assertSyncStreams(
+  run: Run,
+  peers: { name: string; client: StorageClientLike }[],
+  timeoutSecs: number,
+  stallSecs: number
+): Promise<void> {
+  const watches = peers.map(
+    ({ name, client }): StreamWatch => ({
+      name,
+      client,
+      attempt: 0,
+      ok: false,
+      detail: '',
+      progress: { fetched: null, total: null, roundSecs: null },
+      lastAdvanceAt: 0,
+      reason: '',
+      decidedAt: null,
+    })
+  );
+  const undecided = (): StreamWatch[] => watches.filter(w => w.decidedAt === null);
+  for (let waited = 0; ; waited += PROJECTION_POLL_SECS) {
+    // In turn, not together: `run.lastStatus` belongs to the last call made.
+    for (const watch of undecided()) {
+      await pollSyncStreams(run, watch, waited, timeoutSecs, stallSecs);
+    }
+    if (undecided().length === 0) break;
+    await run.ctx.sleep(PROJECTION_POLL_SECS);
+  }
+  for (const watch of watches) reportSyncStreams(run, watch);
 }
 
 async function cmdProjection(run: Run): Promise<RunResult> {
@@ -1456,17 +1551,14 @@ async function cmdProjection(run: Run): Promise<RunResult> {
   const maxLag = numEnv(env['PROJECTION_MAX_LAG_SECS'], 120);
   const timeoutSecs = numEnv(env['PROJECTION_SYNC_TIMEOUT_SECS'], PROJECTION_SYNC_TIMEOUT_SECS);
   const stallSecs = numEnv(env['PROJECTION_STALL_SECS'], PROJECTION_STALL_SECS);
-  let spentSecs = 0;
 
   run.ctx.log(HR);
   run.ctx.log('VERIFY PROJECTION SYNC — cursors + replication/pull streams');
   run.ctx.log(HR);
 
-  for (const { name, client } of run.fleet().peers()) {
-    await assertProjectorLag(run, name, client, maxLag);
-    const remaining = Math.max(0, timeoutSecs - spentSecs);
-    spentSecs += await assertSyncStreams(run, name, client, remaining, stallSecs);
-  }
+  const peers = run.fleet().peers();
+  for (const { name, client } of peers) await assertProjectorLag(run, name, client, maxLag);
+  await assertSyncStreams(run, peers, timeoutSecs, stallSecs);
 
   return run.finish('projection');
 }

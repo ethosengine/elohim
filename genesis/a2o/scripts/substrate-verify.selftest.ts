@@ -1120,19 +1120,20 @@ async function projectionTriState(): Promise<void> {
     eqDeep(
       inventory(h.report),
       [
+        // Every peer's cursors first, then every peer's streams.
         'pass:projection.caught.lag',
-        'pass:projection.caught.streams',
         'pass:projection.idle.lag',
-        'warn:projection.idle.streams',
         'pass:projection.nul.lag',
-        'warn:projection.nul.streams',
         'fail:projection.behind.lag',
-        'fail:projection.behind.streams',
         // unparseable: NO .lag assertion (bash skips silently), streams pass.
-        'pass:projection.unparseable.streams',
         'pass:projection.renamed.lag',
-        'fail:projection.renamed.streams',
         'warn:projection.dead.projector',
+        'pass:projection.caught.streams',
+        'warn:projection.idle.streams',
+        'warn:projection.nul.streams',
+        'fail:projection.behind.streams',
+        'pass:projection.unparseable.streams',
+        'fail:projection.renamed.streams',
         'fail:projection.dead.streams',
       ],
       'projection tri-state assertion inventory'
@@ -1167,7 +1168,7 @@ async function projectionTriState(): Promise<void> {
     );
     check(
       detailOf(h.report, 'projection.behind.streams') ===
-        'replication=true pull=false projection_reconcile=true fetched=?/9 — wait bound reached (0s remained of the shared 300s budget) after 0s, 1 attempt(s)',
+        'replication=true pull=false projection_reconcile=true fetched=?/9 — wait bound reached (0s) after 0s, 1 attempt(s)',
       'pull=false fails at the bound, quoting fetched/total',
       detailOf(h.report, 'projection.behind.streams')
     );
@@ -1253,31 +1254,108 @@ async function projectionSlowVersusStuck(): Promise<void> {
       'stuck failure names the stall window and fetched/total',
       detailOf(h.report, N_PROJECTION_STUCK_STREAMS)
     );
-    // slow: 5 sleeps (reads 1..5 not caught up); stuck: 3 sleeps to reach 30 s.
-    eqDeep(
-      h.sleeps,
-      [10, 10, 10, 10, 10, 10, 10, 10],
-      'slow waits 50 s, stuck stops at the 30 s stall window'
-    );
-    // Shared budget: the first stuck peer spends the whole 40 s, so the
-    // second gets ONE read (stall window set past the bound).
+    // One wait for both: slow is caught up at 50 s, stuck was decided at 30 s.
+    eqDeep(h.sleeps, [10, 10, 10, 10, 10], 'the stage costs its slowest peer, not the sum');
+    // The bound applies to each peer's own watch, which starts with the stage.
     const shared = await run('projection', {
       PEER_STORAGE_URLS: `first=${stuck.baseUrl},stuck=${stuck.baseUrl}`,
       PROJECTION_SYNC_TIMEOUT_SECS: '40',
       PROJECTION_STALL_SECS: '300',
     });
-    eqDeep(
-      shared.sleeps,
-      [10, 10, 10, 10],
-      'one 40 s budget across peers — the second peer never sleeps'
-    );
+    eqDeep(shared.sleeps, [10, 10, 10, 10], 'two stuck peers share one 40 s wait');
     check(
-      detailOf(shared.report, N_PROJECTION_STUCK_STREAMS).endsWith('after 0s, 1 attempt(s)'),
-      'a peer read after the shared budget is spent gets exactly one read',
+      detailOf(shared.report, N_PROJECTION_STUCK_STREAMS).endsWith(
+        'wait bound reached (40s) after 40s, 5 attempt(s)'
+      ),
+      'the second peer is watched as long as the first',
       detailOf(shared.report, N_PROJECTION_STUCK_STREAMS)
     );
   } finally {
     await Promise.all([slow.close(), stuck.close()]);
+  }
+}
+
+/**
+ * A node asks each connected peer in turn for an item it lacks, one per 60 s
+ * tick, then sets the item aside. `pull.fetched` stands still all that time, so
+ * the probe judges the whole round: 6 peers give (6 + 2) ticks = 480 s.
+ */
+async function projectionWholeRound(): Promise<void> {
+  testCase('projection — a pull round is judged whole, and a round that never ends still fails');
+  const status = (pull: Record<string, unknown>, rest: Record<string, unknown> = {}) => ({
+    json: {
+      connectedPeers: 6,
+      replication: { caughtUp: true },
+      pull,
+      projectionReconcile: { caughtUp: true },
+      ...rest,
+    },
+  });
+  const asking = { total: 492, fetched: 491, pending: 0, failed: 1, caughtUp: false };
+  const settled = { total: 491, fetched: 491, pending: 0, failed: 0, caughtUp: true };
+  const peer = async (route: (hit: number) => ReturnType<typeof status>): Promise<Fixture> =>
+    startFixture({
+      '/api/v1/status/projector': { json: { lag: [] } },
+      '/p2p/status': (_req: IncomingMessage, hit: number) => route(hit),
+    });
+  const fixtures = {
+    // Read n happens at (n - 1) * 10 s: set aside at 420 s, past every old bound.
+    round: await peer(hit => status(hit > 42 ? settled : asking)),
+    // Two items, set aside at 300 s and at 600 s: the second gets its own round.
+    two: await peer(hit =>
+      status(hit > 60 ? settled : hit > 30 ? asking : { ...asking, total: 493, failed: 2 })
+    ),
+    // The same shape for ever: a real stall.
+    endless: await peer(() => status(asking)),
+    // Missing items that nobody is asking for do not get the longer window.
+    unasked: await peer(() => status({ ...asking, total: 500 })),
+    // Nor does a peer whose replication is behind.
+    behind: await peer(() => status(asking, { replication: { caughtUp: false } })),
+  };
+  try {
+    const h = await run('projection', {
+      PEER_STORAGE_URLS: Object.entries(fixtures)
+        .map(([name, f]) => `${name}=${f.baseUrl}`)
+        .join(','),
+    });
+    const verdict = (name: string): string =>
+      h.report.assertions.find(a => a.name === `projection.${name}.streams`)?.status ?? 'absent';
+    check(verdict('round') === 'pass', 'a round that ends caught up passes');
+    check(verdict('two') === 'pass', 'an item set aside starts a new round for the rest');
+    check(
+      detailOf(h.report, 'projection.endless.streams').endsWith(
+        'stalled: pull.fetched did not advance in 480s, a whole round of asking, and no item was fetched or set aside after 480s, 49 attempt(s)'
+      ),
+      'a round that never ends fails at the end of the round',
+      detailOf(h.report, 'projection.endless.streams')
+    );
+    for (const name of ['unasked', 'behind']) {
+      check(
+        detailOf(h.report, `projection.${name}.streams`).endsWith(
+          'stalled: pull.fetched did not advance in 90s after 90s, 10 attempt(s)'
+        ),
+        `${name}: no round under way, so the 90 s window holds`,
+        detailOf(h.report, `projection.${name}.streams`)
+      );
+    }
+    check(h.sleeps.length === 60, 'the stage lasted as long as its slowest peer (600 s)');
+
+    // An item set aside every 300 s without end is cut at two rounds.
+    const churn = await peer(hit =>
+      status({ ...asking, total: 600 - Math.floor(hit / 30), fetched: 500, failed: 100 })
+    );
+    try {
+      const c = await run('projection', { PEER_STORAGE_URLS: `churn=${churn.baseUrl}` });
+      check(
+        detailOf(c.report, 'projection.churn.streams').includes('wait bound reached (960s)'),
+        'a pull that never catches up is bounded at two rounds',
+        detailOf(c.report, 'projection.churn.streams')
+      );
+    } finally {
+      await churn.close();
+    }
+  } finally {
+    await Promise.all(Object.values(fixtures).map(async f => f.close()));
   }
 }
 
@@ -1443,6 +1521,7 @@ async function main(): Promise<void> {
   await deliveryCases();
   await projectionTriState();
   await projectionSlowVersusStuck();
+  await projectionWholeRound();
   await federationCases();
   await resilienceCases();
   cliUsageExitCode();
