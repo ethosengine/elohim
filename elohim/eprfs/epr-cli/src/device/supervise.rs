@@ -5714,8 +5714,9 @@ pub(crate) fn default_data_root(checkout: &Path) -> PathBuf {
     main_checkout(checkout).join(DATA_REL)
 }
 
-/// A linked worktree's main checkout (the same rule as `berth`'s `main_checkout`): one device,
-/// one ark, whichever worktree asks. A submodule or separate git dir keeps its own root.
+/// A linked worktree's main checkout: one device, one ark, whichever worktree asks. A submodule or
+/// separate git dir keeps its own root. `berth`'s `main_checkout` has the same rule except for a
+/// submodule's linked worktree, which berth still keeps as its own root.
 fn main_checkout(root: &Path) -> PathBuf {
     crate::git::main_checkout(root).unwrap_or_else(|_| root.to_owned())
 }

@@ -4,7 +4,8 @@
 //!
 //! A note written in a linked worktree is read from the main checkout and survives the worktree's
 //! removal: the worktree's flow, actor and feedback stores resolve to its main checkout's
-//! `.eprfs/status/`. A worktree whose link cannot be resolved refuses and writes nothing anywhere.
+//! `.eprfs/status/`; a submodule's worktree resolves to the submodule's checkout. A worktree whose
+//! link cannot be resolved refuses and writes nothing anywhere.
 //! Every fixture here is a temporary repository built with real `git worktree add` and
 //! `git worktree remove`.
 
@@ -144,6 +145,80 @@ fn an_actor_claim_made_in_a_worktree_is_the_main_checkouts() {
             .iter()
             .any(|(_, claim)| claim.session == SESSION && claim.claimed.0 == CLAIMED),
         "the claim is in the main checkout's actor log: {claims:?}"
+    );
+}
+
+/// A linked worktree of a submodule belongs to the submodule's checkout, not to the repository
+/// that holds the submodule: its notes are the submodule's own.
+#[test]
+fn a_note_written_in_a_submodules_worktree_is_read_from_the_submodules_checkout() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source = dir.path().join("source");
+    seed(&source);
+    let holder = dir.path().join("holder");
+    seed(&holder);
+    git(
+        &holder,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "parts/sub",
+        ],
+    );
+    let sub = holder.join("parts/sub").canonicalize().unwrap();
+    assert!(sub.join(".git").is_file(), "the submodule is absorbed");
+    let worktree = dir.path().join("sub-wt");
+    git(
+        &sub,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            worktree.to_str().unwrap(),
+        ],
+    );
+
+    let outcome = write_note(&worktree, "STALE: written from the submodule's worktree");
+    assert!(outcome.appended, "the note was appended");
+    assert!(
+        recorded(&sub).contains(&outcome.record_cid),
+        "the submodule's checkout holds its worktree's note"
+    );
+    for other in [&worktree, &holder] {
+        assert!(
+            !other.join(".eprfs/status/flows.jsonl").exists(),
+            "{} holds no record of it",
+            other.display()
+        );
+    }
+
+    // A log an older epr left in such a worktree is found by the fold, from the submodule's list.
+    std::fs::create_dir_all(sub.join("genesis/agentic")).unwrap();
+    std::fs::write(
+        sub.join("genesis/agentic/pool-policy.json"),
+        r#"{"berth":{"channel":{"crosses":{}}}}"#,
+    )
+    .unwrap();
+    let old = dir.path().join("old");
+    seed(&old);
+    write_note(&old, "STALE: stranded in a submodule's worktree");
+    strand(&old, &worktree);
+    let report = store_fold::fold(&sub, false, false).unwrap();
+    assert_eq!(report.worktrees_unreadable, None);
+    assert_eq!(report.records, 1, "{report:?}");
+
+    git(
+        &sub,
+        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
+    );
+    assert!(
+        recorded(&sub).contains(&outcome.record_cid),
+        "the note survives the worktree's removal"
     );
 }
 

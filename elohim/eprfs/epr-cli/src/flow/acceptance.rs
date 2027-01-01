@@ -90,9 +90,10 @@ pub(super) fn actor_claims(root: &Path) -> FlowResult<Vec<(Cid, elohim_epr_rea::
 
 /// The main checkout, when `root` is a linked worktree of it; `Ok(None)` in the main checkout
 /// itself. When the worktree's `.git` pointer cannot establish a main checkout (an unreadable
-/// `commondir`, a common directory that is not a checkout's `.git`), this is an error, and
+/// `commondir`, a common directory that no checkout answers for), this is an error, and
 /// appointment and acceptance refuse: the guard fails closed (P2b ruling 8). Resolved by the one
-/// resolver, [`crate::git::main_checkout`]; a plain directory or a submodule is its own main.
+/// resolver, [`crate::git::main_checkout`]; a plain directory or a submodule is its own main, and
+/// a submodule is the main of its own linked worktrees.
 pub(crate) fn linked_worktree_main(root: &Path) -> Result<Option<std::path::PathBuf>, String> {
     let main = crate::git::main_checkout(root).map_err(|why| {
         format!(

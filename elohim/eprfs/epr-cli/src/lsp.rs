@@ -185,8 +185,8 @@ fn checkout_root(start: &Path) -> PathBuf {
         .unwrap_or_else(|| start.to_path_buf())
 }
 
-/// The main checkout (`git rev-parse --git-common-dir`'s parent), so every worktree of the
-/// repository shares one runtime directory, one edit log and one device socket (C2/C3).
+/// The main checkout, so every worktree of the repository shares one runtime directory, one edit
+/// log and one device socket (C2/C3).
 ///
 /// Resolved by [`crate::git::main_checkout`] from files alone; a link that cannot be resolved
 /// keeps `root`, since the runtime directory holds sockets and logs, never records.

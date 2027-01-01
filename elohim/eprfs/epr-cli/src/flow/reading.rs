@@ -205,8 +205,8 @@ pub struct AppendSummary {
 
 /// The device's one reading store: under the main checkout, so every linked worktree a push or
 /// gate runs from appends to, and is read from, the same file. A worktree's `.git` file names its
-/// private git directory, whose `commondir` names the shared one; the main checkout is that
-/// directory's parent. Anything unreadable keeps `root` itself.
+/// private git directory, whose `commondir` names the shared one; [`crate::git::main_checkout`]
+/// finds the main checkout from it. Anything unreadable keeps `root` itself.
 fn reading_path(root: &Path) -> PathBuf {
     device_root(root).join(READINGS_REL)
 }

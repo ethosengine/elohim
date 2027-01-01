@@ -121,7 +121,7 @@ fn other_stores(main: &Path) -> Vec<(Provenance, PathBuf)> {
             }
         }
     }
-    if let Ok(entries) = std::fs::read_dir(main.join(".git/worktrees")) {
+    if let Ok(entries) = std::fs::read_dir(crate::git::worktrees_dir(main)) {
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {

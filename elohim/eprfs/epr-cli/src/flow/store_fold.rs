@@ -10,7 +10,7 @@
 //! It is dry by default. A dry run writes no store and no worktree file; reading the device log
 //! advances the same verified-prefix read cache (under XDG) that any reader of the store does.
 //!
-//! It lists worktrees from `<main>/.git/worktrees/*/gitdir` and refuses a checkout whose
+//! It lists worktrees from `<git directory>/worktrees/*/gitdir` and refuses a checkout whose
 //! `.epr-meta/repository.yaml` agent differs. `--apply` appends the missing actor claims first,
 //! because notes pin the claims they were attributed through: a session the device store holds
 //! no claim for has its claims carried whole in the worktree's order, and a session it does hold
@@ -457,12 +457,13 @@ struct Listed {
     unreadable: Option<String>,
 }
 
-/// Every linked worktree's checkout, from `<main>/.git/worktrees/*/gitdir`. A relative `gitdir`
+/// Every linked worktree's checkout, from `worktrees/*/gitdir` in the git directory of `main` (for a
+/// submodule, the one its `.git` file names). A relative `gitdir`
 /// (Git's `worktree.useRelativePaths`) is read against its administrative directory, never the
 /// process's working directory.
 fn linked_checkouts(main: &Path) -> Listed {
     let mut listed = Listed::default();
-    let dir = main.join(".git/worktrees");
+    let dir = crate::git::worktrees_dir(main);
     let entries = match std::fs::read_dir(&dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return listed,

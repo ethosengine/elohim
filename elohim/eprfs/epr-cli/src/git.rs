@@ -529,6 +529,9 @@ pub(crate) fn checkout(start: &Path) -> Option<PathBuf> {
 ///   directory (a main checkout): `root` itself.
 /// - `.git` is a `gitdir:` file whose git directory has a `commondir` that canonicalizes to a
 ///   directory named `.git`: that directory's parent, the main checkout.
+/// - The same, but the common directory has another name (a linked worktree of a submodule, whose
+///   common directory is `<super>/.git/modules/<name>`): the checkout its `core.worktree` names,
+///   once that checkout's own `.git` file names the common directory back.
 /// - `.git` is a `gitdir:` file whose git directory has no `commondir` entry at all (a submodule,
 ///   or a checkout with a separate git directory): `root` itself.
 ///
@@ -537,9 +540,10 @@ pub(crate) fn checkout(start: &Path) -> Option<PathBuf> {
 /// Everything else fails closed, naming `root`: a `.git` or `commondir` that cannot be read, a
 /// dangling `.git` or `commondir` symlink (absence is told apart from a link to nothing), a
 /// symlinked `.git` directory, a `gitdir:` that is empty or missing or names something that is
-/// not a directory, and a `commondir` that is empty, does not canonicalize, or is not a checkout's
-/// `.git` (a worktree of a bare repository has no main checkout). A caller that stores records
-/// must refuse rather than fall back to `root`.
+/// not a directory, and a `commondir` that is empty, does not canonicalize, or is neither a
+/// checkout's `.git` nor the git directory of a checkout that points back to it (a worktree of a
+/// bare repository has no main checkout). A caller that stores records must refuse rather than
+/// fall back to `root`.
 pub(crate) fn main_checkout(root: &Path) -> std::result::Result<PathBuf, String> {
     use std::io::ErrorKind::NotFound;
     let cannot = |why: String| {
@@ -607,16 +611,148 @@ pub(crate) fn main_checkout(root: &Path) -> std::result::Result<PathBuf, String>
     let common = common
         .canonicalize()
         .map_err(|error| cannot(format!("its common directory does not resolve ({error})")))?;
-    if common.file_name().is_none_or(|name| name != ".git") || !common.is_dir() {
+    if !common.is_dir() {
         return Err(cannot(format!(
-            "its common directory {} is not a checkout's .git",
+            "its common directory {} is not a directory",
             common.display()
         )));
+    }
+    if common.file_name().is_none_or(|name| name != ".git") {
+        return checkout_naming_back(&common).map_err(|why| {
+            cannot(format!(
+                "its common directory {} is not a checkout's .git, and {why}",
+                common.display()
+            ))
+        });
     }
     common
         .parent()
         .map(Path::to_path_buf)
         .ok_or_else(|| cannot("its common directory has no parent".into()))
+}
+
+/// The main checkout of a git directory that is kept apart from it, as a submodule's is:
+/// `core.worktree` only proposes the checkout, and the checkout's own `.git` file naming `common`
+/// back is the proof. A moved, copied or hand-edited setting therefore never selects another
+/// checkout's stores.
+fn checkout_naming_back(common: &Path) -> std::result::Result<PathBuf, String> {
+    let named = core_worktree(common)?;
+    let checkout = common.join(&named);
+    let here = checkout.display();
+    // A checkout that is itself a link is refused, as a symlinked `.git` directory is.
+    if !std::fs::symlink_metadata(&checkout).is_ok_and(|entry| entry.is_dir()) {
+        return Err(format!("its core.worktree {here} is not a directory"));
+    }
+    let dot_git = checkout.join(".git");
+    if !std::fs::symlink_metadata(&dot_git).is_ok_and(|entry| entry.is_file()) {
+        return Err(format!("the checkout {here} has no .git file of its own"));
+    }
+    let text = std::fs::read_to_string(&dot_git)
+        .map_err(|error| format!("the .git of {here} could not be read ({error})"))?;
+    let back = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("gitdir:"))
+        .map(|gitdir| checkout.join(gitdir.trim()))
+        .and_then(|gitdir| gitdir.canonicalize().ok());
+    if back.as_deref() != Some(common) {
+        return Err(format!("the checkout {here} does not point back to it"));
+    }
+    checkout
+        .canonicalize()
+        .map_err(|error| format!("its core.worktree {here} does not resolve ({error})"))
+}
+
+/// The `core.worktree` a git directory's own config names: from `config`, and from
+/// `config.worktree` too when `extensions.worktreeConfig` is on, where git then keeps the setting.
+///
+/// This reads the plain forms git itself writes; a value with an escape is an error, and includes
+/// are not followed. The caller checks the answer against the checkout, so a form missed here
+/// refuses, or at most names another copy of the same repository's checkout that points back.
+fn core_worktree(common: &Path) -> std::result::Result<String, String> {
+    let on = |value: &str| {
+        plain_value(value).is_ok_and(|value| {
+            ["true", "yes", "on", "1"].contains(&value.to_ascii_lowercase().as_str())
+        })
+    };
+    let mut found = settings(common, "config")?;
+    if found
+        .iter()
+        .rfind(|(name, _)| name == "extensions.worktreeconfig")
+        .is_some_and(|(_, value)| on(value))
+    {
+        found.extend(settings(common, "config.worktree")?);
+    }
+    if found
+        .iter()
+        .any(|(name, value)| name == "core.bare" && on(value))
+    {
+        return Err("it is a bare repository".into());
+    }
+    let named = found.iter().rfind(|(name, _)| name == "core.worktree");
+    match named.map(|(_, value)| plain_value(value)).transpose()? {
+        Some(value) if !value.is_empty() => Ok(value.to_owned()),
+        _ => Err("its config names no core.worktree".into()),
+    }
+}
+
+/// Each `section.key` (lower case) of a git config file and its value as written, in file order. An
+/// absent file holds none; a subsection keeps its quoted name, so it never reads as its section.
+fn settings(common: &Path, name: &str) -> std::result::Result<Vec<(String, String)>, String> {
+    let file = common.join(name);
+    match std::fs::symlink_metadata(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("its {name} could not be read ({error})")),
+        Ok(entry) if !entry.is_file() => return Err(format!("its {name} is not a regular file")),
+        Ok(_) => {}
+    }
+    let text = std::fs::read_to_string(&file)
+        .map_err(|error| format!("its {name} could not be read ({error})"))?;
+    let mut found = Vec::new();
+    let mut section = String::new();
+    for line in text.lines() {
+        let mut line = line.trim();
+        if let Some(header) = line.strip_prefix('[') {
+            let (named, rest) = header.split_once(']').unwrap_or((header, ""));
+            section = named.trim().to_ascii_lowercase();
+            line = rest.trim();
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) {
+            continue;
+        }
+        let (key, value) = line.split_once('=').unwrap_or((line, "true"));
+        let key = key.trim().to_ascii_lowercase();
+        found.push((format!("{section}.{key}"), value.trim().to_owned()));
+    }
+    Ok(found)
+}
+
+/// Where the repository whose main checkout is `main` registers its linked worktrees: under its
+/// `.git` directory, or for a submodule under the git directory its `.git` file names.
+pub(crate) fn worktrees_dir(main: &Path) -> PathBuf {
+    let dot_git = main.join(".git");
+    std::fs::read_to_string(&dot_git)
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.trim().strip_prefix("gitdir:"))
+                .map(|gitdir| main.join(gitdir.trim()))
+        })
+        // A git directory that is gone must read as an error to the caller, never as no worktrees.
+        .filter(|gitdir| gitdir.is_dir())
+        .unwrap_or(dot_git)
+        .join("worktrees")
+}
+
+/// A git config value written plainly or in one pair of quotes, without its trailing comment.
+fn plain_value(value: &str) -> std::result::Result<&str, String> {
+    let quoted = value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'));
+    let plain = quoted.unwrap_or_else(|| value.split(['#', ';']).next().unwrap_or("").trim_end());
+    if plain.contains(['"', '\\']) {
+        return Err(format!("its core.worktree {value} is not a plain path"));
+    }
+    Ok(plain)
 }
 
 fn trust_file() -> std::io::Result<PathBuf> {
@@ -927,5 +1063,161 @@ mod tests {
         assert!(main_checkout(&worktree)
             .unwrap_err()
             .contains("names no gitdir"));
+    }
+
+    /// A submodule at `super/sub` and a linked worktree of it, as git lays them out. Returns
+    /// (the submodule's checkout, its worktree, the common directory).
+    fn linked_submodule(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let common = dir.join("super/.git/modules/sub");
+        let private = common.join("worktrees/wt");
+        let sub = dir.join("super/sub");
+        let worktree = dir.join("wt");
+        for made in [&private, &sub, &worktree] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        std::fs::write(private.join("commondir"), "../..\n").unwrap();
+        std::fs::write(
+            common.join("config"),
+            "[core]\n\tbare = false\n\tworktree = ../../../sub\n[remote \"origin\"]\n\turl = x\n",
+        )
+        .unwrap();
+        std::fs::write(sub.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", private.display()),
+        )
+        .unwrap();
+        (sub.canonicalize().unwrap(), worktree, common)
+    }
+
+    #[test]
+    fn a_linked_worktree_of_a_submodule_resolves_to_the_submodules_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let (sub, worktree, common) = linked_submodule(dir.path());
+        assert_eq!(main_checkout(&worktree).unwrap(), sub);
+        assert_eq!(main_checkout(&sub).unwrap(), sub);
+
+        // The other forms git writes or accepts: an absolute path, quotes, a comment, another
+        // case, the setting on the section's own line, and the last of two settings.
+        let absolute = sub.display();
+        for config in [
+            format!("[core]\n\tworktree = {absolute}\n"),
+            format!("[core]\n\tworktree = \"{absolute}\" \n"),
+            "[Core]\n\tWorkTree = ../../../sub # moved\n".to_owned(),
+            "[core] worktree = ../../../sub\n".to_owned(),
+            "[core]\n\tworktree = ../../../gone\n\tworktree = ../../../sub\n".to_owned(),
+        ] {
+            std::fs::write(common.join("config"), &config).unwrap();
+            assert_eq!(main_checkout(&worktree).unwrap(), sub, "{config}");
+        }
+
+        // `extensions.worktreeConfig` moves the setting into `config.worktree`, which git reads only
+        // while the extension is on.
+        let off = "[core]\n\tbare = false\n\tworktree = ../../../sub\n";
+        std::fs::write(common.join("config"), off).unwrap();
+        std::fs::write(
+            common.join("config.worktree"),
+            "[core]\n\tworktree = ../../../gone\n",
+        )
+        .unwrap();
+        assert_eq!(main_checkout(&worktree).unwrap(), sub);
+        let on = "[core]\n\tbare = false\n[extensions]\n\tworktreeConfig = true\n";
+        std::fs::write(common.join("config"), on).unwrap();
+        std::fs::write(
+            common.join("config.worktree"),
+            "[core]\n\tworktree = ../../../sub\n",
+        )
+        .unwrap();
+        assert_eq!(main_checkout(&worktree).unwrap(), sub);
+    }
+
+    /// As [`refuses`], and the message gives the cause.
+    fn refuses_because(worktree: &Path, cause: &str) {
+        refuses(worktree, cause);
+        let error = main_checkout(worktree).unwrap_err();
+        assert!(error.contains(cause), "{cause}: {error}");
+    }
+
+    #[test]
+    fn a_submodules_common_directory_that_names_no_checkout_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (_, worktree, common) = linked_submodule(dir.path());
+        let config = common.join("config");
+        for (text, cause) in [
+            ("[core]\n\tbare = false\n", "names no core.worktree"),
+            ("[core]\n\tworktree =\n", "names no core.worktree"),
+            (
+                "[other]\n\tworktree = ../../../sub\n",
+                "names no core.worktree",
+            ),
+            (
+                "[core]\n\tworktree = ../../../sub\n\tbare = true\n",
+                "is a bare repository",
+            ),
+            (
+                "[core]\n\tbare\n\tworktree = ../../../sub\n",
+                "is a bare repository",
+            ),
+            (
+                "[core]\n\tbare = true # kept apart\n\tworktree = ../../../sub\n",
+                "is a bare repository",
+            ),
+            (
+                "[core]\n\tworktree = ../../../s\\tub\n",
+                "is not a plain path",
+            ),
+            ("[core]\n\tworktree = ../../../gone\n", "is not a directory"),
+        ] {
+            std::fs::write(&config, text).unwrap();
+            refuses_because(&worktree, cause);
+        }
+        std::fs::remove_file(&config).unwrap();
+        refuses_because(&worktree, "names no core.worktree");
+        symlink(dir.path().join("nowhere"), &config).unwrap();
+        refuses_because(&worktree, "config is not a regular file");
+    }
+
+    #[test]
+    fn a_submodules_checkout_that_does_not_point_back_fails_closed() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (sub, worktree, common) = linked_submodule(dir.path());
+        let point_at = |named: &Path| {
+            std::fs::write(
+                common.join("config"),
+                format!("[core]\n\tworktree = {}\n", named.display()),
+            )
+            .unwrap();
+        };
+
+        // Another repository's checkout, a plain directory, and the submodule's own worktree.
+        let (other, _, _) = linked_submodule(&dir.path().join("other"));
+        let plain = dir.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        for (named, cause) in [
+            (&other, "does not point back"),
+            (&plain, "has no .git file"),
+            (&worktree, "does not point back"),
+        ] {
+            point_at(named);
+            refuses_because(&worktree, cause);
+        }
+
+        // A link that leads to the right checkout is still not the checkout.
+        let link = dir.path().join("link");
+        symlink(&sub, &link).unwrap();
+        point_at(&link);
+        refuses_because(&worktree, "is not a directory");
+
+        // The right checkout, whose own `.git` is dangling, empty, or a link to the directory.
+        point_at(&sub);
+        for text in ["gitdir: ../.git/modules/gone\n", "gitdir:\n", ""] {
+            std::fs::write(sub.join(".git"), text).unwrap();
+            refuses_because(&worktree, "does not point back");
+        }
+        std::fs::remove_file(sub.join(".git")).unwrap();
+        symlink(&common, sub.join(".git")).unwrap();
+        refuses_because(&worktree, "has no .git file");
     }
 }
