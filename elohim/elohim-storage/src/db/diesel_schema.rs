@@ -2089,6 +2089,9 @@ diesel::table! {
         round -> Integer,
         read_since_retired -> Integer,
         readmit_after -> Nullable<Text>,
+        // Migration: 2027-01-01-200000_acquisition_pin_purpose
+        purpose -> Text,
+        woken_by_read -> Integer,
     }
 }
 

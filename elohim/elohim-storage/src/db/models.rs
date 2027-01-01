@@ -3814,10 +3814,16 @@ pub struct AcquisitionPin {
     /// When a retired pin is due back (RFC 3339): the end of its own hold,
     /// pulled in by a read. The reconcile tick selects due rows by it.
     pub readmit_after: Option<String>,
+    /// `promised` (set on purpose) | `requested` (authored from a read-miss) —
+    /// `db::acquisition_pins::PIN_PURPOSE_PROMISED` / `PIN_PURPOSE_REQUESTED`.
+    pub purpose: String,
+    /// 1 while a promised pin that had retired is active again only because
+    /// its head was read: that probe is counted with the requested ones.
+    pub woken_by_read: i32,
 }
 
 /// Insertable row for `acquisition_pins` (omits `id` — AUTOINCREMENT, and
-/// `status`/`created_at`/`updated_at` which are set explicitly in `upsert_pin`).
+/// `status`/`created_at`/`updated_at`/`purpose`, which each writer sets itself).
 #[derive(Debug, Clone, Insertable)]
 #[diesel(table_name = acquisition_pins)]
 pub struct NewAcquisitionPin {

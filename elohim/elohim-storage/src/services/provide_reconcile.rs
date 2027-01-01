@@ -2098,6 +2098,8 @@ mod tests {
             round: 0,
             read_since_retired: 0,
             readmit_after: None,
+            purpose: "promised".to_string(),
+            woken_by_read: 0,
         };
         let pins = vec![
             pin(1, "epr:ready-eligible", "active"),
@@ -2158,6 +2160,8 @@ mod tests {
             round: 0,
             read_since_retired: 0,
             readmit_after: None,
+            purpose: "promised".to_string(),
+            woken_by_read: 0,
         };
         let caught: HashSet<String> = ["epr:no-reach-map"].iter().map(|s| s.to_string()).collect();
         let eligible = caught.clone();

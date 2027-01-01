@@ -36,6 +36,23 @@ pub const PIN_OUTCOME_EXHAUSTED: &str = "exhausted";
 /// `last_outcome` for a pin whose wanted bytes are local.
 pub const PIN_OUTCOME_FETCHED: &str = "fetched";
 
+/// `purpose` of a pin somebody set on purpose: this peer has promised to keep
+/// the item. Written by [`upsert_pin`], and never taken away by a read.
+pub const PIN_PURPOSE_PROMISED: &str = "promised";
+/// `purpose` of a pin the demand auto-pin authored from a local read-miss
+/// ([`record_demand_pin`]). Fetched, bounded and retired like any other.
+pub const PIN_PURPOSE_REQUESTED: &str = "requested";
+
+/// Whether an active pin counts toward what this peer has promised to keep
+/// (`/p2p/status.pull`), as opposed to `pull.requested`.
+///
+/// A promised pin that had been set aside and is probed again only because its
+/// head was read ([`AcquisitionPin::woken_by_read`]) does not count until its
+/// content `is_local`: a read that finds nothing must not change the answer.
+pub fn counts_as_promised(pin: &AcquisitionPin, is_local: bool) -> bool {
+    pin.purpose == PIN_PURPOSE_PROMISED && (pin.woken_by_read == 0 || is_local)
+}
+
 /// The hold a retired pin serves after `consecutive_retirements` retirements in
 /// a row: [`PIN_READMIT_COOLDOWN`] doubled per retirement after the first,
 /// capped at [`PIN_READMIT_MAX_HOLD`].
@@ -106,6 +123,9 @@ fn stamp(now: chrono::DateTime<chrono::Utc>) -> String {
 /// that exhausts again steps the ladder from where it stood. A read-miss is not
 /// this path: see [`record_demand_pin`].
 ///
+/// The pin is [`PIN_PURPOSE_PROMISED`] afterwards, whatever it was before: this
+/// is how a requested item becomes one the peer has promised to keep.
+///
 /// A re-pin never opens a new `round`: as before the ladder, the pin keeps
 /// whatever retry state its tracker holds — a re-pin that lands before the
 /// reconcile which drops an exhausted tracker is retired again by it without a
@@ -129,6 +149,7 @@ pub fn upsert_pin(
             pins::kind.eq(&new.kind),
             pins::closure_rule_json.eq(&new.closure_rule_json),
             pins::priority.eq(new.priority),
+            pins::purpose.eq(PIN_PURPOSE_PROMISED),
             pins::created_at.eq(&now),
             pins::updated_at.eq(&now),
         ))
@@ -139,6 +160,8 @@ pub fn upsert_pin(
             pins::priority.eq(new.priority),
             pins::status.eq("active"),
             pins::read_since_retired.eq(0),
+            pins::purpose.eq(PIN_PURPOSE_PROMISED),
+            pins::woken_by_read.eq(0),
             pins::updated_at.eq(&now),
         ))
         .execute(conn)?;
@@ -295,6 +318,7 @@ pub fn retire_pins(
                 pins::consecutive_retirements.eq(pins::consecutive_retirements + 1),
                 pins::last_outcome.eq(PIN_OUTCOME_EXHAUSTED),
                 pins::retired_at.eq(&stamped),
+                pins::woken_by_read.eq(0),
                 pins::updated_at.eq(&stamped),
             ))
             .execute(conn)?;
@@ -486,6 +510,7 @@ pub fn retired_hold_pass(
                         pins::status.eq("active"),
                         pins::consecutive_retirements.eq(0),
                         pins::read_since_retired.eq(0),
+                        pins::woken_by_read.eq(0),
                         pins::last_outcome.eq(PIN_OUTCOME_FETCHED),
                         pins::round.eq(pins::round + 1),
                         pins::updated_at.eq(&stamped),
@@ -511,6 +536,8 @@ pub fn retired_hold_pass(
                 .set((
                     pins::status.eq("active"),
                     pins::read_since_retired.eq(0),
+                    // Early because it was read: a probe that was asked for.
+                    pins::woken_by_read.eq(i32::from(cause == ReadmitCause::Read)),
                     pins::round.eq(round),
                     pins::updated_at.eq(&stamped),
                 ))
@@ -574,6 +601,7 @@ pub fn inventory_named_pins(
                         pins::status.eq("active"),
                         pins::consecutive_retirements.eq(0),
                         pins::read_since_retired.eq(0),
+                        pins::woken_by_read.eq(0),
                         pins::updated_at.eq(&stamped),
                     ))
                     .execute(conn)?;
@@ -582,6 +610,7 @@ pub fn inventory_named_pins(
                 diesel::update(pins::acquisition_pins.filter(pins::id.eq(pin.id)))
                     .set((
                         pins::consecutive_retirements.eq(0),
+                        pins::woken_by_read.eq(0),
                         pins::updated_at.eq(&stamped),
                     ))
                     .execute(conn)?;
@@ -602,7 +631,9 @@ pub fn pins_needing_fetched_settle(
     pins.iter()
         .filter(|p| p.status == "active" && local_has.contains(&p.head_ref))
         .filter(|p| {
-            p.consecutive_retirements != 0 || p.last_outcome.as_deref() != Some(PIN_OUTCOME_FETCHED)
+            p.consecutive_retirements != 0
+                || p.woken_by_read != 0
+                || p.last_outcome.as_deref() != Some(PIN_OUTCOME_FETCHED)
         })
         .map(|p| p.id)
         .collect()
@@ -632,6 +663,7 @@ pub fn settle_fetched_pins(
         diesel::update(pins::acquisition_pins.filter(pins::id.eq_any(&ids)))
             .set((
                 pins::consecutive_retirements.eq(0),
+                pins::woken_by_read.eq(0),
                 pins::last_outcome.eq(PIN_OUTCOME_FETCHED),
                 pins::updated_at.eq(&stamped),
             ))
@@ -646,7 +678,7 @@ pub fn settle_fetched_pins(
 pub enum DemandPin {
     /// No pin existed for the head; one was born `active`.
     Authored(AcquisitionPin),
-    /// The pin was `active`; it was refreshed as a re-pin refreshes it.
+    /// The pin was `active`; `updated_at` was refreshed.
     Refreshed(AcquisitionPin),
     /// The pin was `retired` (or `paused`) and is `active` again.
     Reactivated(AcquisitionPin),
@@ -659,12 +691,15 @@ pub enum DemandPin {
 /// window of distinct ids, under its active-row ceiling — exactly the reads
 /// that reached [`upsert_pin`] before the hold ladder).
 ///
-/// It does what that `upsert_pin` did, with two exceptions. The write is the
-/// same — closure rule and priority set to the demand defaults, `active`,
-/// `updated_at` stamped, no new `round` — so a retired pin is re-activated in
-/// the read path and the very next reconcile's census includes it, with
-/// whatever retry state its tracker holds. The exceptions:
+/// It does what that `upsert_pin` did, with three exceptions. The write is the
+/// same — `active`, `updated_at` stamped, no new `round` — so a retired pin is
+/// re-activated in the read path and the very next reconcile's census includes
+/// it, with whatever retry state its tracker holds. The exceptions:
 ///
+/// - a new pin is [`PIN_PURPOSE_REQUESTED`], and an existing one keeps its
+///   purpose. A promised pin also keeps the priority and closure rule it was
+///   given; only a requested one takes the demand defaults. A promised pin this
+///   re-activates is marked `woken_by_read` ([`counts_as_promised`]);
 /// - the pin keeps its rung (`consecutive_retirements`): a read is not
 ///   evidence the answer changed, so if it is still unfillable it serves a
 ///   longer hold next time;
@@ -701,6 +736,7 @@ pub fn record_demand_pin(
                     pins::kind.eq(&new.kind),
                     pins::closure_rule_json.eq(&new.closure_rule_json),
                     pins::priority.eq(new.priority),
+                    pins::purpose.eq(PIN_PURPOSE_REQUESTED),
                     pins::created_at.eq(&stamped),
                     pins::updated_at.eq(&stamped),
                 ))
@@ -710,12 +746,25 @@ pub fn record_demand_pin(
         if existing.status == "removed" {
             return Ok(DemandPin::NotRevived(existing));
         }
+        let promised = existing.purpose == PIN_PURPOSE_PROMISED;
+        let (closure_rule_json, priority) = if promised {
+            (existing.closure_rule_json.clone(), existing.priority)
+        } else {
+            (new.closure_rule_json.clone(), new.priority)
+        };
+        // Already active: a read changes nothing about how it is counted.
+        let woken_by_read = if existing.status == "active" {
+            existing.woken_by_read
+        } else {
+            i32::from(promised)
+        };
         diesel::update(pins::acquisition_pins.filter(pins::id.eq(existing.id)))
             .set((
-                pins::closure_rule_json.eq(new.closure_rule_json.clone()),
-                pins::priority.eq(new.priority),
+                pins::closure_rule_json.eq(closure_rule_json),
+                pins::priority.eq(priority),
                 pins::status.eq("active"),
                 pins::read_since_retired.eq(0),
+                pins::woken_by_read.eq(woken_by_read),
                 pins::updated_at.eq(&stamped),
             ))
             .execute(conn)?;
@@ -1716,11 +1765,12 @@ mod tests {
         assert_eq!(row.round, removed.round);
     }
 
-    /// An admitted read on a head with no pin authors one; on an active pin it
-    /// refreshes it exactly as the re-pin it used to be did — demand defaults
-    /// for priority and closure rule, `updated_at` stamped, no new round.
+    /// An admitted read on a head with no pin authors a requested one. Pinning
+    /// it on purpose promotes it, and from then on a read refreshes
+    /// `updated_at` and nothing else: purpose, priority and closure rule stay as
+    /// they were set.
     #[test]
-    fn a_read_miss_authors_a_new_pin_and_refreshes_an_existing_one_as_before() {
+    fn a_read_authors_a_requested_pin_and_never_downgrades_a_promised_one() {
         let mut conn = test_conn();
         let first = read_miss(&mut conn, "fresh-head", t0());
         let DemandPin::Authored(pin) = first else {
@@ -1729,8 +1779,9 @@ mod tests {
         assert_eq!(pin.status, "active");
         assert_eq!(pin.created_at, "2026-10-13T12:00:00Z");
         assert_eq!(pin.consecutive_retirements, 0);
+        assert_eq!(pin.purpose, PIN_PURPOSE_REQUESTED);
 
-        upsert_pin(
+        let promoted = upsert_pin(
             &mut conn,
             NewAcquisitionPin {
                 closure_rule_json: Some(r#"{"depth":2}"#.into()),
@@ -1739,11 +1790,15 @@ mod tests {
             },
         )
         .expect("explicit re-pin");
+        assert_eq!(promoted.id, pin.id, "the same row");
+        assert_eq!(promoted.purpose, PIN_PURPOSE_PROMISED);
         let again = read_miss(&mut conn, "fresh-head", t0() + Duration::days(1));
         assert!(matches!(again, DemandPin::Refreshed(_)), "{again:?}");
         let row = reread(&mut conn, pin.id);
-        assert_eq!(row.priority, 1);
-        assert!(row.closure_rule_json.is_none());
+        assert_eq!(row.purpose, PIN_PURPOSE_PROMISED);
+        assert_eq!(row.priority, 7);
+        assert_eq!(row.closure_rule_json.as_deref(), Some(r#"{"depth":2}"#));
+        assert_eq!(row.woken_by_read, 0, "it was active all along");
         assert_eq!(row.status, "active");
         assert_eq!(row.updated_at, "2026-10-14T12:00:00Z");
         assert_eq!(row.round, pin.round);
@@ -1920,5 +1975,143 @@ mod tests {
             pin_readmit_at(row.retired_at.as_deref(), row.consecutive_retirements),
             Some(t0() + Duration::hours(14))
         );
+    }
+
+    /// A promised pin that was set aside and is active again only because its
+    /// head was read is not counted as promised while it is being probed. Every
+    /// other way back counts it again.
+    #[test]
+    fn a_read_that_wakes_a_promised_pin_is_marked_until_something_else_answers() {
+        let mut conn = test_conn();
+        let pin = pin_for(&mut conn, "promised-then-set-aside");
+        assert_eq!(pin.purpose, PIN_PURPOSE_PROMISED);
+        assert!(counts_as_promised(&pin, false));
+
+        // An admitted read.
+        retire(&mut conn, pin.id, t0());
+        read_miss(&mut conn, "promised-then-set-aside", t0());
+        let woken = reread(&mut conn, pin.id);
+        assert_eq!((woken.status.as_str(), woken.woken_by_read), ("active", 1));
+        assert_eq!(woken.purpose, PIN_PURPOSE_PROMISED, "never downgraded");
+        assert!(!counts_as_promised(&woken, false));
+        assert!(counts_as_promised(&woken, true), "held: it counts");
+        // A second read while it is active leaves the mark.
+        read_miss(&mut conn, "promised-then-set-aside", t0());
+        assert_eq!(reread(&mut conn, pin.id).woken_by_read, 1);
+
+        // Retired again: cleared. The end of its own hold is no read.
+        retire(&mut conn, pin.id, t0());
+        assert_eq!(reread(&mut conn, pin.id).woken_by_read, 0);
+        hold_pass(&mut conn, t0() + Duration::hours(13));
+        let own = reread(&mut conn, pin.id);
+        assert_eq!((own.status.as_str(), own.woken_by_read), ("active", 0));
+
+        // A read that was not admitted brings it back before its own hold ends:
+        // that probe was asked for too.
+        retire(&mut conn, pin.id, t0());
+        assert!(mark_read_since_retired(
+            &mut conn,
+            "local-device",
+            "promised-then-set-aside",
+            "item"
+        )
+        .expect("mark"));
+        hold_pass(&mut conn, t0() + Duration::hours(7));
+        let early = reread(&mut conn, pin.id);
+        assert_eq!((early.status.as_str(), early.woken_by_read), ("active", 1));
+
+        // A peer's inventory naming the head, a fetch, and an explicit pin each
+        // count it again.
+        let advertised: HashSet<&str> = ["promised-then-set-aside"].into_iter().collect();
+        inventory_named_pins(&mut conn, &advertised, t0()).expect("named");
+        assert_eq!(reread(&mut conn, pin.id).woken_by_read, 0);
+
+        retire(&mut conn, pin.id, t0());
+        read_miss(&mut conn, "promised-then-set-aside", t0());
+        let local: HashSet<String> = ["promised-then-set-aside".to_string()].into();
+        let needing = pins_needing_fetched_settle(&[reread(&mut conn, pin.id)], &local);
+        assert_eq!(needing, vec![pin.id]);
+        settle_fetched_pins(&mut conn, &needing, t0()).expect("settle");
+        assert_eq!(reread(&mut conn, pin.id).woken_by_read, 0);
+
+        retire(&mut conn, pin.id, t0());
+        read_miss(&mut conn, "promised-then-set-aside", t0());
+        pin_for(&mut conn, "promised-then-set-aside");
+        assert_eq!(reread(&mut conn, pin.id).woken_by_read, 0);
+    }
+
+    /// Requested pins go through the whole ledger as requested: retirement,
+    /// re-admission and a fetch leave the purpose alone.
+    #[test]
+    fn a_requested_pin_stays_requested_until_somebody_pins_it() {
+        let mut conn = test_conn();
+        read_miss(&mut conn, "only-read", t0());
+        let id = list_all_pins(&mut conn).expect("list")[0].id;
+        retire(&mut conn, id, t0());
+        let demand = read_miss(&mut conn, "only-read", t0() + Duration::minutes(6));
+        assert!(
+            matches!(demand, DemandPin::Reactivated(_)),
+            "an admitted read still wakes a retired pin: {demand:?}"
+        );
+        let woken = reread(&mut conn, id);
+        assert_eq!(woken.purpose, PIN_PURPOSE_REQUESTED);
+        assert_eq!(woken.woken_by_read, 0, "the mark is for promised pins");
+        settle_fetched_pins(&mut conn, &[id], t0()).expect("settle");
+        let fetched = reread(&mut conn, id);
+        assert_eq!(fetched.last_outcome.as_deref(), Some(PIN_OUTCOME_FETCHED));
+        assert_eq!(fetched.purpose, PIN_PURPOSE_REQUESTED);
+        assert!(!counts_as_promised(&fetched, true));
+        pin_for(&mut conn, "only-read");
+        assert_eq!(reread(&mut conn, id).purpose, PIN_PURPOSE_PROMISED);
+    }
+
+    /// Upgrade: a database written by a build without the purpose column. A row
+    /// only an explicit pin can have produced, and a row whose content this
+    /// peer holds or offered, is promised. The ambiguous rest is requested.
+    #[test]
+    fn rows_from_before_the_purpose_column_are_classed_by_what_they_prove() {
+        use diesel::connection::SimpleConnection;
+
+        let mut conn = test_conn();
+        while !conn
+            .revert_last_migration(MIGRATIONS)
+            .expect("the purpose migration is among those applied")
+            .to_string()
+            .starts_with("20270101200000")
+        {}
+        make_local(&mut conn, "old-held");
+        conn.batch_execute(
+            r#"INSERT INTO acquisition_pins
+                   (agent_pub_key, head_ref, kind, closure_rule_json, priority, status, commitment_cid)
+               VALUES
+                   ('local-device', 'old-closure',   'item',    '{"depth":2}', 1, 'active',  NULL),
+                   ('local-device', 'old-priority',  'item',    NULL,          5, 'retired', NULL),
+                   ('local-device', 'old-cluster',   'cluster', NULL,          1, 'active',  NULL),
+                   ('uhCAk-person', 'old-person',    'item',    NULL,          1, 'active',  NULL),
+                   ('local-device', 'old-held',      'item',    NULL,          1, 'active',  NULL),
+                   ('local-device', 'old-offered',   'item',    NULL,          1, 'active',  'uhCkk-offer'),
+                   ('local-device', 'old-absent',    'item',    NULL,          1, 'active',  NULL),
+                   ('local-device', 'old-set-aside', 'item',    NULL,          1, 'retired', NULL);"#,
+        )
+        .expect("old-shape rows");
+        conn.run_pending_migrations(MIGRATIONS).expect("upgrade");
+
+        let classed: Vec<(String, String, i32)> = list_all_pins(&mut conn)
+            .expect("list")
+            .into_iter()
+            .map(|p| (p.head_ref, p.purpose, p.woken_by_read))
+            .collect();
+        let expected = [
+            ("old-closure", PIN_PURPOSE_PROMISED),
+            ("old-priority", PIN_PURPOSE_PROMISED),
+            ("old-cluster", PIN_PURPOSE_PROMISED),
+            ("old-person", PIN_PURPOSE_PROMISED),
+            ("old-held", PIN_PURPOSE_PROMISED),
+            ("old-offered", PIN_PURPOSE_PROMISED),
+            ("old-absent", PIN_PURPOSE_REQUESTED),
+            ("old-set-aside", PIN_PURPOSE_REQUESTED),
+        ]
+        .map(|(head, purpose)| (head.to_string(), purpose.to_string(), 0));
+        assert_eq!(classed, expected);
     }
 }
