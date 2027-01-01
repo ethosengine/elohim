@@ -1361,6 +1361,28 @@ fn is_spa_route_subpath(sub: &str) -> bool {
     !final_segment.contains('.')
 }
 
+/// Whether the bundle entry `name` is the file a request for `path` means. A
+/// bundle may keep its files under one folder, so the end of the name counts.
+fn names_app_file(name: &str, path: &str) -> bool {
+    name.ends_with(path)
+}
+
+/// Whether the bundle entry `name` is a front page.
+fn names_app_index(name: &str) -> bool {
+    name == "index.html" || name.ends_with("/index.html")
+}
+
+/// The 404 for a file an app's bundle does not hold.
+fn app_file_not_found(path: &str) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(format!(
+            r#"{{"error": "File not found in app: {path}"}}"#
+        ))))
+        .unwrap()
+}
+
 /// True when `path` is one of the three observation-*session* routes:
 /// `/api/v1/observations/begin`, `/api/v1/observations/{id}/entries` and
 /// `/api/v1/observations/{id}/report`.
@@ -11385,53 +11407,12 @@ impl HttpServer {
 
         // --- Fast path: check extraction cache ---
         if let (Some(ref cache), Some(ref hash)) = (&self.extraction_cache, &cached_blob_hash) {
-            if cache.is_current(cache_key, hash).await {
-                if let Some(data) = cache.get_file(cache_key, file_path).await {
-                    let content_type = Self::get_mime_type(file_path);
-                    debug!(identifier = %identifier, file_path = %file_path, "Cache HIT");
-                    let mut builder = Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, content_type)
-                        .header(header::CONTENT_LENGTH, data.len())
-                        .header(header::CACHE_CONTROL, "public, max-age=3600")
-                        .header("X-Cache", "HIT")
-                        .header("X-Content-Address", hash.to_string());
-                    let verdict = deliverability_lookup(&self.deliverability_memo, hash).await;
-                    builder = with_deliverability_headers(builder, &verdict);
-                    if let Some(ref slug) = resolved_slug {
-                        builder = builder
-                            .header("X-Slug", slug.as_str())
-                            .header("X-Content-Slug", slug.as_str());
-                    }
-                    return Ok(builder.body(Full::new(Bytes::from(data))).unwrap());
-                }
-                // SPA deep-link fallback (§12.2): the bundle is cached and
-                // current but this sub-path isn't a file in it — a ROUTE miss
-                // serves the cached index.html so the SPA router renders. An
-                // ASSET miss (or absent cached index.html) falls through to
-                // re-extraction, which produces the honest 404. `spa_fallback`
-                // off (doorway opt-out via ?spaFallback=0) skips the fallback.
-                if spa_fallback && is_spa_route_subpath(file_path) {
-                    if let Some(index_html) = cache.get_file(cache_key, "index.html").await {
-                        debug!(identifier = %identifier, file_path = %file_path, "Cache HIT — SPA fallback index.html");
-                        let mut builder = Response::builder()
-                            .status(StatusCode::OK)
-                            .header(header::CONTENT_TYPE, "text/html")
-                            .header(header::CONTENT_LENGTH, index_html.len())
-                            .header(header::CACHE_CONTROL, "public, max-age=3600")
-                            .header("X-Cache", "HIT")
-                            .header("X-SPA-Fallback", "1")
-                            .header("X-Content-Address", hash.to_string());
-                        let verdict = deliverability_lookup(&self.deliverability_memo, hash).await;
-                        builder = with_deliverability_headers(builder, &verdict);
-                        if let Some(ref slug) = resolved_slug {
-                            builder = builder
-                                .header("X-Slug", slug.as_str())
-                                .header("X-Content-Slug", slug.as_str());
-                        }
-                        return Ok(builder.body(Full::new(Bytes::from(index_html))).unwrap());
-                    }
-                }
+            let slug = resolved_slug.as_deref();
+            if let Some(answer) = self
+                .cached_app_file(cache, cache_key, hash, slug, file_path, spa_fallback, "HIT")
+                .await
+            {
+                return Ok(answer);
             }
         }
 
@@ -11454,53 +11435,21 @@ impl HttpServer {
                 debug!(identifier = %identifier, "Waiting for in-flight extraction");
                 let _ = rx.recv().await; // ignore errors — extractor may have finished
                                          // Retry from cache
-                if let Some(data) = cache.get_file(cache_key, file_path).await {
-                    let content_type = Self::get_mime_type(file_path);
-                    debug!(identifier = %identifier, file_path = %file_path, "Cache HIT (after wait)");
-                    let mut builder = Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, content_type)
-                        .header(header::CONTENT_LENGTH, data.len())
-                        .header(header::CACHE_CONTROL, "public, max-age=3600")
-                        .header("X-Cache", "HIT-COALESCED");
-                    if let Some(ref hash) = cached_blob_hash {
-                        builder = builder.header("X-Content-Address", hash.to_string());
-                        let verdict = deliverability_lookup(&self.deliverability_memo, hash).await;
-                        builder = with_deliverability_headers(builder, &verdict);
-                    }
-                    if let Some(ref slug) = resolved_slug {
-                        builder = builder
-                            .header("X-Slug", slug.as_str())
-                            .header("X-Content-Slug", slug.as_str());
-                    }
-                    return Ok(builder.body(Full::new(Bytes::from(data))).unwrap());
-                }
-                // SPA deep-link fallback (§12.2) on the coalesced path: a ROUTE
-                // miss serves the cached index.html; an ASSET miss (or absent
-                // cached index.html) falls through to extract ourselves so the
-                // honest 404 surfaces. `spa_fallback` off skips the fallback.
-                if spa_fallback && is_spa_route_subpath(file_path) {
-                    if let Some(index_html) = cache.get_file(cache_key, "index.html").await {
-                        debug!(identifier = %identifier, file_path = %file_path, "Cache HIT (after wait) — SPA fallback index.html");
-                        let mut builder = Response::builder()
-                            .status(StatusCode::OK)
-                            .header(header::CONTENT_TYPE, "text/html")
-                            .header(header::CONTENT_LENGTH, index_html.len())
-                            .header(header::CACHE_CONTROL, "public, max-age=3600")
-                            .header("X-Cache", "HIT-COALESCED")
-                            .header("X-SPA-Fallback", "1");
-                        if let Some(ref hash) = cached_blob_hash {
-                            builder = builder.header("X-Content-Address", hash.to_string());
-                            let verdict =
-                                deliverability_lookup(&self.deliverability_memo, hash).await;
-                            builder = with_deliverability_headers(builder, &verdict);
-                        }
-                        if let Some(ref slug) = resolved_slug {
-                            builder = builder
-                                .header("X-Slug", slug.as_str())
-                                .header("X-Content-Slug", slug.as_str());
-                        }
-                        return Ok(builder.body(Full::new(Bytes::from(index_html))).unwrap());
+                if let Some(ref hash) = cached_blob_hash {
+                    let slug = resolved_slug.as_deref();
+                    if let Some(answer) = self
+                        .cached_app_file(
+                            cache,
+                            cache_key,
+                            hash,
+                            slug,
+                            file_path,
+                            spa_fallback,
+                            "HIT-COALESCED",
+                        )
+                        .await
+                    {
+                        return Ok(answer);
                     }
                 }
                 // The post-wait re-check MISSED. Historically this fell
@@ -11723,16 +11672,10 @@ impl HttpServer {
                 let mut contents = Vec::new();
                 if f.read_to_end(&mut contents).is_ok() {
                     // Check if this is the requested file (exact or suffix match)
-                    if requested_file_data.is_none()
-                        && (name == normalized_path
-                            || name.ends_with(normalized_path)
-                            || name.ends_with(&format!("/{}", normalized_path)))
-                    {
+                    if requested_file_data.is_none() && names_app_file(&name, normalized_path) {
                         requested_file_data = Some(contents.clone());
                     }
-                    if index_html_data.is_none()
-                        && (name == "index.html" || name.ends_with("/index.html"))
-                    {
+                    if index_html_data.is_none() && names_app_index(&name) {
                         index_html_data = Some(contents.clone());
                     }
                     all_files.push((name, contents));
@@ -11797,14 +11740,7 @@ impl HttpServer {
                         return Ok(builder.body(Full::new(Bytes::from(index_html))).unwrap());
                     }
                 }
-                return Ok(Response::builder()
-                    .status(StatusCode::NOT_FOUND)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Full::new(Bytes::from(format!(
-                        r#"{{"error": "File not found in app: {}"}}"#,
-                        normalized_path
-                    ))))
-                    .unwrap());
+                return Ok(app_file_not_found(normalized_path));
             }
         };
 
@@ -11832,6 +11768,71 @@ impl HttpServer {
                 .header("X-Content-Slug", slug.as_str());
         }
         Ok(builder.body(Full::new(Bytes::from(contents))).unwrap())
+    }
+
+    /// Answer one app file from the extraction of `hash`: the file, for a ROUTE
+    /// miss the bundle's `index.html` (SPA deep-link fallback, §12.2; off when
+    /// the doorway sent `?spaFallback=0`), or 404 when the bundle holds neither.
+    /// `None` when the cache cannot say; the caller then extracts.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one request's resolved parts, used by the two cache reads of handle_app_request"
+    )]
+    async fn cached_app_file(
+        &self,
+        cache: &ExtractionCache,
+        cache_key: &str,
+        hash: &str,
+        slug: Option<&str>,
+        file_path: &str,
+        spa_fallback: bool,
+        x_cache: &'static str,
+    ) -> Option<Response<Full<Bytes>>> {
+        use elohim_cache_core::extraction::CachedFile;
+        let requested = cache
+            .find_file(cache_key, hash, file_path, |name| {
+                names_app_file(name, file_path)
+            })
+            .await;
+        let (data, is_fallback) = match requested {
+            CachedFile::Found(data) => (data, false),
+            CachedFile::Unknown => return None,
+            CachedFile::Absent if spa_fallback && is_spa_route_subpath(file_path) => {
+                match cache
+                    .find_file(cache_key, hash, "index.html", names_app_index)
+                    .await
+                {
+                    CachedFile::Found(data) => (data, true),
+                    CachedFile::Unknown => return None,
+                    CachedFile::Absent => return Some(app_file_not_found(file_path)),
+                }
+            }
+            CachedFile::Absent => return Some(app_file_not_found(file_path)),
+        };
+        debug!(cache_key = %cache_key, file_path = %file_path, x_cache, is_fallback, "App file from extraction cache");
+        let content_type = if is_fallback {
+            "text/html"
+        } else {
+            Self::get_mime_type(file_path)
+        };
+        let mut builder = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type)
+            .header(header::CONTENT_LENGTH, data.len())
+            .header(header::CACHE_CONTROL, "public, max-age=3600")
+            .header("X-Cache", x_cache)
+            .header("X-Content-Address", hash);
+        if is_fallback {
+            builder = builder.header("X-SPA-Fallback", "1");
+        }
+        let verdict = deliverability_lookup(&self.deliverability_memo, hash).await;
+        builder = with_deliverability_headers(builder, &verdict);
+        if let Some(slug) = slug {
+            builder = builder
+                .header("X-Slug", slug)
+                .header("X-Content-Slug", slug);
+        }
+        Some(builder.body(Full::new(Bytes::from(data))).unwrap())
     }
 
     /// The reach verdict for one `/apps/{identifier}` request, by the shared
@@ -21854,6 +21855,11 @@ mod tests {
     /// so `handle_app_request` goes straight through the fresh-extraction path
     /// and the content-address identifier bypasses slug/DB resolution.
     async fn spa_bundle_server() -> (HttpServer, String) {
+        spa_bundle_server_under("").await
+    }
+
+    /// [`spa_bundle_server`] with the bundle's files under `folder`.
+    async fn spa_bundle_server_under(folder: &str) -> (HttpServer, String) {
         use std::io::Write as _;
         use zip::write::SimpleFileOptions;
 
@@ -21874,10 +21880,11 @@ mod tests {
             // the write side; ZipArchive reads either method on extraction.
             let opts =
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-            zw.start_file("index.html", opts).unwrap();
+            zw.start_file(format!("{folder}index.html"), opts).unwrap();
             zw.write_all(b"<!doctype html><title>shell</title>")
                 .unwrap();
-            zw.start_file("main-7J5AOAQZ.js", opts).unwrap();
+            zw.start_file(format!("{folder}main-7J5AOAQZ.js"), opts)
+                .unwrap();
             zw.write_all(b"console.log('app')").unwrap();
             zw.finish().unwrap();
         }
@@ -21888,6 +21895,54 @@ mod tests {
 
     async fn body_bytes(resp: Response<Full<Bytes>>) -> Bytes {
         resp.into_body().collect().await.unwrap().to_bytes()
+    }
+
+    /// An extracted bundle answers every later request from its extraction: a
+    /// file it holds, a route, and a file it does not hold. The cached front
+    /// page is marked; a second extraction would write the original back.
+    #[tokio::test]
+    async fn an_extracted_app_answers_from_its_extraction() {
+        use elohim_cache_core::extraction::{DiskBackend, ExtractionCacheConfig};
+        for folder in ["", "dist/"] {
+            let (server, hash) = spa_bundle_server_under(folder).await;
+            let dir = tempfile::tempdir().unwrap();
+            let cache = Arc::new(ExtractionCache::new(
+                Box::new(DiskBackend::new(dir.path().into()).await.unwrap()),
+                ExtractionCacheConfig::default(),
+            ));
+            let server = server.with_extraction_cache(cache);
+            let get = |file: &str, query: &'static str| {
+                let path = format!("/apps/{hash}/{file}");
+                let server = &server;
+                async move { server.handle_app_request(&path, query, None).await.unwrap() }
+            };
+            let first = get("", "").await;
+            assert_eq!(first.headers()["X-Cache"], "MISS");
+            let front = dir.path().join(&hash).join(format!("{folder}index.html"));
+            std::fs::write(&front, b"marked").unwrap();
+
+            for (file, query) in [("none.js", ""), ("none", "spaFallback=0")] {
+                let missing = get(file, query).await;
+                assert_eq!(missing.status(), StatusCode::NOT_FOUND, "{folder}{file}");
+                let body = body_bytes(missing).await;
+                let text = String::from_utf8_lossy(&body);
+                assert!(text.contains("File not found in app"), "{text}");
+                let kept = std::fs::read(&front).unwrap();
+                assert_eq!(kept, b"marked", "{folder}{file} extracted again");
+            }
+            let held = get("main-7J5AOAQZ.js", "").await;
+            assert_eq!(held.headers()["X-Cache"], "HIT", "{folder}");
+            assert_eq!(body_bytes(held).await.as_ref(), b"console.log('app')");
+            let route = get("some/route", "").await;
+            assert_eq!(route.headers()["X-SPA-Fallback"], "1");
+            assert_eq!(body_bytes(route).await.as_ref(), b"marked", "{folder}");
+
+            // A listed file that cannot be read is extracted again.
+            std::fs::remove_file(&front).unwrap();
+            let healed = get("", "").await;
+            assert_eq!(healed.headers()["X-Cache"], "MISS");
+            assert!(front.exists());
+        }
     }
 
     /// [`spa_bundle_server`] with a database holding ONE html5-app row for the

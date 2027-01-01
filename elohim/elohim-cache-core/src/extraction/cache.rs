@@ -28,6 +28,20 @@ pub struct AppCacheEntry {
     pub last_accessed: u64,
     /// Total size of all extracted files in bytes
     pub total_size: u64,
+    /// The bundle's file names, in archive order
+    pub files: Vec<String>,
+}
+
+/// What a current extraction answers for one requested file.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CachedFile {
+    /// The file's bytes.
+    Found(Vec<u8>),
+    /// The bundle is extracted and holds no such file.
+    Absent,
+    /// The cache cannot say: the bundle is not extracted at this address, has
+    /// expired, or a file it lists could not be read.
+    Unknown,
 }
 
 /// Extraction cache — serves pre-extracted content from a CacheBackend.
@@ -117,7 +131,44 @@ impl ExtractionCache {
             let entry = index.get(app_id).filter(|entry| !self.is_expired(entry))?;
             entry.blob_hash.clone()
         };
+        self.read_file(app_id, file_path, &expected).await
+    }
 
+    /// Look up `file_path` in the extraction of `blob_cid`: by its own path
+    /// first, else the first listed name that `matches`.
+    pub async fn find_file(
+        &self,
+        app_id: &str,
+        blob_cid: &str,
+        file_path: &str,
+        matches: impl Fn(&str) -> bool,
+    ) -> CachedFile {
+        if !self.is_current(app_id, blob_cid).await {
+            return CachedFile::Unknown;
+        }
+        if let Some(data) = self.read_file(app_id, file_path, blob_cid).await {
+            return CachedFile::Found(data);
+        }
+        let listed = {
+            let index = self.index.read().await;
+            match index.get(app_id) {
+                Some(entry) if entry.blob_hash == blob_cid && !self.is_expired(entry) => {
+                    entry.files.iter().find(|name| matches(name)).cloned()
+                }
+                _ => return CachedFile::Unknown,
+            }
+        };
+        let Some(name) = listed else {
+            return CachedFile::Absent;
+        };
+        match self.read_file(app_id, &name, blob_cid).await {
+            Some(data) => CachedFile::Found(data),
+            None => CachedFile::Unknown,
+        }
+    }
+
+    /// Read one file of the extraction of `expected`, touching its last access.
+    async fn read_file(&self, app_id: &str, file_path: &str, expected: &str) -> Option<Vec<u8>> {
         let key = format!("{}/{}", app_id, file_path);
         match self.backend.get(&key).await {
             Ok(Some(data)) => {
@@ -145,6 +196,7 @@ impl ExtractionCache {
         files: Vec<(String, Vec<u8>)>,
     ) -> Result<(), CacheError> {
         let total_size: u64 = files.iter().map(|(_, data)| data.len() as u64).sum();
+        let names: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
 
         // Check single-app budget
         if total_size > self.config.budget_bytes {
@@ -176,6 +228,7 @@ impl ExtractionCache {
                 extracted_at: now,
                 last_accessed: now,
                 total_size,
+                files: names,
             },
         );
 
@@ -444,6 +497,29 @@ mod tests {
         assert!(cache.is_current("app1", "hash-abc").await);
         assert!(!cache.is_current("app1", "hash-different").await);
         assert!(!cache.is_current("nonexistent", "hash-abc").await);
+    }
+
+    #[tokio::test]
+    async fn a_current_extraction_knows_which_files_it_does_not_hold() {
+        let (cache, tmp) = test_cache(3600, 1024 * 1024).await;
+        let find = |blob: &'static str, path: &'static str| {
+            cache.find_file("app1", blob, path, move |name| name.ends_with(path))
+        };
+        assert_eq!(find("hash-abc", "none.js").await, CachedFile::Unknown);
+        cache
+            .put_app("app1", "hash-abc", sample_files())
+            .await
+            .unwrap();
+
+        let main = CachedFile::Found(b"console.log('hi')".to_vec());
+        assert_eq!(find("hash-abc", "js/main.js").await, main);
+        assert_eq!(find("hash-abc", "main.js").await, main, "found by its end");
+        assert_eq!(find("hash-abc", "none.js").await, CachedFile::Absent);
+        assert_eq!(find("hash-other", "none.js").await, CachedFile::Unknown);
+
+        // A listed file that cannot be read is not reported absent.
+        std::fs::remove_file(tmp.path().join("app1/js/main.js")).unwrap();
+        assert_eq!(find("hash-abc", "js/main.js").await, CachedFile::Unknown);
     }
 
     #[tokio::test]

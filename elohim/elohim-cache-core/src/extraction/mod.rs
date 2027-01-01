@@ -26,7 +26,9 @@ mod error;
 #[cfg(feature = "native")]
 pub use backend::CacheBackend;
 #[cfg(feature = "native")]
-pub use cache::{AppCacheEntry, ExtractionCache, ExtractionCacheStats, ExtractionGuard};
+pub use cache::{
+    AppCacheEntry, CachedFile, ExtractionCache, ExtractionCacheStats, ExtractionGuard,
+};
 #[cfg(feature = "native")]
 pub use disk::DiskBackend;
 #[cfg(feature = "native")]
