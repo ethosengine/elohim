@@ -1,7 +1,7 @@
 ---
 epr-stations-version: 1
 habit: push-gate-pays-once
-version: 9
+version: 10
 ---
 
 - **A** — eprfs-core slice 4 is what the gate keys on: a component's view can be asked for by its `.epr-meta` root, and ark's closure-metadata projection is retired
@@ -139,6 +139,8 @@ version: 9
 
 - **Jenkins-miss-feed** — an operator-side bridge outside any Jenkins build polls a read-only projection of a device's signed miss feed, and an unreachable feed or a busy runner costs the requester no wait
 
+  After: Jenkins-miss-export
+
   Verify: the bridge reads the same open misses epr peer intents --misses --json prints, and a requester whose feed is unreachable runs its gate locally with no added wait
 
 - **Jenkins-carry-return** — a sponsored runner's supervisor, holding the runner's own service key outside candidate jobs, runs a granted miss only on execution-root equality and returns the signed gate verdict and carrier evidence by content address into the requester's flow store
@@ -162,3 +164,7 @@ version: 9
   After: F1r-producer
 
   Verify: for each of eprfs, elohim-storage and steward-node, one verdict row from a real green run carries a signed record of that run, and `epr peer verdicts` on another device reads it and verifies the signature against the row's gate, closure, commit and outcome.
+
+- **Jenkins-miss-export** — a device exports its own open misses as one signed, expiring record that a reader outside the roster can verify
+
+  Verify: a changed row, an expired record and another device's key are each refused by the verify verb; the record holds only event, project, commit, ref, closure and expiry, and no miss of another device
