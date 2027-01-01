@@ -861,6 +861,40 @@ phase_l_agent_claim_patient() {
   return "$rc"
 }
 
+# True when berth refused only because another device had not acknowledged the claim in time
+# (`unconfirmed: <device> …`, berth's steward_reason and _settle_steward), with no override on the record.
+# Berth has then withdrawn the claim: nothing is held, and the next claim is a new one. A lane that is held
+# reads `held by …`. With this device's own daemon down no claim can be acknowledged, so that is no such answer.
+phase_l_agent_unconfirmed() {
+  grep -q '^dev-integration: REFUSED — unconfirmed: ' <<<"$PHASE_L_OUT" && ! phase_l_agent_overridden &&
+    [[ "$PHASE_L_OUT" != *"(this device's peer daemon is not running"* ]]
+}
+
+# The landing's first claim. On 2027-01-01 a push whose eleven gates had passed was refused because one
+# device took longer than berth's 10 s to acknowledge, and the next push ran gates again. So an unconfirmed
+# claim is made again here, up to BERTH_PREPUSH_CONFIRM_TRIES (5) more times, BERTH_PREPUSH_CONFIRM_RETRY_S
+# (5) apart. None starts later than PHASE_L_CONFIRM_S (120) after the first: phase_l_await waits that much
+# longer than the lease time, and an override wait may still follow. Any other answer, or the last
+# refusal, is returned as it is. Renewals do not come here: berth keeps the lease of an unconfirmed one.
+# Returns berth's rc, or 2 with PHASE_L_WHY set when the hook went away between two tries.
+phase_l_agent_claim_first() {
+  local rc again=0 tries=${BERTH_PREPUSH_CONFIRM_TRIES:-5} every=${BERTH_PREPUSH_CONFIRM_RETRY_S:-5} last
+  [[ "$tries" =~ ^[0-9]+$ ]] || tries=5
+  [[ "$every" =~ ^[0-9]+$ ]] || every=5
+  last=$(($(date +%s) + ${PHASE_L_CONFIRM_S:-120}))
+  phase_l_agent_claim_patient
+  rc=$?
+  while [ "$rc" -eq 3 ] && phase_l_agent_unconfirmed && [ "$again" -lt "$tries" ] &&
+        [ $(($(date +%s) + every)) -le "$last" ] && phase_l_agent_bound "$every" >/dev/null; do
+    again=$((again + 1))
+    phase_l_agent_say say "[pre-push] Phase L: another device has not confirmed the lane yet; claiming it again in ${every}s ($again of $tries)"
+    phase_l_agent_listen "$every" || return 2
+    phase_l_agent_claim_patient
+    rc=$?
+  done
+  return "$rc"
+}
+
 phase_l_agent_token() {
   if [[ "$PHASE_L_OUT" =~ claimed_at=([0-9]+([.][0-9]+)?) ]]; then
     PHASE_L_CA="${BASH_REMATCH[1]}"
@@ -1221,8 +1255,13 @@ phase_l_agent() { # dir, session, for whom
     return
   fi
   now=$(date +%s)
-  phase_l_agent_claim_patient
+  phase_l_agent_claim_first
   rc=$?
+  if [ -n "$PHASE_L_WHY" ]; then
+    printf 'refused 130\n' >>"$PHASE_L_STATUS"
+    phase_l_agent_end "release ${PHASE_L_WHY} (before the lane was confirmed)"
+    return
+  fi
   if [ "$rc" -eq 3 ] && phase_l_agent_overridden; then
     phase_l_agent_override_wait
     rc=$?

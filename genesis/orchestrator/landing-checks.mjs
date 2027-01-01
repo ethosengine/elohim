@@ -177,7 +177,7 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'b4e0710a40ddd8ed5d15e11eccf3b5ed10cc427b212a7ea2aff2245cafdc59b4',
+  '.husky/pre-push.bash': 'a09cc52999c55871e734aba5ffa82ba81547ba684b4167783490e0ba02c95b0a',
   [`${DIR}/gate-preflight.mjs`]: '7fe173438f73b51438cf99cee8184779f48bb79deb477b72bf9d55e874f32360',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });

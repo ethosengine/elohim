@@ -105,6 +105,12 @@ case "$1" in
     # The view never answers, answers at the third ask, never answers a renewal, or misses one renewal.
     case "$m" in unread) no=1;; unread-2) no=$((n <= 2));; unread-renew) no=$((n >= 2));; *) no=$((n == 2));; esac
     [ "$no" = 0 ] || { echo "$2: REFUSED — the steward lease view did not answer: timed out after 10 seconds" >&2; exit 3; };;
+   unack|unack-2|unack-held|unack-daemon)
+    # No acknowledgement ever, or only at the third claim; or another device takes the lane after the first.
+    [ "$m" != unack-held ] || [ "$n" -lt 2 ] || { echo "$2: REFUSED — held by did:key:z6MkDeviceA/claude-1" >&2; exit 3; }
+    [ "$m" = unack-2 ] && [ "$n" -gt 2 ] || { echo "$2: REFUSED — unconfirmed: did:key:z6MkSlow did not acknowledge within 10s" >&2
+     [ "$m" != unack-daemon ] || echo "(this device's peer daemon is not running: start it with epr peer serve)" >&2
+     exit 3; };;
    E) echo Traceback >&2; exit 1;;
    M) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkSlow — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
    Z) at=$(( $(date +%s) + 60 )); echo "$2: REFUSED — unconfirmed: did:key:z6MkNew — override effective at $(date -u -d "@$at" +%Y-%m-%dT%H:%M:%SZ) — override on the record" >&2; echo "  waiting: did:key:z6MkNew to acknowledge our seq 5 (has not acknowledged yet; no head held here)" >&2; echo "  override_at_ms=$((at * 1000)) claimed_at=1001.125" >&2; exit 3;;
@@ -765,6 +771,60 @@ test("a_lane_that_is_held_is_not_asked_again", async (t) => {
   assert.equal(r.status, 1, r.out);
   assert.doesNotMatch(r.out, /asking again/);
   assert.equal(claimWrites(r.calls).length, 1, r.calls.join("\n"));
+});
+const confirmEnv = (mode, more = {}) => ({
+  BERTH_PREPUSH_CONFIRM_RETRY_S: "0",
+  BERTH_MODES: `{"dev-integration":"${mode}"}`,
+  ...more,
+});
+test("an_unconfirmed_lane_is_claimed_again_and_lands_in_the_same_hook_run", async (t) => {
+  const fx = fixture(t),
+    r = await runBlock(fx, { env: confirmEnv("unack-2") });
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /has not confirmed the lane yet; claiming it again in 0s \(2 of 5\)/);
+  assert.doesNotMatch(r.out, /\(3 of 5\)|REFUSED/);
+  assert.equal(r.out.match(/GATES-RAN/g).length, 1, r.out);
+  assert.equal(claimWrites(r.calls).length, 3, r.calls.join("\n"));
+  await pollSettle(fx, /settle 2{40} landed/);
+});
+test("a_lane_that_is_never_confirmed_refuses_the_push_after_its_bound", async (t) => {
+  for (const [more, claims] of [
+    [{}, 6],
+    [{ BERTH_PREPUSH_CONFIRM_TRIES: "2" }, 3],
+    [{ PHASE_L_CONFIRM_S: "-1" }, 1], // no try starts after the time for them
+  ]) {
+    const fx = fixture(t),
+      r = await runBlock(fx, { env: confirmEnv("unack", more) });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /REFUSED — unconfirmed: did:key:z6MkSlow did not acknowledge within 10s/);
+    assert.match(r.out, /REFUSED: this push needs dev-integration/);
+    assert.doesNotMatch(r.out, /dev-integration claimed in|landing 2{12}/);
+    assert.equal(claimWrites(r.calls).length, claims, r.calls.join("\n"));
+  }
+});
+test("a_lane_another_device_takes_or_an_own_daemon_that_is_down_is_not_claimed_again", async (t) => {
+  for (const [mode, claims, why] of [
+    ["3", 1, /held by did:key:z6MkDeviceA/],
+    ["unack-held", 2, /held by did:key:z6MkDeviceA/],
+    ["unack-daemon", 1, /peer daemon is not running/],
+  ]) {
+    const fx = fixture(t),
+      r = await runBlock(fx, { env: confirmEnv(mode) });
+    assert.equal(r.status, 1, `${mode}: ${r.out}`);
+    assert.match(r.out, why);
+    assert.equal(claimWrites(r.calls).length, claims, `${mode}: ${r.calls.join("\n")}`);
+  }
+});
+test("a_push_interrupted_between_two_claims_makes_no_further_claim", async (t) => {
+  const fx = fixture(t),
+    { child, done } = runAsync(fx, { env: confirmEnv("unack", { BERTH_PREPUSH_CONFIRM_RETRY_S: "30" }) });
+  await pollCalls(fx, (c) => claimWrites(c).length === 1);
+  await new Promise((x) => setTimeout(x, 300));
+  child.kill("SIGTERM");
+  const r = await done;
+  assert.notEqual(r.status, 0, r.out);
+  await pollSettle(fx, /release TERM \(before the lane was confirmed\)/);
+  assert.equal(claimWrites(calls(fx)).length, 1);
 });
 test("a_renewal_whose_lease_view_does_not_answer_once_keeps_the_landing", async (t) => {
   const fx = fixture(t),
