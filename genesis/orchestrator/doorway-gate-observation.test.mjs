@@ -19,6 +19,15 @@ const scratch = t => {
   return dir;
 };
 
+test('the gate\'s program list holds the observation script and every script it sources', () => {
+  // A change of one of them then counts as a change of the orchestrator gate's own programs.
+  const row = /'genesis\/orchestrator\/doorway-gate-observation\.test\.mjs', \[([^\]]*)\]/.exec(read('genesis/orchestrator/gate-recipe-key.mjs'))[1];
+  const listed = [...row.matchAll(/'([^']+)'/g)].map(([, path]) => path).sort();
+  const sourced = [...read(scriptPath).matchAll(/^\. "\$here\/([\w-]+\.sh)"$/gm)].map(([, name]) => dirname(scriptPath) + '/' + name);
+  assert.ok(sourced.includes(toolsPath));
+  assert.deepEqual(listed, [scriptPath, ...sourced].sort());
+});
+
 test('only a gate-only build of a tagged commit observes, last, and no outcome reaches the build', t => {
   const cwd = scratch(t);
   const source = read('elohim/holochain/Jenkinsfile');

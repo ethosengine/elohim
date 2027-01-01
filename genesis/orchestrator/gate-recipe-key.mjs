@@ -544,7 +544,9 @@ const NESTED_SHELLS = new Map([
   ['genesis/orchestrator/cargo-affected.test.mjs', ['genesis/orchestrator/run-local-gate.sh']],
   ['genesis/orchestrator/ark-deliver.test.mjs', ['genesis/orchestrator/ark-deliver.sh']],
   ['genesis/orchestrator/brit-helper.test.mjs', ['genesis/orchestrator/scripts/brit-helper.sh']],
-  ['genesis/orchestrator/doorway-gate-observation.test.mjs', ['genesis/orchestrator/scripts/doorway-gate-observation.sh']],
+  ['genesis/orchestrator/doorway-gate-observation.test.mjs', [
+    'genesis/orchestrator/scripts/doorway-gate-observation.sh', 'genesis/orchestrator/scripts/gate-tools.sh',
+  ]],
   // The test resolves the reader via import.meta.url and also launches it through Bash.
   ['genesis/orchestrator/runner-gate-keys.test.mjs', [
     'scripts/ci/runner-gate-keys.sh', 'genesis/orchestrator/scripts/runner-gate-keys.mjs',

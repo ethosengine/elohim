@@ -38,7 +38,8 @@ test('no pod carries a token, a secret, the host, a privilege or an unpinned ima
       }
       // Jenkins runs commands by bare name as the gate container's root, so its search path is the pod's own.
       const path = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
-      assert.deepEqual(box.env, box.name === 'gate' ? [{ name: 'PATH', value: path }] : undefined);
+      const node = { name: 'WORKER_NODE', valueFrom: { fieldRef: { fieldPath: 'status.hostIP' } } };
+      assert.deepEqual(box.env, box.name === 'gate' ? [{ name: 'PATH', value: path }, node] : undefined);
       assert.equal(box.envFrom, undefined);
       // The agent container's image and connection are the Kubernetes plugin's own.
       if (box.name === 'jnlp') continue;
@@ -70,6 +71,21 @@ test('the gate pod lives in a namespace that reaches the controller and public a
   for (const rule of policy.spec.egress) assert.ok(rule.to.length && rule.ports.length, 'no rule is open to all');
   const spaces = policy.spec.egress.flatMap(rule => rule.to).flatMap(to => to.namespaceSelector?.matchLabels['kubernetes.io/metadata.name'] ?? []);
   assert.deepEqual(spaces, ['kube-system', 'jenkins']);
+});
+
+test('the controller may start, watch, enter and remove pods in that namespace, and nothing else', () => {
+  const [role, binding] = parseAllDocuments(read('./gate-worker/rights.yaml')).map(part => part.toJS());
+  const [space] = parseAllDocuments(read('./gate-worker/network.yaml')).map(part => part.toJS());
+  assert.deepEqual([role.kind, binding.kind, binding.roleRef.kind, binding.roleRef.name], ['Role', 'RoleBinding', 'Role', role.metadata.name]);
+  assert.deepEqual([role.metadata.namespace, binding.metadata.namespace], [space.metadata.name, space.metadata.name]);
+  assert.deepEqual(role.rules, [
+    { apiGroups: [''], resources: ['pods'], verbs: ['create', 'delete', 'get', 'list', 'watch'] },
+    { apiGroups: [''], resources: ['pods/exec'], verbs: ['create', 'get'] },
+    { apiGroups: [''], resources: ['pods/log', 'events'], verbs: ['get', 'list', 'watch'] },
+  ]);
+  // No valid name, so it cannot be applied before somebody has looked the account up.
+  assert.equal(binding.subjects.length, 1);
+  assert.doesNotMatch(binding.subjects[0].name, /^[a-z0-9.-]+$/);
 });
 
 test('every build may displace the worker\'s pods, and they displace nobody', () => {
@@ -147,20 +163,21 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
     // written: what the worker leaves in the gate pod. fails: what its step throws. lostPod: no pod at all.
     // gone: the pod is removed while the step runs, with all it held, and no step reaches it after that.
     def run = { Map how ->
-      def seen = [archived: [], pods: 0, env: [], scripts: [], reachable: true]
+      def seen = [archived: [], pods: 0, checkouts: 0, env: [], scripts: [], reachable: true]
       def files = [:]
       def build = new Expando(result: null, description: null)
       def env = new Expando(JOB_NAME: 'gate-worker', BUILD_NUMBER: '7', WORKSPACE: '/ws', WORKER_ACCEPTED: how.accepted == false ? null : 'true')
       def binding = new Binding([env: env, currentBuild: build, POD_LABEL: 'x',
         params: how.params == null ? [PROJECT: 'doorway', COMMIT: 'c' * 300, CLOSURE: 'k', GIT_REF: '\$(touch x)', EVENT: 'e' * 300] : how.params,
-        scm: 'dev', checkout: { from -> assert from == 'dev'; [GIT_COMMIT: 'd' * 40] },
+        // dev moves between the two checkouts of one build.
+        scm: 'dev', checkout: { from -> assert from == 'dev'; [GIT_COMMIT: (seen.checkouts++ == 0 && !how.lostPod ? 'd' : 'f') * 40] },
         withEnv: { values, body -> seen.env = values*.toString(); body() },
         container: { name, body -> body() }, timeout: { Map m, body -> body() },
         podTemplate: { Map m, body -> seen.pods++; seen.yaml = m.yaml; seen.reachable = true; files.clear(); if (how.noSecondPod) throw new IOException('no node'); body() },
         node: { label, body -> body() }, echo: { },
         fileExists: { if (!seen.reachable) throw new IOException('agent was marked offline'); files.containsKey(it) },
-        readJSON: { Map m -> [outcome: files[m.file]] },
-        archiveArtifacts: { Map m -> seen.archived << [m.artifacts, files['gate-worker/result.json']]; assert m.followSymlinks == false },
+        readJSON: { Map m -> if (!seen.reachable) throw new IOException('agent was marked offline'); [outcome: files[m.file]] },
+        archiveArtifacts: { Map m -> if (!seen.reachable) throw new IOException('agent was marked offline'); seen.reachable = !how.goneAfter; seen.archived << [m.artifacts, files['gate-worker/result.json']]; assert m.followSymlinks == false },
         sh: { script ->
           seen.scripts << script
           if (script.contains(' record ')) {
@@ -200,6 +217,10 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
       assert seen.lostAs == 'pod-lost' && seen.thrown != null
       assert seen.scripts.count { it.endsWith('worker.mjs run') } == 1 && seen.scripts.size() == 2
     }
+    assert seen.env.contains('WORKER_DEFINITION=' + 'd' * 40), 'the commit the lost worker ran, and not dev as it is now'
+    // The pod goes right after its record was archived: the record stands, its outcome is shown, and no other is written.
+    seen = run(written: 'passed', goneAfter: true)
+    assert [seen.archived, seen.pods, seen.result, seen.said, seen.thrown] == [[[kept, 'passed']], 0, 'SUCCESS', 'passed', null]
     // No room for the record pod either, or it was displaced too: the fixed word, no record and no green.
     seen = run(written: 'passed', gone: true, noSecondPod: true)
     assert [seen.archived, seen.pods, seen.result, seen.said] == [[], 1, 'ABORTED', 'interrupted']
@@ -209,6 +230,7 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
     // No pod ever came: no room, or a class that the cluster does not have.
     seen = run(lostPod: true)
     assert [seen.archived, seen.pods, seen.result, seen.lostAs] == [[[kept, 'not-started']], 1, 'NOT_BUILT', 'not-started']
+    assert seen.env.contains('WORKER_DEFINITION='), 'no worker ran, so no commit is named'
     new File('recordPod.yaml').text = seen.yaml
     new File('gatePod.yaml').text = new GroovyShell(new Binding()).evaluate(new File('methods.groovy').text + '\\nreturn this').gatePod()
     // Nothing could write one: a fixed word, no archive, and no green.
@@ -236,6 +258,8 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
   for (const name of ['gatePod', 'recordPod']) assert.deepEqual(parse(readFileSync(join(cwd, `${name}.yaml`), 'utf8')), pod(name), name);
   const closed = readClosed(/^closed (.*)$/m.exec(java.stdout)[1]);
   assert.ok(closed.includes('kubernetes.default.svc.cluster.local:443') && closed.some(one => one.includes('.elohim-alpha.')), java.stdout);
+  // The pod's own machine: kubelet, API server, and alpha's relay, which shares the network of the same pool.
+  for (const port of [10250, 16443, 3478]) assert.ok(closed.includes(`node:${port}`), java.stdout);
 });
 
 test('a multibranch run, whose definition could be the candidate\'s, is refused before any pod', () => {

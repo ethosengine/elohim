@@ -14,7 +14,7 @@
 // The record has the miss feed's names for the same things, so a row of the feed is a request and the
 // record leads back to it: event, project, commit, gitRef and closure are what was asked for, and worker is
 // { provider, sponsor, runId, sourceRef }. sourceRef is the ref the worker's own run came from, and
-// `definition` the commit it was at; gitRef is the ref that holds the candidate.
+// `definition` the commit its programs were at; gitRef is the ref that holds the candidate.
 //
 // Two facts are measured by dev's programs before any program of the candidate runs, under the names that
 // the admission of a carried run has for them. `material` is the closure material (gate-evidence.mjs
@@ -25,6 +25,7 @@
 // that the gate ran on that tree's programs: the gate runner started here is the candidate's.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import {
   chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
   readlinkSync, readSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync,
@@ -56,7 +57,8 @@ const LEAST_FREE = 256 * 1024 * 1024; // with less disk than this, a red may be 
 const SECONDS = { tools: 150, source: 240, key: 150, prepare: 240, all: 720 };
 const STATEMENT = 'Unsigned. This result counts for nothing in any gate decision.';
 const COVERS = "A verdict covers the recipe under this closure key, as this commit's own gate runner reported it, and " +
-  'nothing else. The Rust style check is not under that key, so the requester still runs its own.';
+  'nothing else. The Rust style check is not under that key, so the requester still runs its own. Files outside the key can ' +
+  'change what the gate does: gateChanged looks for the known kinds, and a false there is no proof that there are none.';
 const FACTS = 'The closure material and execRootCommit are unsigned too. Where they are given, programs of dev measured them ' +
   'before any program of this commit ran. execRootCommit is the dev commit of those programs, and not of the gate ' +
   'runner, which was this commit\'s own. No result is admitted on the strength of this record.';
@@ -85,6 +87,7 @@ export const REASONS = Object.freeze({
   CLOSURE_INVALID: 'The expected closure is not a closure key.',
   REF_INVALID: 'The ref is not a plain branch ref.',
   NETWORK_OPEN: 'The worker can reach an address that must be closed to a candidate.',
+  NODE_UNKNOWN: 'The worker was not told the address of its own machine, so it could not check that it is closed.',
   NO_SEPARATION: 'The candidate could not be kept apart from the worker.',
   TOOLS_UNAVAILABLE: 'A pinned tool could not be fetched.',
   WORK_UNAVAILABLE: 'The candidate has no place to work.',
@@ -133,7 +136,10 @@ export function validRef(value) {
   return good ? ref : null;
 }
 
-/** The addresses the adapter says must be closed, `host:port` with commas between. Null when malformed. */
+/**
+ * The addresses the adapter says must be closed, `host:port` with commas between. Null when malformed. The host
+ * `node` stands for the machine the worker runs on, whose address is WORKER_NODE.
+ */
 export function readClosed(value) {
   if (!plain(value)) return [];
   const all = value.split(',');
@@ -153,8 +159,10 @@ export function readClosed(value) {
  * limit. To run without a requester, leave it out. It is checked first, so that a null event beside any
  * other reason always means that none was given.
  */
-export function readRequest(env, gates) {
+export function readRequest(env, gates, { lost = false } = {}) {
   const given = (env.WORKER_EVENT ?? '') !== '';
+  // Of a lost run nobody may know the commit of its programs. Then the record says none, and not a later one.
+  const unknown = lost && (env.WORKER_DEFINITION ?? '') === '';
   const fields = {
     event: matching(env.WORKER_EVENT, /^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/),
     project: Object.hasOwn(gates, plain(env.WORKER_PROJECT)) ? env.WORKER_PROJECT : null,
@@ -172,7 +180,7 @@ export function readRequest(env, gates) {
   };
   const wrong = [
     [given && !fields.event, 'EVENT_INVALID'],
-    [Object.values(fields.worker).includes(null) || !fields.definition || !readClosed(env.WORKER_CLOSED), 'ADAPTER_INVALID'],
+    [Object.values(fields.worker).includes(null) || !(fields.definition || unknown) || !readClosed(env.WORKER_CLOSED), 'ADAPTER_INVALID'],
     [!fields.project, 'GATE_NOT_OFFERED'],
     [!fields.commit, 'COMMIT_INVALID'],
     [!fields.closure, 'CLOSURE_INVALID'],
@@ -229,10 +237,10 @@ export function renderPage(record) {
     ['Closure material, bytes', record.material?.bytes ?? null],
     ['Execution root (dev commit of the programs that measured)', record.execRootCommit],
     ['Gate runner exit', record.exit], ['Recipe exit', record.recipeExit],
-    ['Gate programs changed by this commit', record.gateChanged === null ? null : record.gateChanged ? 'yes' : 'no'],
+    ['Outside the closure key, this commit changed what can alter the gate', record.gateChanged === null ? null : record.gateChanged ? 'yes' : 'nothing of a known kind'],
     ['Miss event, as given. It does not show who asked', record.event],
     ['Provider', record.worker.provider], ['Sponsor', record.worker.sponsor], ['Run id', record.worker.runId],
-    ['Source ref of the worker', record.worker.sourceRef], ['Definition (commit on that ref)', record.definition],
+    ['Source ref of the worker', record.worker.sourceRef], ['Definition (commit of the worker\'s programs)', record.definition],
     ['Started', record.startedAt], ['Gate started', record.gateStartedAt], ['Finished', record.finishedAt],
   ].map(([name, value]) => `<tr><th align="left">${name}</th><td>${
     value === null ? 'none' : `<code>${escapeHtml(value)}</code>`}</td></tr>`);
@@ -319,6 +327,31 @@ export function outputCopier(print, limit = OUTPUT_LIMIT) {
     write,
     end,
   };
+}
+
+const GATE_PROGRAMS = 'genesis/orchestrator';
+const above = dir => dir.split('/').map((_, depth, parts) => parts.slice(0, depth).join('/'));
+
+/**
+ * Could a change of `path` alter what the gate does without showing in the closure key? dev's list of what
+ * judges gates (`listed`) is made for devices, which bring their own packages. Here the commit's tree is all
+ * there is, so this also counts what the gate's programs load or obey because of where it lies:
+ *   - a package: Node takes node_modules beside or above the importing file before the worker's own, and a
+ *     package.json there can give its own directory the name of a package;
+ *   - everything in the directories of the gate's programs;
+ *   - cargo's settings in any directory (the key holds the root's and the crate's own), a workspace above the
+ *     crate (`directory`), and the files that choose a toolchain or how strict rustfmt and clippy are.
+ * It errs towards yes. It knows kinds of files, and cannot prove that there is no other.
+ */
+export function mayChangeGate(path, listed, directory = '') {
+  const parts = path.split('/');
+  const name = parts.at(-1);
+  const dir = parts.slice(0, -1).join('/');
+  return listed(path) || parts.includes('node_modules') || parts.includes('.cargo') ||
+    [GATE_PROGRAMS, 'genesis/agentic'].some(root => path === root || path.startsWith(root + '/')) ||
+    (name === 'package.json' && above(GATE_PROGRAMS).includes(dir)) ||
+    (/^Cargo\.(?:toml|lock)$/.test(name) && above(directory).includes(dir)) ||
+    /^(?:rust-toolchain(?:\.toml)?|\.?(?:rustfmt|clippy)\.toml)$/.test(name);
 }
 
 /** What the gate runner reported, from a file the candidate owns: never a device, a link or a large file. */
@@ -432,7 +465,11 @@ console.log(JSON.stringify({ uids: field('Uid'), gids: field('Gid'), groups: fie
   powers: ['CapInh', 'CapPrm', 'CapEff', 'CapAmb'].map(field), fixed: field('NoNewPrivs'),
   writable: process.argv.slice(1).filter(writable) }));`;
 
-const limited = (command, args) => ['/usr/bin/prlimit', [`--nproc=${PROCESS_LIMIT}`, '--', command, ...args]];
+// Out of memory, the kernel ends the program with the highest score first. The candidate starts with the highest
+// there is, so that it goes before the worker, which has to clean up. It can lower its score to the worker's own
+// and no further.
+const limited = (command, args) => ['/usr/bin/prlimit',
+  [`--nproc=${PROCESS_LIMIT}`, '--', '/usr/bin/choom', '-n', '1000', '--', command, ...args]];
 
 /**
  * The candidate must be another user than the worker, with no capability and no way to regain one, and
@@ -464,21 +501,33 @@ export async function requireSeparation(user, { guarded, searchPath, env, say, h
   if (!apart) refuse(`the other user holds ${stdout.toString().trim()}`);
 }
 
-/** The first of these addresses that accepts a connection, or null. */
+/**
+ * `open` is the first of these addresses that accepts a connection, or null. `unresolved` are those whose name
+ * gives no address: nothing was tried there, so they say nothing about the network policy.
+ */
 export async function reachable(addresses, ms = 5000) {
-  const answers = await Promise.all(addresses.map(address => new Promise(done => {
+  const answers = await Promise.all(addresses.map(async address => {
     const at = address.lastIndexOf(':');
-    const socket = connect({ host: address.slice(0, at), port: Number(address.slice(at + 1)) });
-    const settle = open => {
-      clearTimeout(timer);
-      socket.destroy();
-      done(open);
-    };
-    const timer = setTimeout(() => settle(false), ms);
-    socket.once('connect', () => settle(true));
-    socket.on('error', () => settle(false));
-  })));
-  return addresses[answers.indexOf(true)] ?? null;
+    let late;
+    const found = await Promise.race([
+      lookup(address.slice(0, at)).catch(() => null),
+      new Promise(done => { late = setTimeout(done, ms, null); }),
+    ]);
+    clearTimeout(late);
+    if (!found) return 'unresolved';
+    return new Promise(done => {
+      const socket = connect({ host: found.address, port: Number(address.slice(at + 1)) });
+      const settle = answer => {
+        clearTimeout(timer);
+        socket.destroy();
+        done(answer);
+      };
+      const timer = setTimeout(() => settle('closed'), ms);
+      socket.once('connect', () => settle('open'));
+      socket.on('error', () => settle('closed'));
+    });
+  }));
+  return { open: addresses[answers.indexOf('open')] ?? null, unresolved: addresses.filter((_, i) => answers[i] === 'unresolved') };
 }
 
 function processesOf(uid, proc) {
@@ -649,7 +698,11 @@ export async function runWorker({
     // The checkout belongs to the candidate user, and a credential is never looked for.
     writeFileSync(base.GIT_CONFIG_GLOBAL, '[safe]\n\tdirectory = *\n[credential]\n\thelper =\n[gc]\n\tauto = 0\n');
     if (user) await requireSeparation(user, { guarded: [out, tools, trusted], searchPath, env: base, say, host });
-    const open = await host.reachable(readClosed(env.WORKER_CLOSED));
+    const closed = readClosed(env.WORKER_CLOSED);
+    const node = matching(env.WORKER_NODE, /^(?:[0-9]{1,3}\.){3}[0-9]{1,3}$/);
+    if (!node && closed.some(one => one.startsWith('node:'))) throw new NotStarted('NODE_UNKNOWN');
+    const { open, unresolved } = await host.reachable(closed.map(one => one.replace(/^node:/, `${node}:`)));
+    for (const one of unresolved) say(`${one} has no address here, so it was not tested`);
     if (open) {
       say(`${open} answers`);
       throw new NotStarted('NETWORK_OPEN');
@@ -687,10 +740,10 @@ export async function runWorker({
     await tree('update-ref', 'refs/remotes/origin/dev', baseline);
     await tree('checkout', '-q', '-f', '--detach', commit);
     if (await tree('rev-parse', 'HEAD') !== commit) throw new NotStarted('SOURCE_UNAVAILABLE');
-    // dev's list of what judges gates. The names are only compared, and never shown.
+    // The names are only compared, and never shown.
     const { isSiblingGovernancePath } = await import('../gate-governance-paths.mjs');
     const changed = await tree('diff-tree', '-r', '-z', '--name-only', '--no-renames', baseline, commit);
-    save({ gateChanged: changed.split('\0').some(isSiblingGovernancePath) });
+    save({ gateChanged: changed.split('\0').some(path => path && mayChangeGate(path, isSiblingGovernancePath, gate.directory)) });
 
     say('computing the closure');
     const answer = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
@@ -771,7 +824,7 @@ export function recordLost({ env = process.env, out = env.WORKER_OUT, lostAs, ga
     ['pod-lost', { outcome: 'interrupted', reason: 'POD_LOST' }],
   ]).get(lostAs);
   if (!known) throw new Error('usage: worker.mjs record not-started|interrupted|pod-lost');
-  const { fields, reason: refused } = readRequest(env, gates);
+  const { fields, reason: refused } = readRequest(env, gates, { lost: true });
   const ended = refused ? { outcome: 'not-started', reason: refused } : known;
   const record = makeRecord({ ...fields, ...ended, finishedAt: utc() });
   publish(out, record);

@@ -14,9 +14,10 @@ import test from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
-  holdsPrivate, judge, makeRecord, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
+  holdsPrivate, judge, makeRecord, mayChangeGate, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
   recordLost, renderPage, replaceable, runWorker, sweepUser, validRef, weakProgram,
 } from './gate-worker/worker.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { runProject } from './gate-runner.mjs';
 import { runReaderCommand } from './scripts/run-key-reader.mjs';
 
@@ -223,7 +224,7 @@ function separated(t, who = {}, more = {}) {
     },
     spawn: (command, args, { uid, gid, ...options }) => {
       seen.push({ what: 'gate', command, args, uid, gid });
-      return spawn(args[2], args.slice(3), options); // without the process limit, which would count this user's own
+      return spawn(args[6], args.slice(7), options); // without the process limit, which would count this user's own
     },
     sweep: uid => {
       seen.push({ what: 'sweep', uid });
@@ -244,7 +245,9 @@ test('every program of the candidate starts as the other user, under a process l
   for (const { command, uid, gid } of started) assert.deepEqual([uid, gid], [user.uid, user.gid], command);
   assert.equal(started[0].what, 'who', 'nothing of the candidate starts before the check');
   const gate = seen.findIndex(({ what }) => what === 'gate');
-  assert.deepEqual([seen[gate].command, seen[gate].args.slice(0, 2)], ['/usr/bin/prlimit', ['--nproc=4096', '--']]);
+  // The kernel ends the candidate before the worker when memory runs out.
+  assert.deepEqual([seen[gate].command, seen[gate].args.slice(0, 7)],
+    ['/usr/bin/prlimit', ['--nproc=4096', '--', '/usr/bin/choom', '-n', '1000', '--', process.execPath]]);
   assert.deepEqual(seen.slice(gate + 1).map(({ what, uid }) => [what, uid]), [['sweep', user.uid], ['sweep', user.uid]]);
 
   // A run that ends before the gate is swept too, so nothing outlives a `not-started` record.
@@ -346,15 +349,25 @@ test('the gate is prepared outside the checkout, with dev\'s toolchain and confi
 test('an address that must be closed and answers stops the run before the commit is fetched', async t => {
   const server = createServer(socket => socket.destroy()).listen(0, '127.0.0.1');
   await once(server, 'listening');
+  t.after(() => server.close());
   const at = `127.0.0.1:${server.address().port}`;
   const fx = forge(t);
   const good = fx.candidate(reports(0));
-  const closed = async value => (await fx.run({ ...good, WORKER_CLOSED: value })).record;
+  const closed = async (value, more = {}) => (await fx.run({ ...good, WORKER_CLOSED: value, ...more })).record;
   const open = await closed(`absent.invalid:443,${at}`);
   assert.deepEqual([open.outcome, open.reason, open.gateChanged], ['not-started', 'NETWORK_OPEN', null]);
+  // `node` is the machine the worker runs on. Without its address nothing is tried in its place.
+  const onNode = at.replace('127.0.0.1', 'node');
+  assert.equal((await closed(onNode, { WORKER_NODE: '127.0.0.1' })).reason, 'NETWORK_OPEN');
+  for (const node of [undefined, '', 'localhost', '127.0.0.1,x']) assert.equal((await closed(onNode, { WORKER_NODE: node })).reason, 'NODE_UNKNOWN', String(node));
   server.close();
   await once(server, 'close');
-  assert.equal(await reachable([at]), null);
+  // A name without an address tests nothing, and that is said and not counted as closed.
+  assert.deepEqual(await reachable([at, 'absent.invalid:443']), { open: null, unresolved: ['absent.invalid:443'] });
+  const unnamed = await fx.run({ ...good, WORKER_CLOSED: `absent.invalid:443,${at}` });
+  assert.equal(unnamed.record.outcome, 'passed');
+  assert.match(unnamed.console, /\[gate-worker\] absent\.invalid:443 has no address here, so it was not tested\n/);
+  assert.doesNotMatch(unnamed.console, /127\.0\.0\.1:\d+ has no address/);
   assert.equal((await closed(at)).outcome, 'passed');
   for (const value of ['no-port', 'a:0', 'a:1,', 'A b:1', 'x:1,'.repeat(17) + 'x:1']) {
     assert.equal(readClosed(value), null, value);
@@ -391,7 +404,51 @@ test('a commit that brings other gate programs is marked, because the closure do
   assert.deepEqual([record.outcome, record.gateChanged], ['passed', false]);
   const page = readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
   assert.match(page, /by the report of the gate programs of this commit/);
-  assert.match(page, /Gate programs changed by this commit<\/th><td><code>no</);
+  assert.match(page, /Outside the closure key, this commit changed what can alter the gate<\/th><td><code>nothing of a known kind</);
+});
+
+test('a commit that takes over a package of the gate runner is marked, although it changes no gate program', async t => {
+  const fx = forge(t);
+  // The real runner's programs import these by name, so Node looks beside the importing file first.
+  const named = name => new RegExp(`from '${name}'`).test(readFileSync(new URL(`./${name === 'yaml' ? 'gate-cycle' : 'graph-walker'}.mjs`, import.meta.url), 'utf8'));
+  assert.ok(named('yaml') && named('picomatch'));
+  const base = fx.commit({ 'genesis/orchestrator/gate-runner.mjs': `import 'yaml';${reports(101)}process.exit(1);` });
+  const pass = reports(0) + 'process.exit(0);';
+  const pack = (dir, more = {}) => ({ [dir + '/package.json']: JSON.stringify({ name: 'yaml', type: 'module', exports: './own.js', ...more }), [dir + '/own.js']: pass });
+  for (const [name, files, outcome, changed] of [
+    ['honest', { README: 'changed' }, 'failed', false],
+    ['modules', pack('node_modules/yaml'), 'passed', true],
+    ['nearer', pack('genesis/orchestrator/node_modules/yaml'), 'passed', true],
+    ['own-name', pack('genesis/orchestrator'), 'passed', true], // a package may import itself by its name
+    ['name-above', pack('genesis'), 'passed', true],
+  ]) {
+    git(fx.repo, 'checkout', '-q', '-b', 'self/' + name, 'dev');
+    const id = fx.commit(files);
+    git(fx.repo, 'checkout', '-q', 'dev');
+    const set = fx.options({ WORKER_COMMIT: id, WORKER_GIT_REF: 'refs/heads/self/' + name, WORKER_DEFINITION: base });
+    // The worker's own package, above the checkout, as in the pod.
+    const own = join(set.work, 'node_modules/yaml');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'package.json'), '{"name":"yaml","type":"module","exports":"./own.js"}');
+    writeFileSync(join(own, 'own.js'), '');
+    await runWorker({ ...set, print: () => {} });
+    const record = valid(set.env.WORKER_OUT);
+    assert.deepEqual([record.outcome, record.gateChanged], [outcome, changed], name);
+  }
+});
+
+test('what can alter the gate outside its key is known by its kind, and ordinary work is not', () => {
+  const { directory } = JSON.parse(readFileSync(new URL('./gate-worker/gates.json', import.meta.url), 'utf8')).gates.doorway;
+  const marked = path => mayChangeGate(path, isSiblingGovernancePath, directory);
+  for (const path of ['.husky/pre-push', 'node_modules', 'genesis/node_modules/yaml/index.js', 'package.json', 'genesis/package.json', 'genesis/orchestrator/package.json',
+    'genesis/orchestrator/new.mjs', 'genesis/orchestrator', 'genesis/agentic/bin/pool-lib.sh', '.cargo/config.toml', 'doorway/.cargo/config.toml', 'doorway/.cargo/config',
+    'doorway/.cargo', 'doorway/Cargo.toml', 'Cargo.toml', 'doorway/Cargo.lock', 'rust-toolchain', 'doorway/rust-toolchain.toml', 'doorway/clippy.toml', '.rustfmt.toml']) {
+    assert.equal(marked(path), true, path);
+  }
+  for (const path of ['doorway/doorway-service/src/main.rs', 'doorway/doorway-service/Cargo.toml', 'doorway/doorway-service/Cargo.lock', 'doorway/README.md', 'justfile',
+    'app/elohim-app/package.json', 'genesis/docs/x.md', 'genesis/orchestrator-notes.md', 'crates/elohim-views/Cargo.toml', 'docs/node_modules.md']) {
+    assert.equal(marked(path), false, path);
+  }
 });
 
 test('a last record that cannot be written is said, fails the run, and leaves the older pair whole', async t => {
@@ -709,7 +766,7 @@ test('the page is the escaped record with no script and no style', () => {
   assert.doesNotMatch(page, /<(?:script|style|img|link|iframe)|style=/i);
   for (const name of ['Gate', 'Commit', 'Git ref of the commit', 'Closure asked for', 'Closure computed', 'Closure material, file',
     'Closure material, SHA-256', 'Closure material, bytes', 'Execution root (dev commit of the programs that measured)', 'Provider', 'Sponsor', 'Run id',
-    'Source ref of the worker', 'Definition (commit on that ref)', 'Miss event, as given. It does not show who asked', 'Started',
+    'Source ref of the worker', 'Definition (commit of the worker\'s programs)', 'Miss event, as given. It does not show who asked', 'Started',
     'Finished', 'Gate runner exit', 'Recipe exit', 'Outcome']) assert.ok(page.includes(`>${name}</th>`), name);
   assert.match(page, /Unsigned\. This result counts for nothing/);
   assert.match(page, /A verdict covers the recipe under this closure key.*The Rust style check is not under that key/);
@@ -812,6 +869,12 @@ test('a run that left no record gets one, and only with an outcome that can be t
   // A bad request would have started no gate, whatever became of its pod.
   const refused = recordLost({ env: { ...env, WORKER_EVENT: 'x' }, out, lostAs: 'pod-lost', gates: { doorway: {} } });
   assert.deepEqual([valid(out).event, refused.outcome, refused.reason], [null, 'not-started', 'EVENT_INVALID']);
+  // Nobody may know which commit a lost worker ran. The record then names none, and a malformed one is still refused.
+  for (const [definition, reason] of [['', 'POD_LOST'], [undefined, 'POD_LOST'], ['dev', 'ADAPTER_INVALID']]) {
+    recordLost({ env: { ...env, WORKER_DEFINITION: definition }, out, lostAs: 'pod-lost', gates: { doorway: {} } });
+    assert.deepEqual([valid(out).definition, valid(out).reason], [null, reason]);
+  }
+  assert.equal(readRequest({ ...env, WORKER_DEFINITION: '' }, { doorway: {} }).reason, 'ADAPTER_INVALID', 'a run has to know');
   for (const lostAs of ['passed', 'constructor', undefined]) assert.throws(() => recordLost({ env, lostAs, gates }), /usage/);
   // Without root there is no other user to run a candidate as, and the command line offers no way round it.
   if (process.getuid() !== 0) assert.doesNotMatch(readFileSync(WORKER, 'utf8').split('process.argv[1] &&')[1], /user|limitMs/);

@@ -1,0 +1,40 @@
+# What the Jenkins controller may do in the gate worker's namespace, and nowhere else. No pipeline applies this
+# file: the operator does, after network.yaml, which makes the namespace.
+#
+# FILL IN FIRST: the service account at the end is not known to this repository. It is the account of the
+# controller's own pod, unless the Kubernetes cloud in Jenkins logs in with a credential: then it is that
+# credential's account. It is not jenkins-deployer, which the build pods use. The name below is not a valid one,
+# so that the file cannot be applied by mistake.
+#
+# The verbs are those the Jenkins Kubernetes plugin uses for an agent pod, from its documentation: start and remove
+# the pod, follow its state, run commands in its containers, and read its log and events when it fails to start. It
+# holds no right to secrets, and none to change a pod or a policy. Not tried in the cluster.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-worker-agents
+  namespace: gate-worker
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+  - apiGroups: [""]
+    resources: ["pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-worker-agents
+  namespace: gate-worker
+subjects:
+  - kind: ServiceAccount
+    name: FILL-IN-THE-CONTROLLER-ACCOUNT
+    namespace: jenkins
+roleRef:
+  kind: Role
+  name: gate-worker-agents
+  apiGroup: rbac.authorization.k8s.io

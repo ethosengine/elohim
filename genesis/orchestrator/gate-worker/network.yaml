@@ -8,11 +8,19 @@
 #
 # Check first:
 #   - The network plugin enforces egress. A policy it ignores looks the same as one it applies.
-#   - The controller's pods answer at the two ports named here. An agent can reach nothing else private.
+#   - It also enforces egress from a pod to the machine that pod runs on. Kubernetes does not promise this: by its
+#     documentation, traffic between a pod and its own machine is allowed whatever an address rule says. Calico,
+#     which this cluster uses, can filter it. If it stays open, a candidate reaches the kubelet, the API server and
+#     alpha's TURN relay (../manifests/infra/alpha-coturn-operations.yaml). That relay uses the machine's own
+#     network, its password is in this repository, and it relays to every pod, so to alpha's conductor too.
+#     The worker tries those three ports over TCP before it fetches a commit, and stops if one answers. It does not
+#     try UDP, which the relay also speaks: test UDP 3478 by hand, as the hand-over describes.
+#   - The controller's pods answer at the two ports named here. Narrow that rule to the controller with its
+#     podSelector: as written it also opens these two ports on every other job's pod in the jenkins namespace.
+#     The repository does not show the controller's labels, so the selector is not filled in.
 #   - Every download host resolves to a public address inside the cluster (github.com, crates.io, npm,
 #     static.rust-lang.org and nexus.ethosengine.com). A private one needs its own rule, by address and port.
-# The controller's service account also needs to create pods and exec in them in this namespace, and in no
-# other way: give it a Role here, not a ClusterRole.
+# The controller's own rights in this namespace are in rights.yaml.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -42,7 +50,8 @@ spec:
       ports:
         - { protocol: TCP, port: 8080 }
         - { protocol: TCP, port: 50000 }
-    # Public addresses only: no pod, service, node, other private or metadata address, and no IPv6.
+    # Public addresses only. No pod, service, other machine, private or metadata address is named, and no IPv6.
+    # The pod's own machine is closed only if the plugin filters that traffic (see above).
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

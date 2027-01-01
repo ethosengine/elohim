@@ -14,9 +14,10 @@
  *   - Build and Configure for the steward, Replay for nobody: a replay can replace this text.
  *   - before the first build, the priority class of gate-worker/priority.yaml. Without it the cluster refuses
  *     both pods, so a run ends as not-started and without a record;
- *   - before the first build, the namespace and the network policy of gate-worker/network.yaml. Without
- *     them a candidate could reach alpha's conductor admin port, which trusts this cluster by address
- *     alone. Without the namespace no gate pod starts, and the worker refuses to go on when one of the
+ *   - before the first build, the namespace and the network policy of gate-worker/network.yaml, and the
+ *     controller's rights in that namespace, gate-worker/rights.yaml. Without the policy a candidate could
+ *     reach alpha's conductor admin port, which trusts this cluster by address alone. Without the namespace
+ *     or the rights no gate pod starts, and the worker refuses to go on when one of the
  *     addresses in WORKER_CLOSED answers. That refusal is a check of the policy and does not replace it.
  * The commit to check is a parameter. It selects no Jenkinsfile, and no value of a parameter is ever
  * part of a script's text. No build manifest names this job, so the orchestrator never starts it.
@@ -93,6 +94,7 @@ spec:
       command: ["sleep", "infinity"]
       env:
         - { name: PATH, value: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" }
+        - { name: WORKER_NODE, valueFrom: { fieldRef: { fieldPath: status.hostIP } } }
       securityContext:
         runAsUser: 0
         privileged: false
@@ -162,7 +164,9 @@ def workerEnv(String definition) {
             // The branch the job is set up with. The worker stops unless dev holds the commit of this text.
             'WORKER_SOURCE_REF=refs/heads/dev',
             "WORKER_DEFINITION=${definition}",
-            'WORKER_CLOSED=kubernetes.default.svc.cluster.local:443,' +
+            // node is the machine the pod runs on (WORKER_NODE in the gate container): its kubelet, its API server
+            // and alpha's TURN relay, which uses the operations machine's own network and relays to every pod.
+            'WORKER_CLOSED=kubernetes.default.svc.cluster.local:443,node:10250,node:16443,node:3478,' +
                 'elohim-matthew-alpha.elohim-alpha.svc.cluster.local:8090,' +
                 'elohim-matthew-alpha-conductor.elohim-alpha.svc.cluster.local:4444',
             "WORKER_OUT=${env.WORKSPACE}/gate-worker"]
@@ -170,18 +174,20 @@ def workerEnv(String definition) {
 
 // Archive what the worker left and take the build's result from the record. False when there is no record.
 def keepRecord() {
-    def left
+    // Everything that needs the pod comes before the record counts as kept. So a pod that goes meanwhile leaves
+    // either no record, and the other pod writes one, or a record with its outcome shown.
+    def outcome
     try {
-        left = fileExists('gate-worker/result.json')
+        if (!fileExists('gate-worker/result.json')) return false
+        outcome = readJSON(file: 'gate-worker/result.json').outcome.toString()
+        archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html,gate-worker/material.json', followSymlinks: false
     } catch (Exception e) {
-        // The pod does not even answer whether the file is there. Jenkins is not told why it went.
+        // The pod does not even give its files. Jenkins is not told why it went.
         env.WORKER_POD_GONE = 'true'
         throw e
     }
-    if (!left) return false
-    archiveArtifacts artifacts: 'gate-worker/result.json,gate-worker/index.html,gate-worker/material.json', followSymlinks: false
     env.WORKER_RECORD_KEPT = 'true'
-    showOutcome(readJSON(file: 'gate-worker/result.json').outcome.toString())
+    showOutcome(outcome)
     return true
 }
 
@@ -195,6 +201,7 @@ def showOutcome(String outcome) {
 
 def runGate() {
     def source = checkout scm
+    env.WORKER_CHECKED_OUT = source.GIT_COMMIT
     withEnv(workerEnv(source.GIT_COMMIT)) {
         try {
             container('gate') {
@@ -218,8 +225,9 @@ def recordLostRun() {
         timeout(time: 20, unit: 'MINUTES') {
             podTemplate(yaml: recordPod()) {
                 node(POD_LABEL) {
-                    def source = checkout scm
-                    withEnv(workerEnv(source.GIT_COMMIT) + ["WORKER_LOST_AS=${lostAs}"]) {
+                    checkout scm
+                    // dev may have moved since. The record names the commit the lost worker ran, or none.
+                    withEnv(workerEnv(env.WORKER_CHECKED_OUT ?: '') + ["WORKER_LOST_AS=${lostAs}"]) {
                         container('node') {
                             sh 'node genesis/orchestrator/gate-worker/worker.mjs record "$WORKER_LOST_AS"'
                         }
