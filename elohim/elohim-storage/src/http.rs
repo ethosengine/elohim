@@ -18115,6 +18115,8 @@ fn pin_to_view(p: db::models::AcquisitionPin) -> elohim_views::acquisition::PinV
         retired_at: p.retired_at,
         read_since_retired: Some(p.read_since_retired != 0),
         last_outcome: p.last_outcome,
+        purpose: Some(p.purpose),
+        woken_by_read: Some(p.woken_by_read != 0),
     }
 }
 
@@ -24367,6 +24369,8 @@ mod session_exchange_tests {
         assert!(created["nextReadmitAt"].is_null());
         assert!(created["retiredAt"].is_null());
         assert!(created["lastOutcome"].is_null());
+        assert_eq!(created["purpose"], "promised");
+        assert_eq!(created["wokenByRead"], false);
         let id = created["id"].as_i64().expect("id") as i32;
 
         let t0 = chrono::DateTime::parse_from_rfc3339("2026-10-13T12:00:00Z")
@@ -24450,6 +24454,9 @@ mod session_exchange_tests {
         assert_eq!(pin["retiredAt"], "2026-10-14T08:00:00Z");
         // Only a retired pin has a deadline.
         assert!(pin["nextReadmitAt"].is_null());
+        // Still a promise; this probe was asked for.
+        assert_eq!(pin["purpose"], "promised");
+        assert_eq!(pin["wokenByRead"], true);
     }
 
     // The write path strips `epr:` (the reconcile loop joins on the bare content

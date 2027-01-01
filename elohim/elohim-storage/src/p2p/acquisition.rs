@@ -518,7 +518,7 @@ pub async fn reconcile_tick(
     let tracked = state.tracked_pin_ids().await;
     // DB work runs in its own block so the connection is returned before the
     // reconcile await and isn't held across the acquisition write-lock.
-    let (hold, active_pins, pin_wants, want_ids, local_has) = {
+    let (hold, active_pins, pin_wants, requested, want_ids, local_has) = {
         let mut conn = pool.get().map_err(|e| {
             tracing::warn!(
                 target: "elohim_storage::acquisition",
@@ -572,7 +572,16 @@ pub async fn reconcile_tick(
         // A pin whose bytes are local has its answer: reset its backoff ladder on
         // the row. Writes nothing once every fetched pin is settled.
         settle_fetched_pins(&mut conn, &pins, &local_has, now);
-        (hold, active_pins, pin_wants, want_ids, local_has)
+        // Fetched and bounded like the rest, but not part of what this peer has
+        // promised to keep: the rollup reports these beside the promised ones.
+        let requested: HashSet<i32> = pins
+            .iter()
+            .filter(|p| {
+                !crate::db::acquisition_pins::counts_as_promised(p, local_has.contains(&p.head_ref))
+            })
+            .map(|p| p.id)
+            .collect();
+        (hold, active_pins, pin_wants, requested, want_ids, local_has)
     };
 
     // Peer-breadth budget: the dispatch rotation walks a different provider
@@ -581,6 +590,7 @@ pub async fn reconcile_tick(
     let to_dispatch = state
         .reconcile_rounds(
             pin_wants,
+            requested,
             &local_has,
             retry_budget_for_peers(connected_peers),
         )
@@ -657,6 +667,12 @@ impl PullState {
 
 /// Pull-queue rollup. None on the wire means "cannot compute" = keep waiting
 /// (the wait-for-drain tri-state contract, spec §4.3) — never caught-up.
+///
+/// `total` through `state` answer one question: does this peer hold what it has
+/// promised to keep? They count the active pins set on purpose. What was only
+/// asked for is counted apart in `requested`, so a want nobody can supply does
+/// not change that answer. A promised pin that was retired as unfillable is in
+/// neither: see `elohim_acquisition_pins_retired` and GET /api/v1/pins.
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "../../sdk/storage-client-ts/src/generated/")]
@@ -667,6 +683,27 @@ pub struct PullStatusInfo {
     pub failed: i32,
     pub caught_up: bool,
     pub state: PullState,
+    /// Active wants authored from a read-miss. Absent on a node older than this
+    /// field, whose counts above include them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub requested: Option<RequestedPullInfo>,
+}
+
+/// What was asked for and not promised, as `/p2p/status.pull.requested`.
+///
+/// Fetched, bounded and retired exactly as a promised pin is. An item that
+/// arrived stays here as `fetched`; it moves to the promised counts only when
+/// somebody pins it on purpose. There is no `caughtUp` here: an ask nobody can
+/// fill is an answer, not a backlog.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "../../sdk/storage-client-ts/src/generated/")]
+pub struct RequestedPullInfo {
+    pub total: i32,
+    pub fetched: i32,
+    pub pending: i32,
+    pub failed: i32,
 }
 
 /// Per-pin progress, served on GET /api/v1/pins (own node only).
@@ -714,6 +751,9 @@ struct AcquisitionInner {
     /// after its tracker was gone, or settled: any tracker — and the retry
     /// budget spent in it — belongs to the round before and is discarded.
     rounds: HashMap<i32, i32>,
+    /// Pins counted under `pull.requested` instead of the promised totals, as
+    /// of the last reconcile (`db::acquisition_pins::counts_as_promised`).
+    requested: HashSet<i32>,
 }
 
 /// True if any tracker still wants this id.
@@ -735,7 +775,7 @@ impl AcquisitionState {
     }
 
     /// [`Self::reconcile_rounds`] for callers that hold no pin rows (every pin
-    /// in round 0, so a tracker is only ever discarded by its pin leaving the
+    /// promised and in round 0, so a tracker is only ever discarded by its pin leaving the
     /// active set). The live loop goes through [`reconcile_tick`], which
     /// passes each row's real round.
     pub async fn reconcile(
@@ -748,7 +788,7 @@ impl AcquisitionState {
             .into_iter()
             .map(|(pin_id, want_ids)| (pin_id, 0, want_ids))
             .collect();
-        self.reconcile_rounds(pin_wants, local_has, max_retries)
+        self.reconcile_rounds(pin_wants, HashSet::new(), local_has, max_retries)
             .await
     }
 
@@ -768,13 +808,18 @@ impl AcquisitionState {
     /// re-pin — keeps the round, so a pin re-activated before its exhausted
     /// tracker was evicted keeps that tracker, dispatches nothing and is
     /// retired again, as on dev.
+    ///
+    /// `requested` names the pins the rollup counts apart. It changes no
+    /// dispatch, budget or retirement.
     pub async fn reconcile_rounds(
         &self,
         pin_wants: Vec<(i32, i32, Vec<String>)>,
+        requested: HashSet<i32>,
         local_has: &std::collections::HashSet<String>,
         max_retries: u32,
     ) -> Vec<String> {
         let mut inner = self.inner.write().await;
+        inner.requested = requested;
         // Drop trackers for pins no longer active (un-pinned → queue drains)
         let live: HashSet<i32> = pin_wants.iter().map(|(id, _, _)| *id).collect();
         inner.trackers.retain(|id, _| live.contains(id));
@@ -912,9 +957,18 @@ impl AcquisitionState {
 
     fn rollup_inner(inner: &AcquisitionInner) -> PullStatusInfo {
         let mut s = PullStatusInfo::default();
+        let mut requested = RequestedPullInfo::default();
         for (pin_id, t) in &inner.trackers {
             let c = t.counts();
-            s.total += *inner.totals.get(pin_id).unwrap_or(&0) as i32;
+            let total = *inner.totals.get(pin_id).unwrap_or(&0) as i32;
+            if inner.requested.contains(pin_id) {
+                requested.total += total;
+                requested.fetched += c.completed as i32;
+                requested.pending += c.pending as i32;
+                requested.failed += c.failed as i32;
+                continue;
+            }
+            s.total += total;
             s.fetched += c.completed as i32;
             s.pending += c.pending as i32;
             s.failed += c.failed as i32;
@@ -930,6 +984,7 @@ impl AcquisitionState {
         // Same total/fetched pair as the line above, in the ONE derivation
         // point — caught_up and state can never disagree (PullState doc).
         s.state = PullState::from_counts(s.total, s.fetched);
+        s.requested = Some(requested);
         s
     }
 
@@ -2003,6 +2058,163 @@ mod tests {
                 ("active", 3)
             );
         }
+    }
+
+    /// An admitted read of `head`, through the production demand writer.
+    fn read(pool: &crate::db::DbPool, head: &str) {
+        crate::services::demand_autopin::DemandAutoPin::new(
+            true,
+            std::time::Duration::from_secs(300),
+        )
+        .record_demand(&mut pool.get().expect("conn"), head)
+        .expect("demand")
+        .expect("admitted");
+    }
+
+    fn counts(r: &PullStatusInfo) -> (i32, i32, i32, i32, bool, PullState) {
+        (
+            r.total,
+            r.fetched,
+            r.pending,
+            r.failed,
+            r.caught_up,
+            r.state,
+        )
+    }
+
+    fn requested(r: &PullStatusInfo) -> (i32, i32, i32, i32) {
+        let q = r.requested.as_ref().expect("always reported");
+        (q.total, q.fetched, q.pending, q.failed)
+    }
+
+    /// A read nobody can answer is fetched and retired on schedule, and the
+    /// answer to "does this peer hold what it promised" is the same before,
+    /// during and after.
+    #[tokio::test]
+    async fn an_unanswered_read_never_changes_the_promised_answer() {
+        let pool = crate::test_util::test_pool();
+        let acq = AcquisitionState::new();
+        pin(&pool, "promised-and-held");
+        make_local(&pool, "promised-and-held");
+        tick(&pool, &acq, t0()).await;
+        let held = (1, 1, 0, 0, true, PullState::CaughtUp);
+        assert_eq!(counts(&acq.rollup().await), held);
+        assert_eq!(requested(&acq.rollup().await), (0, 0, 0, 0));
+
+        read(&pool, "nobody-has-this");
+        let mut t = tick(&pool, &acq, t0()).await;
+        assert_eq!(t.active_pins, 2);
+        let mut rounds = 0;
+        while t.retired == 0 {
+            assert_eq!(t.to_dispatch, vec!["nobody-has-this".to_string()]);
+            let asking = acq.rollup().await;
+            assert_eq!(counts(&asking), held);
+            // A retry keeps its earlier failure on the books, as it always did.
+            let failed_before = i32::from(rounds > 0);
+            assert_eq!(
+                requested(&asking),
+                (1, 0, 1, failed_before),
+                "and it is in view"
+            );
+            fail_dispatched(&acq, &t).await;
+            let failed = acq.rollup().await;
+            assert_eq!(counts(&failed), held);
+            assert_eq!(requested(&failed), (1, 0, 0, 1));
+            rounds += 1;
+            assert!(rounds <= 16, "retirement never came");
+            t = tick(&pool, &acq, t0()).await;
+        }
+        assert_eq!(
+            rounds,
+            retry_budget_for_peers(PEERS),
+            "the same budget as a promised pin"
+        );
+        tick(&pool, &acq, t0() + Duration::minutes(1)).await;
+        let after = acq.rollup().await;
+        assert_eq!(counts(&after), held);
+        assert_eq!(requested(&after), (0, 0, 0, 0));
+
+        // Read again: the retired pin is re-activated and asked for again, and
+        // the answer still stands.
+        read(&pool, "nobody-has-this");
+        let again = tick(&pool, &acq, t0() + Duration::minutes(2)).await;
+        assert_eq!(again.to_dispatch, vec!["nobody-has-this".to_string()]);
+        assert_eq!(counts(&acq.rollup().await), held);
+    }
+
+    /// The other direction: a promise that is missing keeps the answer false
+    /// whatever was read and arrived, and reading the promised item does not
+    /// take it out of the answer.
+    #[tokio::test]
+    async fn a_missing_promise_is_not_hidden_by_what_was_read() {
+        let pool = crate::test_util::test_pool();
+        let acq = AcquisitionState::new();
+        pin(&pool, "promised-and-missing");
+        read(&pool, "promised-and-missing");
+        read(&pool, "asked-for-and-here");
+        make_local(&pool, "asked-for-and-here");
+        tick(&pool, &acq, t0()).await;
+        let r = acq.rollup().await;
+        assert_eq!(counts(&r), (1, 0, 1, 0, false, PullState::Active));
+        assert_eq!(requested(&r), (1, 1, 0, 0));
+    }
+
+    /// An item that was asked for and arrived stays with the requested ones, so
+    /// the promised total does not jump. Pinning it on purpose moves it, whole.
+    #[tokio::test]
+    async fn a_fetched_request_counts_as_promised_only_once_somebody_pins_it() {
+        let pool = crate::test_util::test_pool();
+        let acq = AcquisitionState::new();
+        read(&pool, "asked-for");
+        tick(&pool, &acq, t0()).await;
+        make_local(&pool, "asked-for");
+        acq.mark_completed("asked-for").await;
+        for minute in 1..3 {
+            tick(&pool, &acq, t0() + Duration::minutes(minute)).await;
+            let r = acq.rollup().await;
+            assert_eq!(counts(&r), (0, 0, 0, 0, false, PullState::Idle));
+            assert_eq!(requested(&r), (1, 1, 0, 0));
+        }
+        pin(&pool, "asked-for");
+        tick(&pool, &acq, t0() + Duration::minutes(3)).await;
+        let r = acq.rollup().await;
+        assert_eq!(counts(&r), (1, 1, 0, 0, true, PullState::CaughtUp));
+        assert_eq!(requested(&r), (0, 0, 0, 0));
+    }
+
+    /// A promised pin that was set aside is probed again when its head is read.
+    /// The probe is counted with the requested ones until the content is here.
+    #[tokio::test]
+    async fn reading_a_set_aside_promise_does_not_change_the_answer_until_it_arrives() {
+        let pool = crate::test_util::test_pool();
+        let acq = AcquisitionState::new();
+        pin(&pool, "promised-and-held");
+        make_local(&pool, "promised-and-held");
+        let p = pin(&pool, "set-aside");
+        let first = tick(&pool, &acq, t0()).await;
+        fail_until_retired(&pool, &acq, t0(), first).await;
+        tick(&pool, &acq, t0() + Duration::minutes(1)).await;
+        let held = (1, 1, 0, 0, true, PullState::CaughtUp);
+        assert_eq!(counts(&acq.rollup().await), held);
+
+        read(&pool, "set-aside");
+        let woken = tick(&pool, &acq, t0() + Duration::minutes(2)).await;
+        assert_eq!(woken.to_dispatch, vec!["set-aside".to_string()]);
+        let r = acq.rollup().await;
+        assert_eq!(counts(&r), held);
+        assert_eq!(requested(&r), (1, 0, 1, 0));
+        assert_eq!(
+            row(&pool, p.id).purpose,
+            pin_db::PIN_PURPOSE_PROMISED,
+            "it is still a promise"
+        );
+
+        make_local(&pool, "set-aside");
+        acq.mark_completed("set-aside").await;
+        tick(&pool, &acq, t0() + Duration::minutes(3)).await;
+        let r = acq.rollup().await;
+        assert_eq!(counts(&r), (2, 2, 0, 0, true, PullState::CaughtUp));
+        assert_eq!(requested(&r), (0, 0, 0, 0));
     }
 
     #[tokio::test]

@@ -19,7 +19,7 @@
     reason = "the test lock serializes process environment across independent OS-thread Tokio runtimes"
 )]
 
-use elohim_storage::p2p::acquisition::{PullState, PullStatusInfo};
+use elohim_storage::p2p::acquisition::{PullState, PullStatusInfo, RequestedPullInfo};
 use elohim_storage::p2p::projection_reconcile::ProjectionReconcileStatus;
 use elohim_storage::p2p::replication::ReplicationStatus;
 use elohim_storage::p2p::DrainStatusInfo;
@@ -342,6 +342,12 @@ fn p2p_status_fixture() -> P2PStatusInfo {
             failed: 0,
             caught_up: false,
             state: PullState::Active,
+            requested: Some(RequestedPullInfo {
+                total: 4,
+                fetched: 1,
+                pending: 2,
+                failed: 1,
+            }),
         }),
         projection_reconcile: Some(ProjectionReconcileStatus {
             pending: 1,
@@ -401,6 +407,10 @@ fn p2p_status_fixture() -> P2PStatusInfo {
 fn p2p_status_view_matches_schema() {
     let status = p2p_status_fixture();
     let json = serde_json::to_value(&status).unwrap();
+    assert_eq!(
+        json["pull"]["requested"],
+        serde_json::json!({ "total": 4, "fetched": 1, "pending": 2, "failed": 1 })
+    );
     validate_against_schema("views/p2p-status-view.schema.json", &json);
 }
 
@@ -455,6 +465,7 @@ fn p2p_status_view_pull_state_idle_matches_schema() {
         failed: 0,
         caught_up: false,
         state: PullState::Idle,
+        requested: Some(RequestedPullInfo::default()),
     });
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["pull"]["state"], "idle");
@@ -471,9 +482,12 @@ fn p2p_status_view_pull_state_caught_up_matches_schema() {
         failed: 0,
         caught_up: true,
         state: PullState::CaughtUp,
+        // As from a node older than the field: absent, never null.
+        requested: None,
     });
     let json = serde_json::to_value(&status).unwrap();
     assert_eq!(json["pull"]["state"], "caughtUp");
+    assert!(json["pull"].get("requested").is_none());
     validate_against_schema("views/p2p-status-view.schema.json", &json);
 }
 

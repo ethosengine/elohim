@@ -55,6 +55,19 @@ pub struct PinView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub last_outcome: Option<String>,
+    /// What the pin is for: `promised` (set on purpose; this peer answers for
+    /// holding it) or `requested` (authored from a read-miss; fetched the same
+    /// way, counted apart). Pinning a requested head on purpose makes it
+    /// `promised`. A pin older than this field that left no trace of how it was
+    /// set, and whose content never arrived, reads `requested`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub purpose: Option<String>,
+    /// True while a `promised` pin that had been retired is active again only
+    /// because its head was read. That probe is counted with the requested ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub woken_by_read: Option<bool>,
 }
 
 /// Input body for POST /api/v1/pins.
