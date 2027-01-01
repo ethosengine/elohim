@@ -602,10 +602,16 @@ In this corpus's habit of saying plainly, on the first day, what a person is wal
 
 - **Confrontation and dual-power framing.** Not on pacifist grounds but on mechanism grounds: it invites the response §6 exists to avoid, and it has no ledger.
 - **Obsolescence by hyperinflation** — the idea that the network wins when the incumbent currency collapses. Its harm lands on pensioners, the unbanked, and the un-networked: exactly the people outside the network whom the manifesto's spillover posture exists to serve.
-- **A token, a treasury, or a single fungible rail.** There is no coin to buy and there will not be one. A claim is an ownership surface; an ownership surface is a capture surface.
+- **A coin to buy, a single fungible rail, or a treasury someone can capture.** There is no coin to buy, and Stance I.2 rules out issuing a token. A claim is an ownership surface; an ownership surface is a capture surface. What a commons may hold in trust instead is described below this list.
 - **Standing as a spendable balance.** Reach cannot be purchased, pledged, or transferred. Money must never buy audience.
 - **Structural illegibility**, and every "legal shield" strategy that transfers exposure from an institution onto the least-protected person in the story.
 - **Any published default allocation.** This project refuses to author an allocation but has not yet learned to refuse a *default*, and a fallback nobody chose is harder to contest than one somebody did.
+
+**What a commons may hold.** Refusing a capturable treasury does not mean that a commons holds nothing. A commons works as a trust for the people and places in its network, and it may hold tokens or fiat in stewardship for that purpose. Nobody gains a share by it. The protocol itself still holds nothing; each commons would hold its own, so no one treasury stands for the whole. We mean for elohim to steward what a commons holds, under rules people can inspect and contest, and for people to shape those rules through governance. Today people govern. When someone's life at the edge of the network needs outside money or tokens, a bridge is meant to let them trade for what they need.
+
+If a token of the network's own ever did exist, its price would be a reading of an outside network: the posture that network takes toward the power held in trust and relationship within the protocol. In plain words, it would show how outsiders regard what people here have built together, and would not measure what that is worth. Elohim might act on the reading. But a price carries the biases of the people who set it, and elohim that chased it would carry those biases into their own economics. So any token is a signal to weigh with wisdom. It is not a source of value in itself, and a protocol that took it for one would fail at its own purpose, which is that people and nature flourish.
+
+We cannot say in advance exactly what a wise and generous settlement is. Our hope is that intelligence running close to people's lives, on their own devices, with rich context and rich witness, helps us reach one that the vast majority of the people taking part can celebrate together. How a commons treasury is granted its authority, and how it proves it, is still open (`hardware-providence-commons.md` §8).
 
 ---
 
