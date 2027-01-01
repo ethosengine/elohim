@@ -75,11 +75,11 @@ async function collect(project) {
   saveReport();
 }
 saveReport();
-// The container has one CPU. Two at a time, in list order, so that a late deadline costs the last
-// readings and not all of them.
-const waiting = [...projects];
-async function readNext() {
-  while (waiting.length) await collect(waiting.shift());
-}
-await Promise.all([readNext(), readNext()]);
+// The container has one CPU, so readers that run together only slow each other. One at a time, in
+// list order, a late deadline costs the last readings and not all of them. The last two projects
+// take the longest. In two builds of three, one of them goes first and has the whole budget.
+const order = [...projects];
+const lead = Number(process.env.BUILD_NUMBER) % 3;
+if (lead) order.unshift(...order.splice(-lead, 1));
+for (const project of order) await collect(project);
 clearTimeout(watchdog);

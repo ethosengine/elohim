@@ -55,16 +55,16 @@ test('the shadow archives exact bytes and preserves a reading when the other pro
 });
 
 // A stand-in checkout whose reader is `body`, for the collector's own behaviour.
-function collectorFixture(t, body) {
+function collectorFixture(t, body, { head = 'a'.repeat(40), build = '3' } = {}) {
   const cwd = mkdtempSync(join(tmpdir(), 'runner-gate-collector-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const commit = 'a'.repeat(40);
   const reader = join(cwd, 'genesis/docs/superpowers/specs/evidence/2026-12-05-jenkins-carrier/read-material.mjs');
   mkdirSync(dirname(reader), { recursive: true });
-  writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho ' + commit + '\n', { mode: 0o755 });
+  writeFileSync(join(cwd, 'git'), '#!/bin/sh\necho ' + head + '\n', { mode: 0o755 });
   writeFileSync(reader, body);
   const script = fileURLToPath(new URL('./scripts/runner-gate-keys.mjs', import.meta.url));
-  const result = spawnSync(process.execPath, [script, commit, 'out', '8'], { cwd, env: { ...process.env, PATH: cwd }, encoding: 'utf8' });
+  const result = spawnSync(process.execPath, [script, commit, 'out', '8'], { cwd, env: { ...process.env, PATH: cwd, BUILD_NUMBER: build }, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return { cwd, projects: JSON.parse(readFileSync(join(cwd, 'out/reading.json'), 'utf8')).projects };
 }
@@ -86,24 +86,39 @@ test("each missing prerequisite keeps its own fixed reason and none of the reade
   });
 });
 
-test('at most two readers run at once, and a late one that hangs costs only itself', t => {
-  const last = PROJECTS.at(-1);
+test('material is a key only from this commit, with the compiler, and with the digest its reader named', t => {
+  const reader = (material, named = material) => `
+    import { createHash } from 'node:crypto';
+    console.error(process.argv[2], createHash('sha256').update(${JSON.stringify(named)}).digest('hex'));
+    process.stdout.write(${JSON.stringify(material)});
+  `;
+  const all = (fixture, reason) => {
+    for (const name of PROJECTS) {
+      assert.equal(fixture.projects[name].unavailable, reason);
+      assert.equal(fixture.projects[name].key, undefined);
+    }
+  };
+  all(collectorFixture(t, reader('{"rustc":null}')), 'TOOLCHAIN_UNAVAILABLE (Error)');
+  all(collectorFixture(t, reader('{"rustc":"one"}', 'other')), 'MATERIAL_UNVERIFIED (Error)');
+  all(collectorFixture(t, reader('{"rustc":"one"}'), { head: 'b'.repeat(40) }), 'CHECKOUT_MISMATCH (Error)');
+});
+
+for (const [build, lead] of [['3', null], ['4', PROJECTS.at(-1)], ['5', PROJECTS.at(-2)]]) test(`build ${build} reads one project at a time, ${lead ?? 'in list order'} first, and a last one that hangs costs only itself`, t => {
+  const order = lead ? [lead, ...PROJECTS.filter(name => name !== lead)] : PROJECTS;
+  const last = order.at(-1);
   const { cwd, projects } = collectorFixture(t, `
     import { createHash } from 'node:crypto';
     import { appendFileSync } from 'node:fs';
     const project = process.argv[2];
-    appendFileSync('order', '+');
+    appendFileSync('order', '+' + project + ' ');
     await new Promise(done => setTimeout(done, project === ${JSON.stringify(last)} ? 60_000 : 200));
-    appendFileSync('order', '-');
+    appendFileSync('order', '- ');
     console.error(project, createHash('sha256').update(project).digest('hex'));
     process.stdout.write(project);
-  `);
-  for (const name of PROJECTS.slice(0, -1)) assert.equal(projects[name].file, name + '.json');
+  `, { build });
+  for (const name of order.slice(0, -1)) assert.equal(projects[name].file, name + '.json');
   assert.equal(projects[last].unavailable, 'READER_TIMEOUT (Error)');
-  let running = 0;
-  let most = 0;
-  for (const step of readFileSync(join(cwd, 'order'), 'utf8')) most = Math.max(most, running += step === '+' ? 1 : -1);
-  assert.equal(most, 2);
+  assert.equal(readFileSync(join(cwd, 'order'), 'utf8'), order.map(name => '+' + name + ' ').join('- '));
 });
 
 test('the stage reports collection and archive outcomes with at most one warning', t => {
@@ -157,6 +172,7 @@ test('the stage reports collection and archive outcomes with at most one warning
         def deadlines = [], warnings = [], archived = [], written = [:]
         def report = [commit:'built', runner:'edge', projects:[:]]
         if (collection != 'project errors') report.projects.eprfs = [file:'eprfs.json', key:'example']
+        if (collection == 'interrupted') report.projects.doorway = [unavailable:'READER_TIMEOUT (Error)', seconds:41.1]
         if (collection == 'ok') names.each { report.projects[it] = [file:it + '.json', key:'example'] }
         def stamp, inside, toolsFrom, readFrom, prepared
         def binding = new Binding([env:env, params:[:], timeout:{opts, body -> assert opts.unit == 'SECONDS'; deadlines << opts.time; bounded = true; try { body() } finally { bounded = false }},
@@ -201,6 +217,7 @@ test('the stage reports collection and archive outcomes with at most one warning
         if (collection == 'interrupted') {
           assert archived[0].contains('runner-gate-keys/eprfs.json')
           assert written['reading.json'].projects.eprfs.key == 'example'
+          assert written['reading.json'].projects.doorway == [unavailable:'READER_TIMEOUT (Error)', seconds:41.1]
           assert written['orchestrator-error.txt'].trim() == 'COLLECTION_INTERRUPTED (IOException)'
         }
         assert warnings.size() == ((archiveFails || collection != 'ok') ? 1 : 0)
@@ -365,7 +382,7 @@ const MATERIAL = {
 };
 
 /** Writes one side's reading; each project is its material, or the reason it has none. */
-function side(t, projects, commit = COMMIT) {
+function partialSide(t, projects, commit = COMMIT) {
   const directory = mkdtempSync(join(tmpdir(), 'compare-gate-keys-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const reading = { commit, projects: {} };
@@ -382,10 +399,15 @@ function side(t, projects, commit = COMMIT) {
   return directory;
 }
 
+/** A whole reading: every project not given is the same on any two sides. */
+const side = (t, projects, commit) =>
+  partialSide(t, { ...Object.fromEntries(PROJECTS.map(project => [project, { project }])), ...projects }, commit);
+
+/** The lines after the commit, without those of the projects `side` filled in alike. */
 function compare(...directories) {
   const script = fileURLToPath(new URL('./scripts/compare-gate-keys.mjs', import.meta.url));
   const result = spawnSync(process.execPath, [script, ...directories], { encoding: 'utf8' });
-  return { status: result.status, lines: result.stdout.trimEnd().split('\n').slice(1), stderr: result.stderr };
+  return { status: result.status, lines: result.stdout.trimEnd().split('\n').slice(1).filter(line => !/^(?!doorway:).*: same /.test(line)), stderr: result.stderr };
 }
 
 test('the comparison passes equal material and names a changed field by its path', t => {
@@ -421,11 +443,36 @@ test('the comparison names a field only one side has, apart from null, and shows
   ]);
   const reordered = { project: 'doorway', ...structuredClone(MATERIAL) };
   assert.deepEqual(compare(side(t, { doorway: MATERIAL }), side(t, { doorway: reordered })).lines.slice(1),
-    ['  material: same fields in another order']);
+    ['  material: in another order']);
+});
+
+test('the comparison shows where long values part, and names a changed order beside other differences', t => {
+  const material = (rustc, oids, steps) => ({ ...MATERIAL, rustc, reads: { oids }, steps });
+  const result = compare(
+    side(t, { doorway: material('x'.repeat(120) + 'one', [{ path: 'a', n: 1 }, { path: 'b', n: 2 }], [{ step: 's', n: 1 }]) }),
+    side(t, { doorway: material('x'.repeat(120) + 'two', [{ path: 'b', n: 2 }, { path: 'a', n: 9 }], [{ step: 'r', n: 0 }, { step: 's', n: 1 }]) }));
+  assert.deepEqual(result.lines.slice(1), [
+    '  reads.oids: in another order',
+    '  reads.oids[a].n: runner 1, device 9',
+    '  rustc: runner ...one", device ...two"',
+    '  steps[r]: absent on runner',
+  ]);
+  // Rows that share a name are told apart by position, so none hides another.
+  const twice = n => ({ ...MATERIAL, reads: { oids: [{ path: 'a', n }, { path: 'a', n: 2 }] } });
+  assert.deepEqual(compare(side(t, { doorway: twice(1) }), side(t, { doorway: twice(3) })).lines.slice(1),
+    ['  reads.oids[0].n: runner 1, device 3']);
+});
+
+test('a project that neither reading holds is named, so a reading cut short is not equal', t => {
+  const result = compare(partialSide(t, { doorway: MATERIAL }), partialSide(t, { doorway: MATERIAL }));
+  assert.equal(result.status, 1);
+  assert.match(result.lines[0], /^doorway: same /);
+  assert.deepEqual(result.lines.slice(1), PROJECTS.filter(name => name !== 'doorway').sort().map(name =>
+    `${name}: unavailable on runner: not in its reading; unavailable on device: not in its reading`));
 });
 
 test('the comparison names an unavailable side with its reason and every field it lacks', t => {
-  const result = compare(side(t, { doorway: 'EVALUATOR_UNAVAILABLE (Error)', eprfs: 'X (Error)' }),
+  const result = compare(partialSide(t, { doorway: 'EVALUATOR_UNAVAILABLE (Error)', eprfs: 'X (Error)', 'elohim-storage': { project: 'elohim-storage' }, 'steward-node': { project: 'steward-node' } }),
     side(t, { doorway: MATERIAL, eprfs: 'Y (Error)', orchestrator: { project: 'orchestrator' } }));
   assert.equal(result.status, 1);
   assert.deepEqual(result.lines, [

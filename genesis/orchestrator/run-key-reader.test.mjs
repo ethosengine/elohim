@@ -1,5 +1,5 @@
 // Real Linux sessions, with the two production deadline callbacks fired on demand
-// after the child announces setpgid and the other project has saved its reading.
+// after the child announces setpgid and the project before it has saved its reading.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -55,7 +55,7 @@ while True: signal.pause()
       } else {
         const data = 'unchanged bytes';
         process.stdout.write(data);
-        console.error('orchestrator', createHash('sha256').update(data).digest('hex'));
+        console.error('doorway', createHash('sha256').update(data).digest('hex'));
       }
     `);
     writeFileSync(join(cwd, 'timers.mjs'), `
@@ -77,12 +77,12 @@ while True: signal.pause()
     const sibling = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });
     t.after(() => sibling.kill('SIGKILL'));
     const child = spawn(process.execPath, ['--import', join(cwd, 'timers.mjs'), script, commit, 'out'], {
-      cwd, env: { ...process.env, PATH: cwd }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      cwd, env: { ...process.env, PATH: cwd, BUILD_NUMBER: '3' }, stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
     });
     t.after(() => child.kill('SIGTERM'));
     const exited = once(child, 'exit');
     const identity = join(cwd, 'identity');
-    await until(() => existsSync(identity) && existsSync(join(cwd, 'out/orchestrator.json')),
+    await until(() => existsSync(identity) && existsSync(join(cwd, 'out/doorway.json')),
       'reader group and successful sibling artifact should be ready');
     const [pid, group, session] = readFileSync(identity, 'utf8').split(' ').map(Number);
     t.after(() => { if (running(pid)) process.kill(pid, 'SIGKILL'); });
@@ -95,7 +95,7 @@ while True: signal.pause()
     assert.deepEqual(await exited, [status, null]);
     await until(() => !running(pid), 'reader descendant survived session cleanup');
     assert.ok(running(sibling.pid), 'sibling session survived cleanup');
-    assert.equal(readFileSync(join(cwd, 'out/orchestrator.json'), 'utf8'), 'unchanged bytes');
+    assert.equal(readFileSync(join(cwd, 'out/doorway.json'), 'utf8'), 'unchanged bytes');
     if (stop === 'reader timeout') assert.equal(readFileSync(join(cwd, 'out/eprfs-error.txt'), 'utf8').trim(), 'READER_TIMEOUT (Error)');
   });
 }

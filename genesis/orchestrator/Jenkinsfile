@@ -2830,7 +2830,7 @@ def archiveRunnerGateKeys() {
                                 files << "runner-gate-keys/${project}.json"
                             } else {
                                 def unavailable = entry?.unavailable ?: reason ?: 'COLLECTION_INCOMPLETE (Error)'
-                                reading.projects[project] = [unavailable: unavailable]
+                                reading.projects[project] = [unavailable: unavailable, seconds: entry?.seconds]
                                 writeFile(file: "${project}-error.txt", text: "${unavailable}\n")
                                 files << "runner-gate-keys/${project}-error.txt"
                                 warning = 'Project key unavailable (see archived error files)'

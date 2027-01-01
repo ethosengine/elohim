@@ -4,11 +4,13 @@
 // key. Make the device side with the same program, in a clean checkout of the same commit.
 // Exit 0: every project has the same key on both sides. 1: something differs or is unavailable,
 // and each difference is printed. 2: the two readings cannot be compared. It decides nothing.
+// "Every project" is at least runner-gate-projects.json, so a reading that stopped early is not equal.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+const EXPECTED = JSON.parse(readFileSync(new URL('./runner-gate-projects.json', import.meta.url), 'utf8'));
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function parseObject(bytes, what) {
@@ -72,16 +74,27 @@ function children(runner, device) {
   return null;
 }
 
-const shown = value => {
-  const text = JSON.stringify(value);
-  return text.length > 100 ? `${text.slice(0, 97)}...` : text;
-};
+/** Both values, shortened. Long ones that begin alike are shown from where they part. */
+function shown(...values) {
+  const texts = values.map(value => JSON.stringify(value));
+  const [one, other] = texts;
+  let from = 0;
+  if (one.slice(0, 97) === other.slice(0, 97)) while (one[from] === other[from]) from++;
+  return texts.map(text => {
+    const rest = (from ? '...' : '') + text.slice(from);
+    return rest.length > 100 ? `${rest.slice(0, 97)}...` : rest;
+  });
+}
 
 /** Every field that only one side has or that holds another value. null is a value, not an absence. */
 function differences(runner, device, path = '', hidden = false) {
   if (JSON.stringify(runner) === JSON.stringify(device)) return [];
   const inner = children(runner, device);
-  if (!inner) return [`${path}: ${hidden ? 'values differ (not shown)' : `runner ${shown(runner)}, device ${shown(device)}`}`];
+  if (!inner) {
+    if (hidden) return [`${path}: values differ (not shown)`];
+    const [one, other] = shown(runner, device);
+    return [`${path}: runner ${one}, device ${other}`];
+  }
   const [left, right] = inner.sides;
   const found = [...new Set([...left.keys(), ...right.keys()])].sort().flatMap(name => {
     const at = path ? path + inner.label(name) : name;
@@ -89,7 +102,9 @@ function differences(runner, device, path = '', hidden = false) {
     if (!right.has(name)) return [`${at}: absent on device`];
     return differences(left.get(name), right.get(name), at, hidden || name === 'env');
   });
-  return found.length ? found : [`${path || 'material'}: same fields in another order`];
+  const common = (side, other) => JSON.stringify([...side.keys()].filter(name => other.has(name)));
+  if (common(left, right) !== common(right, left)) found.unshift(`${path || 'material'}: in another order`);
+  return found;
 }
 
 export function compareReadings(runnerDirectory, deviceDirectory) {
@@ -100,7 +115,7 @@ export function compareReadings(runnerDirectory, deviceDirectory) {
   }
   const lines = [`commit ${runner.commit}`];
   let same = true;
-  for (const name of [...new Set([...runner.projects.keys(), ...device.projects.keys()])].sort()) {
+  for (const name of [...new Set([...EXPECTED, ...runner.projects.keys(), ...device.projects.keys()])].sort()) {
     const sides = { runner: runner.projects.get(name), device: device.projects.get(name) };
     const missing = Object.entries(sides).filter(([, side]) => !side?.key);
     if (!missing.length && sides.runner.key === sides.device.key) {
