@@ -36,6 +36,24 @@ if [ "${1:-}" = --in-image ]; then
     exit 0
 fi
 
+# [edge:gate-only:doorway]: this gate is all the build does, so its outcome is the build's. Early
+# warning only: no landing reads it. No receipt is a failure too, never a quiet green.
+if [ "${1:-}" = --verdict ]; then
+    rm -f sponsored-gate.json
+    status=0
+    timeout -k 30 45m bash "${BASH_SOURCE[0]}" || status=$?
+    if [ ! -f sponsored-gate.json ]; then
+        say "NO VERDICT (exit $status). Read the gate lines above: a failed cargo test ends this way, and so does a gate that never ran."
+        exit 2
+    fi
+    if grep -q '"result":"SUCCESS"' sponsored-gate.json; then
+        say 'GREEN. Advice only: the landing still owes its own gate.'
+        exit 0
+    fi
+    say 'RED: the doorway gate failed.'
+    exit 1
+fi
+
 none() { say "no observation: $1"; exit 0; }
 rm -f sponsored-gate.json
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

@@ -434,6 +434,12 @@ describe("PR edge gate-only isolation", () => {
     assert.ok(checkout.indexOf("applyGateOnlyTag(commitMsg)") < checkout.indexOf("if (env.BUILD_TRIGGER == 'WEBHOOK')"));
   });
 
+  test("the orchestrator and Edge read the scope of the gate-only tag with the same text", () => {
+    for (const name of ["gateOnlyTags", "gateOnlyScope"]) {
+      assert.equal(topLevelDef(edge, name), topLevelDef(orchestrator, name), name);
+    }
+  });
+
   test("edge accepts untagged branches and rejects conflicting modes", () => {
     const body = guardExpression(topLevelDef(edge, "checkGateOnlyRequest"))
       .replace("boolean tagged =", "const tagged =")
@@ -525,13 +531,14 @@ describe("PR edge gate-only isolation", () => {
   });
 
   test("ordinary stage decisions stay identical, including validation debt side effects", () => {
-    const skipBuild = new Function("params", "isValidateOnly", `return ${topLevelDef(edge, "skipBuildStage").trim()}`);
+    const skipBuild = new Function("params", "isValidateOnly", "isDoorwayGateOnly", `return ${topLevelDef(edge, "skipBuildStage").trim()}`);
     const skipPublish = new Function("skipBuildStage", "isGateOnly", `return ${topLevelDef(edge, "skipPublishStage").trim()}`);
     const validation = whenOf(stageBlock(edge, "Dataplane Validation")).match(/expression \{ (!isGateOnly\(\) && \(isValidateOnly\(\) \|\| !owesValidationToSibling\(params.RUN_CLASS\)\)) \}/)[1];
     const due = new Function("isGateOnly", "isValidateOnly", "owesValidationToSibling", "params", `return ${validation}`);
     for (const deploy of [undefined, false, true]) {
       for (const validate of [false, true]) {
-        assert.equal(skipBuild({ DEPLOY_ONLY: deploy }, () => validate), deploy === true || validate);
+        assert.equal(skipBuild({ DEPLOY_ONLY: deploy }, () => validate, () => false), deploy === true || validate);
+        assert.equal(skipBuild({ DEPLOY_ONLY: deploy }, () => validate, () => true), true);
         assert.equal(skipPublish(() => deploy === true || validate, () => false), deploy === true || validate);
         assert.equal(skipPublish(() => deploy === true || validate, () => true), true);
         let calls = 0;

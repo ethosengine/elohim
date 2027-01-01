@@ -239,6 +239,15 @@ try { missingObject.script.autoModeAnalyze(); assert false } catch (IllegalState
     }
     assert stopped.state.published.empty && stopped.state.commands.empty
 }
+// The first run of a change request compares all of it: its last commit can be a note (PR 224 compared an
+// empty one). Without a common commit it compares the last commit, as a first run of a branch does.
+[['dev', base, 'whole.txt'], ['dev', null, 'note.md'], [null, base, 'note.md']].each { target, found, expected ->
+    def first = fixture(1, [:], '', [(base): 'whole.txt', 'HEAD~1': 'note.md'])
+    first.env.CHANGE_TARGET = target
+    first.state.mergeBase = found
+    assert first.script.autoModeAnalyze().changedFiles == [expected]: "${target} ${found}"
+    assert target || !first.state.commands.any { it.contains('merge-base') || it.contains('shallow') }
+}
 // No common commit, a history that stays shallow, or a target name the shell should not see, still stops the run.
 [[null, 'dev', false], [base, 'dev', 'stuck'], [base, 'dev;id', false], [base, null, false]].each { found, target, shallow ->
     def request = fixture(2, [(1): [:]], '', [(base): 'whole.txt'])
@@ -883,7 +892,7 @@ assert settled.state.messages.any { it.contains('no range is held, the cut is th
 def routing = new GroovyShell().parse(['applyBuildGraphRouting', 'gateOnlyRun', 'dependentsOf'].collect(methodText).join('\n')).class
 def own = 'elohim-orchestrator'
 def routed = { Map ask, List stale, Map more = [:] ->
-    def env = [JOB_NAME: "${own}/dev", BRANCH_NAME: ask.branch ?: 'dev', RUN_CLASS_FROM_TAG: ask.runTag, FORCE_BUILD_PIPELINES: ask.tag,
+    def env = [JOB_NAME: "${own}/dev", BRANCH_NAME: ask.branch ?: 'dev', CHANGE_ID: ask.change, RUN_CLASS_FROM_TAG: ask.runTag, FORCE_BUILD_PIPELINES: ask.tag,
                EDGE_VALIDATE_ONLY_FROM_TAG: ask.validate,
                PIPELINE_BASELINES: JsonOutput.toJson(full + [__undelivered__: (ask.carried ?: []).collectEntries { [(it): head] }])]
     def said = []
@@ -904,6 +913,43 @@ def routed = { Map ask, List stale, Map more = [:] ->
     def out = routed([mode: mode, force: force, runTag: runTag, branch: branch], stale)
     assert out.sent == dispatched && out.env.RANGE_PIPELINES == range: "${mode} ${force} ${runTag} ${stale} ${branch}"
 }
+// Off dev and main Edge always goes. A change request that selects eprfs sends it too, and the range names it, so a red one
+// stays owed. A bare branch, another pipeline, dev and main are as they were.
+[[[branch: 'PR-7', change: '7'], ['elohim-eprfs', 'elohim'], ['elohim-edge', 'elohim-eprfs'], 'elohim-eprfs=build'],
+ [[branch: 'PR-7', change: '7'], ['elohim'], ['elohim-edge'], 'none'], [[branch: 'topic'], ['elohim-eprfs'], ['elohim-edge'], 'none'],
+ [[:], ['elohim-eprfs', 'elohim'], ['elohim-eprfs', 'elohim'], 'elohim-eprfs=build,elohim=build'],
+ [[branch: 'main'], ['elohim-eprfs'], ['elohim-eprfs'], 'elohim-eprfs=build']].each { ask, stale, dispatched, range ->
+    def out = routed(ask, stale)
+    def classes = out.env.PIPELINE_RUN_CLASSES
+    assert out.script.applyGateOnlyOverride(out.sent) == dispatched && out.env.RANGE_PIPELINES == range: "${ask} ${stale}"
+    assert out.env.PIPELINE_RUN_CLASSES == (ask.branch in ['PR-7', 'topic'] ? 'elohim-edge=build' : classes)
+}
+// The eprfs run goes to the change request's own job, never to dev's.
+def early = fixture(1, [:])
+early.env.putAll([BRANCH_NAME: 'PR-7', CHANGE_ID: '7', GIT_COMMIT_FULL: head, PIPELINE_RUN_CLASSES: 'elohim-edge=build'])
+def sentTo = []
+[getPipelineMetadata: { which -> [jenkinsPath: 'x'] }, booleanParam: { Map opts -> opts }, stringParam: { Map opts -> opts }, changedPathsParam: { files -> '' },
+ barrierParams: { who, runs -> [] }, orchestratorRevisionParam: { -> [:] },
+ build: { Map opts -> sentTo << opts.job; throw new Exception("No item named ${opts.job} found") }].each { step, body -> early.script.binding.setVariable(step, body) }
+['elohim-edge', 'elohim-eprfs'].each { early.script.triggerPipeline(it, 'PR-7', true, []) }
+assert sentTo == ['elohim-edge/PR-7', 'elohim-eprfs/PR-7']
+// The narrow form of the gate-only tag, and the words that are refused before anything is dispatched.
+def tagging = new GroovyShell().parse(['gateOnlyTagApplies', 'gateOnlyTags', 'gateOnlyScope', 'applyGateOnlyTag', 'gateOnlyRun'].collect(methodText).join('\n')).class
+def askedTag = { String message, Map more = [BRANCH_NAME: 'PR-7', CHANGE_ID: '7'] ->
+    def said = []
+    try {
+        InvokerHelper.createScript(tagging, new Binding([env: more, echo: { said << it.toString() }, readFile: { "name: 'GATE_ONLY'" },
+            error: { throw new IllegalStateException(it.toString()) }])).applyGateOnlyTag(message)
+    } catch (IllegalStateException e) { said << "ERROR ${e.message}".toString() }
+    said
+}
+assert askedTag('x [edge:gate-only]') == ['[edge:gate-only] — edge quality gates and local builds; no publish or deploy']
+assert askedTag('x [Edge:gate-only:Doorway]') == ['[edge:gate-only:doorway] — the doorway device gate alone; no other gate, image, publish or deploy']
+assert askedTag('x [edge:gate-only:storage]')[0].startsWith('ERROR [edge:gate-only:storage] refused: use either [edge:gate-only] (the full set) or [edge:gate-only:doorway]')
+assert askedTag('[edge:gate-only] [edge:gate-only:doorway]')[0].startsWith('ERROR [edge:gate-only] [edge:gate-only:doorway] refused')
+assert askedTag('[edge:gate-only:doorway]', [BRANCH_NAME: 'topic', EDGE_VALIDATE_ONLY_FROM_TAG: 'true'])[0].contains('conflict')
+assert askedTag("plain") == []
+['dev', 'main'].each { onto -> ['', ':doorway', ':storage'].each { assert askedTag("x [edge:gate-only${it}]", [BRANCH_NAME: onto]) == [] } }
 // Stored names change no selection, order, class or line of the plan, whatever chose it.
 [['nothing selected', [genesis: true], [], []], ['status', [mode: 'status'], ['elohim'], ['elohim']], ['Edge by its own files', [:], ['elohim-edge'], ['elohim-edge']],
  ['Edge by tag', [tag: 'elohim-edge', genesis: true], [], ['elohim-edge', 'elohim-genesis']], ['DNA dropped by the filter', [built: ['elohim-holochain']], ['elohim-holochain', 'elohim-edge'], ['elohim-edge']],

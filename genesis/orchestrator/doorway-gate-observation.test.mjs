@@ -27,7 +27,7 @@ test('only a gate-only build of a tagged commit observes, last, and no outcome r
     return source.slice(start, source.indexOf('\n}\n', start) + 3);
   };
   writeFileSync(join(cwd, 'methods.groovy'), ['computeValidateOnly', 'isValidateOnly', 'isGateOnly',
-    'checkGateOnlyRequest', 'runQualityGates', 'observeDoorwayGate'].map(method).join(''));
+    'checkGateOnlyRequest', 'gateOnlyTags', 'gateOnlyScope', 'isDoorwayGateOnly', 'runQualityGates', 'observeDoorwayGate'].map(method).join(''));
   writeFileSync(join(cwd, 'mock.groovy'), `
     def run = { branch, change, message, outcome ->
       def ran = [], said = []
@@ -73,6 +73,84 @@ test('only a gate-only build of a tagged commit observes, last, and no outcome r
   assert.equal(java.status, 0, java.stderr + java.error);
   const archived = source.match(/archiveArtifacts artifacts: 'gate-execution\.txt[^\n]*/g);
   assert.deepEqual(archived, ["archiveArtifacts artifacts: 'gate-execution.txt,sponsored-gate.json', allowEmptyArchive: true, followSymlinks: false"]);
+});
+
+test('the doorway-only tag runs that gate and no other stage, and its outcome is the build result', t => {
+  const cwd = scratch(t);
+  const source = read('elohim/holochain/Jenkinsfile');
+  // Every top-level method a stage condition or the gate stage calls, and every stage with its own condition.
+  const method = name => {
+    const start = source.indexOf(`\ndef ${name}(`);
+    return source.slice(start, source.indexOf('\n}\n', start) + 3);
+  };
+  const stages = source.split(/^ {8}stage\('/m).slice(1).map(text => {
+    const at = text.search(/^ {12}when \{/m);
+    return [text.slice(0, text.indexOf("'")), at < 0 || at > text.indexOf('steps {') ? 'when { expression { true } }'
+      : text.slice(at, text.indexOf('            steps {'))];
+  });
+  assert.ok(stages.length >= 18, String(stages.length));
+  writeFileSync(join(cwd, 'methods.groovy'), ['computeValidateOnly', 'isValidateOnly', 'isGateOnly', 'checkGateOnlyRequest', 'gateOnlyTags',
+    'gateOnlyScope', 'isDoorwayGateOnly', 'skipBuildStage', 'skipPublishStage', 'shouldRunStep', 'runQualityGates', 'observeDoorwayGate'].map(method).join('')
+    + `
+def expression(Closure c) { held.last() << (c() as boolean); held.last().last() }
+def branch(String name) { held.last() << (env.BRANCH_NAME == name); held.last().last() }
+def group(Closure c, boolean all) { held << []; c(); def seen = held.pop(); held.last() << (all ? seen.every() : seen.any()); held.last().last() }
+def allOf(Closure c) { group(c, true) }
+def anyOf(Closure c) { group(c, false) }
+def when(Closure c) { held << []; c(); held.pop().every() }
+computeValidateOnly()
+def stages = [:]
+${stages.map(([name, when]) => `stages['${name}'] = ${when.trim()}`).join('\n')}
+if (stages['Quality Gate: Doorway']) runQualityGates()
+return stages.findAll { it.value }.keySet().toList()
+`);
+  writeFileSync(join(cwd, 'mock.groovy'), `
+    import org.codehaus.groovy.runtime.InvokerHelper
+    def pipeline = new GroovyShell().parse(new File('methods.groovy')).class
+    def run = { branch, change, message, red = false ->
+      def ran = []
+      def env = [BRANCH_NAME: branch, CHANGE_ID: change, WORKSPACE: '/ws']
+      def binding = new Binding([env: env, params: [:], held: [], error: { throw new Exception(it) }, echo: { }, parallel: { gates -> ran << 'paid gates' },
+        decideImageClosures: { -> ran << 'registry credential' }, owesValidationToSibling: { c -> false },
+        sh: { step ->
+          if (step instanceof Map && step.returnStdout) return message
+          ran << (step instanceof Map ? step.script : step)
+          if (red) throw new Exception('script returned exit code 1')
+          return 0
+        }])
+      def seen = null, failure = null
+      try { seen = InvokerHelper.createScript(pipeline, binding).run() } catch (Exception e) { failure = e.message }
+      [ran: ran, stages: seen, failure: failure]
+    }
+    def gate = "bash '/ws/${scriptPath}' --verdict"
+    for (row in [['PR-7', '7', 'x [edge:gate-only:doorway]'], ['self/x', null, 'x\\n\\n[EDGE:Gate-Only:Doorway]']]) {
+      def seen = run(row[0], row[1], row[2])
+      assert seen.failure == null && seen.ran == [gate] : seen
+      assert seen.stages == ['Check Trigger', 'Checkout', 'Setup Version', 'Setup Nix Cache', 'Quality Gate: Doorway'] : seen.stages
+      assert run(row[0], row[1], row[2], true).failure == 'script returned exit code 1'
+    }
+    // The full tag and no tag keep the paid gates and the local image builds.
+    for (message in ['x [edge:gate-only]', 'plain']) {
+      def seen = run('PR-7', '7', message)
+      assert seen.ran.take(1) == ['registry credential'] && seen.ran.contains('paid gates') && !seen.ran.contains(gate) : seen
+      assert seen.stages.containsAll(['Build Doorway', 'Build Storage', 'Quality Gate: Doorway App', 'Cleanup']) : seen.stages
+    }
+    // A name this pipeline does not know stops it before any gate.
+    for (name in [':storage', ':doorway,storage', ':', ' doorway', '=doorway', '-doorway']) {
+      def seen = run('PR-7', '7', "x [edge:gate-only\${name}]".toString())
+      assert seen.ran == [] && seen.failure?.startsWith("[edge:gate-only\${name}] refused: use either") : seen
+    }
+    assert run('PR-7', '7', '[edge:gate-only] [edge:gate-only:doorway]').failure?.contains('refused')
+    // On dev and main the tag is words: whatever it says, the run is that of an untagged commit.
+    for (branch in ['dev', 'main']) {
+      def plain = run(branch, null, 'plain')
+      for (message in ['x [edge:gate-only:doorway]', 'x [edge:gate-only:storage]', 'x [edge:gate-only]']) assert run(branch, null, message) == plain : message
+      assert plain.failure == null && plain.stages.contains('Push to Harbor')
+    }
+  `);
+  const java = spawnSync('java', ['-cp', join(repo, 'genesis/orchestrator/node_modules/npm-groovy-lint/lib/java/groovy/lib/*'),
+    'groovy.ui.GroovyMain', 'mock.groovy'], { cwd, encoding: 'utf8' });
+  assert.equal(java.status, 0, java.stderr + java.error);
 });
 
 test('the image and the downloads are the pins the repository already holds', () => {
@@ -139,10 +217,10 @@ for a in "$@"; do case "$a" in context=*) c=\${a#context=};; type=local,dest=*) 
 [ -z "$RECEIPT" ] || printf '%s' "$RECEIPT" > "$o/sponsored-gate.json"
 exit "\${SOLVE:-0}"
 `, { mode: 0o755 });
-  const run = extra => {
+  const run = (extra, ...args) => {
     rmSync(join(cwd, 'solve'), { force: true });
     writeFileSync(join(ws, 'sponsored-gate.json'), 'an earlier build');
-    const result = spawnSync('bash', [path], { cwd: ws, env: { ...env, ...extra }, encoding: 'utf8' });
+    const result = spawnSync('bash', [path, ...args], { cwd: ws, env: { ...env, ...extra }, encoding: 'utf8' });
     const receipt = join(ws, 'sponsored-gate.json');
     return { ...result, solved: existsSync(join(cwd, 'solve')), receipt: existsSync(receipt) ? readFileSync(receipt, 'utf8') : null };
   };
@@ -180,6 +258,16 @@ test('whatever is missing leaves no observation, no old receipt and exit 0', t =
   row({ RECEIPT: '' }, true, 'NO_VERDICT');
   rmSync(forge, { recursive: true });
   row({}, false, 'DEV_UNAVAILABLE');
+});
+
+test('--verdict makes the outcome the exit status: green 0, red 1, and no receipt is never green', t => {
+  const { run } = workspace(t);
+  for (const [extra, status, said] of [[{ RECEIPT: '{"result":"SUCCESS"}' }, 0, 'GREEN'], [{ RECEIPT: '{"result":"FAILURE"}' }, 1, 'RED'],
+    [{ RECEIPT: '' }, 2, 'NO VERDICT'], [{ RECEIPT: '{"result":"SUCCESS"}', MISSING: 'brit' }, 2, 'NO VERDICT'], [{ SOLVE: '1' }, 2, 'NO VERDICT']]) {
+    const seen = run(extra, '--verdict');
+    assert.equal(seen.status, status, seen.stdout + seen.stderr);
+    assert.ok(seen.stdout.trimEnd().split('\n').at(-1).startsWith(`[doorway-observation] ${said}`), seen.stdout);
+  }
 });
 
 test('inside the image the gate runner observes and records nothing, and its red still exports a receipt', t => {

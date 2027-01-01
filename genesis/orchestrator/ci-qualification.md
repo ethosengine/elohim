@@ -49,6 +49,10 @@ compares shadow on and off for local reuse, sibling reuse, a failing recipe and
 a pipeline-only note. A real signed match still needs a hooked landing and Shem
 review. No shadow result confers admission.
 
+## Jenkins-early-warning
+
+To hear of a red while you go on working, push the candidate to a `self/` branch and open a draft pull request. The run dispatches Edge, and also `elohim-eprfs` when anything in the pull request selects it. If the last commit message carries `[edge:gate-only:doorway]`, Edge runs the doorway device gate alone. It skips the storage gate and every image build, and its result is the gate's own. A gate that ended without a verdict is red. Without that tag Edge runs the full set as before, and a name other than `doorway` stops the run. Use this for the steward's own branches only, because a pull request loads its Jenkinsfile from the candidate. Keep to one Edge run at a time. The result counts for nothing in a landing, which still owes every gate it selects.
+
 ## CD-key-moves and CD-sample-session
 
 The declared-input and declared-read suites covered the enrolled gates and

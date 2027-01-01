@@ -581,6 +581,12 @@ def runDoorwayQualityGate() {
  * non-blocking; the storage gate keeps its own timeout.
  */
 def runQualityGates() {
+    // Before the registry question: this run needs no credential. Unlike the advisory observation below,
+    // a red gate or no verdict fails the build, because nothing else here would say so.
+    if (isDoorwayGateOnly()) {
+        sh "bash '${env.WORKSPACE}/genesis/orchestrator/scripts/doorway-gate-observation.sh' --verdict"
+        return
+    }
     decideImageClosures()
     if (shouldRunStep('cargo-build-doorway') || shouldRunStep('cargo-build-storage')) {
         sh "bash '${env.WORKSPACE}/scripts/ci/quality-gate-no-image-export.test.sh'"
@@ -2590,6 +2596,7 @@ def computeValidateOnly() {
         runClass == 'verify' || runClass == 'measure' || runClass == 'profile' ||
         commitMsg.contains('[edge:validate-only]')) ? 'true' : 'false'
     checkGateOnlyRequest(commitMsg)
+    env.EDGE_DOORWAY_GATE_ONLY = (isGateOnly() && gateOnlyScope(commitMsg) == ':doorway') ? 'true' : 'false'
     env.OBSERVE_DOORWAY_GATE = (isGateOnly() && commitMsg.toLowerCase().contains('[edge:gate-only]')) ? 'true' : 'false'
     boolean packageTag = commitMsg.contains('[compute-worker:package]')
     // The automatic verify sibling sees the same HEAD. It must measure, not
@@ -2627,12 +2634,35 @@ def packageComputeWorker() {
 // hook). Deploy stages are gated separately via isValidateOnly() directly,
 // since DEPLOY_ONLY must NOT skip those.
 def skipBuildStage() {
-    (params.DEPLOY_ONLY == true) || isValidateOnly()
+    (params.DEPLOY_ONLY == true) || isValidateOnly() || isDoorwayGateOnly()
+}
+
+def isDoorwayGateOnly() {
+    env.EDGE_DOORWAY_GATE_ONLY == 'true'
 }
 
 // Branch authority applies even to manual runs and retained commit tags.
 def isGateOnly() {
     !!env.CHANGE_ID || (env.BRANCH_NAME != 'dev' && env.BRANCH_NAME != 'main')
+}
+
+// The tag's scope: null without one, '' for [edge:gate-only], ':doorway' for [edge:gate-only:doorway],
+// which runs that device gate alone. Any other spelling stops the run: it must not become the full
+// set. Both halves are the same text in the orchestrator and Edge Jenkinsfiles; a test holds them so.
+@NonCPS
+def gateOnlyTags(String commitMsg) {
+    def tags = []
+    def matcher = ((commitMsg ?: '') =~ /(?i)\[edge:gate-only([^\]\n]*)\]/)
+    while (matcher.find()) { tags.add(matcher.group(1).toLowerCase()) }
+    return tags.unique()
+}
+
+def gateOnlyScope(String commitMsg) {
+    def tags = gateOnlyTags(commitMsg)
+    if (tags.size() > 1 || tags - ['', ':doorway']) {
+        error("[edge:gate-only${tags.join('] [edge:gate-only')}] refused: use either [edge:gate-only] (the full set) or [edge:gate-only:doorway] (the doorway device gate alone)")
+    }
+    return tags ? tags[0] : null
 }
 
 def checkGateOnlyRequest(String commitMsg) {
@@ -3070,7 +3100,7 @@ pipeline {
         stage('Quality Gate: Doorway') {
             when { allOf {
                 expression { env.PIPELINE_SKIPPED != 'true' }
-                expression { !skipBuildStage() }
+                expression { !skipBuildStage() || isDoorwayGateOnly() }
             }}
             steps {
                 container('builder') { script { runQualityGates() } }
@@ -3709,8 +3739,9 @@ pipeline {
 
         stage('Cleanup') {
             // A validate-only run skips the image builds, so build.env is absent and DOORWAY_TAG
-            // and STORAGE_TAG are unbound here (MissingPropertyException since 44f1b5576).
-            when { expression { env.PIPELINE_SKIPPED != 'true' && env.EDGE_VALIDATE_ONLY != 'true' } }
+            // and STORAGE_TAG are unbound here (MissingPropertyException since 44f1b5576). A doorway-gate-only
+            // run built no image either, so it has no reason to prune the node's containerd.
+            when { expression { env.PIPELINE_SKIPPED != 'true' && env.EDGE_VALIDATE_ONLY != 'true' && !isDoorwayGateOnly() } }
             steps {
                 container('builder') {
                     script {

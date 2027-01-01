@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 
 const paths = ['../../Jenkinsfile', '../../elohim/holochain/Jenkinsfile',
-  '../../app/elohim-library/Jenkinsfile', '../../elohim/holochain/dna/Jenkinsfile', './Jenkinsfile'];
+  '../../app/elohim-library/Jenkinsfile', '../../elohim/holochain/dna/Jenkinsfile', './Jenkinsfile',
+  '../../elohim/eprfs/Jenkinsfile'];
 const files = new Map(paths.map(path => [path, readFileSync(new URL(path, import.meta.url), 'utf8')]));
 const branches = ['PR-215', 'feat-closure', 'claude/closure', 'ci/manual', 'staging', 'staging-test', 'dev-test', '', 'DEV'];
 
@@ -90,6 +91,7 @@ function allows(when, branch, text) {
       .replace(/!isValidateOnly\(\)|isValidateOnly\(\)|!skipBuildStage\(\)/g, 'true')
       .replace(/!owesValidationToSibling\(params\.RUN_CLASS\)/g, 'true')
       .replace(/params\.[A-Z_]+(?:\s*(?:==|!=)\s*(?:true|false))?/g, 'true')
+      .replace(/env\.BRANCH_NAME in (\[[^\]]*\])/g, '$1.includes(env.BRANCH_NAME)')
       .replace(/env\.BRANCH_NAME ==~ \/((?:\\.|[^/])+)\//g, (_, regex) => `new RegExp(${JSON.stringify(`^(?:${regex})$`)}).test(env.BRANCH_NAME)`);
     if (!/BRANCH_NAME|isGateOnly|gateOnlyRun|skipPublishStage/.test(code)) return true;
     const skipPublishStage = () => new Function('skipBuildStage', 'isGateOnly',
@@ -132,6 +134,7 @@ const publicationStages = new Map([
   ['../../elohim/holochain/Jenkinsfile', ['Package Compute Worker', 'Push to Harbor', 'Deploy Edge Node - Alpha', 'Deploy Edge Node - Staging', 'Deploy Edge Node - Prod', 'Dataplane Validation']],
   ['../../app/elohim-library/Jenkinsfile', ['Push to Harbor Registry', 'Deploy', 'Verify Deploy']],
   ['../../elohim/holochain/dna/Jenkinsfile', ['Push to Harbor', 'Fleet Coordinator Hot-Swap']],
+  ['../../elohim/eprfs/Jenkinsfile', ['Publish — cargo (elohim registry)']],
   ['./Jenkinsfile', ['Verify Deployment', 'E2E Federation Smoke (Advisory)']],
 ]);
 
@@ -146,7 +149,7 @@ for (const [path, names] of publicationStages) {
     // Build DNA: its in-stage candidate helper has its own branch guard below.
     for (const m of text.matchAll(/stage\(\s*(['"])([^'"]+)\1\s*\)\s*\{/g)) {
       const body = balancedBlock(text, m.index + m[0].lastIndexOf('{'));
-      if (/nerdctl[^\n]*push |oras push |\b(?:pnpm|npm) publish\b/.test(body)) {
+      if (/nerdctl[^\n]*push |oras push |\b(?:pnpm|npm|cargo)[ -]publish\b/.test(body)) {
         if (path === '../../Jenkinsfile' && m[2] === 'Install Dependencies') {
           const guard = body.indexOf('if (mayPublishPackages()) {');
           assert.ok(guard >= 0, 'Nexus writer must be guarded');
@@ -166,6 +169,16 @@ test('negative control: a permissive force arm cannot defeat the branch boundary
   assert.equal(allows("branch 'main'", 'main', ''), true);
 });
 
+test('eprfs: the one stage that holds a credential is the publish stage, and it still runs on dev and main', () => {
+  const text = files.get('../../elohim/eprfs/Jenkinsfile'), name = 'Publish — cargo (elohim registry)';
+  const start = text.indexOf(`stage('${name}')`);
+  const body = balancedBlock(text, text.indexOf('{', start));
+  assert.match(body, /cargo-publish-eprfs\.sh/);
+  assert.match(body, /withCredentials/);
+  assert.doesNotMatch(text.replace(body, ''), /withCredentials|credentials\(|credentialsId|cargo-publish-eprfs\.sh/);
+  for (const branch of ['dev', 'main']) assert.equal(allows(stages(text).get(name), branch, text), true, branch);
+});
+
 test('DNA candidate is guarded before credentials; dev-latest is dev-only', () => {
   const dna = files.get('../../elohim/holochain/dna/Jenkinsfile');
   const body = method(dna, 'pushHappCandidate');
@@ -179,6 +192,8 @@ test('every off-integration wave narrows to edge build class, including untagged
   assert.match(method(text, 'applyGateOnlyOverride'), /if \(!gateOnlyRun\(\)\) return graphPipelines/);
   assert.match(method(text, 'applyGateOnlyOverride'), /env.PIPELINE_RUN_CLASSES = 'elohim-edge=build'/);
   assert.match(method(text, 'applyGateOnlyOverride'), /return \['elohim-edge'\]/);
+  // The one addition is a change request's own eprfs job, whose publication stage is held above.
+  assert.match(method(text, 'applyGateOnlyOverride'), /if \(env\.CHANGE_ID && graphPipelines\.contains\('elohim-eprfs'\)\) return \['elohim-edge', 'elohim-eprfs'\]/);
   assert.match(text, /if \(gateOnlyDownstream\) jobBranch = env.CHANGE_ID \? "PR-\$\{env.CHANGE_ID\}" : env.BRANCH_NAME/);
   assert.match(text, /def isDevBranch = !env.CHANGE_ID && env.BRANCH_NAME == 'dev'\s*\n/);
   assert.match(text, /cron\(!env.CHANGE_ID && env.BRANCH_NAME == 'dev' \? '0 9 \* \* \*' : ''\)/);
