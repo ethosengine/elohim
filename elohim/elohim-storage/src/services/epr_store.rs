@@ -294,6 +294,8 @@ impl Default for FederatedEprStore {
 }
 
 impl EprStore for FederatedEprStore {
+    /// With a swarm wired, a local miss waits for peers by blocking the thread:
+    /// call it from `spawn_blocking`, never from an async handler.
     fn fetch(
         &self,
         conn: &mut SqliteConnection,

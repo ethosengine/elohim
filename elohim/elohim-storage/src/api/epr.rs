@@ -34,7 +34,7 @@ use crate::db::{AppContext, DbPool};
 use crate::error::StorageError;
 use crate::services::back_prop::OutboundSink;
 use crate::services::epr_service::FetchedEpr;
-use crate::services::epr_store::{default_epr_store, EprStore};
+use crate::services::epr_store::{default_epr_store, EprStore, LocalEprStore};
 use crate::services::gossip_flood::GossipPublisher;
 use crate::services::manifest_registry::ManifestRegistry;
 use crate::services::response;
@@ -486,18 +486,17 @@ async fn get_providers(
         ctx.local_libp2p_peer_id.clone(),
     );
 
-    // Reach check: we need to know the atom's reach to enforce, but if the
-    // atom isn't locally known and we can't reach peers yet (Phase 2c), we
-    // can't enforce reach before returning providers. For Phase 2a: if the
-    // atom isn't local, return [] (no-op disclosure).
-    let fetched = get_conn(pool).and_then(|mut conn| store.fetch(&mut conn, cid))?;
-    if let Some(outcome) = fetched {
-        if !reach_visible_to(&outcome.fetched.atom.reach, &req) {
+    // Reach check, against the local store only: the reach of an atom that is
+    // not held here is unknown, so its providers are not disclosed and the
+    // answer is an empty list.
+    let held = get_conn(pool).and_then(|mut conn| LocalEprStore::new().fetch(&mut conn, cid))?;
+    let providers = match held {
+        Some(outcome) if !reach_visible_to(&outcome.fetched.atom.reach, &req) => {
             return Ok(response::not_found(&format!("epr not found: {cid}")));
         }
-    }
-
-    let providers = store.providers(pool, cid)?;
+        Some(_) => store.providers(pool, cid)?,
+        None => vec![],
+    };
     let provider_strings: Vec<String> = providers.into_iter().map(|p| p.peer_id).collect();
 
     let view = crate::views::EprProvidersView {

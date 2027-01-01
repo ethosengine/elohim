@@ -24848,6 +24848,24 @@ mod waiting_requests_hold_no_connection_tests {
         assert_eq!(answer.status(), StatusCode::NOT_FOUND);
     }
 
+    /// The providers of an atom this peer does not hold are an empty list, and no
+    /// peer is asked.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_providers_of_an_atom_not_held_here_are_an_empty_list() {
+        let pool = test_pool();
+        let (addr, mut asked, _dir) = serve(&pool).await;
+        let cid = elohim_epr::cid::compute_cid(b"held elsewhere");
+        let answer = reqwest::get(format!("http://{addr}/api/v1/epr/{cid}/providers"))
+            .await
+            .expect("the route answers");
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body: serde_json::Value = answer.json().await.unwrap();
+        assert_eq!(body["providers"], serde_json::json!([]));
+        while let Ok(command) = asked.try_recv() {
+            assert!(!matches!(command, P2PCommand::KadGetProviders { .. }));
+        }
+    }
+
     /// A route takes its connection after the request body has arrived. The server
     /// answers `100 Continue` when the route starts to read the body, so the check
     /// runs while the route waits for the second half.
