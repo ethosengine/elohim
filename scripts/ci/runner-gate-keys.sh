@@ -26,12 +26,16 @@ rm -rf -- "$out"
 mkdir -p "$out"
 printf '%s\n' "${1:?expected invocation timestamp}" > "$out/collection-id"
 
-# fetch <file> <sha256> <url>: the file exists under its name only with the pinned bytes.
-fetch() {
-    curl -fsSL --max-time 15 -o "$tools/$1.part" "$3" 2>/dev/null || return 0
+# keep <file> <sha256>: the file exists under its name only with the pinned bytes.
+keep() {
     if printf '%s  %s\n' "$2" "$tools/$1.part" | sha256sum -c - >/dev/null 2>&1; then
         mv -- "$tools/$1.part" "$tools/$1"
     fi
+}
+# fetch <file> <sha256> <url>
+fetch() {
+    curl -fsSL --max-time 15 -o "$tools/$1.part" "$3" 2>/dev/null || return 0
+    keep "$1" "$2"
 }
 node_can_read() {
     "$1" -e 'process.exit(typeof require("node:path").matchesGlob === "function" ? 0 : 1)' >/dev/null 2>&1
@@ -56,12 +60,19 @@ if [ "$prepared" = "$1" ]; then
     fetch yaml.tgz 9539805d7447def2bed5c5b4acacc283362c5e80abc5d93472b2f35f0cbf85ad \
         https://registry.npmjs.org/yaml/-/yaml-2.8.3.tgz &
     wait
-    if [ -f "$tools/brit" ]; then
-        chmod 0755 "$tools/brit"
-        mv -- "$tools/brit" "$tools/bin/brit"
+    # The eprfs key needs a native epr, and no build publishes one a pod can read without a
+    # credential. Whoever supplies one names its path in this container and its sha256. Without
+    # both, the reading says EVALUATOR_UNAVAILABLE.
+    if [ -n "${RUNNER_GATE_EPR:-}" ] && cp -- "$RUNNER_GATE_EPR" "$tools/epr.part" 2>/dev/null; then
+        keep epr "${RUNNER_GATE_EPR_SHA256:-}"
     fi
-    # Named outright, so no other brit can answer in its place.
-    export BRIT_BIN="$tools/bin/brit" PATH="$tools/bin:$PATH"
+    for native in brit epr; do
+        [ -f "$tools/$native" ] || continue
+        chmod 0755 "$tools/$native"
+        mv -- "$tools/$native" "$tools/bin/$native"
+    done
+    # Named outright, so no other brit or epr can answer in their place.
+    export BRIT_BIN="$tools/bin/brit" EPR_BIN="$tools/bin/epr" PATH="$tools/bin:$PATH"
     # The orchestrator's checkout installs no packages; these two leave again with the script.
     if [ ! -e node_modules ]; then
         trap 'rm -rf -- node_modules' EXIT
