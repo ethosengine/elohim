@@ -305,7 +305,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "7c8bc3ed7d2ccff43efb1a48b61a6e604db0897dab766334c2d9d7ae03a4919d",
+      "sha256": "ee69b4152aaf22032e34e0de13a8ad18e5562a84af5fd7176179260b172306e0",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {
