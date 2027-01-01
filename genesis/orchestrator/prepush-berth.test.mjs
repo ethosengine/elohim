@@ -134,7 +134,8 @@ esac
 
 function fixture(t, message = "feat: land") {
   const dir = mkdtempSync(join(tmpdir(), "prepush-berth-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // A settle agent may still be writing its last line here when a test ends.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const bin = join(dir, "genesis/agentic/bin");
   mkdirSync(bin, { recursive: true });
   mkdirSync(join(dir, "common"));
