@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { keyFileSigner } from './scripts/jenkins-supervisor.mjs';
+import { gateChangeOf, keyFileSigner } from './scripts/jenkins-supervisor.mjs';
 import { rawCid } from './scripts/brit-attest.mjs';
 import { grantRefs, seal, transcript, unseal, verdictOf, wantedMisses } from './sponsored-carry.mjs';
 import { ENVIRONMENT, EVENT, GRANT, carry, closureOf, didOf, material, missRow, newKey } from './sponsored-carry-fixture.mjs';
@@ -22,7 +22,7 @@ test('a return binds the miss, claim, grant, service, project, commit, closure, 
     type: 'sponsored-carry@1', kind: 'return', service: f.service.did, grant: GRANT, claim: answer.claim,
     worker: { provider: 'jenkins', sponsor: 'human:someone', runId: 'gate-worker#7', sourceRef: 'refs/heads/self/one' },
     miss, project: 'tool', commit: 'c'.repeat(40), closure: closureOf('tool'), execRootCommit: 'd'.repeat(40),
-    machinery: 'exec-root', environment: ENVIRONMENT, exitObservedBy: 'container-runtime', exitStatus: 0,
+    machinery: 'exec-root', gateChanged: false, environment: ENVIRONMENT, exitObservedBy: 'container-runtime', exitStatus: 0,
   });
   for (const time of [startedAt, exitedAt]) assert.match(time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.deepEqual(f.record(answer.claim).miss, miss);
@@ -67,12 +67,14 @@ test('a miss, grant or execution root that does not match is declined: nothing l
 });
 
 test('a closure or execution root that the runner measures otherwise releases the claim before the launch', async t => {
-  const measure = more => ({ measure: job => ({ material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT, ...more }) });
+  const measure = more => ({ measure: job => ({ material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT, gateChanged: false, ...more }) });
   for (const [why, over] of [
     [/another closure/, { adapter: measure({ material: material('tool').replace('"r"', '"x"') }) }],
     // The key of another project's material, wanted under this project's name.
     [/another closure/, { adapter: measure({ material: material('other') }), misses: [missRow('tool', { closure: closureOf('other') })] }],
     [/another execution root/, { adapter: measure({ execRootCommit: 'e'.repeat(40) }) }],
+    ...[undefined, null, 'false', 0].map(gateChanged => [/does not say whether/, { adapter: measure({ gateChanged }) }]),
+    [/differs on whether/, { adapter: measure({ gateChanged: true }) }],
     [/expired before the launch/, { expiresAtMs: Date.now() - 1 }],
   ]) {
     const f = carry(t, over);
@@ -89,9 +91,45 @@ test('a closure or execution root that the runner measures otherwise releases th
   }
 });
 
+test('a commit that changes what judges it is bound as such and is not usable, green or red', async t => {
+  for (const exitCode of [0, 101]) {
+    const f = carry(t);
+    const adapter = { ...f.adapter, measure: job => ({ ...f.adapter.measure(job), gateChanged: true }),
+      outcome: ({ runId }) => ({ runId, environment: ENVIRONMENT, observedBy: 'container-runtime', ended: 'exited', exitCode, gateChanged: false }) };
+    assert.match((await f.run({ adapter: { ...adapter, measure: f.adapter.measure }, gateChange: () => true })).why, /differs on whether/, 'a runner that hides it');
+    const { return: cid } = await f.run({ adapter, gateChange: () => true });
+    assert.equal(f.record(cid).gateChanged, true);
+    const reading = f.readCid(cid);
+    assert.equal(reading.state, 'unusable');
+    assert.match(reading.line, /not usable: the commit changes what judges it/);
+    assert.doesNotMatch(reading.line, /\b(?:red|green)\b/);
+    assert.equal((await f.wait()).code, 3);
+  }
+  // Signed by the service, and still refused when it does not say.
+  const f = carry(t);
+  const { return: cid } = await f.run();
+  for (const gateChanged of [undefined, null, 'false', 0]) {
+    const body = Buffer.from(JSON.stringify({ ...f.record(cid), gateChanged }));
+    const text = `${body.toString('base64url')}.${f.service.sign(transcript(body, f.service.did)).toString('base64url')}`;
+    assert.match(f.read(`${rawCid(Buffer.from(text))}.carry`, text).why, /form not known/);
+  }
+});
+
+test('whether a commit changes what judges it comes from its changed paths', () => {
+  const asked = (paths, status = 0) => gateChangeOf({ root: '/', commit: 'c'.repeat(40),
+    spawn: (_, [verb]) => ({ status, stdout: verb === 'merge-base' ? `${'b'.repeat(40)}\n` : paths.join('\n') }) });
+  const gate = 'genesis/orchestrator/gate-runner.mjs';
+  const dna = 'elohim/holochain/dna/elohim/dna.yaml';
+  assert.equal(asked(['README.md']), false);
+  assert.equal(asked([dna]), false);
+  assert.equal(asked(['README.md', gate]), true);
+  assert.equal(asked([dna, gate]), true, 'a higher class does not hide it');
+  assert.equal(asked([], 1), true, 'unreadable');
+});
+
 test('the grant is read again before the launch and after the exit', async t => {
   for (const [at, over] of [
-    ['before the launch', f => ({ measure: job => { f().grantStatus = 1; return { material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT }; } })],
+    ['before the launch', f => ({ measure: job => { f().grantStatus = 1; return { material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT, gateChanged: false }; } })],
     ['during the run', f => ({ outcome: ({ runId }) => { f().bound = { ...f().bound, validUntil: '2099-01-01T00:00:00Z' }; return { runId, environment: ENVIRONMENT, observedBy: 'container-runtime', ended: 'exited', exitCode: 0 }; } })],
   ]) {
     const f = carry(t, { adapter: over(() => f) });

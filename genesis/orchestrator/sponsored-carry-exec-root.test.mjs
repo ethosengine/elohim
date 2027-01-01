@@ -31,7 +31,7 @@ exit 1
   const box = join(f.dir, 'box');
   const adapter = put('adapter.mjs', `import { writeFileSync } from 'node:fs';
 export const adapter = {
-  measure: job => ({ material: ${JSON.stringify(material(project))}, execRootCommit: job.execRootCommit, environment: '${ENVIRONMENT}' }),
+  measure: job => ({ material: ${JSON.stringify(material(project))}, execRootCommit: job.execRootCommit, environment: '${ENVIRONMENT}', gateChanged: false }),
   launch: () => {
     writeFileSync('${box}/0-candidate.carry', JSON.stringify({ result: 'SUCCESS', exitStatus: 0 }));
     return { runId: 'gate-worker#7' };

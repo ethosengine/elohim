@@ -13,6 +13,8 @@
 //   exec root      the operator pins the commit; this process compares the candidate's committed machinery with it.
 //   the closure    this process hashes the key material itself. The material comes from `adapter.measure`, which runs
 //                  the execution root's own programs over the candidate's tree as data, before any of its code has run.
+//   gateChanged    whether the commit changes programs that judge gates. This process works it out from the commit's
+//                  changed paths (../gate-change-class.mjs), and a runner that says otherwise, or nothing, is refused.
 //   the exit       `adapter.outcome` reads it from the container runtime, which the candidate does not write to.
 //                  Jenkins' own result of an `sh` step does not do: that step writes its exit status to a
 //                  file in the workspace, where the candidate can change it.
@@ -24,7 +26,7 @@
 // The adapter is the provider's half, supplied by the operator. `job` is { project, commit, ref, sourceRef, closure,
 // execRootCommit, claim }, frozen. Each verb may answer a promise:
 //   admit(job)          { admitted: true } | { admitted: false, reason }     optional; capacity and what the recipe needs
-//   measure(job)        { material, execRootCommit, environment }            environment is the image's sha256 digest
+//   measure(job)        { material, execRootCommit, environment, gateChanged }   environment is the image's sha256 digest
 //   launch(job)         { runId }                                            job also holds `environment`
 //   outcome({ runId })  { runId, environment, observedBy: 'container-runtime', ended: 'exited'|'signaled'|..., exitCode }
 //   stop({ claim, runId })  ends what was started for the claim; runId is null when launch gave none
@@ -36,6 +38,7 @@ import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { deviceEprResolution } from '../device-epr.mjs';
 import { withFileLock } from '../file-lock.mjs';
+import { changeClass } from '../gate-change-class.mjs';
 import { DEFAULT_PIPELINE, auditGrant, auditJenkins, jenkinsMethod, pipelineName, publicKey } from '../gate-jenkins-shadow.mjs';
 import { TYPE, execRootMatches, grantRefs, readPins, seal, verdictOf } from '../sponsored-carry.mjs';
 import { rawCid } from './brit-attest.mjs';
@@ -94,6 +97,15 @@ function verifiedMiss({ root, env, spawn, pins, missRecord, event }) {
   return { ...rows[0], expiresAtMs: answer.expiresAtMs };
 }
 
+/**
+ * Does `commit` change a program that judges gates, against its merge base with origin/dev? True when that
+ * cannot be read. Every changed path is asked: the class of the whole change can be `high`, which would hide one.
+ */
+export function gateChangeOf({ root, commit, spawn = spawnSync }) {
+  const change = changeClass({ root, head: commit, spawn });
+  return change.class === 'governance' || change.paths.some(row => row.class === 'governance');
+}
+
 /** A stop that carries the reason the requester is given. Anything else thrown is only `the run failed`. */
 class NoVerdict extends Error {}
 
@@ -109,7 +121,7 @@ async function before(until, promise) {
  * this supervisor's directory of live claims, so that a second one does not run the same miss.
  */
 export async function superviseMiss({ root, env = process.env, spawn = spawnSync, pins: given, missRecord, event, sourceRef, adapter, sign,
-  state, outbox, limitMs = LIMIT_MS, execRootCheck = execRootMatches }) {
+  state, outbox, limitMs = LIMIT_MS, execRootCheck = execRootMatches, gateChange = gateChangeOf }) {
   const pins = readPins(given, PINS);
   const declined = why => ({ state: 'declined', why });
   const miss = verifiedMiss({ root, env, spawn, pins, missRecord, event });
@@ -121,6 +133,7 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
   if (!bound) return declined('no live grant covers this project and ref');
   const machinery = execRootCheck({ root, execRoot: pins.execRoot, commit, project, spawn });
   if (machinery !== true) return declined(`execution root: ${machinery}`);
+  const gateChanged = gateChange({ root, commit, spawn });
   const work = { miss: { record: rawCid(Buffer.from(missRecord)), device: pins.device, event, ref }, project, commit, closure, execRootCommit: pins.execRoot };
   const plan = { project, commit, ref, sourceRef: from, closure, execRootCommit: pins.execRoot };
   const room = adapter.admit ? await adapter.admit(Object.freeze({ ...plan, claim: null })) : { admitted: true };
@@ -156,6 +169,8 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
     if (measured.execRootCommit !== pins.execRoot) throw new NoVerdict('the runner holds another execution root');
     const key = createHash('sha256').update(measured.material).digest('hex');
     if (key !== closure || JSON.parse(measured.material).project !== project) throw new NoVerdict('the runner computes another closure');
+    if (typeof measured.gateChanged !== 'boolean') throw new NoVerdict('the runner does not say whether the commit changes what judges it');
+    if (measured.gateChanged !== gateChanged) throw new NoVerdict('the runner differs on whether the commit changes what judges it');
     if (Date.now() >= miss.expiresAtMs) throw new NoVerdict('the miss expired before the launch');
     const still = () => JSON.stringify(standing()) === JSON.stringify(bound);
     if (!still()) throw new NoVerdict('the grant changed before the launch');
@@ -168,7 +183,7 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
     if (seen.runId !== runId || seen.environment !== measured.environment) throw new NoVerdict('the exit is of another run or image');
     if (seen.ended !== 'exited' || verdictOf(seen.exitCode) === null) throw new NoVerdict('the run ended without a verdict');
     if (!still()) throw new NoVerdict('the grant changed during the run');
-    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'exec-root',
+    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'exec-root', gateChanged,
       environment: measured.environment, startedAt, exitedAt, exitObservedBy: seen.observedBy, exitStatus: seen.exitCode });
     writeFileSync(live, JSON.stringify({ until, returned: cid }));
     return { state: 'returned', claim, return: cid, exitStatus: seen.exitCode };

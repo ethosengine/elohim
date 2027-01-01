@@ -55,14 +55,14 @@ export function carry(t, over = {}) {
       return { status: 0, stdout: JSON.stringify({ status: 'verified', commitment: args[3], checks: [{ passed: true }], verifiedBound: fixture.bound }) };
     },
     adapter: {
-      measure: job => { calls.push('measure'); fixture.job = job; return { material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT }; },
+      measure: job => { calls.push('measure'); fixture.job = job; return { material: material(job.project), execRootCommit: job.execRootCommit, environment: ENVIRONMENT, gateChanged: false }; },
       launch: job => { calls.push('launch'); fixture.launched = job; return { runId: 'gate-worker#7' }; },
       outcome: ({ runId }) => { calls.push('outcome'); return { runId, environment: ENVIRONMENT, observedBy: 'container-runtime', ended: 'exited', exitCode: 0 }; },
       stop: what => { calls.push('stop'); fixture.stopped = what; },
       ...over.adapter,
     },
     run: (more = {}) => superviseMiss({ root: dir, env: fixture.env, spawn: fixture.spawn, pins, missRecord, event: EVENT, adapter: fixture.adapter,
-      sign: service.sign, state: join(dir, 'state'), outbox: join(dir, 'box'), execRootCheck: () => true, ...more }),
+      sign: service.sign, state: join(dir, 'state'), outbox: join(dir, 'box'), execRootCheck: () => true, gateChange: () => false, ...more }),
     files: () => readdirSync(join(dir, 'box')).sort(),
     text: cid => readFileSync(join(dir, 'box', `${cid}.carry`), 'utf8'),
     record: cid => unseal(fixture.text(cid), service.did).record,

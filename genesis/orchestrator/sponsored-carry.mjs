@@ -13,6 +13,8 @@
 //   claim    one runner intends to run one miss until `until`. It holds nobody back but that runner's own twin.
 //   release  the claim has ended and there is no verdict. It has no exit, so it cannot be read as a failure.
 //   return   the gate ran. Names shared with epr's carrier record (admit/carrier.rs) mean the same there.
+//            `gateChanged` is true when the commit changes programs that judge gates. Its pass is then only the
+//            word of its own runner, so the reading is `unusable`. A return that does not say is refused.
 // Provider, sponsor, run id and source ref are fields. Nothing here knows a provider by name.
 //
 // WHAT IS TRUSTED, AND WHY. The candidate's code runs during the gate and may be root in its own container.
@@ -69,7 +71,7 @@ const FORMS = {
   return: shape({
     ...COMMON, claim: is(CID),
     worker: shape({ provider: is(WORD), sponsor: SPONSOR, runId: is(/^[a-zA-Z0-9_.:/#-]{1,200}$/), sourceRef: is(REF) }),
-    ...WORK, machinery: value => value === 'exec-root', environment: is(/^sha256:[0-9a-f]{64}$/),
+    ...WORK, machinery: value => value === 'exec-root', gateChanged: value => typeof value === 'boolean', environment: is(/^sha256:[0-9a-f]{64}$/),
     startedAt: time, exitedAt: time, exitObservedBy: value => value === 'container-runtime',
     exitStatus: value => verdictOf(value) !== null,
   }),
@@ -144,7 +146,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const EMPTY = { state: 'refused', later: false };
 
 /**
- * What one inbox file says about `wanted`: `{ state: 'green'|'red'|'released'|'refused', why, line, later }`, or
+ * What one inbox file says about `wanted`: `{ state: 'green'|'red'|'unusable'|'released'|'refused', why, line, later }`, or
  * null when it is about another miss or is only a claim. `later` marks a refusal that a later look could change.
  */
 export function readRecord({ name, text, wanted, lookup, pins, root, env, spawn = spawnSync, now = Date.now(), execRootCheck = execRootMatches }) {
@@ -189,6 +191,9 @@ export function readRecord({ name, text, wanted, lookup, pins, root, env, spawn 
   const machinery = execRootCheck({ root, execRoot: record.execRootCommit, commit: record.commit, project: record.project, spawn });
   if (machinery !== true) return refuse(`execution root: ${machinery}`, true);
 
+  if (record.gateChanged) {
+    return { state: 'unusable', later: false, why: 'the commit changes what judges it', line: `${label} run ${record.worker.runId}: not usable: the commit changes what judges it, exit ${record.exitStatus} (shadow; counts for nothing)` };
+  }
   const state = verdictOf(record.exitStatus);
   return { state, later: false, why: `exit ${record.exitStatus}`, line: `${label} run ${record.worker.runId}: ${state} for this exact closure, exit ${record.exitStatus} at ${record.exitedAt}`
     + `; carrier: ${provider}; basis: under-grant; independence: none (shadow; counts for nothing, the gate is still owed)` };
