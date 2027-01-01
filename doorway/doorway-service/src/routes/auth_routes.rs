@@ -3613,6 +3613,19 @@ async fn handle_close_account(
     )
 }
 
+/// The cell this doorway lent the account, or `None` when it lent none.
+///
+/// The registry also lists each pool member's own app. A lent cell is recorded on
+/// the account's row, and its app is one this doorway provisioned.
+fn lent_cell(state: &AppState, user: &UserDoc) -> Option<crate::conductor::ConductorEntry> {
+    user.conductor_id.as_ref()?;
+    let entry = state
+        .conductor_registry
+        .as_ref()?
+        .get_conductor_for_agent(&user.agent_pub_key)?;
+    is_doorway_hosted_app(&entry.app_id, &state.args.installed_app_id).then_some(entry)
+}
+
 /// Write the human's own `account-closed` self-revocation on their own cell.
 ///
 /// Authored BY that human's agent on the conductor that hosts them — not by the
@@ -3626,7 +3639,7 @@ async fn handle_close_account(
 /// validation callback reads the reason.
 async fn write_account_closed_revocation(state: &AppState, user: &UserDoc) -> Option<String> {
     let registry = state.conductor_registry.as_ref()?;
-    let entry = registry.get_conductor_for_agent(&user.agent_pub_key)?;
+    let entry = lent_cell(state, user)?;
     let conductor = registry.get_conductor_info(&entry.conductor_id)?;
     // Normalize before parsing: a UserDoc written by a pre-canonical doorway
     // carries the bare base64 form, which `try_from` refuses — and `.ok()?`
@@ -7430,6 +7443,39 @@ mod node_device_key_guard_tests {
         assert!(node_device_key_refusal(&state, None, "uhCAkunknown")
             .await
             .is_none());
+    }
+
+    fn account(agent_pub_key: &str, phase: &str, conductor_id: Option<&str>) -> UserDoc {
+        let mut user = UserDoc::new(
+            "someone@example.org".into(),
+            "email".into(),
+            "hash".into(),
+            "human-1".into(),
+            agent_pub_key.into(),
+            None,
+        );
+        user.agency_phase = Some(phase.into());
+        user.conductor_id = conductor_id.map(Into::into);
+        user
+    }
+
+    #[tokio::test]
+    async fn closing_speaks_only_for_a_cell_this_doorway_lent() {
+        let state = state_with_agents().await;
+        let lent = lent_cell(&state, &account(HOSTED, "hosted", Some("conductor-0")))
+            .expect("a hosted person's own cell");
+        assert_eq!(lent.app_id, "elohim-conductor-0-abcdef");
+
+        // Node and device accounts were lent no cell.
+        for user in [
+            account(POD, "device", None),
+            account(POD, "node", None),
+            account(POD, "device", Some("conductor-1")),
+            account(HOSTED, "device", None),
+            account("uhCAkunknown", "hosted", Some("conductor-0")),
+        ] {
+            assert!(lent_cell(&state, &user).is_none(), "{user:?}");
+        }
     }
 
     #[tokio::test]
