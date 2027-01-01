@@ -63,6 +63,10 @@ async fn by_subject_returns_empty_when_no_rows() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn by_subject_returns_matching_rows_newest_first() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -122,6 +126,10 @@ async fn by_subject_returns_matching_rows_newest_first() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn by_subject_filters_by_kind() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -180,6 +188,10 @@ async fn by_subject_filters_by_kind() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn by_observer_returns_all_kinds_when_no_kind_filter() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -210,6 +222,10 @@ async fn by_observer_returns_all_kinds_when_no_kind_filter() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn by_observer_filters_by_kind_when_provided() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -264,6 +280,10 @@ async fn diversity_returns_none_when_no_observations() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn diversity_returns_summary_after_observations_seeded() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();

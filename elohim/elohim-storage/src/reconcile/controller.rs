@@ -1308,7 +1308,6 @@ mod tests {
         use tokio::sync::Mutex;
 
         let pool = Arc::new(test_pool());
-        let mut conn = pool.get().expect("connection");
 
         let t = |secs: i64| Utc.timestamp_opt(secs, 0).single().unwrap();
         let ts = |dt: chrono::DateTime<Utc>| dt.format("%Y-%m-%dT%H:%M:%SZ").to_string();
@@ -1333,7 +1332,7 @@ mod tests {
             };
             diesel::insert_into(a_dsl::epr_atoms)
                 .values(&atom)
-                .execute(&mut conn)
+                .execute(&mut pool.get().expect("connection"))
                 .expect("insert atom");
         }
 
@@ -1349,8 +1348,6 @@ mod tests {
             cache.lock().await.get(&"ctrl-agent".to_string()).is_some(),
             "cache should be warm before signal"
         );
-
-        drop(conn); // release connection back to pool before block_in_place
 
         // Build controller with storage wired.
         let signal = KeyRevocationSignal {
@@ -2019,10 +2016,9 @@ mod tests {
             .expect("run_one_pass must not error");
 
         // Assert: EXACTLY ONE row, merged onto the seed row.
-        let mut conn = pool.get().expect("conn");
         let total: i64 = collectives::table
             .count()
-            .get_result(&mut conn)
+            .get_result(&mut pool.get().expect("conn"))
             .expect("count");
         assert_eq!(total, 1, "household charter must merge, not duplicate");
 
@@ -2034,7 +2030,7 @@ mod tests {
                     collectives::governance_layer,
                     collectives::slug,
                 ))
-                .first(&mut conn)
+                .first(&mut pool.get().expect("conn"))
                 .expect("the merged row");
 
         assert_eq!(id, "family-dowell");
@@ -2064,7 +2060,7 @@ mod tests {
 
         let total2: i64 = collectives::table
             .count()
-            .get_result(&mut conn)
+            .get_result(&mut pool.get().expect("conn"))
             .expect("count after redelivery");
         assert_eq!(total2, 1, "redelivery must not duplicate the row");
 
@@ -2076,7 +2072,7 @@ mod tests {
                     collectives::governance_layer,
                     collectives::slug,
                 ))
-                .first(&mut conn)
+                .first(&mut pool.get().expect("conn"))
                 .expect("the merged row after redelivery");
 
         assert_eq!(id2, "family-dowell", "id unchanged after redelivery");
@@ -2376,13 +2372,11 @@ mod tests {
         controller.run_one_pass().await.expect("alice pass");
         controller.run_one_pass().await.expect("bob pass");
 
-        let mut conn = pool.get().expect("conn");
-
         // Alice: NULL → stamped to the collective CID via the agent_pub_key arm.
         let alice_household: Option<String> = humans::table
             .filter(humans::id.eq("human-alice-n1"))
             .select(humans::household_id)
-            .first(&mut conn)
+            .first(&mut pool.get().expect("conn"))
             .expect("alice query");
         assert_eq!(
             alice_household.as_deref(),
@@ -2395,7 +2389,7 @@ mod tests {
         let bob_household: Option<String> = humans::table
             .filter(humans::id.eq("human-bob-n1"))
             .select(humans::household_id)
-            .first(&mut conn)
+            .first(&mut pool.get().expect("conn"))
             .expect("bob query");
         assert_eq!(
             bob_household.as_deref(),
@@ -2414,7 +2408,7 @@ mod tests {
         let alice_household_again: Option<String> = humans::table
             .filter(humans::id.eq("human-alice-n1"))
             .select(humans::household_id)
-            .first(&mut conn)
+            .first(&mut pool.get().expect("conn"))
             .expect("alice re-query");
         assert_eq!(
             alice_household_again.as_deref(),
@@ -2639,11 +2633,10 @@ mod tests {
         controller.run_one_pass().await.expect("collective pass");
         controller.run_one_pass().await.expect("eve pass");
 
-        let mut conn = pool.get().expect("conn");
         let eve_key: Option<String> = humans::table
             .filter(humans::id.eq("agent:uhCAkEveN1d"))
             .select(humans::agent_pub_key)
-            .first(&mut conn)
+            .first(&mut pool.get().expect("conn"))
             .expect("eve query");
         assert_eq!(
             eve_key.as_deref(),
@@ -2661,7 +2654,7 @@ mod tests {
         let eve_key_again: Option<String> = humans::table
             .filter(humans::id.eq("agent:uhCAkEveN1d"))
             .select(humans::agent_pub_key)
-            .first(&mut conn)
+            .first(&mut pool.get().expect("conn"))
             .expect("eve re-query");
         assert_eq!(
             eve_key_again.as_deref(),

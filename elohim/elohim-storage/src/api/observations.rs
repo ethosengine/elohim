@@ -193,6 +193,10 @@ pub async fn handle(
 /// `POST /api/v1/observations` — read the explicit header and the body, then
 /// [`accept_observation`]. 201 with the ack; errors map through [`route_error`]
 /// at the dispatcher (Auth → 401, Forbidden → 403, InvalidInput → 400).
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the connection is taken after the body is read, and the append then waits only for this process's observation-log lock"
+)]
 async fn handle_post(
     req: Request<Incoming>,
     pool: &DbPool,

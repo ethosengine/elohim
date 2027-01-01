@@ -43,6 +43,10 @@ fn fixture_remote(observer_cid: &str, log_cid: &str, offset: u64) -> Observation
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn append_local_stamps_log_metadata_and_projects() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -63,6 +67,10 @@ async fn append_local_stamps_log_metadata_and_projects() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the projection writes only to the test's own database"
+)]
 async fn project_remote_writes_without_local_log_advance() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -81,6 +89,10 @@ async fn project_remote_writes_without_local_log_advance() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn append_local_offset_increments_per_append() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();

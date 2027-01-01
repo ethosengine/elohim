@@ -534,9 +534,9 @@ mod tests {
 
         assert_eq!(ingest.run_once().await.unwrap(), vec![cid.clone()]);
 
-        let mut conn = pool.get().unwrap();
         assert_eq!(
-            content_diesel::content_count(&mut conn, &AppContext::default_lamad()).unwrap(),
+            content_diesel::content_count(&mut pool.get().unwrap(), &AppContext::default_lamad())
+                .unwrap(),
             1
         );
         let repaired = blobs.get(&expected_cid).await.unwrap();

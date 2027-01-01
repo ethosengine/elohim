@@ -550,27 +550,29 @@ pub async fn mint_own_binding(
         return Err(MintError::AgentCidMismatch);
     }
 
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Database(format!("binding mint: pool checkout: {e}")))?;
+    // The connection is returned before the conductor is asked to sign.
+    let candidates = {
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Database(format!("binding mint: pool checkout: {e}")))?;
 
-    let remint_after = rfc3339(now + Duration::days(REMINT_LEAD_DAYS));
-    if crate::db::peer_identity_bindings::has_current_cross_signed(
-        &mut conn,
-        agent_cid,
-        &transport_id,
-        &remint_after,
-    )? {
-        debug!(
-            agent_cid = %agent_cid,
-            peer_id = %transport_id,
-            "binding mint: a current cross-signed binding already exists — skipping"
-        );
-        return Ok(MintOutcome::AlreadyCurrent);
-    }
+        let remint_after = rfc3339(now + Duration::days(REMINT_LEAD_DAYS));
+        if crate::db::peer_identity_bindings::has_current_cross_signed(
+            &mut conn,
+            agent_cid,
+            &transport_id,
+            &remint_after,
+        )? {
+            debug!(
+                agent_cid = %agent_cid,
+                peer_id = %transport_id,
+                "binding mint: a current cross-signed binding already exists — skipping"
+            );
+            return Ok(MintOutcome::AlreadyCurrent);
+        }
 
-    let candidates = agent_epr_gate_candidates(&mut conn, agent_cid);
-    drop(conn);
+        agent_epr_gate_candidates(&mut conn, agent_cid)
+    };
 
     let core = assemble_core(agent_cid, &transport_id, now, DEFAULT_VALIDITY_DAYS);
     let (agent_signature, agent_pubkey) =

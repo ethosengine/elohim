@@ -5983,6 +5983,10 @@ async fn async_main(
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(300);
             let mut manifest_backfill_shutdown = shutdown_tx.subscribe();
+            #[expect(
+                clippy::await_holding_invalid_type,
+                reason = "the pass waits only for reads of this node's own blob store, one pass at a time"
+            )]
             tokio::spawn(async move {
                 use tokio::time::{interval, Duration, MissedTickBehavior};
                 let mut ticker = interval(Duration::from_secs(backfill_seconds.max(1)));

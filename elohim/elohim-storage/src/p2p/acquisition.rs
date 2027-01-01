@@ -516,61 +516,64 @@ pub async fn reconcile_tick(
     let first_pass = state.rollup_if_initialized().await.is_none();
     // Read before the hold pass, which runs ahead of tracker maintenance.
     let tracked = state.tracked_pin_ids().await;
-    let mut conn = pool.get().map_err(|e| {
-        tracing::warn!(
-            target: "elohim_storage::acquisition",
-            error = %e,
-            first_pass,
-            "acquisition reconcile stopped before pin census: DB connection unavailable"
-        );
-        AcquisitionReconcileOutcome::DbPoolUnavailable
-    })?;
-
-    // (0) The retired set. Retirement is a HOLD, not a delete: a pin whose
-    // content turned up some other way is settled, and a pin whose hold has
-    // ended is re-admitted for a re-probe — every due pin, in this pass. The
-    // primary re-admission arm is inventory-driven (`inventory_received`).
-    let hold = run_hold_pass(&mut conn, now, &tracked);
-
-    let pins = crate::db::acquisition_pins::list_active_pins(&mut conn).map_err(|e| {
-        tracing::warn!(
-            target: "elohim_storage::acquisition",
-            error = %e,
-            first_pass,
-            "acquisition reconcile stopped: active-pin census failed"
-        );
-        AcquisitionReconcileOutcome::PinLoadFailed
-    })?;
-    let active_pins = pins.len();
-    let pin_wants: Vec<(i32, i32, Vec<String>)> = pins
-        .iter()
-        .filter(|p| p.kind == "item")
-        .map(|p| (p.id, p.round, vec![p.head_ref.clone()]))
-        .collect();
-    let want_ids: Vec<String> = pin_wants
-        .iter()
-        .flat_map(|(_, _, ids)| ids.iter().cloned())
-        .collect();
-    // Slice 1: all pinned content lives in the lamad app — revisit the
-    // app-scope here if cross-app pins land.
-    let app_ctx = crate::db::AppContext::default_lamad();
-    let local_has = crate::db::content_diesel::content_ids_present(&mut conn, &app_ctx, &want_ids)
-        .map_err(|e| {
+    // DB work runs in its own block so the connection is returned before the
+    // reconcile await and isn't held across the acquisition write-lock.
+    let (hold, active_pins, pin_wants, want_ids, local_has) = {
+        let mut conn = pool.get().map_err(|e| {
             tracing::warn!(
                 target: "elohim_storage::acquisition",
                 error = %e,
                 first_pass,
-                active_pins,
-                "acquisition reconcile stopped: local-presence query failed"
+                "acquisition reconcile stopped before pin census: DB connection unavailable"
             );
-            AcquisitionReconcileOutcome::PresenceQueryFailed
+            AcquisitionReconcileOutcome::DbPoolUnavailable
         })?;
-    // A pin whose bytes are local has its answer: reset its backoff ladder on
-    // the row. Writes nothing once every fetched pin is settled.
-    settle_fetched_pins(&mut conn, &pins, &local_has, now);
-    // DB work is done; release the connection before the reconcile await so it
-    // isn't held across the acquisition write-lock.
-    drop(conn);
+
+        // (0) The retired set. Retirement is a HOLD, not a delete: a pin whose
+        // content turned up some other way is settled, and a pin whose hold has
+        // ended is re-admitted for a re-probe — every due pin, in this pass. The
+        // primary re-admission arm is inventory-driven (`inventory_received`).
+        let hold = run_hold_pass(&mut conn, now, &tracked);
+
+        let pins = crate::db::acquisition_pins::list_active_pins(&mut conn).map_err(|e| {
+            tracing::warn!(
+                target: "elohim_storage::acquisition",
+                error = %e,
+                first_pass,
+                "acquisition reconcile stopped: active-pin census failed"
+            );
+            AcquisitionReconcileOutcome::PinLoadFailed
+        })?;
+        let active_pins = pins.len();
+        let pin_wants: Vec<(i32, i32, Vec<String>)> = pins
+            .iter()
+            .filter(|p| p.kind == "item")
+            .map(|p| (p.id, p.round, vec![p.head_ref.clone()]))
+            .collect();
+        let want_ids: Vec<String> = pin_wants
+            .iter()
+            .flat_map(|(_, _, ids)| ids.iter().cloned())
+            .collect();
+        // Slice 1: all pinned content lives in the lamad app — revisit the
+        // app-scope here if cross-app pins land.
+        let app_ctx = crate::db::AppContext::default_lamad();
+        let local_has =
+            crate::db::content_diesel::content_ids_present(&mut conn, &app_ctx, &want_ids)
+                .map_err(|e| {
+                    tracing::warn!(
+                        target: "elohim_storage::acquisition",
+                        error = %e,
+                        first_pass,
+                        active_pins,
+                        "acquisition reconcile stopped: local-presence query failed"
+                    );
+                    AcquisitionReconcileOutcome::PresenceQueryFailed
+                })?;
+        // A pin whose bytes are local has its answer: reset its backoff ladder on
+        // the row. Writes nothing once every fetched pin is settled.
+        settle_fetched_pins(&mut conn, &pins, &local_has, now);
+        (hold, active_pins, pin_wants, want_ids, local_has)
+    };
 
     // Peer-breadth budget: the dispatch rotation walks a different provider
     // per retry, so the budget IS the number of providers probed before an

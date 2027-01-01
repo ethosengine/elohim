@@ -42,6 +42,10 @@ fn head(conn: &mut SqliteConnection, observer: &str) -> ObservationLogRow {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn offsets_continue_after_restart() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -82,6 +86,10 @@ async fn offsets_continue_after_restart() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn resumed_log_cid_differs_from_fresh() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -121,6 +129,10 @@ async fn resumed_log_cid_differs_from_fresh() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn two_observers_have_independent_offsets() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();

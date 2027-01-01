@@ -2288,6 +2288,10 @@ mod tests {
     /// human and the card read `stewardingCollectives: 0` while
     /// `GET /blob/{hash}` served the object in full — exactly the live symptom.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn reclaims_self_held_custody_under_a_new_agent_key() {
         const OLD_KEY: &str = "uhCAkFossilAgentKeyFromABeforeTimesReinstall";
         const NEW_KEY: &str = "uhCAkLiveAgentKeyMintedByTheLatestReinstall";
@@ -2358,6 +2362,10 @@ mod tests {
     /// The re-claim arm inherits `record_self_held_shard`'s namespace refusal: a
     /// transport id must never reach the `agent_cid` join-key column.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn reclaim_refuses_a_transport_identity() {
         let pool = test_pool();
         let mut conn = pool.get().expect("conn");
@@ -2406,6 +2414,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn a_verified_whole_cannot_vouch_for_an_absent_manifest_unit() {
         let pool = test_pool();
         let mut conn = pool.get().unwrap();
@@ -2436,6 +2448,10 @@ mod tests {
     /// A payload cut into several chunks (under the striping threshold): the backfill
     /// rows every chunk the store serves, not only the payload.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn multi_chunk_payload_rows_every_chunk() {
         let pool = test_pool();
         let mut conn = pool.get().expect("conn");
@@ -2473,6 +2489,10 @@ mod tests {
     /// An erasure-coded upload earns claims for deposited units only.
     /// The unit sweep also covers the chunks of the original payload.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn striped_upload_rows_cover_every_served_unit() {
         let pool = test_pool();
         let mut conn = pool.get().expect("conn");
@@ -2530,6 +2550,10 @@ mod tests {
     /// A unit whose bytes do not hash to its name is quarantined by the sweep and never
     /// rowed, however the name looks on disk.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn unit_sweep_rows_nothing_it_cannot_read_back_verified() {
         let pool = test_pool();
         let mut conn = pool.get().expect("conn");
@@ -2558,6 +2582,10 @@ mod tests {
     /// A local copy that is named but corrupt is not a held copy: the pass kicks a
     /// re-fetch for it, and stops kicking once the copy is whole again.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the pass waits only for reads of the test's own blob store"
+    )]
     async fn reconcile_refetches_a_corrupt_local_copy() {
         let pool = test_pool();
         let mut conn = pool.get().unwrap();

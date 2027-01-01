@@ -766,10 +766,9 @@ mod tests {
                     bytes: zip.len() as u64,
                     filename: format!("app-{i}.zip"),
                 };
-                let mut conn = self.pool.get().unwrap();
                 let hash = artifact.blob_cid.clone();
                 crate::db::shard_manifests::record_manifest_from_bytes(
-                    &mut conn,
+                    &mut self.pool.get().unwrap(),
                     &format!("blob:{hash}"),
                     "lamad",
                     zip,
@@ -778,7 +777,7 @@ mod tests {
                 )
                 .unwrap();
                 crate::db::peer_blob_inventory::record_self_custody(
-                    &mut conn,
+                    &mut self.pool.get().unwrap(),
                     "self",
                     &hash,
                     "2026-10-05T00:00:00Z",

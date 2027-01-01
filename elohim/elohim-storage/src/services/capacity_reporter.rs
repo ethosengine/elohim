@@ -305,15 +305,17 @@ pub async fn run_report_once(
     h_app_id: &str,
     self_cell_key: &str,
 ) -> Result<CapacityReportOutcome, StorageError> {
-    let mut conn = pool
-        .get()
-        .map_err(|e| StorageError::Internal(format!("capacity_reporter: pool: {e}")))?;
-
-    let custodian_id = with_operation(
-        Operation::CapacityReport,
-        StatementSite::CapacityResolveCustodian,
-        || resolve_custodian_id(&mut conn, self_cell_key),
-    );
+    // The connection is returned before the blob-store walk.
+    let custodian_id = {
+        let mut conn = pool
+            .get()
+            .map_err(|e| StorageError::Internal(format!("capacity_reporter: pool: {e}")))?;
+        with_operation(
+            Operation::CapacityReport,
+            StatementSite::CapacityResolveCustodian,
+            || resolve_custodian_id(&mut conn, self_cell_key),
+        )
+    };
 
     let path_for_probe = blob_path.to_path_buf();
     let (used_bytes, total_bytes, free_bytes) = tokio::task::spawn_blocking(move || {
@@ -325,6 +327,9 @@ pub async fn run_report_once(
     .await
     .unwrap_or((0, 0, 0)); // blocking-task join error — degrade to zeros, non-fatal
 
+    let mut conn = pool
+        .get()
+        .map_err(|e| StorageError::Internal(format!("capacity_reporter: pool: {e}")))?;
     let measurement = with_operation(
         Operation::CapacityReport,
         StatementSite::CapacityMeasure,

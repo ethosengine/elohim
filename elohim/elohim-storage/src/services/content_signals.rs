@@ -894,6 +894,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the append waits only for this process's observation-log lock"
+    )]
     async fn record_signals_appends_observations_by_this_peer_about_the_address() {
         let pool = crate::test_util::test_pool();
         let mut conn = pool.get().unwrap();
@@ -1000,6 +1004,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the append waits only for this process's observation-log lock"
+    )]
     async fn recording_is_validated_by_the_wired_registry() {
         let pool = crate::test_util::test_pool();
         let mut conn = pool.get().unwrap();

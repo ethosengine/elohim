@@ -1022,6 +1022,10 @@ mod tests {
     /// rest is forgotten, the channel is checked, and no new rest is recorded
     /// while the read keeps failing.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the test holds the only connection so that the sweep's own read of the pool fails"
+    )]
     async fn a_pointer_read_that_fails_ends_the_rest() {
         use diesel::r2d2::{ConnectionManager, Pool};
 

@@ -5978,22 +5978,24 @@ impl P2PNode {
         let mut batch_delay = Duration::from_millis(1);
 
         while (published as i64) < batch_limit {
-            // Re-acquire a fresh connection per sub-batch so we don't hold
-            // a pool slot across the entire drain cycle.
-            let mut conn = match pool.get() {
-                Ok(c) => c,
-                Err(e) => {
-                    warn!(error = %e, "drain_publish_queue: DB connection failed, stopping");
-                    break;
-                }
-            };
-
             let remaining = batch_limit - published as i64;
             let sub_limit = remaining.min(SUB_BATCH_SIZE);
 
-            let pending_ids = match crate::db::content_diesel::list_unpublished_content_ids(
-                &mut conn, &app_ctx, sub_limit,
-            ) {
+            // A connection per read and per mark, returned before the swarm lock
+            // and the pacing sleep below.
+            let listed = {
+                let mut conn = match pool.get() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        warn!(error = %e, "drain_publish_queue: DB connection failed, stopping");
+                        break;
+                    }
+                };
+                crate::db::content_diesel::list_unpublished_content_ids(
+                    &mut conn, &app_ctx, sub_limit,
+                )
+            };
+            let pending_ids = match listed {
                 Ok(ids) => ids,
                 Err(e) => {
                     warn!(error = %e, "drain_publish_queue: list_unpublished failed, stopping");
@@ -6045,9 +6047,12 @@ impl P2PNode {
 
                 match put_result {
                     Ok(_) => {
-                        match crate::db::content_diesel::mark_published(
-                            &mut conn, &app_ctx, content_id,
-                        ) {
+                        let marked = crate::api::get_conn(pool).and_then(|mut conn| {
+                            crate::db::content_diesel::mark_published(
+                                &mut conn, &app_ctx, content_id,
+                            )
+                        });
+                        match marked {
                             Ok(true) => {
                                 published += 1;
                             }
@@ -6082,10 +6087,6 @@ impl P2PNode {
                 debug!("drain_publish_queue: sub-batch made no progress, stopping");
                 break;
             }
-
-            // Connection drops here (end of loop iteration) before the next
-            // sub-batch acquires a fresh one.
-            drop(conn);
 
             // If the sub-batch returned fewer rows than we asked for, the
             // queue is drained for now.
@@ -8676,39 +8677,50 @@ impl P2PNode {
             None => return,
         };
 
-        let mut conn = match pool.get() {
-            Ok(c) => c,
-            Err(_) => return,
-        };
-
         use crate::db::diesel_schema::shard_locations;
         use diesel::prelude::*;
 
-        let locations: Vec<crate::db::models::ShardLocationRow> = shard_locations::table
-            .filter(shard_locations::status.ne("lost"))
-            .limit(100)
-            .load(&mut conn)
-            .unwrap_or_default();
-
-        if locations.is_empty() {
-            return;
-        }
-
-        debug!(count = locations.len(), "Verifying shard locations");
-
-        for loc in &locations {
-            let peer_id: PeerId = match loc.peer_id.parse() {
-                Ok(p) => p,
-                Err(_) => continue,
+        // All the DB work first, in its own block: the connection is returned
+        // before the pending-verification lock is awaited.
+        let mut connected: Vec<(PeerId, crate::db::models::ShardLocationRow)> = Vec::new();
+        {
+            let mut conn = match pool.get() {
+                Ok(c) => c,
+                Err(_) => return,
             };
 
-            if !swarm.is_connected(&peer_id) {
-                let _ =
-                    crate::db::shard_locations::mark_lost(&mut conn, &loc.shard_cid, &loc.peer_id);
-                info!(shard = %loc.shard_cid, peer = %loc.peer_id, "Marked lost (peer disconnected)");
-                continue;
+            let locations: Vec<crate::db::models::ShardLocationRow> = shard_locations::table
+                .filter(shard_locations::status.ne("lost"))
+                .limit(100)
+                .load(&mut conn)
+                .unwrap_or_default();
+
+            if locations.is_empty() {
+                return;
             }
 
+            debug!(count = locations.len(), "Verifying shard locations");
+
+            for loc in locations {
+                let peer_id: PeerId = match loc.peer_id.parse() {
+                    Ok(p) => p,
+                    Err(_) => continue,
+                };
+
+                if !swarm.is_connected(&peer_id) {
+                    let _ = crate::db::shard_locations::mark_lost(
+                        &mut conn,
+                        &loc.shard_cid,
+                        &loc.peer_id,
+                    );
+                    info!(shard = %loc.shard_cid, peer = %loc.peer_id, "Marked lost (peer disconnected)");
+                    continue;
+                }
+                connected.push((peer_id, loc));
+            }
+        }
+
+        for (peer_id, loc) in &connected {
             let Ok(cid) = ByteCid::parse(&loc.shard_cid) else {
                 debug!(shard = %loc.shard_cid, "custody location names no byte CID; not verified");
                 continue;
@@ -8717,7 +8729,7 @@ impl P2PNode {
             let request_id = swarm
                 .behaviour_mut()
                 .shard_protocol
-                .send_request(&peer_id, request);
+                .send_request(peer_id, request);
 
             self.pending_verifications
                 .lock()
@@ -10484,16 +10496,17 @@ impl P2PNode {
         let Some(self_cid) = self.config.self_cid.clone() else {
             return;
         };
-        let Ok(mut conn) = pool.get() else { return };
-
-        let pins = match crate::db::acquisition_pins::list_active_pins(&mut conn) {
+        let loaded = {
+            let Ok(mut conn) = pool.get() else { return };
+            crate::db::acquisition_pins::list_active_pins(&mut conn)
+        };
+        let pins = match loaded {
             Ok(p) => p,
             Err(e) => {
                 debug!(error = %e, "provide reconcile: pin load failed");
                 return;
             }
         };
-        drop(conn);
 
         // caught-up head_refs from the live acquisition rollup.
         let caught_up: std::collections::HashSet<String> = self

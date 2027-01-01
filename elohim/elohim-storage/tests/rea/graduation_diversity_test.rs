@@ -30,6 +30,10 @@ fn obs(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn threshold_not_met_with_single_household() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -61,6 +65,10 @@ async fn threshold_not_met_with_single_household() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn threshold_met_with_three_households() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -109,6 +117,10 @@ async fn threshold_returns_false_when_no_observations() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn threshold_with_all_dimensions_evaluates_each() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();

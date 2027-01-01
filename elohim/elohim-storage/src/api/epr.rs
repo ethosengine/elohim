@@ -1134,6 +1134,10 @@ pub(crate) async fn get_chrome_facing(
 /// observation's (see [`resolve_signal_subject`]); 429 when every report in the
 /// body was past the per-address limit; 503 when this peer holds no agent key to
 /// record under. Records locally only — the observation plane propagates.
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the connection is taken after the body is read, and the append then waits only for this process's observation-log lock"
+)]
 pub async fn post_content_signals(
     req: Request<Incoming>,
     id: &str,
@@ -1535,6 +1539,10 @@ mod signal_subject_tests {
     /// The finding this guards: an unauthenticated POST used to answer 202 with
     /// `contentAddress` for any servable record, whatever its reach.
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the answer's body is already in memory"
+    )]
     async fn a_community_record_refuses_an_anonymous_report_without_its_address() {
         let pool = test_pool();
         let mut conn = pool.get().unwrap();
@@ -1559,6 +1567,10 @@ mod signal_subject_tests {
     /// intake tells it nothing about the record that `GET /db/content/{id}`
     /// would not (the intake check is an egress site; `tests/reach/egress_census.rs`).
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the answer's body is already in memory"
+    )]
     async fn a_record_narrower_than_the_observation_is_refused_without_disclosing_it_to_a_caller_without_standing(
     ) {
         let pool = test_pool();
@@ -1579,6 +1591,10 @@ mod signal_subject_tests {
     }
 
     #[tokio::test]
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "the answer's body is already in memory"
+    )]
     async fn an_unknown_id_is_404() {
         let pool = test_pool();
         let mut conn = pool.get().unwrap();

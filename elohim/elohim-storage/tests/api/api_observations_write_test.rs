@@ -61,6 +61,10 @@ fn status_of(err: StorageError) -> StatusCode {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_without_agent_header_is_401() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -83,6 +87,10 @@ async fn post_without_agent_header_is_401() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_with_body_observer_cid_other_than_header_is_403() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -116,6 +124,10 @@ async fn post_with_body_observer_cid_other_than_header_is_403() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_unknown_kind_is_400() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -141,6 +153,10 @@ async fn post_unknown_kind_is_400() {
 /// which only `POST /api/v1/epr/{id}/signals` can stamp. The self-row route
 /// refuses it, with a payload that would otherwise validate, and writes nothing.
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_intake_only_kind_is_403_even_with_a_valid_payload() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -175,6 +191,10 @@ async fn post_intake_only_kind_is_403_even_with_a_valid_payload() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_payload_violating_declared_schema_is_400() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -214,6 +234,10 @@ async fn post_payload_violating_declared_schema_is_400() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_valid_appends_row_with_header_as_observer_and_empty_signature() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -277,6 +301,10 @@ async fn post_valid_appends_row_with_header_as_observer_and_empty_signature() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn observed_at_from_the_intent_is_kept() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -296,6 +324,10 @@ async fn observed_at_from_the_intent_is_kept() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn seq_increments_per_observer() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -353,6 +385,10 @@ async fn seq_increments_per_observer() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn observed_at_out_of_bounds_is_400() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -394,6 +430,10 @@ async fn observed_at_out_of_bounds_is_400() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn post_body_over_16_kib_is_400() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();
@@ -416,6 +456,10 @@ async fn post_body_over_16_kib_is_400() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "the append waits only for this process's observation-log lock"
+)]
 async fn subject_cid_must_equal_payload_ref_cid() {
     let pool = test_pool();
     let mut conn = pool.get().unwrap();

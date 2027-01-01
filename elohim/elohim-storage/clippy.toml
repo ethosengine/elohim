@@ -1,0 +1,1 @@
+await-holding-invalid-types = [{ path = "r2d2::PooledConnection", reason = "return the connection to the pool before waiting" }]
