@@ -154,6 +154,48 @@ test('it is not called landed without a line of the hook, or without its settle 
   assert.equal(silent.dev(), silent.B);
 });
 
+test('a commit that another push lands meanwhile is not called landed by this one', async t => {
+  const meanwhile = 'git push -q "$FORGE" "$sent:refs/heads/dev"\nmkdir -p "${SETTLED%/*}"\necho "T settle $sent landed dev=x" >> "$SETTLED"';
+  for (const [no, code, says] of [[RED, 4, /^handoff: RED: dev has the commit, but not by this push.*Failed: doorway/], [LANE_NO, 6, /another push landed it/]]) {
+    const w = world(t, { hook: `echo "[pre-push] a check"\n${meanwhile}\n${no}` });
+    const r = await w.go({ env: { FORGE: w.forge, SETTLED: join(w.root, '.git/landing/settle.log') } });
+    assert.equal(r.code, code, r.out);
+    assert.match(r.last, says);
+    assert.deepEqual([w.dev(), r.pushes.length, w.kept().length], [w.B, 1, 1]);
+  }
+});
+
+test('a candidate that is red on the moved base is told as red', async t => {
+  const w = world(t, { hook: `git --git-dir="$FORGE" update-ref ${DEV} "$TO"\n${CLAIM}\necho "[pre-push] REFUSED: candidate rebased to abc is red on the moved base"\nexit 1` });
+  const r = await w.go({ env: { FORGE: w.forge, TO: w.other } });
+  assert.equal(r.code, 4, r.out);
+  assert.ok(r.last.includes(w.other), r.last);
+});
+
+test('a commit that dev holds under a tip that is not here yet is told as there already', async t => {
+  const w = world(t);
+  const away = join(w.dir, 'away');
+  git(['clone', '-q', w.forge, away], { cwd: w.dir });
+  git(['fetch', '-q', w.root, w.B], { cwd: away });
+  git(['checkout', '-q', '--detach', w.B], { cwd: away });
+  git(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'next'], { cwd: away });
+  git(['push', '-q', 'origin', `HEAD:${DEV}`], { cwd: away });
+  const r = await w.go();
+  assert.equal(r.code, 3, r.out);
+  assert.match(r.last, /dev has this commit already/);
+  assert.deepEqual([r.pushes, r.preps], [[], []]);
+});
+
+test('a setting of the caller that runs fewer checks does not reach the hook, and one that asks for more does', async t => {
+  const w = world(t, { hook: `env | grep -E '^(GATE_|SKIP_)' | sort > "$SEEN"\n${RED}` });
+  const seen = join(w.dir, 'seen');
+  await w.go({ env: { SEEN: seen, GATE_RECIPE_SELECT: 'on', GATE_NARROW: 'on', GATE_ORACLE: 'path', SKIP_SWEETTEST: '1', GATE_CONFLICTS: 'on' } });
+  const names = readFileSync(seen, 'utf8');
+  assert.doesNotMatch(names, /RECIPE_SELECT|NARROW|ORACLE|SKIP_/);
+  assert.match(names, /^GATE_CONFLICTS=on$/m);
+  assert.match(names, /^GATE_EVIDENCE=reuse$/m);
+});
+
 test('a worktree without the hook does not push', async t => {
   // brit itself refuses a missing directory, and sends without a word when only the hook is missing.
   const w = world(t, { husky: false, prep: 'mkdir -p "$4/.husky/_"' });

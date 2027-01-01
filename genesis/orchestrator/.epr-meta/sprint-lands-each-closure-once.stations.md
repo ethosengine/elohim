@@ -203,4 +203,4 @@ version: 17
 
 - **F4-handoff** — a session hands a finished commit over with one command and goes on committing, and the same device lands it with the normal gates and hook
 
-  Verify: one candidate handed over with `just dev handoff` while the session commits something unrelated lands with `[pre-push]` lines and a `landed` settle line, and a second with a planted red reaches the session and does not land. The seconds until the session was free are recorded.
+  Verify: one candidate handed over with `landing-handoff.mjs` while the session commits something unrelated lands with `[pre-push]` lines and a `landed` settle line, and a second with a planted red reaches the session and does not land. The seconds until the session was free are recorded.
