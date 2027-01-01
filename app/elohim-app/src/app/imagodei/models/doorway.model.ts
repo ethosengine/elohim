@@ -205,10 +205,9 @@ export const BOOTSTRAP_DOORWAYS: DoorwayInfo[] = [
     // the resolver no longer derives `doorway-{host}` from what was typed.
     gatewayDomain: 'alpha.elohim.host',
     alsoAt: ['doorways.elohim.host'],
-    description:
-      'Development doorway operated by Matthew Dowell @ Ethos Engine. For alpha/dev testing.',
+    description: 'Development doorway operated by Ethosengine. For alpha/dev testing.',
     region: 'north-america',
-    operator: 'Matthew Dowell',
+    operator: 'Ethosengine',
     features: ['premium-content', 'high-availability', 'recovery-service', 'media-hosting'],
     status: 'unknown',
     vouchCount: 0,
@@ -218,9 +217,9 @@ export const BOOTSTRAP_DOORWAYS: DoorwayInfo[] = [
     name: 'Elohim Gateway',
     // The accounts here carry this same name: `user@elohim.host`.
     url: 'https://elohim.host',
-    description: 'Second doorway on the alpha network, operated by Matthew Dowell @ Ethos Engine.',
+    description: 'Second doorway on the alpha network, operated by Ethosengine.',
     region: 'north-america',
-    operator: 'Matthew Dowell',
+    operator: 'Ethosengine',
     features: [],
     status: 'unknown',
     vouchCount: 0,
