@@ -6,9 +6,14 @@
 //   worker.mjs record not-started|interrupted        where no run left a record (the pod was lost)
 //
 // This file is the whole worker. The CI service that starts it is an adapter: it passes the request and
-// its own name, sponsor and run id as WORKER_* variables, and archives the two files. The request is
-// untrusted, and so is everything the candidate prints or writes. Nothing of either is ever put in a
-// shell string, and only values that pass the checks below reach the record and the page.
+// what it says of itself as WORKER_* variables, and archives the two files. The request is untrusted, and
+// so is everything the candidate prints or writes. Nothing of either is ever put in a shell string, and
+// only values that pass the checks below reach the record and the page.
+//
+// The record has the miss feed's names for the same things, so a row of the feed is a request and the
+// record leads back to it: event, project, commit, gitRef and closure are what was asked for, and worker is
+// { provider, sponsor, runId, sourceRef }. sourceRef is the ref the worker's own run came from, and
+// `definition` the commit it was at; gitRef is the ref that holds the candidate.
 import { spawn } from 'node:child_process';
 import {
   chmodSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync,
@@ -23,6 +28,7 @@ import { runReaderCommand, sessionCleanup } from '../scripts/run-key-reader.mjs'
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TRUSTED = resolve(HERE, '../../..');
 const FORGE = 'https://github.com/ethosengine/elohim.git';
+const DEV = 'refs/heads/dev'; // the only ref a worker's definition may come from
 // In the pod: a volume only the gate container mounts, and a directory only root can write.
 const WORK = '/candidate';
 const TOOLS = '/worker';
@@ -37,6 +43,8 @@ const LEAST_FREE = 256 * 1024 * 1024; // with less disk than this, a red may be 
 // Seconds for one step before the gate, and for all of them. The gate's own limit is in gates.json.
 const SECONDS = { tools: 150, source: 240, key: 150, prepare: 240, all: 720 };
 const STATEMENT = 'Unsigned. This result counts for nothing in any gate decision.';
+const COVERS = "A verdict covers the recipe under this closure key, as this commit's own gate runner reported it, and " +
+  'nothing else. The Rust style check is not under that key, so the requester still runs its own.';
 
 export const OUTCOMES = Object.freeze({
   passed: 'The gate ran and passed, by the report of the gate programs of this commit.',
@@ -54,6 +62,7 @@ export const REASONS = Object.freeze({
   WORKER_STOPPED: 'Somebody or something asked the worker to stop.',
   WORKER_ERROR: 'The worker itself failed.',
   ADAPTER_INVALID: 'The job did not say who runs and sponsors this run.',
+  EVENT_INVALID: 'The miss event is not the content id of an event, so the result could not find its requester.',
   GATE_NOT_OFFERED: 'The named gate is not one this worker offers.',
   COMMIT_INVALID: 'The commit is not a full commit id.',
   CLOSURE_INVALID: 'The expected closure is not a closure key.',
@@ -76,7 +85,7 @@ export const REASONS = Object.freeze({
   GATE_TIME_LIMIT: 'The time limit was reached.',
   GATE_KILLED: 'The gate runner was killed.',
   RECIPE_KILLED: 'The gate recipe was killed.',
-  STYLE_FAILED: 'The Rust style check failed, so the recipe did not run.',
+  STYLE_FAILED: 'The Rust style check failed, so the recipe did not run. This is no verdict on the recipe.',
   STYLE_UNMEASURED: 'The Rust style check could not be made, so the recipe did not run.',
   MEMORY_LIMIT: 'It ended red after the memory limit had killed a program, which may be the only cause.',
   DISK_LIMIT: 'It ended red after the disk had run full, which may be the only cause.',
@@ -111,24 +120,43 @@ export function readClosed(value) {
   return all.length <= 16 && all.every(one => /^[a-z0-9][a-z0-9.-]{0,252}:[1-9][0-9]{0,4}$/.test(one)) ? all : null;
 }
 
-/** The request as record fields, with the first thing wrong with it. A bad value becomes null. */
+/**
+ * The request as record fields, with the first thing wrong with it. A bad value becomes null.
+ *
+ * `event` is optional: the content id of the miss this run answers, carried unchanged so that the result
+ * finds its requester. It is a claim by whoever started the run and proves nothing about who asked. Nothing
+ * here looks it up or compares it with the rest of the request. The form is epr's for an event: CIDv1,
+ * dag-cbor, sha2-256, in lower-case base32, 59 characters.
+ *
+ * A malformed event stops the run, although it changes nothing that would run. It means the request did not
+ * arrive whole, its result could not be returned, and the one worker would be busy for up to a gate's whole
+ * limit. To run without a requester, leave it out. It is checked first, so that a null event beside any
+ * other reason always means that none was given.
+ */
 export function readRequest(env, gates) {
+  const given = (env.WORKER_EVENT ?? '') !== '';
   const fields = {
+    event: matching(env.WORKER_EVENT, /^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/),
     project: Object.hasOwn(gates, plain(env.WORKER_PROJECT)) ? env.WORKER_PROJECT : null,
     commit: matching(env.WORKER_COMMIT, /^[0-9a-f]{40}$/),
-    closureExpected: matching(env.WORKER_CLOSURE, /^[0-9a-f]{64}$/),
-    ref: validRef(env.WORKER_REF),
-    provider: matching(env.WORKER_PROVIDER, /^[a-z][a-z0-9-]{0,31}$/),
-    sponsor: matching(env.WORKER_SPONSOR, /^[a-z]{1,16}:[A-Za-z0-9._-]{1,64}$/),
-    run: matching(env.WORKER_RUN, /^[A-Za-z0-9][A-Za-z0-9._/#-]{0,159}$/),
+    closure: matching(env.WORKER_CLOSURE, /^[0-9a-f]{64}$/),
+    gitRef: validRef(env.WORKER_GIT_REF),
+    worker: {
+      provider: matching(env.WORKER_PROVIDER, /^[a-z][a-z0-9-]{0,31}$/),
+      sponsor: matching(env.WORKER_SPONSOR, /^[a-z]{1,16}:[A-Za-z0-9._-]{1,64}$/),
+      runId: matching(env.WORKER_RUN_ID, /^[A-Za-z0-9][A-Za-z0-9._/#-]{0,159}$/),
+      // The adapter's word until the definition is found on dev, before the candidate is fetched.
+      sourceRef: env.WORKER_SOURCE_REF === DEV ? DEV : null,
+    },
     definition: matching(env.WORKER_DEFINITION, /^[0-9a-f]{40}$/),
   };
   const wrong = [
-    [!fields.provider || !fields.sponsor || !fields.run || !fields.definition || !readClosed(env.WORKER_CLOSED), 'ADAPTER_INVALID'],
+    [given && !fields.event, 'EVENT_INVALID'],
+    [Object.values(fields.worker).includes(null) || !fields.definition || !readClosed(env.WORKER_CLOSED), 'ADAPTER_INVALID'],
     [!fields.project, 'GATE_NOT_OFFERED'],
     [!fields.commit, 'COMMIT_INVALID'],
-    [!fields.closureExpected, 'CLOSURE_INVALID'],
-    [!fields.ref, 'REF_INVALID'],
+    [!fields.closure, 'CLOSURE_INVALID'],
+    [!fields.gitRef, 'REF_INVALID'],
   ].find(([bad]) => bad);
   return { fields, reason: wrong ? wrong[1] : null };
 }
@@ -138,25 +166,30 @@ export function makeRecord(known) {
   const value = name => known[name] ?? null;
   return {
     type: 'gate-worker-result@1',
+    event: value('event'),
     project: value('project'),
     commit: value('commit'),
-    ref: value('ref'),
-    closureExpected: value('closureExpected'),
+    gitRef: value('gitRef'),
+    closure: value('closure'),
     closureComputed: value('closureComputed'),
     outcome: value('outcome'),
     reason: value('reason'),
     exit: value('exit'),
     recipeExit: value('recipeExit'),
     gateChanged: value('gateChanged'),
-    provider: value('provider'),
-    sponsor: value('sponsor'),
-    run: value('run'),
+    worker: {
+      provider: known.worker?.provider ?? null,
+      sponsor: known.worker?.sponsor ?? null,
+      runId: known.worker?.runId ?? null,
+      sourceRef: known.worker?.sourceRef ?? null,
+    },
     definition: value('definition'),
     startedAt: value('startedAt'),
     gateStartedAt: value('gateStartedAt'),
     finishedAt: value('finishedAt'),
     signed: false,
     counts: 0,
+    covers: COVERS,
     statement: STATEMENT,
   };
 }
@@ -167,12 +200,13 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, c => `&#${c.charCo
 export function renderPage(record) {
   const rows = [
     ['Outcome', record.outcome], ['Reason', record.reason], ['Gate', record.project],
-    ['Commit', record.commit], ['Ref', record.ref],
-    ['Closure expected', record.closureExpected], ['Closure computed', record.closureComputed],
+    ['Commit', record.commit], ['Git ref of the commit', record.gitRef],
+    ['Closure asked for', record.closure], ['Closure computed', record.closureComputed],
     ['Gate runner exit', record.exit], ['Recipe exit', record.recipeExit],
     ['Gate programs changed by this commit', record.gateChanged === null ? null : record.gateChanged ? 'yes' : 'no'],
-    ['Provider', record.provider], ['Sponsor', record.sponsor], ['Run', record.run],
-    ['Job definition (dev commit)', record.definition],
+    ['Miss event, as given. It does not show who asked', record.event],
+    ['Provider', record.worker.provider], ['Sponsor', record.worker.sponsor], ['Run id', record.worker.runId],
+    ['Source ref of the worker', record.worker.sourceRef], ['Definition (commit on that ref)', record.definition],
     ['Started', record.startedAt], ['Gate started', record.gateStartedAt], ['Finished', record.finishedAt],
   ].map(([name, value]) => `<tr><th align="left">${name}</th><td>${
     value === null ? 'none' : `<code>${escapeHtml(value)}</code>`}</td></tr>`);
@@ -183,6 +217,7 @@ export function renderPage(record) {
 <body>
 <h1>Gate worker: ${escapeHtml(record.outcome)}</h1>
 <p>${escapeHtml(OUTCOMES[record.outcome] ?? '')}${escapeHtml(why)}</p>
+<p>${escapeHtml(record.covers)}</p>
 <p><strong>${escapeHtml(record.statement)}</strong></p>
 <table border="1" cellpadding="6">
 ${rows.join('\n')}
@@ -553,7 +588,7 @@ export async function runWorker({
 
   try {
     if (refused) throw new NotStarted(refused);
-    const { project, commit, ref, definition, closureExpected } = fields;
+    const { project, commit, gitRef, definition, closure } = fields;
     const gate = config.gates[project];
 
     say('preparing the tools');
@@ -582,9 +617,9 @@ export async function runWorker({
     const fetchRef = (reason, from, to) => past(reason, 'fetch', '-q', '--no-tags', '--recurse-submodules=no',
       '--filter=tree:0', forge, `+${from}:${to}`);
     await git('SOURCE_UNAVAILABLE', 'init', '-q', '--bare', history);
-    await fetchRef('DEV_UNAVAILABLE', 'refs/heads/dev', 'refs/worker/dev');
+    await fetchRef('DEV_UNAVAILABLE', DEV, 'refs/worker/dev');
     await past('DEFINITION_NOT_ON_DEV', 'merge-base', '--is-ancestor', definition, 'refs/worker/dev');
-    await fetchRef('REF_UNAVAILABLE', ref, 'refs/worker/ref');
+    await fetchRef('REF_UNAVAILABLE', gitRef, 'refs/worker/ref');
     await past('COMMIT_NOT_ON_REF', 'merge-base', '--is-ancestor', commit, 'refs/worker/ref');
     const baseline = await past('BASE_UNAVAILABLE', 'merge-base', 'refs/worker/dev', commit);
     const depth = Number(await past('BASE_UNAVAILABLE', 'rev-list', '--count', `${baseline}..${commit}`)) + 1;
@@ -605,7 +640,7 @@ export async function runWorker({
     const key = await step('KEY_UNAVAILABLE', SECONDS.key, process.execPath, [readKey, project, commit], { cwd: source, env: gateEnv });
     if (!/^[0-9a-f]{64}$/.test(key)) throw new NotStarted('KEY_UNAVAILABLE');
     save({ closureComputed: key });
-    if (key !== closureExpected) return finish({ outcome: 'closure-differs', reason: null });
+    if (key !== closure) return finish({ outcome: 'closure-differs', reason: null });
 
     say('preparing the gate');
     // No program of the candidate runs yet. cargo and rustup take their toolchain and configuration from the
@@ -661,11 +696,16 @@ export async function runWorker({
   }
 }
 
-/** The record of a run that left none, because its pod never came or was lost. */
+/**
+ * The record of a run that left none, because its pod never came or was lost. A bad request would never
+ * have started a gate, so its own reason is the one recorded.
+ */
 export function recordLost({ env = process.env, out = env.WORKER_OUT, outcome, gates }) {
   const reason = new Map([['not-started', 'WORKER_NEVER_STARTED'], ['interrupted', 'WORKER_LOST']]).get(outcome);
   if (!reason) throw new Error('usage: worker.mjs record not-started|interrupted');
-  const record = makeRecord({ ...readRequest(env, gates).fields, outcome, reason, finishedAt: utc() });
+  const { fields, reason: refused } = readRequest(env, gates);
+  const ended = refused ? { outcome: 'not-started', reason: refused } : { outcome, reason };
+  const record = makeRecord({ ...fields, ...ended, finishedAt: utc() });
   publish(out, record);
   return record;
 }

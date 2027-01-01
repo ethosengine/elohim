@@ -22,8 +22,10 @@ import { runReaderCommand } from './scripts/run-key-reader.mjs';
 const WORKER = fileURLToPath(new URL('./gate-worker/worker.mjs', import.meta.url));
 const READ_KEY = fileURLToPath(new URL('./gate-worker/read-key.mjs', import.meta.url));
 const KEY = 'c'.repeat(64);
-const FIELDS = ['type', 'project', 'commit', 'ref', 'closureExpected', 'closureComputed', 'outcome', 'reason', 'exit',
-  'recipeExit', 'gateChanged', 'provider', 'sponsor', 'run', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'statement'];
+// A content id of the form epr gives an event.
+const EVENT = 'bafyreia' + 'b'.repeat(50) + 'a';
+const FIELDS = ['type', 'event', 'project', 'commit', 'gitRef', 'closure', 'closureComputed', 'outcome', 'reason', 'exit',
+  'recipeExit', 'gateChanged', 'worker', 'definition', 'startedAt', 'gateStartedAt', 'finishedAt', 'signed', 'counts', 'covers', 'statement'];
 const gates = { standin: { limitMinutes: 1, prepare: [] } };
 const config = { environment: { GATE_TASK: 'off' }, gates };
 
@@ -71,7 +73,7 @@ function forge(t) {
     git(repo, 'checkout', '-q', '-b', name, 'dev');
     const id = commit({ 'genesis/orchestrator/gate-runner.mjs': body, ...files }, name);
     git(repo, 'checkout', '-q', 'dev');
-    return { WORKER_COMMIT: id, WORKER_REF: 'refs/heads/' + name };
+    return { WORKER_COMMIT: id, WORKER_GIT_REF: 'refs/heads/' + name };
   };
   const options = (request, extra = {}) => {
     const dir = join(cwd, 'run-' + ++count);
@@ -79,7 +81,7 @@ function forge(t) {
     mkdirSync(join(dir, 'work'));
     return {
       env: { WORKER_PROJECT: 'standin', WORKER_CLOSURE: KEY, WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew',
-        WORKER_RUN: 'fixture#1', WORKER_DEFINITION: base, WORKER_OUT: join(dir, 'out'), ...request },
+        WORKER_RUN_ID: 'fixture#1', WORKER_SOURCE_REF: 'refs/heads/dev', WORKER_DEFINITION: base, WORKER_OUT: join(dir, 'out'), ...request },
       work: join(dir, 'work'), tools: join(dir, 'tools'), trusted: cwd, forge: 'file://' + repo,
       user: null, config, prepareTools: false, readKey: key, ...extra,
     };
@@ -103,10 +105,12 @@ function valid(out) {
   assert.ok(text.length <= 4096, `${text.length} bytes`);
   const record = JSON.parse(text);
   assert.deepEqual(Object.keys(record), FIELDS);
+  assert.deepEqual(Object.keys(record.worker), ['provider', 'sponsor', 'runId', 'sourceRef'], 'the names the miss feed has');
   assert.ok(Object.hasOwn(OUTCOMES, record.outcome), record.outcome);
   assert.ok(record.reason === null || Object.hasOwn(REASONS, record.reason), record.reason);
   assert.deepEqual([record.signed, record.counts], [false, 0]);
   assert.match(record.statement, /Unsigned.*counts for nothing/);
+  assert.match(record.covers, /recipe under this closure key, as this commit's own gate runner reported it.*requester still runs its own/);
   assert.equal(readFileSync(join(out, 'index.html'), 'utf8'), renderPage(record));
   return record;
 }
@@ -364,7 +368,7 @@ test('a commit that brings other gate programs is marked, because the closure do
   const base = fx.commit({ 'genesis/orchestrator/gate-runner.mjs': reports(0) });
   git(fx.repo, 'checkout', '-q', '-b', 'self/plain');
   const plain = fx.commit({ README: 'changed' });
-  const { record, env } = await fx.run({ WORKER_COMMIT: plain, WORKER_REF: 'refs/heads/self/plain', WORKER_DEFINITION: base });
+  const { record, env } = await fx.run({ WORKER_COMMIT: plain, WORKER_GIT_REF: 'refs/heads/self/plain', WORKER_DEFINITION: base });
   assert.deepEqual([record.outcome, record.gateChanged], ['passed', false]);
   const page = readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
   assert.match(page, /by the report of the gate programs of this commit/);
@@ -390,9 +394,11 @@ test('a run records what the gate did, from its own exit', async t => {
   const pass = fx.candidate(reports(0));
   const { record, console } = await fx.run(pass);
   assert.deepEqual(ends(record), ['passed', null, 0, 0]);
-  assert.deepEqual([record.project, record.commit, record.ref], ['standin', pass.WORKER_COMMIT, pass.WORKER_REF]);
-  assert.deepEqual([record.closureExpected, record.closureComputed], [KEY, KEY]);
-  assert.deepEqual([record.provider, record.sponsor, record.run, record.definition], ['laptop', 'human:matthew', 'fixture#1', fx.base]);
+  assert.deepEqual([record.event, record.project, record.commit, record.gitRef], [null, 'standin', pass.WORKER_COMMIT, pass.WORKER_GIT_REF]);
+  assert.deepEqual([record.closure, record.closureComputed], [KEY, KEY]);
+  // Where the worker came from, and where the candidate came from, are two refs.
+  assert.deepEqual(record.worker, { provider: 'laptop', sponsor: 'human:matthew', runId: 'fixture#1', sourceRef: 'refs/heads/dev' });
+  assert.equal(record.definition, fx.base);
   assert.ok(record.startedAt <= record.gateStartedAt && record.gateStartedAt <= record.finishedAt);
   assert.match(console, /\[gate-worker\] passed\n$/);
 
@@ -430,7 +436,7 @@ test('another closure stops the run before the gate, and nothing is prepared for
   const prepared = { environment: {}, gates: { standin: { limitMinutes: 1, prepare: [{ reason: 'CRATES_UNAVAILABLE', command: ['touch', marker] }] } } };
   const { record } = await fx.run({ ...fx.candidate(mark), WORKER_CLOSURE: 'd'.repeat(64) }, { config: prepared });
   assert.deepEqual(ends(record), ['closure-differs', null, null, null]);
-  assert.deepEqual([record.closureExpected, record.closureComputed, record.gateStartedAt], ['d'.repeat(64), KEY, null]);
+  assert.deepEqual([record.closure, record.closureComputed, record.gateStartedAt], ['d'.repeat(64), KEY, null]);
   assert.equal(existsSync(marker), false);
 });
 
@@ -445,7 +451,7 @@ test('whatever is missing before the gate is not started, each with its own reas
   const other = fx.candidate(reports(0));
   assert.equal(await why({ WORKER_COMMIT: other.WORKER_COMMIT }), 'COMMIT_NOT_ON_REF');
   assert.equal(await why({ WORKER_COMMIT: 'a'.repeat(40) }), 'COMMIT_NOT_ON_REF');
-  assert.equal(await why({ WORKER_REF: 'refs/heads/self/none' }), 'REF_UNAVAILABLE');
+  assert.equal(await why({ WORKER_GIT_REF: 'refs/heads/self/none' }), 'REF_UNAVAILABLE');
   assert.equal(await why({ WORKER_DEFINITION: good.WORKER_COMMIT }), 'DEFINITION_NOT_ON_DEV');
   assert.equal(await why({}, { forge: 'file://' + join(fx.cwd, 'absent') }), 'DEV_UNAVAILABLE');
   const broken = join(fx.cwd, 'broken.mjs');
@@ -460,7 +466,7 @@ test('whatever is missing before the gate is not started, each with its own reas
   assert.equal(await why({}, { user: { uid: 0, gid: 0 } }), 'NO_SEPARATION');
   git(fx.repo, 'checkout', '-q', '--orphan', 'self/alone');
   const alone = fx.commit({ other: '' });
-  assert.equal(await why({ WORKER_COMMIT: alone, WORKER_REF: 'refs/heads/self/alone' }), 'BASE_UNAVAILABLE');
+  assert.equal(await why({ WORKER_COMMIT: alone, WORKER_GIT_REF: 'refs/heads/self/alone' }), 'BASE_UNAVAILABLE');
 });
 
 test('the gate gets the dev baseline, no submodule, and no variable of the job', async t => {
@@ -510,12 +516,12 @@ test('a bad request is refused by name, and its text reaches neither the record 
   const hostile = '<script>alert(1)</script>"; touch /tmp/x; \u001b[2J' + 'A'.repeat(9000);
   const good = fx.candidate(reports(0));
   for (const [name, field, reason] of [['WORKER_PROJECT', 'project', 'GATE_NOT_OFFERED'], ['WORKER_COMMIT', 'commit', 'COMMIT_INVALID'],
-    ['WORKER_CLOSURE', 'closureExpected', 'CLOSURE_INVALID'], ['WORKER_REF', 'ref', 'REF_INVALID'],
+    ['WORKER_CLOSURE', 'closure', 'CLOSURE_INVALID'], ['WORKER_GIT_REF', 'gitRef', 'REF_INVALID'],
     ['WORKER_SPONSOR', 'sponsor', 'ADAPTER_INVALID'], ['WORKER_PROVIDER', 'provider', 'ADAPTER_INVALID'],
-    ['WORKER_RUN', 'run', 'ADAPTER_INVALID'], ['WORKER_DEFINITION', 'definition', 'ADAPTER_INVALID']]) {
+    ['WORKER_RUN_ID', 'runId', 'ADAPTER_INVALID'], ['WORKER_SOURCE_REF', 'sourceRef', 'ADAPTER_INVALID'], ['WORKER_DEFINITION', 'definition', 'ADAPTER_INVALID']]) {
     for (const value of [hostile, '', undefined]) {
       const { record, console, env } = await fx.run({ ...good, [name]: value });
-      assert.deepEqual([record[field], record.outcome, record.reason], [null, 'not-started', reason]);
+      assert.deepEqual([{ ...record.worker, ...record }[field], record.outcome, record.reason], [null, 'not-started', reason]);
       const all = JSON.stringify(record) + console + readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8');
       assert.doesNotMatch(all, /alert|touch|AAAA|\u001b/);
     }
@@ -526,6 +532,41 @@ test('a bad request is refused by name, and its text reaches neither the record 
   assert.equal(readRequest({ WORKER_COMMIT: 'a'.repeat(40) + '\n' }, gates).fields.commit, null);
 });
 
+test('a miss event is carried unchanged, may be left out, and stops the run when it is malformed', async t => {
+  const fx = forge(t);
+  const good = fx.candidate(reports(0));
+  const { record, env } = await fx.run({ ...good, WORKER_EVENT: EVENT });
+  assert.deepEqual([record.outcome, record.event], ['passed', EVENT]);
+  assert.ok(readFileSync(join(env.WORKER_OUT, 'index.html'), 'utf8').includes(`<code>${EVENT}</code>`));
+  for (const none of ['', undefined]) {
+    const { fields, reason } = readRequest({ ...env, WORKER_EVENT: none }, gates);
+    assert.deepEqual([fields.event, reason], [null, null]);
+  }
+  const stopped = await fx.run({ ...good, WORKER_EVENT: '<script>alert(1)</script>' + 'A'.repeat(9000) });
+  assert.deepEqual([stopped.record.event, ...ends(stopped.record)], [null, 'not-started', 'EVENT_INVALID', null, null]);
+  const shown = JSON.stringify(stopped.record) + stopped.console + readFileSync(join(stopped.env.WORKER_OUT, 'index.html'), 'utf8');
+  assert.doesNotMatch(shown, /alert|AAAA/);
+  assert.equal(existsSync(join(stopped.work, 'history.git')), false, 'nothing was fetched');
+  // Another codec, another base, a wrong length, and bits that no 36 bytes can have.
+  for (const event of [EVENT.replace('bafyrei', 'bafkrei'), EVENT.toUpperCase(), EVENT.slice(0, -1), EVENT + 'a', EVENT + '\n', ' ' + EVENT,
+    EVENT.slice(0, -1) + 'b', EVENT.replace('bafyreia', 'bafyreiz'), EVENT.replace('bbb', 'b1b'), 7]) {
+    const { fields, reason } = readRequest({ ...env, WORKER_EVENT: event }, gates);
+    assert.deepEqual([fields.event, reason], [null, 'EVENT_INVALID'], String(event));
+  }
+  // A null event beside another reason always means that none was given.
+  assert.equal(readRequest({ WORKER_EVENT: 'x' }, gates).reason, 'EVENT_INVALID');
+});
+
+test('a worker that says its definition comes from another ref than dev is refused', () => {
+  const env = { WORKER_PROJECT: 'standin', WORKER_COMMIT: 'a'.repeat(40), WORKER_CLOSURE: KEY, WORKER_GIT_REF: 'refs/heads/self/x',
+    WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew', WORKER_RUN_ID: 'x#1', WORKER_SOURCE_REF: 'refs/heads/dev', WORKER_DEFINITION: 'b'.repeat(40) };
+  assert.equal(readRequest(env, gates).reason, null);
+  for (const ref of ['refs/heads/self/x', 'dev', 'origin/dev', 'refs/heads/dev ']) {
+    const { fields, reason } = readRequest({ ...env, WORKER_SOURCE_REF: ref }, gates);
+    assert.deepEqual([fields.worker.sourceRef, reason], [null, 'ADAPTER_INVALID'], ref);
+  }
+});
+
 test('a ref is a plain branch ref', () => {
   for (const ref of ['refs/heads/dev', 'refs/heads/self/work-1', 'refs/heads/feat/a.b_c']) assert.equal(validRef(ref), ref);
   for (const ref of ['dev', 'refs/tags/x', 'refs/heads/', 'refs/heads/-x', 'refs/heads/a..b', 'refs/heads/a//b', 'refs/heads/a/',
@@ -534,12 +575,14 @@ test('a ref is a plain branch ref', () => {
 });
 
 test('the page is the escaped record with no script and no style', () => {
-  const page = renderPage(makeRecord({ outcome: 'failed', project: '<img src=x onerror=alert(1)>', ref: `"'&` }));
+  const page = renderPage(makeRecord({ outcome: 'failed', project: '<img src=x onerror=alert(1)>', gitRef: `"'&` }));
   assert.ok(page.includes('&#60;img src=x onerror=alert(1)&#62;') && page.includes('&#34;&#39;&#38;'));
   assert.doesNotMatch(page, /<(?:script|style|img|link|iframe)|style=/i);
-  for (const name of ['Gate', 'Commit', 'Ref', 'Closure expected', 'Closure computed', 'Provider', 'Sponsor', 'Run', 'Started',
+  for (const name of ['Gate', 'Commit', 'Git ref of the commit', 'Closure asked for', 'Closure computed', 'Provider', 'Sponsor', 'Run id',
+    'Source ref of the worker', 'Definition (commit on that ref)', 'Miss event, as given. It does not show who asked', 'Started',
     'Finished', 'Gate runner exit', 'Recipe exit', 'Outcome']) assert.ok(page.includes(`>${name}</th>`), name);
   assert.match(page, /Unsigned\. This result counts for nothing/);
+  assert.match(page, /A verdict covers the recipe under this closure key.*The Rust style check is not under that key/);
 });
 
 test('gate output is copied without control characters, marked line by line and bounded', () => {
@@ -626,14 +669,17 @@ test('a stop, a kill and the time limit each leave one true record, and end what
 
 test('a run that left no record gets one, and only with the two outcomes that can be true', t => {
   const out = join(scratch(t), 'out');
-  const env = { ...process.env, WORKER_PROJECT: 'doorway', WORKER_COMMIT: 'a'.repeat(40), WORKER_CLOSURE: KEY, WORKER_REF: 'refs/heads/dev',
-    WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew', WORKER_RUN: 'x#1', WORKER_DEFINITION: 'b'.repeat(40), WORKER_OUT: out };
+  const env = { ...process.env, WORKER_PROJECT: 'doorway', WORKER_COMMIT: 'a'.repeat(40), WORKER_CLOSURE: KEY, WORKER_GIT_REF: 'refs/heads/dev',
+    WORKER_PROVIDER: 'laptop', WORKER_SPONSOR: 'human:matthew', WORKER_RUN_ID: 'x#1', WORKER_SOURCE_REF: 'refs/heads/dev', WORKER_DEFINITION: 'b'.repeat(40), WORKER_OUT: out };
   for (const [outcome, reason] of [['not-started', 'WORKER_NEVER_STARTED'], ['interrupted', 'WORKER_LOST']]) {
     const ran = spawnSync(process.execPath, [WORKER, 'record', outcome], { env, encoding: 'utf8' });
     assert.equal(ran.status, 0, ran.stderr);
     const record = valid(out);
     assert.deepEqual([record.outcome, record.reason, record.project, record.commit], [outcome, reason, 'doorway', 'a'.repeat(40)]);
   }
+  // A bad request would have started no gate, whatever became of its pod.
+  const refused = recordLost({ env: { ...env, WORKER_EVENT: 'x' }, out, outcome: 'interrupted', gates: { doorway: {} } });
+  assert.deepEqual([valid(out).event, refused.outcome, refused.reason], [null, 'not-started', 'EVENT_INVALID']);
   for (const outcome of ['passed', 'constructor', undefined]) assert.throws(() => recordLost({ env, outcome, gates }), /usage/);
   // Without root there is no other user to run a candidate as, and the command line offers no way round it.
   if (process.getuid() !== 0) assert.doesNotMatch(readFileSync(WORKER, 'utf8').split('process.argv[1] &&')[1], /user|limitMs/);

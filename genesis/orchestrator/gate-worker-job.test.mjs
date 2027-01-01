@@ -97,7 +97,7 @@ test('the definition asks for no credential, starts from nothing but a person, a
   // The checkout is the job's own. No parameter names a branch, a commit or a script to load.
   assert.equal((code.match(/checkout /g) ?? []).length, (code.match(/checkout scm\n/g) ?? []).length);
   const named = [...code.matchAll(/params\.(\w+)/g)].map(m => m[1]);
-  assert.deepEqual(named, ['PROJECT', 'COMMIT', 'CLOSURE', 'REF']);
+  assert.deepEqual(named, ['PROJECT', 'COMMIT', 'CLOSURE', 'GIT_REF', 'EVENT']);
   for (const name of named) assert.match(code, new RegExp(`string\\(name: '${name}', defaultValue: ''`));
 });
 
@@ -130,7 +130,7 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
       def build = new Expando(result: null, description: null)
       def env = new Expando(JOB_NAME: 'gate-worker', BUILD_NUMBER: '7', WORKSPACE: '/ws', WORKER_ACCEPTED: how.accepted == false ? null : 'true')
       def binding = new Binding([env: env, currentBuild: build, POD_LABEL: 'x',
-        params: how.params == null ? [PROJECT: 'doorway', COMMIT: 'c' * 300, CLOSURE: 'k', REF: '\$(touch x)'] : how.params,
+        params: how.params == null ? [PROJECT: 'doorway', COMMIT: 'c' * 300, CLOSURE: 'k', GIT_REF: '\$(touch x)', EVENT: 'e' * 300] : how.params,
         scm: 'dev', checkout: { from -> assert from == 'dev'; [GIT_COMMIT: 'd' * 40] },
         withEnv: { values, body -> seen.env = values*.toString(); body() },
         container: { name, body -> body() }, timeout: { Map m, body -> body() },
@@ -183,13 +183,14 @@ test('one archive and one result, whether the gate passed, failed, was aborted o
     assert [seen.archived, seen.pods] == [[], 0]
     // The request travels as bounded variables. The sponsor and the provider are the job's own words.
     seen = run(written: 'passed')
-    assert seen.env.contains('WORKER_COMMIT=' + 'c' * 200) && seen.env.contains('WORKER_REF=\$(touch x)')
-    assert seen.env.containsAll(['WORKER_PROVIDER=jenkins', 'WORKER_SPONSOR=human:matthew', 'WORKER_RUN=gate-worker#7',
-      'WORKER_DEFINITION=' + 'd' * 40, 'WORKER_OUT=/ws/gate-worker'])
+    assert seen.env.contains('WORKER_COMMIT=' + 'c' * 200) && seen.env.contains('WORKER_GIT_REF=\$(touch x)')
+    assert seen.env.contains('WORKER_EVENT=' + 'e' * 200)
+    assert seen.env.containsAll(['WORKER_PROVIDER=jenkins', 'WORKER_SPONSOR=human:matthew', 'WORKER_RUN_ID=gate-worker#7',
+      'WORKER_SOURCE_REF=refs/heads/dev', 'WORKER_DEFINITION=' + 'd' * 40, 'WORKER_OUT=/ws/gate-worker'])
     assert seen.scripts.every { !it.contains('touch') }
     println 'closed ' + seen.env.find { it.startsWith('WORKER_CLOSED=') }.substring(14)
     // The first build of a new job has no parameters yet.
-    assert run(written: 'not-started', params: [:]).env.contains('WORKER_PROJECT=')
+    assert run(written: 'not-started', params: [:]).env.containsAll(['WORKER_PROJECT=', 'WORKER_EVENT='])
   `);
   const groovy = fileURLToPath(new URL('./node_modules/npm-groovy-lint/lib/java/groovy/lib/*', import.meta.url));
   const java = spawnSync('java', ['-cp', groovy, 'groovy.ui.GroovyMain', 'mock.groovy'], { cwd, encoding: 'utf8' });

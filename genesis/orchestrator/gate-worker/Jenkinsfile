@@ -119,10 +119,13 @@ def workerEnv(String definition) {
     return ["WORKER_PROJECT=${(params.PROJECT ?: '').take(200)}",
             "WORKER_COMMIT=${(params.COMMIT ?: '').take(200)}",
             "WORKER_CLOSURE=${(params.CLOSURE ?: '').take(200)}",
-            "WORKER_REF=${(params.REF ?: '').take(200)}",
+            "WORKER_GIT_REF=${(params.GIT_REF ?: '').take(200)}",
+            "WORKER_EVENT=${(params.EVENT ?: '').take(200)}",
             'WORKER_PROVIDER=jenkins',
             'WORKER_SPONSOR=human:matthew',
-            "WORKER_RUN=${env.JOB_NAME}#${env.BUILD_NUMBER}",
+            "WORKER_RUN_ID=${env.JOB_NAME}#${env.BUILD_NUMBER}",
+            // The branch the job is set up with. The worker stops unless dev holds the commit of this text.
+            'WORKER_SOURCE_REF=refs/heads/dev',
             "WORKER_DEFINITION=${definition}",
             'WORKER_CLOSED=kubernetes.default.svc.cluster.local:443,' +
                 'elohim-matthew-alpha.elohim-alpha.svc.cluster.local:8090,' +
@@ -199,7 +202,8 @@ pipeline {
         string(name: 'PROJECT', defaultValue: '', trim: true, description: 'One gate named in gate-worker/gates.json on dev.')
         string(name: 'COMMIT', defaultValue: '', trim: true, description: 'The full commit id to check.')
         string(name: 'CLOSURE', defaultValue: '', trim: true, description: 'The closure key the requester expects. Another key stops the run before the gate.')
-        string(name: 'REF', defaultValue: '', trim: true, description: 'The branch that holds the commit, as refs/heads/<name>.')
+        string(name: 'GIT_REF', defaultValue: '', trim: true, description: 'The branch that holds the commit, as refs/heads/<name>.')
+        string(name: 'EVENT', defaultValue: '', trim: true, description: 'Optional: the event CID of the miss this run answers, so that the result finds its requester. It proves nothing about who asked. A malformed one stops the run.')
     }
 
     stages {
