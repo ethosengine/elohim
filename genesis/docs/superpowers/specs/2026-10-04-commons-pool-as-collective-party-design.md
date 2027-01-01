@@ -73,12 +73,16 @@ Taking the capture's recommendation (its §8 question 3):
 - **A pool is a `Collective`** with a charter that says what the pool is for.
 - **It holds a resource** classified `commons-pool:<kind>`. The kind is an open label that says
   what the pool is for (storage, index, inference, serving and compute are the ones §4 uses); it
-  is not a closed list. The resource is the thing governed. Funding its care is distinct from
-  the facility, but there is no accumulating treasury: money passes through a settlement window,
-  weighted by the payer's chosen lens. Unclaimed money stays with the payer as a standing
-  commitment; recognition stays held in trust. Any fiat leg sits with a licensed, swappable
-  bridge institution, a member and never an authority (working memorandum §A4–A5;
-  `succession.md` §5.3). The commitment horizon, lapse and Jubilee timing remain open.
+  is not a closed list. The resource is the thing governed. Funding its care is distinct from the
+  facility. Money arrives through a settlement window, weighted by the payer's chosen lens. A
+  share may stay with the commons, held in trust by the pool's elohim council for the pool's
+  purpose; the rest goes on to those who contributed. The commons chooses the ratio, one judgment
+  among many, and declares it before anyone pays; this design publishes no default. What is held
+  is not there to grow for its own sake. The design has to keep any single holder from taking it,
+  and that check is not built. Unclaimed money stays with the payer as a standing commitment;
+  recognition stays held in trust. Any fiat leg sits with a licensed, swappable bridge
+  institution, a member and never an authority (working memorandum §A4–A5; `succession.md` §5.3).
+  The commitment horizon, lapse and Jubilee timing remain open.
 - **The commons share is held in custody by the pool's elohim council**: plural, representative,
   sized to what the holon can seat, with people the holon seats performing that role during the
   network's infancy. Human sortition councils audit it and can overturn any contestable result.
