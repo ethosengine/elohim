@@ -226,6 +226,7 @@ env > "${cwd}/solve-env"
 for a in "$@"; do case "$a" in context=*) c=\${a#context=};; type=local,dest=*) o=\${a#type=local,dest=};; esac; done
 { ls "$c/tools" "$c/node_modules/yaml" "$c/src"; git -C "$c/src" rev-parse HEAD; git -C "$c/src" merge-base origin/dev HEAD; } > "${cwd}/context"
 [ -z "$RECEIPT" ] || printf '%s' "$RECEIPT" > "$o/sponsored-gate.json"
+[ -z "\$FAILS" ] || printf '#11 4.2 test %s ... FAILED\\n' \$FAILS
 exit "\${SOLVE:-0}"
 `, { mode: 0o755 });
   const run = (extra, ...args) => {
@@ -274,7 +275,9 @@ test('whatever is missing leaves no observation, no old receipt and exit 0', t =
 test('--verdict makes the outcome the exit status: green 0, red 1, and no receipt is never green', t => {
   const { run } = workspace(t);
   for (const [extra, status, said] of [[{ RECEIPT: '{"result":"SUCCESS"}' }, 0, 'GREEN'], [{ RECEIPT: '{"result":"FAILURE"}' }, 1, 'RED'],
-    [{ RECEIPT: '' }, 2, 'NO VERDICT'], [{ RECEIPT: '{"result":"SUCCESS"}', MISSING: 'brit' }, 2, 'NO VERDICT'], [{ SOLVE: '1' }, 2, 'NO VERDICT']]) {
+    [{ RECEIPT: '' }, 2, 'NO VERDICT'], [{ RECEIPT: '{"result":"SUCCESS"}', MISSING: 'brit' }, 2, 'NO VERDICT'], [{ SOLVE: '1' }, 2, 'NO VERDICT (exit 0)'],
+    // A failed cargo test leaves no receipt, and is named. The same test printed twice is named once.
+    [{ SOLVE: '1', FAILS: 'b::two a::one b::two' }, 1, 'RED: failed tests: a::one b::two']]) {
     const seen = run(extra, '--verdict');
     assert.equal(seen.status, status, seen.stdout + seen.stderr);
     assert.ok(seen.stdout.trimEnd().split('\n').at(-1).startsWith(`[doorway-observation] ${said}`), seen.stdout);

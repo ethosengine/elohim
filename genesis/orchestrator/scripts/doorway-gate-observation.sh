@@ -41,9 +41,18 @@ fi
 if [ "${1:-}" = --verdict ]; then
     rm -f sponsored-gate.json
     status=0
-    timeout -k 30 45m bash "${BASH_SOURCE[0]}" || status=$?
+    seen=$(mktemp)
+    { timeout -k 30 45m bash "${BASH_SOURCE[0]}" 2>&1 || echo "$?" > "$seen.status"; } | tee "$seen"
+    if [ -f "$seen.status" ]; then status=$(cat "$seen.status"); fi
+    # A failed cargo test leaves no receipt, but it names itself.
+    failed=$(sed -nE 's/^(#[0-9]+ [0-9.]+ )?test (.+) \.\.\. FAILED.*$/\2/p' "$seen" | sort -u | head -n 20)
+    rm -f -- "$seen" "$seen.status"
     if [ ! -f sponsored-gate.json ]; then
-        say "NO VERDICT (exit $status). Read the gate lines above: a failed cargo test ends this way, and so does a gate that never ran."
+        if [ -n "$failed" ]; then
+            say "RED: failed tests: $(printf '%s' "$failed" | tr '\n' ' ')"
+            exit 1
+        fi
+        say "NO VERDICT (exit $status): the gate did not reach its end. Read the gate lines above."
         exit 2
     fi
     if grep -q '"result":"SUCCESS"' sponsored-gate.json; then
