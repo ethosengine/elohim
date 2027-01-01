@@ -1252,6 +1252,25 @@ fn epr_head_put_refusal<B>(req: &Request<B>) -> Option<Response<Full<Bytes>>> {
     crate::services::device_consent::remote_caller_refusal(caller_is_local(req))
 }
 
+/// A content row's sync document is a projection of that row. It is written by
+/// the row's own projection and by peer sync, both inside this process; over
+/// HTTP it is read. Changing the content means editing the content.
+///
+/// `h_app_id` is the path segment as sent, so it is decoded here. `doc_id` is
+/// already decoded by the dispatcher.
+fn content_document_write_refusal(h_app_id: &str, doc_id: &str) -> Option<Response<Full<Bytes>>> {
+    let is_content_document = decode_path_id(h_app_id)
+        == crate::sync::projector::PROJECTION_NAMESPACE
+        && doc_id.starts_with("node:");
+    is_content_document.then(|| {
+        crate::services::device_consent::refusal(
+            StatusCode::FORBIDDEN,
+            "this document follows its content row; edit the content instead",
+            "content_document_read_only",
+        )
+    })
+}
+
 /// The headers a proxy adds: a loopback request carrying any of them came
 /// from wherever the proxy was reached.
 const FORWARDING_HEADERS: [&str; 5] = [
@@ -6790,7 +6809,8 @@ impl HttpServer {
     /// - GET /sync/v1/{h_app_id}/docs - List documents
     /// - GET /sync/v1/{h_app_id}/docs/{doc_id}/heads - Get document heads
     /// - GET /sync/v1/{h_app_id}/docs/{doc_id}/changes?have={heads} - Get changes since heads
-    /// - POST /sync/v1/{h_app_id}/docs/{doc_id}/changes - Apply changes
+    /// - POST /sync/v1/{h_app_id}/docs/{doc_id}/changes - Apply changes, except
+    ///   to a content row's own document (`content_document_write_refusal`)
     async fn handle_sync_request(
         &self,
         req: Request<Incoming>,
@@ -7094,6 +7114,9 @@ impl HttpServer {
                 }
             }
             Method::POST => {
+                if let Some(refused) = content_document_write_refusal(h_app_id, doc_id) {
+                    return Ok(refused);
+                }
                 // Apply changes from client
                 let body = req
                     .collect()
@@ -18478,7 +18501,9 @@ pub fn build_manifest() -> doorway_client::DoorwayRoutes {
         // doorway's route registry proxies these to storage's handle_sync_request
         // (http.rs ~:3380). Handlers already exist; these are proxy declarations.
         // GET reads are NOT cached (live CRDT state must not go stale). POST
-        // /changes is a write → auth_required, mirroring /db POST posture.
+        // /changes is a write → auth_required, mirroring /db POST posture; a
+        // content row's own document is read-only here whoever asks
+        // (`content_document_write_refusal`).
         // Doc-id path segments are URL-encoded single segments (e.g. node%3Aid).
         .route(
             Route::get("/sync/v1/{hAppId}/docs")

@@ -5682,3 +5682,24 @@ decisionPoints:
       - { path: elohim/elohim-storage/src/api/runtime_config_follow.rs, testName: a_malformed_channel_id_is_refused_even_on_remove, kind: unit }
       - { path: elohim/eprfs/device-runtime/tests/manifest_store.rs, testName: fleet_route_reads_saved_base_and_never_guesses_workspace_defaults, kind: integration }
       - { path: elohim/ark/core/tests/declaration_contract.rs, testName: release_pin_requires_the_content_identity_even_when_the_head_exists, kind: integration }
+
+  - name: content_document_write_refusal
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/http.rs
+      modulePath: http::content_document_write_refusal
+    summary: >
+      Is this HTTP write aimed at a content row's own sync document? That document is a
+      projection of the row, written by the row's projection and by peer sync inside the
+      process, so over HTTP it is read-only for every caller.
+    concernIds:
+      - { id: C0, status: answered, justification: "Ephemeral projection plane: it keeps the document downstream of its row and decides nothing about a head." }
+      - { id: C4, status: answered, justification: "The refusal has its own code, content_document_read_only, and is never an empty success." }
+      - { id: C6a, status: answered, justification: "Two string comparisons, made before the body is read." }
+      - { id: C7, status: partial, justification: "The manifest still declares the route, which other documents use; the exception is stated beside the declaration, not in it." }
+      - { id: C8, status: unbound, justification: "No counter. A refusal is visible as the caller's HTTP status." }
+      - { id: C12, status: n-a, justification: "It asks nothing about the caller: the answer is the same for everyone." }
+    contractTests:
+      - { path: elohim/elohim-storage/tests/api/sync_document_ids.rs, testName: a_content_document_is_read_over_http_and_not_written, kind: integration }
+      - { path: elohim/elohim-storage/tests/api/sync_document_ids.rs, testName: a_document_that_is_not_a_content_row_is_still_written_over_http, kind: integration }
+    gapNote: C7 is stated in a comment only and C8 is uncounted.
