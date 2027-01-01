@@ -110,6 +110,7 @@ mod follow_status;
 mod lane;
 #[cfg(unix)]
 pub(crate) mod live_host;
+mod miss_export;
 pub(crate) mod signed_build;
 pub(crate) mod verdict_derivation;
 
@@ -245,7 +246,13 @@ pub fn usage() -> String {
      derivation key CID: device, output, manifest, bytes, commit)\n  \
      | feedback [--root DIR] [--json] (last admitted feedback summaries by device)\n  \
      | intents [--all] [--misses] [--root DIR] [--handle H] [--policy PATH] [--json] \
-     (landing intents and open gate misses from this device and admitted siblings, read from the serve-recorded store)>"
+     (landing intents and open gate misses from this device and admitted siblings, read from the serve-recorded store)\n  \
+     | miss-export [--handle H] \
+     (this device's own open misses as one signed record that expires within 15 minutes; refused \
+     when the serve-recorded store cannot be read)\n  \
+     | miss-verify --device DID FILE|- \
+     (check such a record with no store, roster or key: the device said these gates are wanted \
+     until that time, which is no grant, claim or admission. Exits 1 with the reason when refused)>"
         .to_string()
 }
 
@@ -281,6 +288,8 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some("intents") => intents(&Options::parse(&args[1..])?),
+        Some("miss-export") => miss_export::export(&Options::parse(&args[1..])?),
+        Some("miss-verify") => miss_export::check(&args[1..]),
         Some(other) => Err(PeerCliError::InvalidArguments(format!(
             "unknown peer verb `{other}`{}\n{}",
             crate::hint::did_you_mean(
@@ -298,6 +307,8 @@ pub fn run(args: &[String]) -> PeerResult<ExitCode> {
                     "verdicts",
                     "artifacts",
                     "intents",
+                    "miss-export",
+                    "miss-verify",
                     "feedback",
                 ],
             ),
