@@ -3675,6 +3675,16 @@ On 2026-11-30 the orchestrator gate of a landing went red on this test (`genesis
 - Then the same audit over the file: several neighbours take 10 to 13 s. List every test within 30 percent of its limit.
 - Test file and fixture only.
 
+**More, 2026-12-31.** Three other timing tests went red under load.
+
+- The orchestrator gate on Shem, at a load of 36 to 88, went red on two tests of `genesis/orchestrator/landing-dev.test.mjs`: "a lease that
+  berth holds back at a renewal…" and "a lane that is lost for good…". Both set `BERTH_PREPUSH_TTL_S` to 9. The first then passed alone at a
+  load of 87. The second was cut by the runner's own 110 s limit, so it has no verdict alone.
+- A proving push that ran the gates again went red on `a_push_does_not_go_while_its_agent_is_giving_the_lane_back`
+  (`genesis/orchestrator/prepush-berth.test.mjs`).
+
+Not known: which fixed waits in these tests decide the result. The same cure applies: make the waits short or virtual.
+
 ## Row 152 — two more places verify signatures with the plain check, which admits degenerate keys (OPEN; neither in the 2026-11-30 hardening)
 
 The hardening that rides the `elohim-epr` 0.2.1 roll moves this repository's raw signature path to the strict check and refuses degenerate keys where keys enter. Two sites are outside it:
@@ -5210,6 +5220,10 @@ From two reviews by Ethosengine and one note by Shem. All may follow the first l
   happened twice on 2026-12-23.
 - Next: over the hard ceiling, evict by disposition and last use first; or keep the measured sizes.
 
+**More, 2026-12-31 (Shem).** At 92 % disk each push waited up to 5 minutes in `cargo-pool enforce`, which freed nothing. The detached
+worktree cleanup took over 43 minutes walking kept agent worktrees and measuring a pool of 124 GB with `du`. `cargo-pool status` did not
+finish in 280 s.
+
 ## Row 293 — two device readings that mislead (OPEN; owner: unassigned; 2026-12-23)
 
 - The cure line for a missing Rust toolchain names no version. Shem met it with an empty `RUSTUP_HOME`.
@@ -6458,3 +6472,119 @@ is never read as a free lane, and a refusal that names a holder is not asked aga
 
 **Done when** a landing on a device under load has gone out after at least one `asking again` line. Also open: `berth say` and other callers
 of the view outside the hook still get one try each.
+
+**More, 2026-12-31 (Shem).** At 09:16Z, at a load of 30 to 38, the claim was refused 5 times because `epr peer leases --json` gave no answer
+inside its limit. The push took the recorded override and waited 660 s. So every retry can run out on a busy device.
+
+## Row 360 — a peer's pull reads one or two items failed, and the genesis projection check stops on it (OPEN; owner: unassigned; 2026-12-31)
+
+- matthew's storage on alpha, after some App builds: genesis 1867 read 522 of 523 fetched and genesis 1869 read 523 of 524, and "Verify
+  Projection Sync" stopped. Genesis 1866 and 1868 passed. After 1869, `/p2p/status` read total 525, fetched 524, pending 0, failed 1.
+- adam's storage, 2027-01-01, with no App build: genesis 1875 (a run that updated only doorways) read `projection.adam.streams` pull=false,
+  491 of 492 fetched and no progress in 90 s. The same reading was true in 1874. At 17:20Z `/p2p/status` on elohim.host read total 493,
+  fetched 491, pending 0, failed 2, state active. adam's storage had not restarted.
+- From 17:30Z to 17:50Z, read every 30 s through both doorways, both peers reached `caughtUp: true` and left it again more than once.
+
+Not known: which items failed, and whether a link to App builds exists (a guess from the first observation).
+
+The genesis check is repaired in the storage update (dc8210c331), which is not yet on `dev`. No gate or CI step runs the check's self-test
+(`substrate-verify:selftest` in `genesis/a2o/package.json`). Wanted: a gate runs it.
+
+## Row 361 — the Reciprocity page scenario fails with `net::ERR_FAILED` and the message does not name the resource (OPEN; owner: unassigned; 2026-12-31)
+
+"Reciprocity page shows inflow, outflow, and net hosting" failed once, in genesis 1869. Every step passed, then one resource failed with
+`net::ERR_FAILED`. It passed in genesis 1863 to 1868 and three times by hand after 1869. The same error came again by hand at about 00:08Z on
+2026-12-31, while matthew's conductor on alpha was not answering.
+
+Not known: which resource fails, and whether the conductor outage caused the second case (a guess).
+
+Cure: the scenario's console check records the address of the resource that failed.
+
+## Row 362 — the household app deliverability feature is intermittent on Shem (OPEN; owner: unassigned; 2026-12-31)
+
+`features/dataplane/epr-app-deliverability.feature`, three runs on 2026-12-31:
+
+| Source | Result |
+|---|---|
+| `08b1832d1a` | 6 of 7: the badge had no holder count (feature line 438) |
+| doorway at `c63881ff` | 6 of 7: the new bundle was not on both doorways within 75 s |
+| `08b1832d1a` | 7 of 7 |
+
+Load does not separate the runs. The causes are not known.
+
+For the badge step there is a suspect, not a proven cause. A one-second watch on `10822139d4` saw household storage pause accepting
+connections, in groups lasting up to 8 to 11 s. The step passed in that run. The doorway waits 1500 ms for the holder count
+(`HOLDERS_FETCH_TIMEOUT`), and `fetch_holders` in `doorway/doorway-service/src/routes/apps.rs` drops every error without a log line. Finding
+why a count was unknown has cost two household runs.
+
+Cures to weigh: log the error in `fetch_holders` once for each cause; find what pauses storage.
+
+## Row 363 — a lease claim waits less time than the exchange often takes (OPEN; owner: unassigned; devices-share-one-berth, 2026-12-31)
+
+`confirm_wait_s` is 10 in `genesis/agentic/pool-policy.json`. In seven readings on ThinkPad, the newest record folded from Shem was 6 to 29 s
+old, and over 10 s in five of them. Both peer daemons were healthy. Several claims from Shem were refused as not acknowledged within 10 s.
+Since `6457610e81` the hook claims an unconfirmed lane again in the same run.
+
+Not known: the time from a claim to its acknowledgement. A guess is that a claim waits for the next fold.
+
+Cure to weigh: measure that time on a quiet device and on a loaded one, then choose between a longer window and a fold woken by the claim.
+
+## Row 364 — the preflight does not name which workloads a landing will restart (OPEN; owner: unassigned; 2026-12-31)
+
+A landing that changed only doorway pages also restarted every alpha peer's storage, because the storage image key moved (`6827ffd79c`:
+69217933 to b11893bf, Edge build 2048). The preflight warns `edge-image-key` only when the push selects no Edge build, or only asks for a deploy.
+With `[edge:roll]` nothing names the peers' storage. All the peers restarted together, and the site had no holder for about 2.5 minutes.
+
+Wanted: the preflight compares the storage, conductor and doorway keys with the last deployed ones and names what would restart. To weigh
+separately: restart the peers one at a time, so the site stays served.
+
+## Row 365 — a one-line habit edit under an image input moves image keys (OPEN; owner: unassigned; 2026-12-31)
+
+A habit atom is a record, not something an image is built from. A change of one line in a habit atom under `elohim/epr/.epr-meta/` moves the
+storage and doorway image keys (b11893bf to 07decd56), so landing it restarts those workloads.
+
+The gate key already leaves habit atoms out ([the resolved gate key entry](epr:gate-key-dirtree-rekeys-on-habit-atom-edit)). The image key
+does not. Cure to weigh: `scripts/ci/closure-input-digest.sh` leaves out `*.habit.md` under any `.epr-meta/`, with a test.
+
+## Row 366 — the household's third doorway cannot play "stands for no household name" (OPEN; owner: unassigned; 2027-01-01)
+
+Household run of head `1528cabe79`. `app/elohim-app/scripts/hc-mesh.sh` gives every doorway the same membership settings, with
+`DOORWAY_PUBLIC_NAMES`. So the third scenario of `features/dataplane/name-routing.feature` fails at its first step for doorway "gamma". It was
+not run again on the previous doorway.
+
+Cure to weigh: start gamma without the names, or have the story use a doorway declared nameless.
+
+## Row 367 — the household holds no operate-doorway record, and the seeding step that should write it may fail unnoticed (OPEN; owner: unassigned; 2027-01-01)
+
+Household run of head `1528cabe79`. `/api/v1/commitments?action=operate-doorway` returned nothing on all three storage peers. So
+`features/dataplane/served-under-standing.feature` fails where it credits one peer for holding and another for operating the entrance. It was
+not run again on the previous doorway.
+
+The prologue step `seed-operator-bindings` is soft (`app/elohim-app/scripts/hc-mesh-prologue.sh`), so its failure does not stop the prologue.
+Not known: why the step left no record, because its output was not read.
+
+## Row 368 — the disk deferral banner can say a gate did not run when the push never selected it (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-31)
+
+`.husky/pre-push.bash` matches a heavy gate name with `grep -qw`, so `eprfs` matches inside `eprfs-live-corpus`. A `DEFERRED-BY-PVC` banner
+said "eprfs NOT run" for a push that never selected `eprfs`. All nine selected gates still ran, because the removal takes exact names.
+
+Cure: match whole list items, with a test.
+
+## Row 369 — a test that reads an undeclared file passes alone and goes red minutes into the orchestrator gate (OPEN; owner: unassigned; push-gate-pays-once, 2026-12-31)
+
+A test in another tree that reads a file which is not a declared input of the orchestrator gate passes when run alone. Inside the gate it goes
+red about 6 minutes in, with "file not found" in the projected view.
+
+Cure to weigh: a check of a few seconds that compares, for each listed suite, its static file reads with `genesis/orchestrator/suite-reads.json`.
+
+## Row 370 — the Learn app alone has no offline quiz player, and alpha lacks the player's stylesheet (OPEN; owner: unassigned; 2026-12-31)
+
+ThinkPad reports two things. The first matches the code; the second was not checked from Shem.
+
+- The Learn bundle takes the quiz player and React from the home app (`/assets/sophia-plugin`, `/assets/react`). Alone it falls back to
+  `unpkg.com` (`app/lamad/src/app/content-io/plugins/sophia/sophia-element-loader.ts`), so offline the quizzes are empty.
+- Alpha answers 404 for `/assets/sophia-plugin/index.css`, which the same loader asks for by default.
+
+Not known: whether the packaged player builds that stylesheet at all (a guess is that it does not).
+
+Cure to weigh: ship the player and React with the Learn bundle; build the stylesheet or stop asking for it.

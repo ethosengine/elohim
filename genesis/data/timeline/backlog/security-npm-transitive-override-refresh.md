@@ -214,3 +214,8 @@ Branch `deps/npm-security-20261112` (not yet landed) adds the effective override
 `immutable ^5.1.8`, `proxy-addr ^2.0.8`, `shell-quote ^1.12.0`, `piscina@<5 ^4.9.4`,
 `piscina@>=5 ^5.3.2`, plus `storybook ^10.6.2` (direct, with the `@storybook/*` addons) and the
 Angular 22.1.8 runtime set. The workspace yaml carries the same entries.
+
+## Owed with the next lock change (2026-12-31)
+
+`node-forge` 1.4.4 to 1.5.0: raise the override `sonarqube-scanner>node-forge` in `package.json` and `pnpm-workspace.yaml`, then
+`pnpm install --lockfile-only`. The pre-push paydown step named it. It can ride with any other change to `pnpm-lock.yaml`.

@@ -40,3 +40,12 @@ revocations made by the HTTP un-pin route while the arm is off, which nothing re
 **Retire when.** A heal projects a revocation committed while the signal stream was down (a test that drops the
 signal and asserts `revoked_at` after the sweep), or the arm's `unprojected` count is measured at zero across the
 household for a week with the arm on.
+
+## A related reading, 2027-01-01: a withdrawn hosting promise still reads active
+
+Household, browser scenario `hosted-human` 07, source `10822139d4`. After an account closed, matthew's store had `revoked_at` 00:23:00Z for the
+hosting promise, but `GET /api/v1/commitments/<cid>` on the same peer returned state `active` with no `revokedAt`. jessica (0 of 11 promises)
+and james (0 of 1) marked no hosted-cell promise as withdrawn; matthew marked 20 of 28.
+
+Two faults to separate: what the read answers, and the peers that do not show the withdrawal. Neither was traced, and a link to the lost
+signal of this entry is a guess. The run's report is `sprint-report-household-20270101T002131Z-10822139`.

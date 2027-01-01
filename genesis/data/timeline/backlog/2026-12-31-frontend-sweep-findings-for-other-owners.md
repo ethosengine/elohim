@@ -223,6 +223,11 @@ The file was in the bundle; the check looks for a name that includes `?v=2`. The
 `elohim/elohim-storage/src/app_deliverability.rs` (`judge_deliverability`). The sweep no longer loads that
 stylesheet, so its own build does not meet the fault, but the next address with a `?` will.
 
+**More, 2026-12-31.** The lookup is `shell_asset_refs`, which keeps the linked path with its query, while a browser drops the query when it
+asks for the file. Cure: drop the `?` and `#` parts before the lookup, with a test. This restarts alpha storage. A second, cheap cure: the
+local app packager said "package checks passed" for this bundle, so run the same judgement there and in the `elohim-app` gate. The fault would
+then show before the push and not after the deploy.
+
 ### Row 30 — The font copy step makes files no page uses
 
 `app/elohim-app/scripts/fetch-fonts.sh` copies Font Awesome, Material Icons, Noto Sans and Source Sans 3. The
@@ -243,6 +248,9 @@ release `uhCkk-VIBHoP…` applied, and alpha served it. The script matches the r
 - Fix: in `classify`, count `app_bundle_cannot_boot` only when `row.resolvedHead.cid` is the release being verified;
   otherwise it is `pending`. The test's refused row needs a `resolvedHead`.
 - Done when: a test gives the script an older release's refusal, then `applied`, and it exits 0.
+
+**Later, 2027-01-01.** The fix in `classify` is in (`1e0eb3ef64`). Still open: `scripts/ci/verify-app-adoption.test.sh` is named by no gate or
+CI step that a search found. Wanted: the gate that covers `scripts/ci` runs it.
 
 ### Row 32 — Opening one lesson a few times in a minute gets a page with no styles
 

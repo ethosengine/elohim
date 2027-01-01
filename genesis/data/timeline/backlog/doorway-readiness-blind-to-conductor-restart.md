@@ -130,3 +130,10 @@ token first and opens nothing without one. After a restart refused the old token
 out the whole reconnect step, up to 30 s; it is now tried at once. The last review found both closed.
 The list above is what remains. This change makes none of it worse, with one deliberate exception: a
 doorway that lost only its own sessions now says so.
+
+## Evidence, 2026-12-31: `/health` read healthy while new accounts were refused
+
+matthew's conductor on alpha appears to have restarted by itself at about 00:01Z and answered again at about 00:12Z (read from outside; the
+restart itself was not confirmed). New accounts were refused in that time. The doorway's `/health` said healthy with 7 of 7 pools throughout.
+
+Not known: why the conductor stopped, and which doorway build was serving, so whether the repairs of 2026-12-23 were in it.

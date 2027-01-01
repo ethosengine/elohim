@@ -48,3 +48,22 @@ action hash goes in `providers.json` as `runnerGrant`.
 **Done when:** a genesis build's runner preflight prints `ok standing` with the hosting promise's
 days remaining, and `GET /api/v1/compute/grants?scope=hosted-cell` on matthew's alpha storage
 lists the runner's promise.
+
+## Update, 2026-12-31: a lost promise is not tried again
+
+**The evidence above is partly out of date.** Both doorway manifests (`alpha.yaml`, `alpha-b.yaml`) now set `POOL_COMPUTE_URL` and
+`POOL_COMPUTE_TOKEN`. What the live doorways do with them was not re-checked here.
+
+**Observed on the household, source `10822139d4`.** Storage paused accepting connections from 19:59:18.9Z to 19:59:27.4Z. At 19:59:27.8Z
+doorway A logged "hosting promise could not be notarized (non-fatal): pool compute unreachable" (a 10 s limit). The cause of the pause is not
+known. The household storage binary was built on 2026-12-27.
+
+**Nothing retries it** (read in source). `issue_hosted_cell_grant` has one caller outside tests, the sign-up path in `routes/auth_routes.rs`.
+On an error it warns and saves the account without a grant. The person is then hosted with no promise on record, and `humansServed` leaves
+them out.
+
+**The doorway can give up on a promise that is then recorded.** In a second run storage recorded a promise at 20:07:12.6Z and the doorway
+logged a timeout at 20:07:16.9Z.
+
+**Cure to weigh.** A sweep that issues again for accounts without a grant, and looks first for an existing promise. Separately, find what
+pauses storage.
