@@ -974,6 +974,7 @@ Given(
 
 browserWhen('they close their account through the portal', async (world, device) => {
   const person = human(world);
+  await device.navigate(`${person.doorwayUrl}${ACCOUNT_PATH}`);
   await beginClosure(device);
   person.attempt = await submitClosure(device, person.human.credentials.identifier);
   assert.equal(person.attempt.status, 200);
