@@ -16,6 +16,7 @@ import {
   doorwayServiceIdentityAgentPubKey,
   readHostedCellCommitment,
   readHostedCellCommitmentConverged,
+  readKeyClosureConverged,
   stewardAgentPubKeyForConductorOrigin,
   type CommitmentBody,
 } from '../../src/framework/fixtures/hosted-cell.js';
@@ -739,12 +740,19 @@ When(
   }
 );
 
-Given('a newcomer who has created an account at this doorway', async function (this: E2EWorld) {
-  await registerNewcomer(this, `Newcomer ${randomUUID().slice(0, 8)}`);
-});
+// The wider budget is for cleanup as much as for speed: a registration takes 20 to 35 seconds
+// on a busy machine, and one that outlives its step is never remembered, so never closed.
+Given(
+  'a newcomer who has created an account at this doorway',
+  { timeout: HOSTED_CELL_STEP_TIMEOUT_MS },
+  async function (this: E2EWorld) {
+    await registerNewcomer(this, `Newcomer ${randomUUID().slice(0, 8)}`);
+  }
+);
 
 Given(
   'a second newcomer who has created an account at this doorway',
+  { timeout: HOSTED_CELL_STEP_TIMEOUT_MS },
   async function (this: E2EWorld) {
     await registerNewcomer(this, `Second newcomer ${randomUUID().slice(0, 8)}`);
   }
@@ -1040,6 +1048,32 @@ Then(
       typeof ended === 'string' && ended.length > 0,
       `commitment carries no "ended" timestamp: ${JSON.stringify(body)}`
     );
+  }
+);
+
+Then('the doorway names the record of that closure', function (this: E2EWorld) {
+  const body = human(this).attempt?.body;
+  const cid = body?.['revocationCid'];
+  assert.ok(
+    typeof cid === 'string' && cid.length > 0,
+    `the doorway closed the account but names no closure record: ${JSON.stringify(body)}`
+  );
+});
+
+Then(
+  "a household peer that is not the doorway's pool finds that same closure by that agent key, and it names that key as its writer",
+  { timeout: HOSTED_CELL_STEP_TIMEOUT_MS },
+  async function (this: E2EWorld) {
+    const person = human(this);
+    const closure = await readKeyClosureConverged(person.agentPubKey);
+    assert.equal(closure.cid, person.attempt?.body['revocationCid']);
+    assert.equal(
+      closure.author,
+      person.agentPubKey,
+      'the closure names another agent as its writer'
+    );
+    assert.equal(closure.metadata['revoked_key'], person.agentPubKey);
+    assert.equal(closure.metadata['reason'], 'account-closed');
   }
 );
 

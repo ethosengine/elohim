@@ -3361,7 +3361,9 @@ pub fn create_self_revocation(
     }
 
     let now = sys_time()?;
-    let timestamp = format!("{:?}", now);
+    // RFC3339, as `submit_specialist_revocation` writes it: this value becomes
+    // `effective_at` on an entry that can never be edited.
+    let timestamp = rfc3339_from_sys_time(&now);
     let revocation_id = format!("rev-{}-{}", human_id, timestamp);
     let revoked_key_str = input.revoked_key.to_string();
 
@@ -3385,6 +3387,9 @@ pub fn create_self_revocation(
             "reason": input.reason,
             "trigger_type": "voluntary",
             "initiated_by": human_id,
+            // Required on every governance action. Set here and not defaulted in
+            // the shared producer, so no other kind starts being accepted.
+            "ballot_format": "approve-reject",
             "required_votes": 1,
             "current_votes": 1,
             // Self-revocation is immediately effective on the initial CREATE

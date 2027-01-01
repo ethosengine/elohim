@@ -50,6 +50,11 @@ Feature: Hosted by a household — the compute a newcomer is lent is promised ou
   runs it, with an end date; and that closing the account withdraws that promise. The claim
   is NOT that the network stops holding what the human wrote — a notary keeps what it
   witnessed — nor that the household is obliged to renew. Withdrawal is honest, not amnesia.
+  Closing also leaves a record of its own, written by the person's own cell before the
+  doorway removes it: the CLOSURE, which says that this agent key is no longer to be trusted
+  as theirs. Without it, a key whose owner left looks the same as a key that went quiet. The
+  claim is only that a peer can find the closure by that key, and read which agent it names
+  as its writer.
 
   Judged from two sides, as this series requires. The portal side: the account page names the
   household hosting the person, in the words a person uses. The notary side: the doorway
@@ -118,3 +123,11 @@ Feature: Hosted by a household — the compute a newcomer is lent is promised ou
     Then no pool conductor holds a cell for that agent key
     And the notary records no live "hosted-cell" commitment for that agent key
     And a household peer that is not the doorway's pool still reads the commitment with that identifier back, carrying the date it was made and the date it ended
+
+  @account-closure
+  Scenario: A peer that is not the doorway can read that the person closed their own account
+    Given a newcomer who has created an account at this doorway
+    And the agent key of the cell the doorway runs for them
+    When the human has closed their account
+    Then the doorway names the record of that closure
+    And a household peer that is not the doorway's pool finds that same closure by that agent key, and it names that key as its writer

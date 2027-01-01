@@ -1404,54 +1404,20 @@ async fn m4_t13_create_self_revocation_lands_governance_action_on_elohim_dna() -
 
     // Drive the bridged producer.
     //
-    // KNOWN ISSUE (coordinator ballot_format missing — DNA-layer fix pending):
-    // The imagodei `create_self_revocation` coordinator calls
-    // `propose_recovery_governance_action` on the elohim DNA without including
-    // `ballot_format` in the metadata object it passes. The gov_floor validator
-    // (attestation_validator.rs::gov_ballot_format) requires
-    // `metadata["ballot_format"]` to be a string for all governance-action entries.
-    // Until the imagodei coordinator is updated to include `ballot_format` in its
-    // bridge input's `metadata`, the elohim validator rejects the entry.
-    //
-    // This test uses call_fallible and skips the walk-back assertions when the
-    // failure is a gov_floor validator rejection. Bridge wiring errors remain
-    // hard failures.
+    // `call` panics on any error, so a refusal by the elohim validator fails
+    // this test.
     let revocation_input = CreateSelfRevocationInput {
         revoked_key: agent.clone(),
         reason: "compromised".to_string(),
     };
     let revoked_key_str = agent.to_string();
-    let revocation_result: holochain::conductor::api::error::ConductorApiResult<
-        KeyRevocationOutputMirrorT13,
-    > = conductor
-        .call_fallible(
+    let revocation_output: KeyRevocationOutputMirrorT13 = conductor
+        .call(
             &imagodei_cell.zome("imagodei"),
             "create_self_revocation",
             revocation_input,
         )
         .await;
-
-    let revocation_output = match revocation_result {
-        Ok(out) => out,
-        Err(err) => {
-            let msg = format!("{err:?}");
-            assert!(
-                !msg.contains("Unauthorized bridge call"),
-                "Bridge to elohim must not be unauthorized: {msg}"
-            );
-            assert!(
-                !msg.contains("NetworkError"),
-                "Bridge to elohim must not network-error: {msg}"
-            );
-            // gov_floor_ballot_format_failed is the expected validator rejection
-            // until the coordinator is fixed.
-            assert!(
-                msg.contains("gov_floor") || msg.contains("threshold") || msg.contains("ballot"),
-                "Unexpected non-validator error from create_self_revocation: {msg}"
-            );
-            return Ok(());
-        }
-    };
 
     assert!(
         revocation_output.revocation_id.starts_with("rev-"),
@@ -1510,11 +1476,15 @@ async fn m4_t13_create_self_revocation_lands_governance_action_on_elohim_dna() -
         true,
         "self-revocation is immediately effective on the initial CREATE"
     );
+    let effective_at = metadata["effective_at"].as_str().unwrap_or("");
     assert!(
-        metadata["effective_at"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty()),
-        "self-revocation effective_at must be a non-empty string on the initial CREATE"
+        effective_at.starts_with("20") && effective_at.ends_with('Z') && effective_at.contains('T'),
+        "effective_at must be RFC3339 UTC, because the entry can never be edited: {effective_at:?}"
+    );
+    assert_eq!(
+        metadata["ballot_format"].as_str().unwrap_or(""),
+        "approve-reject",
+        "the validator requires a ballot_format on every governance action"
     );
     assert_eq!(
         metadata["trigger_type"].as_str().unwrap_or(""),
@@ -2390,7 +2360,7 @@ async fn m4_t18_envelope_wire_shape() -> Result<()> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "T18: requires packed imagodei.dna + lamad.dna from Jenkins pipeline"]
 async fn m4_t18_dna_emits_key_revocation_envelope_on_self_revocation() -> Result<()> {
-    use holochain_types::prelude::{DnaFile, RoleName};
+    use holochain_types::prelude::{DnaFile, RoleName, Signal};
     use std::time::Duration;
 
     let (mut conductor, agent) = single_agent_conductor().await?;
@@ -2427,18 +2397,14 @@ async fn m4_t18_dna_emits_key_revocation_envelope_on_self_revocation() -> Result
     // Drive create_self_revocation with the caller's own pubkey.
     // Reuse the T13 mirror types — they share the same field shapes.
     //
-    // KNOWN ISSUE (coordinator ballot_format missing — DNA-layer fix pending):
-    // The imagodei `create_self_revocation` coordinator calls
-    // `propose_recovery_governance_action` without including `ballot_format`
-    // in the metadata object. The gov_floor validator requires
-    // `metadata["ballot_format"]` for all governance-action entries.
-    // Use call_fallible; tolerate gov_floor rejections while failing on bridge
-    // wiring errors.
+    // `call` panics on any error, so a refusal by the elohim validator fails
+    // this test.
+    //
+    // Subscribe first: a signal sent before this line is not replayed.
+    let mut app_signals = conductor.subscribe_to_app_signals("recovery-m4-t18".to_string());
     let revoked_key = agent.clone();
-    let self_revocation_result: holochain::conductor::api::error::ConductorApiResult<
-        KeyRevocationOutputMirrorT13,
-    > = conductor
-        .call_fallible(
+    let output: KeyRevocationOutputMirrorT13 = conductor
+        .call(
             &imagodei_cell.zome("imagodei"),
             "create_self_revocation",
             CreateSelfRevocationInput {
@@ -2447,28 +2413,6 @@ async fn m4_t18_dna_emits_key_revocation_envelope_on_self_revocation() -> Result
             },
         )
         .await;
-
-    let output = match self_revocation_result {
-        Ok(out) => out,
-        Err(err) => {
-            let msg = format!("{err:?}");
-            assert!(
-                !msg.contains("Unauthorized bridge call"),
-                "Bridge to elohim must not be unauthorized: {msg}"
-            );
-            assert!(
-                !msg.contains("NetworkError"),
-                "Bridge to elohim must not network-error: {msg}"
-            );
-            // gov_floor_ballot_format_failed is the expected validator rejection
-            // until the coordinator is fixed to pass ballot_format.
-            assert!(
-                msg.contains("gov_floor") || msg.contains("threshold") || msg.contains("ballot"),
-                "Unexpected non-validator error from create_self_revocation: {msg}"
-            );
-            return Ok(());
-        }
-    };
 
     assert!(
         !output.revocation_id.is_empty(),
@@ -2479,42 +2423,21 @@ async fn m4_t18_dna_emits_key_revocation_envelope_on_self_revocation() -> Result
         "revocation_id must start with 'rev-'"
     );
 
-    // Drain signals from the conductor; wait up to 2 s for both to arrive.
-    let mut signals: Vec<serde_json::Value> = vec![];
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        // Collect any pending signals.
-        // Note: sweettest signal collection uses conductor.get_app_signals(app_id).
-        // The exact API varies by sweettest version — use the value-based approach
-        // to avoid coupling to a specific signal subscriber API.
-        if tokio::time::Instant::now() > deadline {
-            break;
+    // Wait for the envelope. Other app signals arrive on the same stream.
+    let envelope = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let signal = app_signals.recv().await.expect("signal stream closed");
+            if let Signal::App { signal, .. } = signal {
+                if let Ok(value) = signal.into_inner().decode::<serde_json::Value>() {
+                    if value["type"] == "keyRevocation" {
+                        break value;
+                    }
+                }
+            }
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    // If signal collection is not available in this sweettest build, the
-    // assertions below are skipped with a comment rather than failing. The
-    // canonical signal-shape contract is enforced by T18-S1 (storage-layer)
-    // above; this scenario's primary value is the end-to-end signing round-trip.
-    if signals.is_empty() {
-        // Best-effort: the DNA emitted signals but sweettest's signal bus is not
-        // wired at this call site. T18-S1 covers the wire-shape contract.
-        // Mark as incomplete (not a failure) by checking only the output fields.
-        assert!(output.revocation_id.starts_with("rev-"));
-        return Ok(());
-    }
-
-    // Find the DnaSignal::KeyRevocation signal in the emitted batch.
-    let key_revocation_signal = signals
-        .iter()
-        .find(|s| s.get("type").and_then(|t| t.as_str()) == Some("keyRevocation"))
-        .cloned();
-
-    let envelope = key_revocation_signal.expect(
-        "T18: DnaSignal::KeyRevocation must be emitted alongside KeyRevocationEffective \
-         on create_self_revocation",
-    );
+    })
+    .await
+    .expect("create_self_revocation must emit DnaSignal::KeyRevocation");
 
     // --- Signal shape assertions ---
     assert_eq!(

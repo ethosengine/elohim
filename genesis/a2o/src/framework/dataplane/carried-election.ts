@@ -76,6 +76,9 @@ export const CONTENT_STORE_ZOME = 'content_store';
 export const MESH_PEER_ORDER = ['matthew', 'jessica', 'james'] as const;
 export type MeshPeerName = (typeof MESH_PEER_ORDER)[number];
 
+/** Re-exported so that this stays the one framework module that imports the client. */
+export { encodeHashToBase64 } from '@holochain/client';
+
 /**
  * Admin/app websocket ports for a household-mesh peer index.
  * See the module doc's "Port scheme" section for the derivation's source.

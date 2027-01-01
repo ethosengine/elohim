@@ -30,6 +30,11 @@
  * settles — that is the correct state for a story-first check.
  */
 
+import {
+  connectConductor,
+  encodeHashToBase64,
+  meshConductorPorts,
+} from '../dataplane/carried-election.js';
 import { getRaw } from '../dataplane/surfaces.js';
 import { retry } from '../utils/retry.js';
 
@@ -131,6 +136,63 @@ export async function readHostedCellCommitmentConverged(
       maxAttempts: Math.max(1, Math.ceil(windowMs / CONVERGENCE_POLL_INTERVAL_MS) + 2),
     }
   );
+}
+
+/** What the network records when a person's own cell says its key is finished with. */
+export interface KeyClosure {
+  /** Entry hash, base64: the identifier the doorway reports as `revocationCid`. */
+  cid: string;
+  /** The agent the record names as its writer, as that cell's coordinator filled it in. */
+  author: string | null;
+  metadata: Record<string, unknown>;
+}
+
+/** jessica's place in the household's conductor port series (matthew 0, jessica 1, james 2). */
+const NON_POOL_PEER_INDEX = 1;
+
+/**
+ * Ask the non-pool peer's own conductor whether `agentPubKey` has been closed,
+ * polling until it answers or the household's convergence window elapses. Reads
+ * the network's record and not storage's projection of it. Throws on timeout:
+ * a closure only the doorway knows about is not one a peer can act on.
+ */
+export async function readKeyClosureConverged(
+  agentPubKey: string,
+  fixture: HouseholdMeshFixture = loadHouseholdMeshFixture()
+): Promise<KeyClosure> {
+  const windowMs = fixture.convergenceWindowMs ?? DEFAULT_CONVERGENCE_WINDOW_MS;
+  const { adminPort, appPort } = meshConductorPorts(NON_POOL_PEER_INDEX);
+  const rail = await connectConductor(adminPort, appPort);
+  try {
+    return await retry(
+      async () => {
+        const found = (await rail.call('query_effective_revocation_for_key', agentPubKey)) as {
+          entry_hash: Uint8Array;
+          content: { author_id: string | null; metadata_json: string };
+        } | null;
+        if (!found) {
+          throw new Error(
+            `${NON_POOL_PEER_NAME}'s conductor holds no closure for ${agentPubKey} within the ` +
+              `${windowMs}ms convergence window the household fixture declares.`
+          );
+        }
+        return {
+          cid: encodeHashToBase64(found.entry_hash),
+          author: found.content.author_id,
+          metadata: JSON.parse(found.content.metadata_json) as Record<string, unknown>,
+        };
+      },
+      {
+        initialDelayMs: CONVERGENCE_POLL_INTERVAL_MS,
+        backoffFactor: 1,
+        maxDelayMs: CONVERGENCE_POLL_INTERVAL_MS,
+        timeoutMs: windowMs,
+        maxAttempts: Math.max(1, Math.ceil(windowMs / CONVERGENCE_POLL_INTERVAL_MS) + 2),
+      }
+    );
+  } finally {
+    await rail.close();
+  }
 }
 
 /** First present field among camelCase/snake_case candidates — see module doc. */
