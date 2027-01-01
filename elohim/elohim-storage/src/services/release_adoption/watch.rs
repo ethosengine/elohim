@@ -1080,45 +1080,6 @@ impl AdoptionController {
         }
     }
 
-    /// Resolve the STAGING CANDIDATE's own `ContentHeadWire` — the two-call
-    /// serve+prove pair, aimed at the declaration standing beneath an earned
-    /// head (see [`classify_candidate_follow`]).
-    ///
-    /// `resolve_content_head_local` answers the WINNER's record, so the
-    /// candidate's release manifest, author and `supersedes` are simply not in
-    /// that answer. They have to be read separately, and they are read the ONLY
-    /// way that keeps the bytes bound to the action the election named:
-    ///
-    ///   1. `get_record_for_action` — this conductor SERVES the record it holds
-    ///      for the candidate action.
-    ///   2. `validate_carried_head_record` — the wasm side PROVES those bytes:
-    ///      action-hash binding, author signature, entry↔action binding, and the
-    ///      TARGET-ID GATE (the Content must belong to THIS channel).
-    ///
-    /// Storage synthesizes nothing. A one-call `get_content` would have been
-    /// cheaper, but `ContentOutput` carries no `supersedes`, so the controller
-    /// would have had to assert a lineage edge instead of reading one — and
-    /// `verify_lineage` is precisely the floor that edge feeds.
-    ///
-    /// ## Bounded on the WASM side, not by a caller timeout
-    ///
-    /// Both externs are O(1) in-wasm work decided BEFORE the call is made:
-    /// `get_record_for_action` is a single local `get` on ONE action (no chain
-    /// walk, no link gather), and `validate_carried_head_record` is pure crypto
-    /// over bytes the caller supplied — it touches the DHT not at all. So there
-    /// is no caller-side deadline here and there must not be one: a timeout
-    /// would abandon a conductor that keeps running, which is the failure this
-    /// crate's `conductor-call-is-uncancellable` rule names. `Background`
-    /// admission is the bound that belongs to us — a sweep must never occupy
-    /// the lane a person is standing in.
-    ///
-    /// This call pair is paid ONLY when a canary sees a candidate it has not
-    /// already applied; on a converged canary the classifier returns
-    /// `AlreadyApplied` and nothing here runs.
-    ///
-    /// Every failure returns `None`, and `None` means "keep following the
-    /// winner" — a canary that cannot read the candidate does exactly what it
-    /// does today, never a guess.
     /// Ask this peer's conductor whose declarations stand behind `release_cid`
     /// and decide the publisher check on it. Called only when a verified
     /// release is about to be installed, so a converged sweep never pays it.
@@ -1195,6 +1156,45 @@ impl AdoptionController {
         }
     }
 
+    /// Resolve the STAGING CANDIDATE's own `ContentHeadWire` — the two-call
+    /// serve+prove pair, aimed at the declaration standing beneath an earned
+    /// head (see [`classify_candidate_follow`]).
+    ///
+    /// `resolve_content_head_local` answers the WINNER's record, so the
+    /// candidate's release manifest, author and `supersedes` are simply not in
+    /// that answer. They have to be read separately, and they are read the ONLY
+    /// way that keeps the bytes bound to the action the election named:
+    ///
+    ///   1. `get_record_for_action` — this conductor SERVES the record it holds
+    ///      for the candidate action.
+    ///   2. `validate_carried_head_record` — the wasm side PROVES those bytes:
+    ///      action-hash binding, author signature, entry↔action binding, and the
+    ///      TARGET-ID GATE (the Content must belong to THIS channel).
+    ///
+    /// Storage synthesizes nothing. A one-call `get_content` would have been
+    /// cheaper, but `ContentOutput` carries no `supersedes`, so the controller
+    /// would have had to assert a lineage edge instead of reading one — and
+    /// `verify_lineage` is precisely the floor that edge feeds.
+    ///
+    /// ## Bounded on the WASM side, not by a caller timeout
+    ///
+    /// Both externs are O(1) in-wasm work decided BEFORE the call is made:
+    /// `get_record_for_action` is a single local `get` on ONE action (no chain
+    /// walk, no link gather), and `validate_carried_head_record` is pure crypto
+    /// over bytes the caller supplied — it touches the DHT not at all. So there
+    /// is no caller-side deadline here and there must not be one: a timeout
+    /// would abandon a conductor that keeps running, which is the failure this
+    /// crate's `conductor-call-is-uncancellable` rule names. `Background`
+    /// admission is the bound that belongs to us — a sweep must never occupy
+    /// the lane a person is standing in.
+    ///
+    /// This call pair is paid ONLY when a canary sees a candidate it has not
+    /// already applied; on a converged canary the classifier returns
+    /// `AlreadyApplied` and nothing here runs.
+    ///
+    /// Every failure returns `None`, and `None` means "keep following the
+    /// winner" — a canary that cannot read the candidate does exactly what it
+    /// does today, never a guess.
     async fn resolve_candidate_head(
         &self,
         channel_id: &str,

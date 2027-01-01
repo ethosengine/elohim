@@ -834,20 +834,6 @@ lazy_static! {
     )
     .unwrap();
 
-    /// Installs whose declarer or root author failed the publisher check
-    /// (`release_adoption::publisher_standing`), by reason and posture. Under
-    /// `report` the release was installed anyway, so this series is where those
-    /// findings are counted; under `enforce` each one is also a refusal in
-    /// `elohim_release_adoption_decisions_total`.
-    pub static ref RELEASE_PUBLISHER_FINDINGS: IntCounterVec = IntCounterVec::new(
-        Opts::new(
-            "elohim_release_publisher_findings_total",
-            "Release installs whose declarer or root author failed the publisher check.",
-        ),
-        &["reason", "posture"],
-    )
-    .unwrap();
-
     /// Ghost-witness re-author call FAILURES, by class — the two per-row
     /// failure modes minted as saga-06-heads-converge stations (2026-07-26
     /// story-harvest of live Loki evidence, elohim-alpha namespace): previously
@@ -2157,6 +2143,24 @@ lazy_static! {
     pub static ref SYNC_IN_SYNC_TOTAL: IntCounter = IntCounter::new(
         "elohim_sync_in_sync_total",
         "Sync rounds where a peer answered InSync (digest match, nothing enumerated).",
+    )
+    .unwrap();
+}
+
+// The publisher check's findings sit in their own block: the first block is at
+// the crate's macro recursion limit.
+lazy_static! {
+    /// Installs whose declarer or root author failed the publisher check
+    /// (`release_adoption::publisher_standing`), by reason and posture. Under
+    /// `report` the release was installed anyway, so this series is where those
+    /// findings are counted; under `enforce` each one is also a refusal in
+    /// `elohim_release_adoption_decisions_total`.
+    pub static ref RELEASE_PUBLISHER_FINDINGS: IntCounterVec = IntCounterVec::new(
+        Opts::new(
+            "elohim_release_publisher_findings_total",
+            "Release installs whose declarer or root author failed the publisher check.",
+        ),
+        &["reason", "posture"],
     )
     .unwrap();
 }

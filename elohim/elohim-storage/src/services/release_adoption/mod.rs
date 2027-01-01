@@ -1381,6 +1381,10 @@ mod tests {
             "app_bundle_not_judged",
             "app_slug_row_absent",
             "app_slug_not_bound_to_channel",
+            "root_author_unpinned",
+            "root_author_mismatch",
+            "root_author_unreported",
+            "declarer_without_standing",
         ]);
         assert_reason_labels_stable::<DecisionArm>(&["watch", "fetch", "verify", "apply"]);
     }

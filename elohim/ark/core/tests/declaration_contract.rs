@@ -641,3 +641,25 @@ fn a_malformed_root_author_is_refused() {
         assert!(validate(&with_root_author(Some(bad))).is_err(), "{bad}");
     }
 }
+
+#[test]
+fn a_manifest_rewritten_by_a_writer_without_root_author_reads_as_unpinned() {
+    // An older binary knows no root_author: it reads a pinned manifest, drops the
+    // field and writes the rest back. The result must read as unpinned (the check
+    // then refuses under enforce), never as pinned to something else.
+    let pinned = with_root_author(Some(ROOT));
+    let mut older: serde_json::Value = serde_json::to_value(&pinned).unwrap();
+    for follow in older["follows"].as_array_mut().unwrap() {
+        follow.as_object_mut().unwrap().remove("root_author");
+    }
+    let rewritten = RuntimeManifest::from_json(&older.to_string()).unwrap();
+    assert_eq!(
+        check_root_author(&rewritten, CHANNEL, Some(ROOT)),
+        RootAuthorCheck::Unpinned
+    );
+    assert_ne!(rewritten.cid().unwrap(), pinned.cid().unwrap());
+    assert_eq!(
+        rewritten.cid().unwrap(),
+        with_root_author(None).cid().unwrap()
+    );
+}
