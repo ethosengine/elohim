@@ -981,12 +981,22 @@ mod tests {
     async fn a_missing_token_is_fetched_before_a_socket_is_opened() {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("addr");
-        let accepted = Arc::new(AtomicUsize::new(0));
+        // The admin interface is not up for the first ask.
+        let asked = Arc::new(AtomicUsize::new(0));
+        let asked_by = Arc::clone(&asked);
+        let minter: TokenMinter = Arc::new(move || {
+            let first = asked_by.fetch_add(1, Ordering::SeqCst) == 0;
+            Box::pin(async move { (!first).then(|| vec![4, 2]) })
+        });
+        // Sockets are not counted: a dial that outlasts CONNECT_DEADLINE is rightly made again.
+        let early = Arc::new(AtomicUsize::new(0));
         let framed = Arc::new(AtomicUsize::new(0));
-        let (accepted_by, framed_by) = (Arc::clone(&accepted), Arc::clone(&framed));
+        let (early_by, framed_by) = (Arc::clone(&early), Arc::clone(&framed));
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                accepted_by.fetch_add(1, Ordering::SeqCst);
+                if asked.load(Ordering::SeqCst) < 2 {
+                    early_by.fetch_add(1, Ordering::SeqCst);
+                }
                 let framed = Arc::clone(&framed_by);
                 tokio::spawn(async move {
                     let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
@@ -999,33 +1009,23 @@ mod tests {
                 });
             }
         });
-        // The admin interface is not up for the first ask.
-        let asked = Arc::new(AtomicUsize::new(0));
-        let asked_by = Arc::clone(&asked);
-        let minter: TokenMinter = Arc::new(move || {
-            let first = asked_by.fetch_add(1, Ordering::SeqCst) == 0;
-            Box::pin(async move { (!first).then(|| vec![4, 2]) })
-        });
         let conn = ConductorConnection::spawn_with_auth_minter(
             &format!("ws://{addr}"),
             None,
             Some(minter),
         );
         let connected = timeout(Duration::from_secs(8), async {
-            while !conn.is_connected().await {
+            while !conn.is_connected().await || framed.load(Ordering::SeqCst) == 0 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await;
-        assert!(connected.is_ok(), "the token is never asked for again");
         assert_eq!(
-            (
-                accepted.load(Ordering::SeqCst),
-                framed.load(Ordering::SeqCst)
-            ),
-            (1, 1),
-            "every socket carries its token"
+            early.load(Ordering::SeqCst),
+            0,
+            "a socket was opened before there was a token for it"
         );
+        assert!(connected.is_ok(), "no connected socket carried a token");
     }
 
     /// A restart refuses the old token. With a fresh one in hand the next attempt is made at once;
