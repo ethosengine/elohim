@@ -176,6 +176,7 @@
       {"file": "file-lock.test.mjs", "reads": []},
       {"file": "test-lanes.test.mjs", "reads": []},
       {"file": "gate-carry.test.mjs", "reads": []},
+      {"file": "miss-feed.test.mjs", "reads": [".ci-ignore", ".gitmodules", ".husky/pre-push.bash"]},
       {"file": "gate-carry-claim.test.mjs", "reads": []},
       {"file": "gate-grant.test.mjs", "reads": []},
       {"file": "gate-x2b-lander.test.mjs", "tree": "replays a carried verdict against this device's own object store, submodule stores and origin/dev history, which a view cannot hold"},
