@@ -401,7 +401,9 @@ export interface ConsentPinLegResult {
  *
  * GET-before-POST: an existing ACTIVE item pin whose headRef matches either
  * spelling (`elohim-host-landing` / `epr:elohim-host-landing` — the namespace
- * rule station A guards) is recognized and left alone. Otherwise POST
+ * rule station A guards) is recognized and left alone, unless the peer reports
+ * it as only `requested` (authored from a read): the household's consent is a
+ * promise, and pinning it on purpose is what makes it one. Otherwise POST
  * `{headRef, kind:"item", provide:true}`; the handler upserts on
  * (agent, head_ref, kind), so even a raced double-create converges on one row.
  * The bare spelling is posted deliberately: current handlers strip `epr:` at
@@ -430,7 +432,11 @@ export async function seedConsentPin(opts: {
     unknown
   >[];
   const existing = pins.find(
-    p => accepted.has(String(p['headRef'])) && p['status'] === 'active' && p['kind'] === 'item',
+    p =>
+      accepted.has(String(p['headRef'])) &&
+      p['status'] === 'active' &&
+      p['kind'] === 'item' &&
+      p['purpose'] !== 'requested',
   );
   if (existing) {
     return {

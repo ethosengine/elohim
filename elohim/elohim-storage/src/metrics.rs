@@ -2082,7 +2082,8 @@ lazy_static! {
     /// reaching true is only trustworthy read TOGETHER with this: caught-up with
     /// this at 0 means everything wanted arrived; caught-up with this non-zero
     /// means the queue drained because unsatisfiable wants were set aside, and the
-    /// pins are still on the books awaiting re-admission.
+    /// pins are still on the books awaiting re-admission. It counts promised and
+    /// requested pins alike; GET /api/v1/pins says which is which (`purpose`).
     pub static ref ACQUISITION_PINS_RETIRED: IntGauge = IntGauge::new(
         "elohim_acquisition_pins_retired",
         "Acquisition pins currently retired (no connected peer can supply their bytes).",

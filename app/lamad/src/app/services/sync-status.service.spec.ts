@@ -62,6 +62,44 @@ describe('deriveSyncProgress', () => {
     expect(p.percent).toBe(100);
   });
 
+  it('stays ready while an item that was only asked for is still missing', () => {
+    const p = deriveSyncProgress(
+      status({
+        connectedPeers: 4,
+        pull: {
+          total: 50,
+          fetched: 50,
+          pending: 0,
+          failed: 0,
+          caughtUp: true,
+          requested: { total: 1, fetched: 0, pending: 1, failed: 0 },
+        },
+      })
+    );
+    expect(p.phase).toBe('ready');
+    expect(p.total).toBe(50);
+  });
+
+  it('shows what was asked for when this node has promised nothing', () => {
+    const pull = { total: 0, fetched: 0, pending: 0, failed: 0, caughtUp: false };
+    const syncing = deriveSyncProgress(
+      status({
+        connectedPeers: 2,
+        pull: { ...pull, requested: { total: 4, fetched: 3, pending: 1, failed: 0 } },
+      })
+    );
+    expect(syncing.phase).toBe('syncing');
+    expect(syncing.percent).toBe(75);
+
+    const ready = deriveSyncProgress(
+      status({
+        connectedPeers: 2,
+        pull: { ...pull, requested: { total: 4, fetched: 4, pending: 0, failed: 0 } },
+      })
+    );
+    expect(ready.phase).toBe('ready');
+  });
+
   it('falls back to replication (total = completed+pending+failed) when pull is absent', () => {
     const p = deriveSyncProgress(
       status({

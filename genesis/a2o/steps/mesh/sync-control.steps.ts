@@ -45,6 +45,7 @@ import {
   probeP2PStatus,
   resolveStorageUrl,
   pollForGauge,
+  pullPending,
   GAUGE_SWEEP_POLL_TIMEOUT_MS,
   type P2PStatusSurface,
 } from '../../src/framework/dataplane/surfaces.js';
@@ -382,7 +383,7 @@ Given(
         'first reconcile on this mesh, so there is no real pending-updates count to establish ' +
         'this precondition against.'
     );
-    const pending = body.pull?.pending ?? 0;
+    const pending = pullPending(body.pull) ?? 0;
     if (pending === 0) {
       // An idle mesh has no deferred backlog to absorb — the absorb assertion
       // ("pending drops below the pre-resume value") is unfalsifiable from 0.
@@ -419,7 +420,7 @@ Then(
     const observed = await pollForGauge<number>(
       async () => {
         const { body } = await probeP2PStatus(url);
-        const pending = body.pull?.pending;
+        const pending = pullPending(body.pull);
         return pending !== undefined && pending < before ? pending : undefined;
       },
       { intervalMs: 3_000, timeoutMs: 60_000 }

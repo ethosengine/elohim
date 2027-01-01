@@ -47,6 +47,19 @@ t() { local hc_test_scenario="$1"; if eval "$2"; then echo "ok   $1"; else echo 
   RECOVERY_DOORWAY_A="http://localhost:$port" RECOVERY_DOORWAY_B="http://localhost:$port" RECOVERY_LANDING_PATH="/db/stats" \
     out="$(MESH_DOORWAYS=0 recovery_predicate "$tmp/snap.json" "$port")"; rc=$?
   t "MESH_DOORWAYS=0 skips P4 without failing (rc=$rc): $out" '[ "$rc" -eq 0 ] && [ "$out" = "P0=1 P1=1 P2=1 P3=1 P4=-" ]'
+  # P3 reads the promised pins and the requested ones apart.
+  p3_of() { # <pull object> -> the P3 bit
+    echo "{\"pull\":$1}" > "$tmp/p2p/status"
+    MESH_DOORWAYS=0 recovery_predicate "$tmp/snap.json" "$port" | grep -o 'P3=[01]'
+  }
+  asked() { echo "\"requested\":{\"total\":$1,\"fetched\":$2,\"pending\":$3,\"failed\":$4}"; }
+  none='"caughtUp":false,"total":0,"fetched":0,"pending":0,"failed":0'
+  held='"caughtUp":true,"total":1,"fetched":1,"pending":0,"failed":0'
+  t "P3 passes with nothing promised and every ask answered" '[ "$(p3_of "{$none,$(asked 2 2 0 0)}")" = P3=1 ]'
+  t "P3 waits for an ask still in flight" '[ "$(p3_of "{$held,$(asked 2 1 1 0)}")" = P3=0 ]'
+  t "P3 fails on a promise that is missing" '[ "$(p3_of "{\"caughtUp\":false,\"total\":1,\"fetched\":0,\"pending\":1,\"failed\":0,$(asked 0 0 0 0)}")" = P3=0 ]'
+  t "P3 fails while no reconcile has completed" '[ "$(p3_of null)" = P3=0 ]'
+  echo '{"pull":{"caughtUp":true,"failed":0}}' > "$tmp/p2p/status"
   rm "$tmp/blob/sha256-aa"
   RECOVERY_DOORWAY_A="http://localhost:$port" RECOVERY_DOORWAY_B="http://localhost:$port" RECOVERY_LANDING_PATH="/db/stats" \
     out="$(recovery_predicate "$tmp/snap.json" "$port")"; rc=$?

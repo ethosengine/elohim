@@ -19,7 +19,12 @@ import { performance } from 'node:perf_hooks';
 
 import { DataTable, Given, When, Then } from '@cucumber/cucumber';
 
-import { getRaw } from '../../src/framework/dataplane/surfaces.js';
+import {
+  getRaw,
+  hasWhatWasAsked,
+  holdsWhatItPromised,
+  type P2PPullStatus,
+} from '../../src/framework/dataplane/surfaces.js';
 import { householdMeshDir } from '../../src/framework/fixtures/household-mesh.js';
 import {
   captureHouseholdResources,
@@ -258,12 +263,14 @@ Given('every storage peer reports its content in sync', async function (this: E2
     assert.equal(status, 200, `${url}/p2p/status answered ${status}`);
     const body = JSON.parse(text) as {
       replication?: { caughtUp?: boolean };
-      pull?: { caughtUp?: boolean };
+      pull?: P2PPullStatus | null;
       projectionReconcile?: { caughtUp?: boolean };
     };
-    const lagging = (['replication', 'pull', 'projectionReconcile'] as const).filter(
+    const lagging: string[] = (['replication', 'projectionReconcile'] as const).filter(
       plane => body[plane]?.caughtUp !== true
     );
+    // A want that was only asked for is still fetching work, so it is not rest.
+    if (!holdsWhatItPromised(body.pull) || !hasWhatWasAsked(body.pull)) lagging.push('pull');
     if (lagging.length > 0) behind.push(`${name}: ${lagging.join('+')} not caught up`);
   }
   // A household still catching up is doing real work; measuring it would prove nothing about rest.

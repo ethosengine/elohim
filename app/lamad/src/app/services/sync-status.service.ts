@@ -38,7 +38,9 @@ export interface SyncProgress {
  * `null` (fetch failed) → `unreachable`. We prefer the explicit `pull` rollup
  * (it carries a real `total`); when it is absent we fall back to `replication`
  * (deriving total = completed + pending + failed). Per the wire contract, a null
- * `pull` must NEVER read as caught up — so readiness keys off whichever stream is
+ * `pull` must NEVER read as caught up. The `pull` counts answer for what this node
+ * promised to keep; when it promised nothing, what was asked for (`pull.requested`)
+ * is the only progress there is, so that is shown instead. So readiness keys off whichever stream is
  * actually present, and a peerless/empty snapshot stays `waiting`, not `ready`.
  *
  * subject: p2p-status-view (Operational/Category-C, source of truth in elohim-storage)
@@ -68,6 +70,10 @@ export function deriveSyncProgress(status: P2PStatusView | null): SyncProgress {
 
   if (pull) {
     ({ fetched, total, pending, failed, caughtUp } = pull);
+    if (total === 0 && pull.requested && pull.requested.total > 0) {
+      ({ fetched, total, pending, failed } = pull.requested);
+      caughtUp = fetched === total;
+    }
   } else {
     const r = status.replication;
     fetched = r.completed;

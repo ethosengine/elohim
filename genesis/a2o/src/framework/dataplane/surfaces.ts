@@ -234,6 +234,8 @@ export interface SyncDocHeadsSurface {
 /**
  * Pull-queue rollup from acquisition.rs PullStatusInfo
  * #[serde(rename_all = "camelCase")]
+ *
+ * The counts and `caughtUp` answer for the pins this peer has promised to keep.
  */
 export interface P2PPullStatus {
   total: number;
@@ -241,6 +243,28 @@ export interface P2PPullStatus {
   pending: number;
   failed: number;
   caughtUp: boolean;
+  /** What was only asked for. Absent on a build that counted it in the totals. */
+  requested?: { total: number; fetched: number; pending: number; failed: number };
+}
+
+/**
+ * True when the peer holds everything it has promised to keep: caught up, or a
+ * completed reconcile that found nothing promised. A null or absent pull is a
+ * reconcile that has not completed, and answers nothing.
+ */
+export function holdsWhatItPromised(pull: P2PPullStatus | null | undefined): boolean {
+  if (!pull) return false;
+  return pull.caughtUp || (pull.total === 0 && pull.pending === 0 && pull.failed === 0);
+}
+
+/** True when everything that was asked of the peer, and not promised, has arrived. */
+export function hasWhatWasAsked(pull: P2PPullStatus | null | undefined): boolean {
+  return !!pull && (pull.requested?.fetched ?? 0) >= (pull.requested?.total ?? 0);
+}
+
+/** Every item still in flight on the pull queue, promised or asked for. */
+export function pullPending(pull: P2PPullStatus | null | undefined): number | undefined {
+  return pull ? pull.pending + (pull.requested?.pending ?? 0) : undefined;
 }
 
 /**

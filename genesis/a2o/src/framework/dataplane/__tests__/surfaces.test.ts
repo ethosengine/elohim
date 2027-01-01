@@ -9,7 +9,10 @@ import {
   diagnosticsUnobservableReason,
   getRaw,
   getRawRidingCatchUp,
+  hasWhatWasAsked,
+  holdsWhatItPromised,
   parsePrometheusMetrics,
+  pullPending,
   shedCause,
   CATCHUP_RIDE_MAX_INTERVAL_MS,
   CATCHUP_RIDE_TIMEOUT_MS,
@@ -28,6 +31,34 @@ void describe('classifyStorageTransportStatus', () => {
       'dual'
     );
     assert.equal(classifyStorageTransportStatus({}), 'unknown');
+  });
+});
+
+void describe('reading the pull queue', () => {
+  const none = { total: 0, fetched: 0, pending: 0, failed: 0, caughtUp: false };
+  const held = { total: 2, fetched: 2, pending: 0, failed: 0, caughtUp: true };
+  const missing = { total: 2, fetched: 1, pending: 1, failed: 0, caughtUp: false };
+  const asked = { total: 1, fetched: 0, pending: 1, failed: 0 };
+
+  void it('answers for the promised pins whatever was only asked for', () => {
+    assert.equal(holdsWhatItPromised({ ...held, requested: asked }), true);
+    assert.equal(holdsWhatItPromised({ ...none, requested: asked }), true);
+    assert.equal(holdsWhatItPromised(missing), false);
+  });
+
+  void it('takes a reconcile that has not completed as no answer', () => {
+    assert.equal(holdsWhatItPromised(null), false);
+    assert.equal(holdsWhatItPromised(undefined), false);
+    assert.equal(hasWhatWasAsked(null), false);
+    assert.equal(pullPending(null), undefined);
+  });
+
+  void it('keeps what was asked for in view, and reads an older build as before', () => {
+    assert.equal(hasWhatWasAsked({ ...held, requested: asked }), false);
+    assert.equal(hasWhatWasAsked({ ...held, requested: { ...asked, fetched: 1 } }), true);
+    assert.equal(hasWhatWasAsked(held), true);
+    assert.equal(pullPending({ ...missing, requested: asked }), 2);
+    assert.equal(pullPending(missing), 1);
   });
 });
 

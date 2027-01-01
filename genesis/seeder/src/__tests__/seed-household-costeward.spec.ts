@@ -135,6 +135,28 @@ describe('activationDecision', () => {
 });
 
 describe('seedConsentPin', () => {
+  it.each([
+    ['requested', 'created', 1],
+    ['promised', 'already-pinned', 0],
+    [undefined, 'already-pinned', 0], // a node older than the field
+  ])('an active pin of purpose %s → %s', async (purpose, expected, posts) => {
+    const pin = { id: 7, headRef: DEFAULT_COMMONS_EPR_ID, status: 'active', kind: 'item', purpose };
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? new Response(JSON.stringify({ id: 7 }), { status: 201 })
+        : new Response(JSON.stringify({ pins: [pin] }), { status: 200 }),
+    );
+
+    const result = await seedConsentPin({
+      storageUrl: 'http://localhost:8090',
+      contentId: DEFAULT_COMMONS_EPR_ID,
+      fetchImpl,
+    });
+
+    expect(result.status).toBe(expected);
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(posts);
+  });
+
   it('sends the operator key on the pin write', async () => {
     const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
       init?.method === 'POST'

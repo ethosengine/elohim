@@ -109,6 +109,7 @@ import {
   probeConductorDiagnostics,
   diagnosticsAgentsObservable,
   diagnosticsUnobservableReason,
+  holdsWhatItPromised,
   probeDeclaredHead,
   probeP2PStatus,
   probeSyncDocHeads,
@@ -824,6 +825,9 @@ Then(
 // seconds later, 18/18 caught-up by the following cycle. Two cycles plus slack
 // is the window; a node that is still not caught up after that has a pin the
 // retirement did not release, which is the regression this chapter exists for.
+//
+// A node with no other promised pin reads total 0 (state `idle`) once the pin
+// retires: nothing it promised is missing, so that counts here too.
 const CAUGHT_UP_WINDOW_MS = 150_000;
 Then(
   "jessica's node reports pull.caughtUp as true",
@@ -836,7 +840,7 @@ Then(
         const { body } = await probeP2PStatus(storageUrl);
         assert.ok(body.pull !== undefined, "jessica's /p2p/status carries no pull section");
         lastPull = body.pull;
-        return body.pull?.caughtUp === true ? true : undefined;
+        return holdsWhatItPromised(body.pull) ? true : undefined;
       },
       { intervalMs: 5_000, timeoutMs: CAUGHT_UP_WINDOW_MS }
     );

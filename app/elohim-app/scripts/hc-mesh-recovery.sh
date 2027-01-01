@@ -25,7 +25,9 @@
 #   P0 /sync/v1/elohim/docs total == survivor's
 #   P1 every survivor content row with a blobCid: /db/content/<id> 200 + equal blobCid
 #   P2 GET /blob/<hash> 200 on the recovering peer for each of those hashes
-#   P3 /p2p/status pull.caughtUp == true && pull.failed == 0
+#   P3 /p2p/status pull: what the peer promised to keep is here (caughtUp, or a
+#      completed reconcile with nothing promised), and what was asked of it while
+#      it recovered (pull.requested) has arrived too; no failure in either
 #   P4 doorway A and B both 200 on /db/content/elohim-host-landing
 #
 # Sourceable with RECOVERY_SOURCE_ONLY=1 (unit tests use the functions).
@@ -148,7 +150,18 @@ if p1_bad or p2_bad:
     print(f"recovery-detail: P1-bad={len(p1_bad)} [{' '.join(p1_bad[:6])}] P2-bad={len(p2_bad)} [{' '.join(p2_bad[:6])}]", file=sys.stderr)
 st = getj("/p2p/status") or {}
 pull = st.get("pull") or {}
-p3 = int(pull.get("caughtUp") is True and pull.get("failed", 1) == 0)
+# A wiped peer has no promised pin until somebody sets one: total 0 on a
+# completed reconcile is then the answer, as in fleet-quiesce-gate.sh. The
+# recovery must also finish what the reads above asked for. `requested` is
+# absent on a build older than the field, which counted it in the totals.
+asked = pull.get("requested") or {}
+held = pull.get("caughtUp") is True or (pull.get("total") == 0 and pull.get("pending") == 0)
+p3 = int(
+    held
+    and pull.get("failed", 1) == 0
+    and asked.get("fetched", 0) >= asked.get("total", 0)
+    and asked.get("failed", 0) == 0
+)
 import os
 if os.environ.get("MESH_DOORWAYS", "1") == "0":
     p4 = "-"   # skipped, not passed: there are no doorways to serve through
