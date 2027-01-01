@@ -611,6 +611,8 @@ In this corpus's habit of saying plainly, on the first day, what a person is wal
 
 If a token of the network's own ever did exist, its price would be a reading of an outside network: the posture that network takes toward the power held in trust and relationship within the protocol. In plain words, it would show how outsiders regard what people here have built together, and would not measure what that is worth. Elohim might act on the reading. But a price carries the biases of the people who set it, and elohim that chased it would carry those biases into their own economics. So any token is a signal to weigh with wisdom. It is not a source of value in itself, and a protocol that took it for one would fail at its own purpose, which is that people and nature flourish.
 
+Who may touch such a token matters as much as what it means. History gives us good reason to expect that people will reach for that power directly. So people would be able to read it, and no person would be able to operate it. Only an elohim council could act on it. Above that council would stand people drawn by lot to represent those the decision binds, at the smallest level able to judge it. They could audit what the council did and overturn it, and overturning a use would not put the token in their own hands. None of this is built.
+
 We cannot say in advance exactly what a wise and generous settlement is. Our hope is that intelligence running close to people's lives, on their own devices, with rich context and rich witness, helps us reach one that the vast majority of the people taking part can celebrate together. How a commons treasury is granted its authority, and how it proves it, is still open (`hardware-providence-commons.md` §8).
 
 ---
