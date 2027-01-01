@@ -27,7 +27,7 @@ use hyper::{Response, StatusCode};
 use std::sync::Arc;
 use tracing::{debug, info, warn};
 
-use crate::cache::AppDescriptor;
+use crate::cache::{AppDescriptor, FetchLead, FetchTurn};
 use crate::server::AppState;
 
 /// Is the identifier a content address (a byte CID, admitted by full decode) rather
@@ -43,6 +43,26 @@ const MAX_RETRIES: u32 = 2;
 
 /// Base delay between retries (doubles each attempt).
 const RETRY_BASE_DELAY_MS: u64 = 100;
+
+/// How long storage may send nothing before an app file fetch gives up. It bounds
+/// each silence and not the whole transfer, so a large file over a slow link
+/// still arrives. Storage answers that it is syncing within its own 5 s budget
+/// (`heal_on_read_budget_ms`) when it must first get the bytes from a peer.
+const STORAGE_SILENCE: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_secs(2)
+} else {
+    std::time::Duration::from_secs(20)
+};
+
+/// The client for app files. Others may be waiting on any of these fetches, so
+/// none may wait on storage without an end.
+fn storage_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .read_timeout(STORAGE_SILENCE)
+        .build()
+        .expect("a client with only time limits set builds wherever Client::new() does")
+}
 
 /// How long one storage reach verdict for an app is reused by the cache path.
 /// A row whose reach narrows is honoured within this window.
@@ -299,7 +319,7 @@ async fn serve_raw_app_file(
 
             // --- Try in-flight coalescing ---
             match cache.begin_fetch(cache_slug, file_path) {
-                Some(mut rx) => {
+                FetchTurn::Wait(mut rx) => {
                     // Another task is already fetching this file — wait for it
                     debug!(
                         slug = %cache_slug,
@@ -335,10 +355,11 @@ async fn serve_raw_app_file(
                         }
                     }
                 }
-                None => {
+                FetchTurn::Lead(lead) => {
                     // We are the leader — fetch from storage, cache, broadcast
                     let response =
-                        fetch_and_cache(cache, &storage_url, cache_slug, file_path, hash).await;
+                        fetch_and_cache(cache, lead, &storage_url, cache_slug, file_path, hash)
+                            .await;
                     return response;
                 }
             }
@@ -585,6 +606,7 @@ fn resolved_app_path(blob_cid: &str, file_path: &str) -> String {
 /// Fetch a file from storage, cache it, broadcast to waiters, and return the response.
 async fn fetch_and_cache(
     cache: &crate::cache::AppFileCacheService,
+    lead: FetchLead<'_>,
     storage_url: &str,
     slug: &str,
     file_path: &str,
@@ -592,7 +614,7 @@ async fn fetch_and_cache(
 ) -> Response<Full<Bytes>> {
     let resolved_path = resolved_app_path(blob_cid, file_path);
     let storage_endpoint = format!("{}{}", storage_url.trim_end_matches('/'), resolved_path);
-    let client = reqwest::Client::new();
+    let client = storage_client();
 
     let result = client.get(&storage_endpoint).send().await;
 
@@ -640,7 +662,7 @@ async fn fetch_and_cache(
                             // hash-addressed re-fetch per (slug, head).
                             head_bound: false,
                         };
-                        cache.finish_fetch(slug, file_path, Some(cached_file));
+                        lead.finish(Some(cached_file));
 
                         debug!(
                             slug = %slug,
@@ -659,7 +681,7 @@ async fn fetch_and_cache(
                         )
                     } else {
                         // Non-success status — don't cache, broadcast failure
-                        cache.finish_fetch(slug, file_path, None);
+                        lead.finish(None);
 
                         Response::builder()
                             .status(
@@ -673,7 +695,7 @@ async fn fetch_and_cache(
                     }
                 }
                 Err(e) => {
-                    cache.finish_fetch(slug, file_path, None);
+                    lead.finish(None);
                     warn!(error = %e, "Failed to read storage response body during cache fetch");
                     Response::builder()
                         .status(StatusCode::BAD_GATEWAY)
@@ -687,7 +709,7 @@ async fn fetch_and_cache(
             }
         }
         Err(e) => {
-            cache.finish_fetch(slug, file_path, None);
+            lead.finish(None);
             warn!(error = %e, "Failed to connect to storage during cache fetch");
             Response::builder()
                 .status(StatusCode::BAD_GATEWAY)
@@ -748,7 +770,7 @@ async fn forward_app_request_with_header(
 
     debug!(url = %storage_endpoint, "Forwarding app request to elohim-storage");
 
-    let client = reqwest::Client::new();
+    let client = storage_client();
 
     for attempt in 0..=MAX_RETRIES {
         let result = client.get(&storage_endpoint).send().await;
@@ -838,7 +860,7 @@ async fn forward_app_request_with_header(
 
                         return builder.body(Full::new(Bytes::from(body.to_vec()))).unwrap();
                     }
-                    Err(e) if attempt < MAX_RETRIES => {
+                    Err(e) if attempt < MAX_RETRIES && !e.is_timeout() => {
                         let delay = RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
                         warn!(
                             attempt = attempt + 1,
@@ -862,7 +884,7 @@ async fn forward_app_request_with_header(
                     }
                 }
             }
-            Err(e) if attempt < MAX_RETRIES => {
+            Err(e) if attempt < MAX_RETRIES && !e.is_timeout() => {
                 let delay = RETRY_BASE_DELAY_MS * 2u64.pow(attempt);
                 warn!(
                     attempt = attempt + 1,
@@ -947,7 +969,7 @@ pub async fn handle_app_capability(state: Arc<AppState>, path: &str) -> Response
 
     // Step 1: Get the node's capability from storage (same node)
     let endpoint = format!("{}{}", storage_url.trim_end_matches('/'), path);
-    let storage_resp = reqwest::Client::new().head(&endpoint).send().await;
+    let storage_resp = storage_client().head(&endpoint).send().await;
 
     // Storage's reach verdict passes through: a bundle storage refuses to
     // describe is not described here either, from the projection or otherwise.
@@ -1426,6 +1448,91 @@ mod tests {
         use http_body_util::BodyExt;
         let bytes = resp.into_body().collect().await.unwrap().to_bytes();
         String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    const STALLED_CID: &str = "bafkr4ihyuzi4wqrm55obvuschyzp43epraesvedyt4pcncofhloatqng7e";
+
+    /// A storage that never answers its first file read and answers the rest,
+    /// behind a doorway that caches app files.
+    async fn storage_that_stalls_once() -> (wiremock::MockServer, Arc<AppState>) {
+        use clap::Parser;
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let storage = MockServer::start().await;
+        Mock::given(method("HEAD"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&storage)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(600)))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&storage)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"js".to_vec()))
+            .mount(&storage)
+            .await;
+        let mut args = crate::config::Args::parse_from(["doorway", "--listen", "127.0.0.1:0"]);
+        args.storage_url = Some(storage.uri());
+        let mut state = AppState::new(args);
+        state.app_file_cache = Some(Arc::new(crate::cache::AppFileCacheService::new(
+            &crate::db::mongo::MongoClient::unconnected_for_test(),
+            "t".to_string(),
+        )));
+        (storage, Arc::new(state))
+    }
+
+    /// Open the file as the first visitor, and return once storage has the request.
+    async fn first_visitor(
+        storage: &wiremock::MockServer,
+        state: &Arc<AppState>,
+    ) -> tokio::task::JoinHandle<Response<Full<Bytes>>> {
+        let (state, uri) = (state.clone(), storage.uri());
+        let visit = tokio::spawn(async move {
+            serve_raw_app_file(&state, &uri, STALLED_CID, "js/main.js").await
+        });
+        while !storage
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.method.as_str() == "GET")
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        visit
+    }
+
+    async fn the_next_visitor_gets_the_file(storage: &wiremock::MockServer, state: &Arc<AppState>) {
+        let next = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            serve_raw_app_file(state, &storage.uri(), STALLED_CID, "js/main.js"),
+        )
+        .await
+        .expect("the next visitor gets an answer");
+        assert_eq!(next.status(), StatusCode::OK);
+        assert_eq!(body_of(next).await, "js");
+    }
+
+    /// The Evolution of Trust stayed blank on alpha this way: its first opening's
+    /// connections all closed while their requests were leading.
+    #[tokio::test]
+    async fn a_visitor_who_leaves_mid_fetch_does_not_keep_the_file_from_the_next() {
+        let (storage, state) = storage_that_stalls_once().await;
+        let first = first_visitor(&storage, &state).await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        the_next_visitor_gets_the_file(&storage, &state).await;
+    }
+
+    #[tokio::test]
+    async fn a_storage_that_goes_silent_keeps_nobody_waiting() {
+        let (storage, state) = storage_that_stalls_once().await;
+        let first = first_visitor(&storage, &state).await;
+        // The first visitor is still there, so the next one waits on their fetch.
+        the_next_visitor_gets_the_file(&storage, &state).await;
+        assert_eq!(first.await.unwrap().status(), StatusCode::BAD_GATEWAY);
     }
 
     #[tokio::test]

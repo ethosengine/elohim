@@ -683,54 +683,78 @@ impl AppFileCacheService {
         }
     }
 
-    /// Begin an in-flight fetch for a file.
+    /// Take a turn at fetching a file.
     ///
-    /// If another task is already fetching this file, returns
-    /// `Some(Receiver)` — the caller should await the receiver instead of
-    /// fetching again.
-    ///
-    /// If no fetch is in progress, returns `None` — the caller is the
-    /// "leader" and should perform the fetch, then call `finish_fetch()`.
-    pub fn begin_fetch(
-        &self,
-        slug: &str,
-        file_path: &str,
-    ) -> Option<broadcast::Receiver<Option<CachedFile>>> {
+    /// The first caller leads: it fetches the file and hands the result to
+    /// [`FetchLead::finish`]. A caller that arrives while the leader is still
+    /// fetching waits for that result instead of fetching again.
+    pub fn begin_fetch(&self, slug: &str, file_path: &str) -> FetchTurn<'_> {
         let key = Self::in_flight_key(slug, file_path);
 
         // Atomic check-and-insert via entry() API to prevent TOCTOU race.
         // Without this, two concurrent tasks could both see an empty slot,
         // both insert, and the first task's broadcast sender gets overwritten
         // — orphaning its waiters.
-        match self.in_flight.entry(key) {
-            dashmap::mapref::entry::Entry::Occupied(entry) => Some(entry.get().subscribe()),
+        match self.in_flight.entry(key.clone()) {
+            dashmap::mapref::entry::Entry::Occupied(entry) => {
+                FetchTurn::Wait(entry.get().subscribe())
+            }
             dashmap::mapref::entry::Entry::Vacant(entry) => {
                 let (tx, _) = broadcast::channel(1);
                 entry.insert(tx);
-                None
+                FetchTurn::Lead(FetchLead {
+                    in_flight: &self.in_flight,
+                    key,
+                    finished: false,
+                })
             }
         }
     }
+}
 
-    /// Complete an in-flight fetch, broadcasting the result to all waiters.
-    ///
-    /// Must be called after `begin_fetch()` returns `None` (leader path),
-    /// regardless of whether the fetch succeeded or failed.
-    pub fn finish_fetch(&self, slug: &str, file_path: &str, result: Option<CachedFile>) {
-        let key = Self::in_flight_key(slug, file_path);
+/// What a caller of [`AppFileCacheService::begin_fetch`] does next.
+pub enum FetchTurn<'a> {
+    /// Nobody is fetching this file: fetch it, then call [`FetchLead::finish`].
+    Lead(FetchLead<'a>),
+    /// Somebody is: the receiver yields their result. It closes without one
+    /// when they stop early, and the caller then fetches for itself.
+    Wait(broadcast::Receiver<Option<CachedFile>>),
+}
 
-        if let Some((_, sender)) = self.in_flight.remove(&key) {
+/// The leader's hold on one file's in-flight slot.
+///
+/// A request's future is dropped when its browser goes away, at whatever await
+/// it had reached, so no line of the leader's own code is certain to run.
+/// Dropping this hold frees the slot and releases the waiters. Without that, one
+/// visitor who left during the fetch kept the file from everyone who came after.
+pub struct FetchLead<'a> {
+    in_flight: &'a DashMap<String, broadcast::Sender<Option<CachedFile>>>,
+    key: String,
+    /// The slot was freed by [`finish`](Self::finish) and may already belong to
+    /// the next leader, so the drop must leave it alone.
+    finished: bool,
+}
+
+impl FetchLead<'_> {
+    /// Hand the result to every waiter and free the slot. `None` says the fetch
+    /// failed, and each waiter then asks storage itself.
+    pub fn finish(mut self, result: Option<CachedFile>) {
+        if let Some((_, sender)) = self.in_flight.remove(&self.key) {
             let waiting = sender.receiver_count();
             // Broadcast result — ignore errors (receivers may have dropped)
             let _ = sender.send(result);
             if waiting > 0 {
-                debug!(
-                    slug = %slug,
-                    file_path = %file_path,
-                    waiting = waiting,
-                    "Coalesced app file fetch completed"
-                );
+                debug!(file = %self.key, waiting, "Coalesced app file fetch completed");
             }
+        }
+        self.finished = true;
+    }
+}
+
+impl Drop for FetchLead<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.in_flight.remove(&self.key);
         }
     }
 }
@@ -898,6 +922,63 @@ pub fn spawn_app_cache_invalidation_task(
 
 #[cfg(test)]
 mod tests {
+    fn service() -> super::AppFileCacheService {
+        super::AppFileCacheService::new(
+            &crate::db::mongo::MongoClient::unconnected_for_test(),
+            "t".to_string(),
+        )
+    }
+
+    fn a_file() -> super::CachedFile {
+        super::CachedFile {
+            data: b"js".to_vec(),
+            content_type: "text/javascript".into(),
+            blob_cid: "bafkr4ihyuzi4wqrm55obvuschyzp43epraesvedyt4pcncofhloatqng7e".into(),
+            head_bound: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_leader_that_leaves_releases_its_waiters_and_the_file() {
+        use super::FetchTurn;
+        let svc = service();
+        let FetchTurn::Lead(lead) = svc.begin_fetch("game", "js/main.js") else {
+            panic!("the first caller leads");
+        };
+        let FetchTurn::Wait(mut rx) = svc.begin_fetch("game", "js/main.js") else {
+            panic!("the second caller waits");
+        };
+        drop(lead);
+        let told = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await;
+        assert!(
+            matches!(told, Ok(Err(_))),
+            "the waiter is told to go itself"
+        );
+        assert!(
+            matches!(svc.begin_fetch("game", "js/main.js"), FetchTurn::Lead(_)),
+            "the next caller can fetch the file"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_fetch_reaches_its_waiters_and_spares_the_next_leader() {
+        use super::FetchTurn;
+        let svc = service();
+        let FetchTurn::Lead(lead) = svc.begin_fetch("game", "js/main.js") else {
+            panic!("the first caller leads");
+        };
+        let FetchTurn::Wait(mut rx) = svc.begin_fetch("game", "js/main.js") else {
+            panic!("the second caller waits");
+        };
+        lead.finish(Some(a_file()));
+        assert_eq!(rx.recv().await.unwrap().unwrap().data, b"js");
+        let _next = svc.begin_fetch("game", "js/main.js");
+        assert!(matches!(
+            svc.begin_fetch("game", "js/main.js"),
+            FetchTurn::Wait(_)
+        ));
+    }
+
     #[tokio::test]
     async fn refresh_app_drops_the_descriptor_with_the_slug_head() {
         let svc = super::AppFileCacheService::new(
