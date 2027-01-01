@@ -6447,58 +6447,40 @@ impl P2PNode {
                                     // leave the REA delivery trail (serve-blob event) AND the
                                     // peer_blob_inventory row — exactly like an on-demand fetch.
                                     // p2p-design-gate 2026-06-18 (see blob_fetch::finalize_quilt_draw).
-                                    // Falls back to a bare store only when no db pool is wired.
+                                    // It keeps verified bytes when it cannot book them; the bare
+                                    // store below is only for a node with no db pool wired.
                                     if let Some(ref pool) = self.db_pool {
-                                        match pool.get().map(drop) {
-                                            Ok(()) => {
-                                                let self_cid = self
-                                                    .config
-                                                    .self_cid
-                                                    .clone()
-                                                    .unwrap_or_default();
-                                                match crate::p2p::blob_fetch::finalize_quilt_draw(
-                                                    pool,
-                                                    &blob_hash,
-                                                    &peer.to_string(),
-                                                    &data,
-                                                    &self_cid,
-                                                    &self.blob_store,
-                                                )
-                                                .await
-                                                {
-                                                    Ok(true) => info!(
-                                                        content_id = %content_id,
-                                                        blob_hash = %blob_hash,
-                                                        size = data.len(),
-                                                        source_peer = %peer,
-                                                        "quilt draw: blob stocked + serve-blob delivery event booked"
-                                                    ),
-                                                    Ok(false) => warn!(
-                                                        content_id = %content_id,
-                                                        blob_hash = %blob_hash,
-                                                        source_peer = %peer,
-                                                        "quilt draw: pulled bytes failed hash verification; discarded"
-                                                    ),
-                                                    Err(e) => warn!(
-                                                        content_id = %content_id,
-                                                        blob_hash = %blob_hash,
-                                                        error = %e,
-                                                        "quilt draw: finalize_quilt_draw failed"
-                                                    ),
-                                                }
-                                            }
-                                            Err(e) => {
-                                                // Pool exhausted: preserve the stock even though we
-                                                // cannot book the delivery event this round (a later
-                                                // on-demand serve / parity sweep reconciles).
-                                                warn!(
-                                                    content_id = %content_id,
-                                                    blob_hash = %blob_hash,
-                                                    error = %e,
-                                                    "quilt draw: db pool unavailable; storing blob without delivery event"
-                                                );
-                                                let _ = self.blob_store.store(&data).await;
-                                            }
+                                        let self_cid =
+                                            self.config.self_cid.clone().unwrap_or_default();
+                                        match crate::p2p::blob_fetch::finalize_quilt_draw(
+                                            pool,
+                                            &blob_hash,
+                                            &peer.to_string(),
+                                            &data,
+                                            &self_cid,
+                                            &self.blob_store,
+                                        )
+                                        .await
+                                        {
+                                            Ok(true) => info!(
+                                                content_id = %content_id,
+                                                blob_hash = %blob_hash,
+                                                size = data.len(),
+                                                source_peer = %peer,
+                                                "quilt draw: blob stocked + serve-blob delivery event booked"
+                                            ),
+                                            Ok(false) => warn!(
+                                                content_id = %content_id,
+                                                blob_hash = %blob_hash,
+                                                source_peer = %peer,
+                                                "quilt draw: pulled bytes failed hash verification; discarded"
+                                            ),
+                                            Err(e) => warn!(
+                                                content_id = %content_id,
+                                                blob_hash = %blob_hash,
+                                                error = %e,
+                                                "quilt draw: finalize_quilt_draw failed"
+                                            ),
                                         }
                                     } else {
                                         match self.blob_store.store(&data).await {
