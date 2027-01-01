@@ -2925,10 +2925,10 @@ habits:
       - "node --test genesis/orchestrator/suite-list.test.mjs (the orchestrator suite list holds every test file once; the named half's view holds what its key hashes and its environment is constructed)"
       - "a2o genesis/a2o/features/devflow/native-gate-evidence.feature reuse rule (this workspace's own green stands in; a red or an unadmitted signer never does)"
     evidence: >
-      DELTA 2026-12-27 (Fence-scope, the live rule; accepted with concerns; status unchanged, nothing flipped). The per-gate rule is on dev as d7c6790b0, switched off. In one simulated practice push on 34ffdcc1d, whose rule is the same, between two disposable devices, both on ThinkPad, a push that changed only a governance path reused the sibling's signed green for `schema-dna`; the hook's own full run gave the same result, and each refusal named its cause. Off adds at most 24 s to a push. Not shown: two real machines, a signer bound by the roster, a wrong green caught by the full run, and the rule switched on. Switching it on is the steward's decision and needs further repairs first; the ten-landing count stays with CD-fence-scope.
-    evidence-fingerprint: sha256:773d61157ac09c61
-    evidence-bytes: 97869
-    evidence-entries: 130
+      DELTA 2027-01-01 (Jenkins-miss-feed, device side only; status unchanged). `genesis/orchestrator/miss-feed.mjs` prints the open misses of its device for a sponsored worker, equal to `epr peer intents --misses --json` against epr 0.3.3 on a throwaway store; nine tests, each seen to fail when its behaviour was broken. A gate ran to its end while the feed hung and while its runner was busy. Not built: a signed feed that leaves the device, which needs a native verb. Not run: the named suite in its view, and the feed against a store with an open miss of another device.
+    evidence-fingerprint: sha256:69889765b5d7f53f
+    evidence-bytes: 98440
+    evidence-entries: 131
     guard: >
       Regression risks: (1) reusing on a key that omits something the recipe reads — the recipe
       body, the project tree, a submodule pin, a repo file a test include_str!s; the input audit
