@@ -3835,6 +3835,153 @@ fn peer_intents_refuses_a_gone_store_and_creates_nothing() {
     assert!(!missing.exists());
 }
 
+/// An own miss of `project`, as `epr flow intend` records it on this device.
+fn own_miss(project: &str, intent: &str) -> FlowEvent {
+    let miss = format!("{project}=abcdef");
+    landing_record(
+        "misses",
+        intent,
+        LANDING_CHANGE,
+        &[
+            ("at", "1792769289.123"),
+            ("base", LANDING_BASE),
+            ("change", LANDING_CHANGE),
+            ("commit", LANDING_TREE),
+            ("dseq", "7"),
+            ("miss", &miss),
+            ("p90", "eprfs=42"),
+            ("ref", "refs/heads/self/f4-ask"),
+            ("tree", LANDING_TREE),
+            ("wait_until", "4102444800"),
+        ],
+        None,
+    )
+}
+
+/// `epr peer miss-export`, which must leave the checkout and the peer directory as they were.
+fn miss_export(device: &Device) -> Output {
+    let root = device.checkout.path();
+    let state = || {
+        (
+            tree_listing(root),
+            std::fs::read(root.join(".eprfs/status/flows.jsonl")).ok(),
+            tree_listing(&device.peer_dir()),
+            std::fs::read(device.peer_dir().join("heads.json")).ok(),
+        )
+    };
+    let before = state();
+    let output = device.epr(&["peer", "miss-export"]);
+    assert!(state() == before, "peer miss-export wrote something");
+    output
+}
+
+/// `epr peer miss-verify` in an empty directory and an empty environment: no store, roster, home or
+/// key can be found.
+fn miss_verify(device: &str, record: &[u8]) -> Output {
+    let away = TempDir::new().unwrap();
+    std::fs::write(away.path().join("record.json"), record).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_epr"))
+        .args(["peer", "miss-verify", "--device", device, "record.json"])
+        .env_clear()
+        .current_dir(away.path())
+        .output()
+        .unwrap();
+    assert_eq!(tree_listing(away.path()), [PathBuf::from("record.json")]);
+    output
+}
+
+#[test]
+fn peer_miss_export_signs_own_misses_only_and_an_outsider_verifies_them() {
+    let (keys, a, b) = household();
+    let policy = steward_policy(keys.path());
+    let root = b.checkout.path();
+    let own = atom_cid(&"own-intent".to_string()).unwrap().to_string();
+    let sibling = atom_cid(&"sibling-intent".to_string()).unwrap().to_string();
+    append(
+        root,
+        [
+            own_miss("eprfs", &own),
+            misses_record(&sibling, "fedcba", "8", &a.key.did_key()),
+        ],
+    );
+    save_served_table(&b, root, None);
+    // Both are open on this device; only its own may be signed for.
+    let open = intents_misses_json(&b, root, &policy);
+    assert_eq!(open.as_array().unwrap().len(), 2, "{open}");
+
+    let exported = miss_export(&b);
+    assert!(
+        exported.status.success(),
+        "{}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    let did = b.key.did_key();
+    let verified = miss_verify(&did, &exported.stdout);
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let verified: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    let mine = open
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|miss| miss["announcer"].is_null())
+        .unwrap();
+    assert_eq!(
+        verified["misses"],
+        serde_json::json!([{
+            "event": mine["event"],
+            "project": "eprfs",
+            "commit": LANDING_TREE,
+            "ref": "refs/heads/self/f4-ask",
+            "closure": "abcdef",
+        }])
+    );
+    assert_eq!(verified["device"], did);
+
+    let refused = miss_verify(&a.key.did_key(), &exported.stdout);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("refused: other-device"));
+}
+
+#[test]
+fn peer_miss_export_signs_an_empty_list_only_for_a_store_it_read() {
+    let (keys, _a, b) = household();
+    let log = b.checkout.path().join(".eprfs/status/flows.jsonl");
+    let refused_on = |device: &Device, why: &str| {
+        let output = miss_export(device);
+        assert!(!output.status.success(), "{why}");
+        assert!(output.stdout.is_empty(), "{why}");
+        let said = String::from_utf8_lossy(&output.stderr).to_string();
+        assert!(said.contains(why), "{why}: {said}");
+    };
+    let refused = |why: &str| refused_on(&b, why);
+    refused("no epr peer serve has recorded");
+
+    append(b.checkout.path(), [claim("unrelated")]);
+    save_served_table(&b, b.checkout.path(), None);
+    let empty = miss_export(&b);
+    assert!(empty.status.success());
+    let verified = miss_verify(&b.key.did_key(), &empty.stdout);
+    let verified: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(verified["misses"], serde_json::json!([]));
+
+    let good = std::fs::read(&log).unwrap();
+    let broken = [&b"{\"not\": \"a record\"}\n"[..], good.as_slice()].concat();
+    std::fs::write(&log, broken).unwrap();
+    refused("decode failed");
+    std::fs::remove_file(&log).unwrap();
+    refused("is gone");
+
+    let stranger = Device::new(&keys, "stranger");
+    append(stranger.checkout.path(), [claim("unrelated")]);
+    save_served_table(&stranger, stranger.checkout.path(), None);
+    refused_on(&stranger, "nothing signed");
+}
+
 #[test]
 fn peer_intents_on_a_device_without_a_flow_store_refuses_and_creates_nothing() {
     let (keys, _a, b) = household();
