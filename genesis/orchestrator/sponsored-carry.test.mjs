@@ -22,7 +22,7 @@ test('a return binds the miss, claim, grant, service, project, commit, closure, 
     type: 'sponsored-carry@1', kind: 'return', service: f.service.did, grant: GRANT, claim: answer.claim,
     worker: { provider: 'jenkins', sponsor: 'human:someone', runId: 'gate-worker#7', sourceRef: 'refs/heads/self/one' },
     miss, project: 'tool', commit: 'c'.repeat(40), closure: closureOf('tool'), execRootCommit: 'd'.repeat(40),
-    machinery: 'exec-root', gateChanged: false, environment: ENVIRONMENT, exitObservedBy: 'container-runtime', exitStatus: 0,
+    machinery: 'candidate', gateChanged: false, environment: ENVIRONMENT, exitObservedBy: 'container-runtime', exitStatus: 0,
   });
   for (const time of [startedAt, exitedAt]) assert.match(time, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
   assert.deepEqual(f.record(answer.claim).miss, miss);

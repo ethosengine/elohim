@@ -23,7 +23,8 @@
 //   - The pins (provider, sponsor, service, grant, own device): the operator's file on this device.
 //   - The miss, because it is compared with the export this device signed and kept, not with what the record says.
 //   - The grant, because epr on this device reads it from the steward's own store.
-//   - The execution root, because this device compares the committed machinery itself.
+//   - The gate programs' bytes, because this device compares the commit's with the execution root's itself. The run
+//     used the commit's own copy, so the record says `machinery: candidate`, never exec-root (admit/carrier.rs).
 // Nothing else is. A file in the inbox is only bytes until its signature holds: whoever can write there,
 // the candidate included, can at most leave something that is refused, and a refused file ends no wait.
 // What no signature can give: the exit is the one the recipe's process gave. Code that takes over that process
@@ -71,7 +72,7 @@ const FORMS = {
   return: shape({
     ...COMMON, claim: is(CID),
     worker: shape({ provider: is(WORD), sponsor: SPONSOR, runId: is(/^[a-zA-Z0-9_.:/#-]{1,200}$/), sourceRef: is(REF) }),
-    ...WORK, machinery: value => value === 'exec-root', gateChanged: value => typeof value === 'boolean', environment: is(/^sha256:[0-9a-f]{64}$/),
+    ...WORK, machinery: value => value === 'candidate', gateChanged: value => typeof value === 'boolean', environment: is(/^sha256:[0-9a-f]{64}$/),
     startedAt: time, exitedAt: time, exitObservedBy: value => value === 'container-runtime',
     exitStatus: value => verdictOf(value) !== null,
   }),

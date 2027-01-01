@@ -183,7 +183,7 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
     if (seen.runId !== runId || seen.environment !== measured.environment) throw new NoVerdict('the exit is of another run or image');
     if (seen.ended !== 'exited' || verdictOf(seen.exitCode) === null) throw new NoVerdict('the run ended without a verdict');
     if (!still()) throw new NoVerdict('the grant changed during the run');
-    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'exec-root', gateChanged,
+    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'candidate', gateChanged,
       environment: measured.environment, startedAt, exitedAt, exitObservedBy: seen.observedBy, exitStatus: seen.exitCode });
     writeFileSync(live, JSON.stringify({ until, returned: cid }));
     return { state: 'returned', claim, return: cid, exitStatus: seen.exitCode };
