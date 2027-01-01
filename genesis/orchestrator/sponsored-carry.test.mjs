@@ -49,6 +49,8 @@ test('a miss, grant or execution root that does not match is declined: nothing l
     [/no live grant/, { grant: { validUntil: '2026-02-01T00:00:00Z' } }],
     [/no live grant/, { grant: { service: 'service:other' } }],
     [/no live grant/, { pins: { provider: 'other' } }],
+    // A provider that epr has no reader for, though its grant names it.
+    [/no live grant/, { pins: { provider: 'other' }, grant: { service: 'service:other' } }],
     [/no live grant/, {}, { sourceRef: 'refs/pull/9/head' }],
     [/no live grant/, { misses: [missRow('tool', { ref: 'refs/heads/dev' })], grant: { refs: ['dev'] } }],
     [/execution root: machinery differs/, {}, { execRootCheck: () => 'machinery differs' }],
@@ -105,13 +107,17 @@ test('a commit that changes what judges it is bound as such and is not usable, g
     assert.doesNotMatch(reading.line, /\b(?:red|green)\b/);
     assert.equal((await f.wait()).code, 3);
   }
-  // Signed by the service, and still refused when it does not say.
+  // Signed by the service key, and still refused when it does not say, or names another observer or service.
   const f = carry(t);
   const { return: cid } = await f.run();
-  for (const gateChanged of [undefined, null, 'false', 0]) {
-    const body = Buffer.from(JSON.stringify({ ...f.record(cid), gateChanged }));
+  for (const [why, more] of [
+    ...[undefined, null, 'false', 0].map(gateChanged => [/form not known/, { gateChanged }]),
+    [/form not known/, { exitObservedBy: 'jenkins-log' }],
+    [/another service/, { service: carry(t).service.did }],
+  ]) {
+    const body = Buffer.from(JSON.stringify({ ...f.record(cid), ...more }));
     const text = `${body.toString('base64url')}.${f.service.sign(transcript(body, f.service.did)).toString('base64url')}`;
-    assert.match(f.read(`${rawCid(Buffer.from(text))}.carry`, text).why, /form not known/);
+    assert.match(f.read(`${rawCid(Buffer.from(text))}.carry`, text).why, why);
   }
 });
 
@@ -195,6 +201,11 @@ test('one live claim per miss; it lapses with its time, and a returned miss is n
   assert.match((await f.run()).why, /another attempt holds/);
   finish();
   assert.equal((await first).state, 'returned');
+  assert.match((await f.run()).why, /already has a return/);
+  // Not run again once its claim has lapsed either.
+  const [name] = readdirSync(join(f.dir, 'state'));
+  const held = JSON.parse(readFileSync(join(f.dir, 'state', name), 'utf8'));
+  writeFileSync(join(f.dir, 'state', name), JSON.stringify({ ...held, until: 1 }));
   assert.match((await f.run()).why, /already has a return/);
   writeFileSync(join(f.dir, 'state', `${EVENT}.json`), JSON.stringify({ until: Date.now() - 1 }));
   finish = null;

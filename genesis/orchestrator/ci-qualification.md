@@ -49,6 +49,28 @@ compares shadow on and off for local reuse, sibling reuse, a failing recipe and
 a pipeline-only note. A real signed match still needs a hooked landing and Shem
 review. No shadow result confers admission.
 
+## Jenkins-carry-return: one missed gate, run elsewhere
+
+`scripts/jenkins-supervisor.mjs` (`superviseMiss`) takes one miss that a device exported and returns a
+record signed by the service key. `sponsored-carry.mjs wait` reads it on the requesting device, in
+shadow. The heads of both files give the trusted inputs, the record's form and the adapter the
+operator supplies. Only fixtures have run.
+
+Before one real run, a person sets up:
+
+1. The worker job, with its definition from dev, no credential in the pod, and a deadline of its own.
+2. An adapter module for that job. It reads the exit from the container runtime, not from a file or
+   log of the workspace, and it measures the closure before the candidate's code runs.
+3. An Ed25519 service key file, mode 0600, outside the checkout and outside every worker container,
+   and its did:key.
+4. The steward's grant for that key: `service:jenkins:gate-only:<project>`, the exact short branch
+   names, at most 24 hours. The ordinary covenant issuer cannot issue it (see CD-jenkins-shadow).
+5. An `epr` on both sides that has `peer miss-export` and `peer miss-verify`.
+6. A supervisor checkout that holds the candidate commit, origin/dev and the execution root, a commit
+   of dev's history.
+7. The supervisor's config and the device's pins file, the state, outbox and inbox directories, and
+   the copy of records from outbox to inbox.
+
 ## CD-key-moves and CD-sample-session
 
 The declared-input and declared-read suites covered the enrolled gates and
