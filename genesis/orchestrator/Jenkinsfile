@@ -575,6 +575,12 @@ def analyzeChangeset(storedGlobalBaseline = null) {
     }
 
     if (currentBuild.number != 1) error '[baseline] existing job has no verified dispatch range'
+    // The last commit of a change request can be a note; what it selects is the whole request.
+    String changeBase = changeRequestBase()
+    if (changeBase) {
+        echo "[baseline] bootstrapping job #1 with the whole change request from ${changeBase.take(8)}"
+        return sh(script: "git diff --name-only ${changeBase}..HEAD", returnStdout: true).trim().split('\n').findAll { it }
+    }
     echo '[baseline] bootstrapping job #1 with the last commit'
     return sh(
         script: 'git diff --name-only HEAD~1 HEAD || git diff-tree --root --no-commit-id --name-only -r HEAD',
@@ -1223,8 +1229,28 @@ def gateOnlyTagApplies(String commitMsg) {
         env.BRANCH_NAME != 'dev' && env.BRANCH_NAME != 'main'
 }
 
+// The tag's scope: null without one, '' for [edge:gate-only], ':doorway' for [edge:gate-only:doorway],
+// which runs that device gate alone. Any other spelling stops the run: it must not become the full
+// set. Both halves are the same text in the orchestrator and Edge Jenkinsfiles; a test holds them so.
+@NonCPS
+def gateOnlyTags(String commitMsg) {
+    def tags = []
+    def matcher = ((commitMsg ?: '') =~ /(?i)\[edge:gate-only([^\]\n]*)\]/)
+    while (matcher.find()) { tags.add(matcher.group(1).toLowerCase()) }
+    return tags.unique()
+}
+
+def gateOnlyScope(String commitMsg) {
+    def tags = gateOnlyTags(commitMsg)
+    if (tags.size() > 1 || tags - ['', ':doorway']) {
+        error("[edge:gate-only${tags.join('] [edge:gate-only')}] refused: use either [edge:gate-only] (the full set) or [edge:gate-only:doorway] (the doorway device gate alone)")
+    }
+    return tags ? tags[0] : null
+}
+
 def applyGateOnlyTag(String commitMsg) {
-    if (!gateOnlyTagApplies(commitMsg)) return
+    boolean doorwayOnly = gateOnlyRun() && gateOnlyScope(commitMsg) == ':doorway'
+    if (!doorwayOnly && !gateOnlyTagApplies(commitMsg)) return
     if (env.EDGE_VALIDATE_ONLY_FROM_TAG == 'true') {
         error('[edge:gate-only] and [edge:validate-only] conflict; use one tag per commit')
     }
@@ -1232,6 +1258,10 @@ def applyGateOnlyTag(String commitMsg) {
     // unknown parameter and publish. No shell or CPS Matcher crosses a step.
     if (!readFile('elohim/holochain/Jenkinsfile').contains("name: 'GATE_ONLY'")) {
         error('[edge:gate-only] refused: edge Jenkinsfile has no GATE_ONLY parameter; rebase onto dev')
+    }
+    if (doorwayOnly) {
+        echo '[edge:gate-only:doorway] — the doorway device gate alone; no other gate, image, publish or deploy'
+        return
     }
     echo '[edge:gate-only] — edge quality gates and local builds; no publish or deploy'
 }
@@ -1241,6 +1271,9 @@ def gateOnlyRun() { !!env.CHANGE_ID || (env.BRANCH_NAME != 'dev' && env.BRANCH_N
 def applyGateOnlyOverride(graphPipelines) {
     if (!gateOnlyRun()) return graphPipelines
     env.PIPELINE_RUN_CLASSES = 'elohim-edge=build'
+    // Early warning for a change request that selects eprfs: its own PR job, which publishes only on
+    // dev and main. Nothing reads the result as a gate. A bare branch keeps Edge alone.
+    if (env.CHANGE_ID && graphPipelines.contains('elohim-eprfs')) return ['elohim-edge', 'elohim-eprfs']
     return ['elohim-edge']
 }
 
@@ -2199,10 +2232,11 @@ def applyBuildGraphRouting(String mode, changedFiles, analysis, fallbackPipeline
 
         // What the range asks for, before any tag narrows it; post names what of it stays owed. 'none'
         // and not '', which reads back like never asked. FORCE_COMMIT compares another range. Left out is
-        // what this job never sends: itself, and off dev/main all but Edge. It would read as owed for ever.
+        // what this job never sends: itself, and off dev/main all but Edge and a change request's eprfs. It
+        // would read as owed for ever.
         if (!params.FORCE_COMMIT?.trim()) {
             boolean edgeOnly = gateOnlyRun()
-            def sendable = graphPipelines.findAll { it != selfProject && (!edgeOnly || it == 'elohim-edge') }
+            def sendable = graphPipelines.findAll { it != selfProject && (!edgeOnly || it == 'elohim-edge' || (it == 'elohim-eprfs' && env.CHANGE_ID)) }
             env.RANGE_PIPELINES = sendable.collect { "${it}=${runClasses[it] ?: 'build'}" }.join(',') ?: 'none'
         }
 
