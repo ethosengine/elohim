@@ -17107,7 +17107,7 @@ impl HttpServer {
                 content_format: "json".to_string(),
                 blob_cid: None,
                 content_size_bytes: Some(report_body.len() as i32),
-                metadata_json: session.metadata_json.clone(),
+                metadata_json: report_row_metadata(session.metadata_json.as_deref()),
                 reach: "familiar".to_string(),
                 created_by: Some("elohim-storage".to_string()),
                 tags: vec!["observation".to_string(), "diagnostic".to_string()],
@@ -18123,6 +18123,14 @@ mod epr_pull_unmeasured_window_tests {
             String::from_utf8_lossy(&resp.body)
         );
     }
+}
+
+/// The metadata of a report's content row: what the session was begun with,
+/// under `session`. The top level of a row's metadata describes the row.
+/// Metadata that is absent or not JSON is left out, as in the report's own view.
+fn report_row_metadata(session_metadata: Option<&str>) -> Option<String> {
+    let session: serde_json::Value = serde_json::from_str(session_metadata?).ok()?;
+    Some(serde_json::json!({ "session": session }).to_string())
 }
 
 /// Correlate observation entries into actionable issues.
@@ -23058,6 +23066,23 @@ mod auth_me_tests {
             "GET /api/v1/status/projector missing from build_manifest — doorway \
              cannot proxy projector lag/caughtUp to the stability surface"
         );
+    }
+
+    #[test]
+    fn a_report_row_keeps_its_sessions_metadata_under_session() {
+        let begun = serde_json::json!({
+            "scenarioId": "lists--share",
+            "tags": ["@e2e", "@lists"],
+        });
+        let row = report_row_metadata(Some(&begun.to_string())).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&row).unwrap();
+        assert_eq!(parsed, serde_json::json!({ "session": begun }));
+    }
+
+    #[test]
+    fn a_report_row_without_session_metadata_has_none() {
+        assert_eq!(report_row_metadata(None), None);
+        assert_eq!(report_row_metadata(Some("not json")), None);
     }
 
     /// The observation write and the lifestream read are reachable through the
