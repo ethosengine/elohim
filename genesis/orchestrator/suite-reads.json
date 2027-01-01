@@ -275,6 +275,7 @@
       {"file": "device-notes-publish.test.mjs", "tree": "brit --version reads its untracked feedback state under .eprfs/status, which no commit key covers"},
       {"file": "landing-candidate.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"},
       {"file": "landing-dev.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"},
+      {"file": "landing-handoff.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"},
       {"file": "landing-mirror.test.mjs", "tree": "runs the device's brit against throwaway repositories; brit is not on the view's PATH, and it reads its untracked feedback state"}
     ] }
   ],
