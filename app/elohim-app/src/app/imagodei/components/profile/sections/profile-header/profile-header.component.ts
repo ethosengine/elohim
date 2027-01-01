@@ -64,25 +64,34 @@ export class ProfileHeaderComponent {
   readonly mode = input.required<IdentityMode>();
   readonly profile = input<HumanProfile | null>(null);
   readonly did = input<string | null>(null);
+  /** The name they sign in with. */
+  readonly identifier = input<string | null>(null);
+
+  /** What a sign-in page asks for as "your address": name@doorway. */
+  readonly address = computed(() => {
+    const identifier = this.identifier();
+    return identifier?.includes('@') ? identifier : null;
+  });
+  /** A name that is itself an address wraps at its own joints, not in the middle of a word. */
+  readonly nameParts = computed(() => wrapPoints(this.displayName()));
+  readonly addressParts = computed(() => wrapPoints(this.address() ?? ''));
 
   readonly initials = computed(() => getInitials(this.displayName()));
   readonly modeLabel = computed(() => MODE_LABELS[this.mode()]);
-  readonly didCopied = signal(false);
+  readonly copied = signal<string | null>(null);
 
-  async copyDid(): Promise<void> {
-    const did = this.did();
-    if (!did) return;
+  async copy(words: string): Promise<void> {
     try {
       // eslint-disable-next-line no-restricted-syntax -- SSR-safe: runs from a click, inside try/catch
-      await navigator.clipboard.writeText(did);
-      this.didCopied.set(true);
+      await navigator.clipboard.writeText(words);
+      this.copied.set(words);
     } catch {
       // No clipboard here: the button keeps saying "Copy", and the address stays selectable.
     }
   }
+}
 
-  truncateDid(did: string): string {
-    if (did.length <= 32) return did;
-    return `${did.substring(0, 20)}...${did.substring(did.length - 8)}`;
-  }
+/** The pieces of an address between which a line may break: before the @ and after a dot. */
+function wrapPoints(text: string): string[] {
+  return text.split(/(?=@)|(?<=\.\b)/);
 }

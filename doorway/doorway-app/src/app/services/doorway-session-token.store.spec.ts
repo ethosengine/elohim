@@ -11,7 +11,11 @@ import { TestBed } from '@angular/core/testing';
 
 import type { StoredSession } from '@elohim/identity';
 
-import { AUTH_TOKEN_KEY, DoorwaySessionTokenStore } from './doorway-session-token.store';
+import {
+  AUTH_TOKEN_KEY,
+  DoorwaySessionTokenStore,
+  readStoredToken,
+} from './doorway-session-token.store';
 
 describe('DoorwaySessionTokenStore', () => {
   let store: DoorwaySessionTokenStore;
@@ -56,6 +60,20 @@ describe('DoorwaySessionTokenStore', () => {
       identifier: '',
       expiresAt: 0,
     });
+  });
+
+  it('is a store with nothing in it when this browser lets no site store anything', () => {
+    const refuse = () => {
+      throw new DOMException('The operation is insecure.', 'SecurityError');
+    };
+    for (const call of ['getItem', 'setItem', 'removeItem'] as const) {
+      vi.spyOn(Storage.prototype, call).mockImplementation(refuse);
+    }
+    onTestFinished(() => void vi.restoreAllMocks());
+    expect(store.get()).toBeNull();
+    expect(readStoredToken()).toBeNull();
+    expect(store.setToken('jwt')).toBe(false);
+    expect(() => store.clearAddress()).not.toThrow();
   });
 
   it('should return null when no token is stored', () => {

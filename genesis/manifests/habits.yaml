@@ -1185,16 +1185,22 @@ habits:
       - "a2o @concern:graduates-onto-own-key (genesis/a2o/features/auth/graduation/01-onto-my-own-node.feature; authority is the household lane: `just test mesh features/auth/graduation/01-onto-my-own-node.feature` — the finish line needs a late joiner, `just mesh join-peer`)"
       - "doorway-service unit tests node_key_bind::* (challenge build/parse, verdict refusals) via `just gate doorway-service`"
     evidence: >
-      DELTA 2026-10-16 (unwired -> RED, measured): household lane `just test mesh '@graduation and not @wip and not @browser'`
-      (sprint-report-household-20261016T214355Z-e638af9f): 6 scenarios, 4 passed, 2 failed. These ran against the live doorway A
-      with real ed25519 signatures: the password gate, a foreign-key signature refused, a challenge moves once, and no operator
-      move. The two node scenarios are red UNBOUND because no join-peer fixture tears its node down. The browser finish line
-      and the copied-session/arbitrary-text stations also wait on a key-bound node-session helper. The first live probe found
-      both node-key routes 404 behind AUTH_OWNED_PATHS while 1796 unit tests were green. They were fixed, and a test now
-      derives the owned list from the handler's arms.
-    evidence-fingerprint: sha256:adcc2f99029fe408
-    evidence-bytes: 998
-    evidence-entries: 2
+      DELTA 2026-12-31 (RED preserved; source reading and page renders during the doorway page sweep, no lane run): the account
+      page read this account's stage from two unrelated fields. "Key export" came from `custodial_key.exported`, which only
+      GET /auth/export-key sets (`routes/auth_routes.rs:4000`), and no app or steward code calls that route; "Install app" came
+      from a missing `conductor_id`. So a person already moved onto their own node saw a missing step. The bind itself writes
+      what the page should read: `agency_phase: node`, `is_steward` and `node_key_bound_at` (`routes/node_key_bind.rs`).
+      What the page does now: "Your journey" (Hosted, Your own key, Your own device, Steward) is read from `agencyPhase` first
+      and marks the step the person is at. When the doorway has not recorded a stage, the page says so and ticks nothing. The
+      form that moves the account onto a person's own node stands where the graduation checklist stood, and is shown only for
+      an account the doorway would accept a move from. Specs in doorway-app cover the journey and the form's answers; no real
+      move was made. The story
+      `genesis/a2o/features/auth/agency-pipeline-coherence.feature` is still `@wip` and still names the old card, so no story
+      proves it yet. Left for the server: an administrator's force-graduate answers `graduated` even when the hosted cell was
+      not removed (row 41 of `2026-12-31-frontend-sweep-findings-for-other-owners.md`).
+    evidence-fingerprint: sha256:5e0341b0a550e8d4
+    evidence-bytes: 2423
+    evidence-entries: 3
     first_move: >
       Land the doorway challenge/bind routes, the node's sign route behind a key-bound session, and the
       account-page ceremony; write the step definitions so the stations run and this habit measures red
@@ -1302,16 +1308,10 @@ habits:
       - "just mesh status — every `hosted` row is free of REFUSED: the operator within its ceiling, each member conductor at 0"
       - "a2o @concern:hosted-human-lifecycle (genesis/a2o/features/auth/hosted-human/05-leaving.feature — @browser-only @act:i; authority is the household lane: `just test mesh features/auth/hosted-human/05-leaving.feature`; on a deployed doorway run with ELOHIM_CLUSTER_STATE_PATH_OVERRIDE=genesis/manifests/cluster-state.act1-household.yaml A2O_ALLOW_DESTRUCTIVE=0 — the story creates and removes its own human, so it is safe on a shared fleet)"
     evidence: >
-      DELTA 2026-10-15b (RED -> GREEN on measured evidence): household doorway A on 22b5ba1f9 — 05-leaving.feature
-      6/6 scenarios, 70/70 steps (sprint-report-household-20261015T175729Z), and `just mesh status` hosted rows free of
-      REFUSED (matthew 6/14, jessica 0, james 0). Three more causes found on the way: closed agents' Mongo mappings
-      survived and re-counted at every restart (A read 21/14 on 6 cells; alpha 94/50) — a33593660; a row with no
-      recorded phase was hosted at sign-in — 9b98ac904; a one-conductor doorway never ran the prune — 22b5ba1f9.
-      Household and alpha cleaned through the doorways' own close route (genesis/local-dev/hosted-cast-cleanup/:
-      close.py, alpha-close.py — 7 doorway-minted cells for device/node humans returned on alpha).
-    evidence-fingerprint: sha256:a84b6ee5a17d736f
-    evidence-bytes: 15484
-    evidence-entries: 13
+      DELTA 2026-12-31 (status unchanged; its green still rests on DELTA 2026-10-15b; source reading, no lane run): the hosted path for device approval named in 2026-10-07c is still not built. `handle_auth_request` (`routes/auth_routes.rs`) has no `/auth/consent/*` arm, so a doorway answers "Auth endpoint not found"; only a node serves those routes. The page said "can't take device approvals right now", which reads as a passing fault; it now says "This doorway can't approve devices yet, so nothing was signed." No station names this slice.
+    evidence-fingerprint: sha256:ee088602cb28cdd6
+    evidence-bytes: 16024
+    evidence-entries: 14
     first_move: >
       Land the step definitions and the close-account route so the @wip scenarios execute and
       this habit measures red on a real run, then move the register/login provisioning
@@ -1346,10 +1346,16 @@ habits:
     checks:
       - "a2o @concern:operator-dashboard-under-standing (genesis/a2o/features/doorway/operator-standing.feature — @act:i; authority is the household lane: `just test mesh features/doorway/operator-standing.feature`; the two @act:ii scenarios (Adam on alpha-B, Matthew as deputy) need the alpha fleet)"
     evidence: >
-      DELTA 2026-12-17 — Alpha CI selects Matthew by peer name, verifies the installed bootstrap steward and checks the authored record against storage. Genesis passed 768 tests (9 skipped) and the storage regression preserved both deputy capabilities and the doorway scope. Live issuance and dashboard standing remain unverified.
-    evidence-fingerprint: sha256:77032bb072968190
-    evidence-bytes: 1581
-    evidence-entries: 3
+      DELTA 2026-12-31 (RED preserved; source reading during the doorway page sweep, no live probe and no code change).
+      CORRECTION to the 2026-10-16 entry: the writing routes it lists as having no authorization have had an interim Admin
+      check since fb3c12867 (2026-10-16; `is_operator_actuator`, `src/auth/http_permission.rs`, applied in `src/server/http.rs`
+      before a body is read). That check reads a permission level, not standing, so the invariant still does not hold for them.
+      The dashboard now says that managing people needs an administrator, and it stops offering a change once the server has
+      answered 401 or 403. That is wording, not a gate. Next: slice S1b of the plan
+      `2026-10-16-doorway-operator-surface-under-standing-plan.md`.
+    evidence-fingerprint: sha256:670e28d33c6335f0
+    evidence-bytes: 2316
+    evidence-entries: 4
     refs:
       - "doorway/doorway-service/src/auth/operator.rs (capability resolver, no production caller yet) · src/server/http.rs op_gate_capability (the per-request gate pattern to reuse)"
       - "elohim/elohim-storage/src/db/rea_commitments.rs find_active_operator_binding · src/services/rea_commitment_service.rs (operate-doorway is diesel-direct today, not conductor-notarized)"

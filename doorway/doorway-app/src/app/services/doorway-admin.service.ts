@@ -1,81 +1,92 @@
-import { Injectable, inject, signal, computed } from '@angular/core';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, Subject, catchError, firstValueFrom, of, retry, timeout } from 'rxjs';
-import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
+import { HttpClient } from '@angular/common/http';
+import { Injectable, computed, inject } from '@angular/core';
+
+import { Observable, firstValueFrom, map, retry, tap, throwError, timeout, timer } from 'rxjs';
+
 import { environment } from '../../environments/environment';
-import type { AuthResponse } from '../generated/auth-response';
 import { CircuitBreaker } from '../core/http/circuit-breaker';
 import { DEFAULT_HTTP_CONFIG } from '../core/http/http-config';
 import {
-  NodesResponse,
-  NodeDetails,
-  ClusterMetrics,
-  ResourceSummary,
-  CustodianNetwork,
-  DashboardMessage,
-  ClientMessage,
-  NodeSnapshot,
-  ClusterSnapshot,
-  // User admin models
-  UserDetails,
-  UsersResponse,
-  ListUsersParams,
-  UpdateQuotaRequest,
-  UserMutationResponse,
-  UserPermissionLevel,
-  // Pipeline, federation, graduation models
-  PipelineResponse,
-  FederationDoorwaysAdminResponse,
-  FederationPeersConfigResponse,
-  P2PPeersResponse,
-  GraduationPendingResponse,
-  GraduationCompletedResponse,
-  // Account models
+  Read,
+  answeredStatus,
+  refusalStatus,
+  settle,
+  type ReadOptions,
+  type ReadResult,
+} from '../core/read/read';
+import { settleWrite, type WriteResult } from '../core/read/write';
+import type { AuthResponse } from '../generated/auth-response';
+import type { SessionTokenResponse } from '../generated/session-token-response';
+import type {
   AccountResponse,
-  CloseAccountResponse,
-  PortalHostResponse,
-  // Capabilities
   CapabilitiesResponse,
-  // Route registry
+  CloseAccountResponse,
+  DoorwayHealth,
+  DoorwayStatus,
+  FederatedDoorway,
+  FederationPeerConfig,
+  GraduationCompletedResponse,
+  GraduationPendingResponse,
+  ListUsersParams,
+  NodesResponse,
+  P2PStatusView,
+  PipelineResponse,
+  PortalHostResponse,
+  ResourceSummary,
   RouteRegistryResponse,
+  StabilityStatusView,
+  UserDetails,
+  UserPermissionLevel,
+  UsersResponse,
 } from '../models/doorway.model';
+import {
+  graduatedName,
+  isGraduated,
+  toFederatedDoorways,
+  toFederationPeers,
+  toGraduationCompleted,
+  toGraduationPending,
+  toNodes,
+  toResources,
+  toStatus,
+  toUserDetails,
+  toUsers,
+  usersQuery,
+  type FederationDoorwaysWire,
+  type FederationPeersWire,
+  type GraduatedWire,
+  type GraduationCompletedWire,
+  type GraduationPendingWire,
+  type NodesWire,
+  type ResourcesWire,
+  type StatusWire,
+  type UserDetailsWire,
+  type UsersWire,
+} from './doorway-wire';
 
-/**
- * Connection state for WebSocket
- */
-export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
+const REQUEST_TIMEOUT_MS = DEFAULT_HTTP_CONFIG.timeout.defaultMs;
+const RETRY_AFTER_MS = 500;
 
-/**
- * Doorway Admin Service
- *
- * Provides access to the doorway /admin/* endpoints for
- * operator dashboards. Includes both REST API calls and
- * WebSocket real-time updates.
- */
-/**
- * Close codes that mean "this socket ended the way it was supposed to":
- * 1000 normal, 1001 the page is going away (navigation / logout redirect),
- * 1005 closed with no status. rxjs's WebSocketSubject errors — rather than
- * completes — on any close it did not initiate, so without this every logout
- * printed `[DoorwayAdmin] WebSocket error: CloseEvent` to the console.
- */
-const EXPECTED_CLOSE_CODES = new Set([1000, 1001, 1005]);
+/** Statuses a second try can cure. A refusal, a 404 or a disabled feature (503) is not one. */
+const WORTH_RETRYING = new Set([500, 502, 504]);
 
-/**
- * Was this socket failure an EXPECTED end rather than a fault?
- *
- * `deliberate` is true once disconnect() has been called (logout, leaving the
- * dashboard, auth cleared) — nothing that follows is news. Otherwise the close
- * code decides: a normal or going-away close is the browser tearing the socket
- * down on navigation, not an error the operator needs to see.
- */
-export function isExpectedSocketClose(err: unknown, deliberate: boolean): boolean {
-  if (deliberate) return true;
-  if (typeof err !== 'object' || err === null) return false;
-  const code = (err as { code?: unknown }).code;
-  return typeof code === 'number' && EXPECTED_CLOSE_CODES.has(code);
+/** How the doorway answers a change to an account or to its peers. */
+interface ChangeAnswer {
+  success?: boolean;
+  message?: string;
 }
 
+const succeeded = (answer: ChangeAnswer): boolean => answer.success === true;
+const user = (id: string): string => `/admin/users/${encodeURIComponent(id)}`;
+
+/**
+ * The doorway's own API, for the operator dashboard and the account page.
+ *
+ * Every `get…` and `list…` read says how it ended (ReadResult) and every change says whether
+ * the doorway confirmed it (WriteResult); neither rejects and neither hides a failure. Hold a
+ * read on a page with `new Read(options => service.getNodes(options))`. The account calls near
+ * the end reject instead, because their callers read the refusal's own code.
+ */
 @Injectable({ providedIn: 'root' })
 export class DoorwayAdminService {
   private readonly http = inject(HttpClient);
@@ -83,362 +94,196 @@ export class DoorwayAdminService {
   // Base URL - defaults to same origin if not configured
   private readonly baseUrl = environment.doorwayUrl ?? '';
 
-  // WebSocket connection
-  private ws$: WebSocketSubject<DashboardMessage | ClientMessage> | null = null;
-  private readonly wsMessages$ = new Subject<DashboardMessage>();
-
-  // Connection state
-  private readonly _connectionState = signal<ConnectionState>('disconnected');
-  readonly connectionState = this._connectionState.asReadonly();
-  readonly isConnected = computed(() => this._connectionState() === 'connected');
-
-  // Latest state from WebSocket
-  private readonly _nodes = signal<NodeSnapshot[]>([]);
-  private readonly _cluster = signal<ClusterSnapshot | null>(null);
-  readonly nodes = this._nodes.asReadonly();
-  readonly cluster = this._cluster.asReadonly();
-
-  // Circuit breaker for orchestrator endpoints
+  /** Spares a struggling orchestrator the page's own re-reads, never a person's request. */
   private readonly orchestratorCircuit = new CircuitBreaker(
     'orchestrator',
-    DEFAULT_HTTP_CONFIG.circuitBreaker
+    DEFAULT_HTTP_CONFIG.circuitBreaker,
+    error => refusalStatus(error) === null
   );
 
-  // Server capabilities
-  private readonly _capabilities = signal<CapabilitiesResponse | null>(null);
-  readonly capabilities = this._capabilities.asReadonly();
-  readonly orchestratorAvailable = computed(() => this._capabilities()?.orchestrator ?? false);
-
-  // Route registry
-  private readonly _routeRegistry = signal<RouteRegistryResponse | null>(null);
-  readonly routeRegistry = this._routeRegistry.asReadonly();
-  readonly stewardRegistered = computed(() => this._routeRegistry()?.stewardRegistered ?? false);
-
-  // Request timeout
-  private readonly timeout = 30000;
-
   // ============================================================================
-  // REST API Methods
+  // What this doorway offers
   // ============================================================================
 
-  /**
-   * Fetch server capabilities (which features are enabled)
-   */
-  fetchCapabilities(): Observable<CapabilitiesResponse> {
-    return this.http.get<CapabilitiesResponse>(`${this.baseUrl}/admin/capabilities`).pipe(
-      timeout(this.timeout),
-      catchError(
-        this.handleError<CapabilitiesResponse>('fetchCapabilities', {
-          orchestrator: false,
-          federation: false,
-          conductorPool: false,
-          nats: false,
-        })
-      )
-    );
-  }
+  /** Which optional parts this doorway runs, shared by the dashboard's tabs. */
+  readonly capabilities = new Read<CapabilitiesResponse>(() =>
+    this.read<CapabilitiesResponse>('/admin/capabilities')
+  );
 
   /**
-   * Fetch capabilities and store them in the capabilities signal
+   * The doorway said it runs no orchestrator. False while nobody knows, so a slow or failed
+   * capability read is never reported as a missing feature.
    */
-  async loadCapabilities(): Promise<void> {
-    const caps = await firstValueFrom(this.fetchCapabilities());
-    this._capabilities.set(caps);
-  }
+  readonly orchestratorOff = computed(() => this.capabilities.value()?.orchestrator === false);
 
-  /**
-   * Fetch route registry info (registered peers, route sources)
-   */
-  getRouteRegistry(): Observable<RouteRegistryResponse> {
-    return this.http.get<RouteRegistryResponse>(`${this.baseUrl}/admin/routes`).pipe(
-      timeout(this.timeout),
-      catchError(
-        this.handleError<RouteRegistryResponse>('getRouteRegistry', {
-          totalRoutes: 0,
-          stewardRegistered: false,
-          stewardUrl: null,
-          routeSources: [],
-        })
-      )
-    );
-  }
+  private capabilitiesAsked: Promise<unknown> | null = null;
 
-  /**
-   * Fetch route registry and store in signal
-   */
-  async loadRouteRegistry(): Promise<void> {
-    const registry = await firstValueFrom(this.getRouteRegistry());
-    this._routeRegistry.set(registry);
-  }
-
-  /**
-   * Get all nodes with detailed resource and social metrics
-   */
-  getNodes(): Observable<NodesResponse> {
-    const fallback: NodesResponse = {
-      total: 0,
-      byStatus: { online: 0, degraded: 0, offline: 0, failed: 0, discovering: 0, registering: 0 },
-      nodes: [],
-    };
-
-    return new Observable<NodesResponse>(subscriber => {
-      this.orchestratorCircuit
-        .execute(() =>
-          firstValueFrom(
-            this.http.get<NodesResponse>(`${this.baseUrl}/admin/nodes`).pipe(timeout(this.timeout))
-          )
-        )
-        .then(
-          result => {
-            subscriber.next(result);
-            subscriber.complete();
-          },
-          () => {
-            subscriber.next(fallback);
-            subscriber.complete();
-          }
-        );
-    });
-  }
-
-  /**
-   * Get specific node details
-   */
-  getNode(nodeId: string): Observable<NodeDetails | null> {
-    return this.http
-      .get<NodeDetails>(`${this.baseUrl}/admin/nodes/${nodeId}`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<NodeDetails | null>('getNode', null))
-      );
-  }
-
-  /**
-   * Get cluster-wide aggregated metrics
-   */
-  getClusterMetrics(): Observable<ClusterMetrics | null> {
-    return new Observable<ClusterMetrics | null>(subscriber => {
-      this.orchestratorCircuit
-        .execute(() =>
-          firstValueFrom(
-            this.http
-              .get<ClusterMetrics>(`${this.baseUrl}/admin/cluster`)
-              .pipe(timeout(this.timeout))
-          )
-        )
-        .then(
-          result => {
-            subscriber.next(result);
-            subscriber.complete();
-          },
-          () => {
-            subscriber.next(null);
-            subscriber.complete();
-          }
-        );
-    });
-  }
-
-  /**
-   * Get resource utilization summary
-   */
-  getResources(): Observable<ResourceSummary | null> {
-    return new Observable<ResourceSummary | null>(subscriber => {
-      this.orchestratorCircuit
-        .execute(() =>
-          firstValueFrom(
-            this.http
-              .get<ResourceSummary>(`${this.baseUrl}/admin/resources`)
-              .pipe(timeout(this.timeout))
-          )
-        )
-        .then(
-          result => {
-            subscriber.next(result);
-            subscriber.complete();
-          },
-          () => {
-            subscriber.next(null);
-            subscriber.complete();
-          }
-        );
-    });
-  }
-
-  /**
-   * Get custodian network overview
-   */
-  getCustodians(): Observable<CustodianNetwork | null> {
-    return this.http
-      .get<CustodianNetwork>(`${this.baseUrl}/admin/custodians`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<CustodianNetwork | null>('getCustodians', null))
-      );
+  /** Wait for the first capability answer. Await it before asking the orchestrator anything. */
+  whenCapabilitiesKnown(): Promise<unknown> {
+    this.capabilitiesAsked ??= this.capabilities.load();
+    return this.capabilitiesAsked;
   }
 
   // ============================================================================
-  // Pipeline API Methods
+  // How this doorway is doing
   // ============================================================================
 
-  /**
-   * Get agency pipeline stage counts
-   */
-  getPipeline(): Observable<PipelineResponse> {
-    return this.http.get<PipelineResponse>(`${this.baseUrl}/admin/pipeline`).pipe(
-      timeout(this.timeout),
-      retry(2),
-      catchError(
-        this.handleError<PipelineResponse>('getPipeline', {
-          registered: 0,
-          hosted: 0,
-          graduating: 0,
-          steward: 0,
-        })
-      )
+  getStatus(): Promise<ReadResult<DoorwayStatus>> {
+    return this.read('/status.json', (wire: StatusWire) => toStatus(wire));
+  }
+
+  getHealth(): Promise<ReadResult<DoorwayHealth>> {
+    return this.read<DoorwayHealth>('/health');
+  }
+
+  getSelfHealing(): Promise<ReadResult<StabilityStatusView>> {
+    return this.read<StabilityStatusView>('/admin/self-healing');
+  }
+
+  getRouteRegistry(): Promise<ReadResult<RouteRegistryResponse>> {
+    return this.read<RouteRegistryResponse>('/admin/routes');
+  }
+
+  /** What this doorway's own storage node says of itself. The doorway passes it on unchanged. */
+  getStorageNode(): Promise<ReadResult<P2PStatusView>> {
+    return this.read<P2PStatusView>('/p2p/status');
+  }
+
+  // The orchestrator's two: 503 when it is off (see `orchestratorOff`).
+
+  getNodes(options?: ReadOptions): Promise<ReadResult<NodesResponse>> {
+    return this.readOrchestrator('/admin/nodes', (wire: NodesWire) => toNodes(wire), options);
+  }
+
+  getResources(options?: ReadOptions): Promise<ReadResult<ResourceSummary>> {
+    return this.readOrchestrator(
+      '/admin/resources',
+      (wire: ResourcesWire) => toResources(wire),
+      options
     );
   }
 
   // ============================================================================
-  // Federation Admin API Methods
+  // Accounts by stage, and graduation
   // ============================================================================
 
-  /**
-   * Get federated doorways for admin dashboard
-   */
-  getFederationDoorways(): Observable<FederationDoorwaysAdminResponse> {
-    return this.http
-      .get<FederationDoorwaysAdminResponse>(`${this.baseUrl}/api/v1/federation/doorways`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(
-          this.handleError<FederationDoorwaysAdminResponse>('getFederationDoorways', {
-            doorways: [],
-            total: 0,
-          })
-        )
-      );
+  getPipeline(): Promise<ReadResult<PipelineResponse>> {
+    return this.read<PipelineResponse>('/admin/pipeline');
   }
 
-  /**
-   * Get P2P peer connections
-   */
-  getP2PPeers(): Observable<P2PPeersResponse> {
-    return this.http.get<P2PPeersResponse>(`${this.baseUrl}/api/v1/federation/p2p-peers`).pipe(
-      timeout(this.timeout),
-      retry(2),
-      catchError(
-        this.handleError<P2PPeersResponse>('getP2PPeers', {
-          peers: [],
-          total: 0,
-        })
-      )
+  getGraduationPending(): Promise<ReadResult<GraduationPendingResponse>> {
+    return this.read('/admin/graduation/pending', (wire: GraduationPendingWire) =>
+      toGraduationPending(wire)
+    );
+  }
+
+  getGraduationCompleted(): Promise<ReadResult<GraduationCompletedResponse>> {
+    return this.read('/admin/graduation/completed', (wire: GraduationCompletedWire) =>
+      toGraduationCompleted(wire)
     );
   }
 
   /**
-   * Get configured federation peer URLs with enriched status
+   * Record that a person runs their own node, and give back the place this doorway holds for
+   * them. The route is keyed by the person's agent key, not by an account id. `recorded` is whom
+   * the doorway names in its answer: compare it before saying that a person was recorded.
    */
-  getFederationPeerConfig(): Observable<FederationPeersConfigResponse> {
-    return this.http
-      .get<FederationPeersConfigResponse>(`${this.baseUrl}/admin/federation/peers`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(
-          this.handleError<FederationPeersConfigResponse>('getFederationPeerConfig', {
-            peers: [],
-            total: 0,
-            selfId: null,
-          })
+  async recordAsGraduated(agentPubKey: string): Promise<WriteResult & { recorded: string | null }> {
+    let recorded: string | null = null;
+    const result = await this.write(
+      this.http
+        .post<GraduatedWire>(
+          this.url(`/admin/graduation/force/${encodeURIComponent(agentPubKey)}`),
+          {}
         )
-      );
-  }
-
-  /**
-   * Add a new federation peer URL
-   */
-  addFederationPeer(url: string): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/federation/peers`, { url })
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('addFederationPeer')));
-  }
-
-  /**
-   * Remove a federation peer URL
-   */
-  removeFederationPeer(url: string): Observable<UserMutationResponse> {
-    return this.http
-      .request<UserMutationResponse>('DELETE', `${this.baseUrl}/admin/federation/peers`, {
-        body: { url },
-      })
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('removeFederationPeer')));
-  }
-
-  /**
-   * Force refresh of all federation peers
-   */
-  refreshFederationPeers(): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/federation/peers/refresh`, {})
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('refreshFederationPeers')));
+        .pipe(tap(answer => (recorded = graduatedName(answer)))),
+      isGraduated
+    );
+    return { ...result, recorded };
   }
 
   // ============================================================================
-  // Graduation API Methods
+  // Other doorways
   // ============================================================================
 
-  /**
-   * Get users pending graduation
-   */
-  getGraduationPending(): Observable<GraduationPendingResponse> {
-    return this.http
-      .get<GraduationPendingResponse>(`${this.baseUrl}/admin/graduation/pending`)
-      .pipe(
-        timeout(this.timeout),
-        retry(1),
-        catchError(
-          this.handleError<GraduationPendingResponse>('getGraduationPending', {
-            users: [],
-            total: 0,
-          })
-        )
-      );
+  getFederationDoorways(): Promise<ReadResult<FederatedDoorway[]>> {
+    return this.read('/api/v1/federation/doorways', (wire: FederationDoorwaysWire) =>
+      toFederatedDoorways(wire)
+    );
   }
 
-  /**
-   * Get users who have completed graduation
-   */
-  getGraduationCompleted(): Observable<GraduationCompletedResponse> {
-    return this.http
-      .get<GraduationCompletedResponse>(`${this.baseUrl}/admin/graduation/completed`)
-      .pipe(
-        timeout(this.timeout),
-        retry(1),
-        catchError(
-          this.handleError<GraduationCompletedResponse>('getGraduationCompleted', {
-            users: [],
-            total: 0,
-          })
-        )
-      );
+  getFederationPeers(): Promise<ReadResult<FederationPeerConfig[]>> {
+    return this.read('/admin/federation/peers', (wire: FederationPeersWire) =>
+      toFederationPeers(wire)
+    );
   }
 
-  /**
-   * Force-graduate a user to steward
-   */
-  forceGraduate(agentKey: string): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/graduation/force/${agentKey}`, {})
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('forceGraduate')));
+  addFederationPeer(url: string): Promise<WriteResult> {
+    return this.write(
+      this.http.post<ChangeAnswer>(this.url('/admin/federation/peers'), { url }),
+      succeeded
+    );
+  }
+
+  removeFederationPeer(url: string): Promise<WriteResult> {
+    return this.write(
+      this.http.delete<ChangeAnswer>(this.url('/admin/federation/peers'), { body: { url } }),
+      succeeded
+    );
+  }
+
+  /** Look every configured doorway up again. `message` sums up what was found. */
+  refreshFederationPeers(): Promise<WriteResult> {
+    return this.write(
+      this.http.post<ChangeAnswer>(this.url('/admin/federation/peers/refresh'), {}),
+      succeeded
+    );
   }
 
   // ============================================================================
-  // Account API Methods (authenticated user self-service)
+  // People's accounts
   // ============================================================================
+
+  listUsers(params: ListUsersParams = {}): Promise<ReadResult<UsersResponse>> {
+    return this.read(`/admin/users${usersQuery(params)}`, (wire: UsersWire) => toUsers(wire));
+  }
+
+  getUser(userId: string): Promise<ReadResult<UserDetails>> {
+    return this.read(user(userId), (wire: UserDetailsWire) => toUserDetails(wire));
+  }
+
+  updateUserStatus(userId: string, isActive: boolean): Promise<WriteResult> {
+    return this.write(
+      this.http.put<ChangeAnswer>(this.url(`${user(userId)}/status`), { isActive }),
+      succeeded
+    );
+  }
+
+  deleteUser(userId: string): Promise<WriteResult> {
+    return this.write(this.http.delete<ChangeAnswer>(this.url(user(userId))), succeeded);
+  }
+
+  updatePermission(userId: string, permissionLevel: UserPermissionLevel): Promise<WriteResult> {
+    return this.write(
+      this.http.put<ChangeAnswer>(this.url(`${user(userId)}/permission`), { permissionLevel }),
+      succeeded
+    );
+  }
+
+  // ============================================================================
+  // The signed-in person's own account. These reject; the caller reads the refusal.
+  // ============================================================================
+
+  /**
+   * The signed-in person's account. An error is passed on. 401 means the sign-in has ended, and a
+   * 404 with the code USER_NOT_FOUND that the account is no longer there. Anything else, another
+   * 404 included, means the account could not be read, which is not being signed out.
+   */
+  getAccount(): Observable<AccountResponse> {
+    return this.http
+      .get<AccountResponse>(this.url('/auth/account'))
+      .pipe(timeout(REQUEST_TIMEOUT_MS));
+  }
 
   /**
    * Request a password-confirmed challenge for moving to the node's key.
@@ -448,7 +293,7 @@ export class DoorwayAdminService {
   ): Promise<{ challengeId: string; challenge: string; expiresAt: string }> {
     return firstValueFrom(
       this.http.post<{ challengeId: string; challenge: string; expiresAt: string }>(
-        `${this.baseUrl}/auth/node-key/challenge`,
+        this.url('/auth/node-key/challenge'),
         { password }
       )
     );
@@ -459,18 +304,7 @@ export class DoorwayAdminService {
     agentPubKey: string;
     signature: string;
   }): Promise<AuthResponse> {
-    return firstValueFrom(
-      this.http.post<AuthResponse>(`${this.baseUrl}/auth/node-key/bind`, binding)
-    );
-  }
-
-  getAccount(): Observable<AccountResponse | null> {
-    return this.http
-      .get<AccountResponse>(`${this.baseUrl}/auth/account`)
-      .pipe(
-        timeout(this.timeout),
-        catchError(this.handleError<AccountResponse | null>('getAccount', null))
-      );
+    return firstValueFrom(this.http.post<AuthResponse>(this.url('/auth/node-key/bind'), binding));
   }
 
   /**
@@ -479,351 +313,82 @@ export class DoorwayAdminService {
    * Thin wrapper: the doorway owns the whole decision — it checks
    * `confirmIdentifier` against the session's own identifier and answers 400
    * `CONFIRMATION_MISMATCH` when they differ, uninstalls the human's cell, and
-   * withdraws the hosting promise. Deliberately NOT wrapped in `handleError`:
-   * the caller needs the refusal, not a swallowed null.
+   * withdraws the hosting promise.
    */
-  async closeAccount(confirmIdentifier: string): Promise<CloseAccountResponse> {
+  closeAccount(confirmIdentifier: string): Promise<CloseAccountResponse> {
     return firstValueFrom(
-      this.http.post<CloseAccountResponse>(`${this.baseUrl}/auth/close-account`, {
-        confirmIdentifier,
-      })
+      this.http.post<CloseAccountResponse>(this.url('/auth/close-account'), { confirmIdentifier })
     );
-  }
-
-  /**
-   * Logout the current user (self-service)
-   */
-  logout(): Observable<void> {
-    return this.http
-      .post<void>(`${this.baseUrl}/auth/logout`, {})
-      .pipe(timeout(this.timeout), catchError(this.handleError<void>('logout', undefined)));
   }
 
   /**
    * Get the peer-native portal host for the current user, if reachable.
    * Used to surface the "Manage from your steward" redirect.
    */
-  async getPortalHostUrl(): Promise<PortalHostResponse> {
-    return firstValueFrom(this.http.get<PortalHostResponse>(`${this.baseUrl}/auth/portal-host`));
+  getPortalHostUrl(): Promise<PortalHostResponse> {
+    return firstValueFrom(this.http.get<PortalHostResponse>(this.url('/auth/portal-host')));
   }
 
   /**
-   * Mint a short-lived session token for cross-origin portal redirect.
+   * Mint a short-lived session token for cross-origin portal redirect. Whoever holds it can sign
+   * in as the person `signIn` belongs to, so the caller names that sign-in: the one stored here
+   * may be someone else's by now.
    */
-  async mintSessionToken(): Promise<{ sessionToken: string; expiresAt: number }> {
+  mintSessionToken(signIn: string): Promise<SessionTokenResponse> {
     return firstValueFrom(
-      this.http.get<{ sessionToken: string; expiresAt: number }>(
-        `${this.baseUrl}/auth/session-token`
-      )
+      this.http.get<SessionTokenResponse>(this.url('/auth/session-token'), {
+        headers: { Authorization: `Bearer ${signIn}` },
+      })
     );
   }
 
   // ============================================================================
-  // User Admin API Methods
+  // How a request is made
   // ============================================================================
 
-  /**
-   * List users with pagination and filtering
-   */
-  listUsers(params: ListUsersParams = {}): Observable<UsersResponse> {
-    const queryParams = new URLSearchParams();
-    if (params.page) queryParams.set('page', params.page.toString());
-    if (params.limit) queryParams.set('limit', params.limit.toString());
-    if (params.search) queryParams.set('search', params.search);
-    if (params.permissionLevel) queryParams.set('permissionLevel', params.permissionLevel);
-    if (params.isActive !== undefined) queryParams.set('isActive', params.isActive.toString());
-    if (params.overQuota !== undefined) queryParams.set('overQuota', params.overQuota.toString());
-    if (params.sortBy) queryParams.set('sortBy', params.sortBy);
-    if (params.sortDir) queryParams.set('sortDir', params.sortDir);
+  private url(path: string): string {
+    return `${this.baseUrl}${path}`;
+  }
 
-    const queryString = queryParams.toString();
-    const url = `${this.baseUrl}/admin/users${queryString ? '?' + queryString : ''}`;
-
-    return this.http.get<UsersResponse>(url).pipe(
-      timeout(this.timeout),
-      retry(1),
-      catchError(
-        this.handleError<UsersResponse>('listUsers', {
-          users: [],
-          total: 0,
-          page: 1,
-          limit: 20,
-          totalPages: 0,
-        })
+  private read<T>(path: string): Promise<ReadResult<T>>;
+  private read<W, T>(path: string, toModel: (wire: W) => T): Promise<ReadResult<T>>;
+  private read<W, T>(path: string, toModel?: (wire: W) => T): Promise<ReadResult<T | W>> {
+    return settle<T | W>(() =>
+      firstValueFrom(
+        this.http.get<W>(this.url(path)).pipe(
+          timeout(REQUEST_TIMEOUT_MS),
+          retry({
+            count: 1,
+            delay: (error: unknown) =>
+              WORTH_RETRYING.has(answeredStatus(error) ?? 0)
+                ? timer(RETRY_AFTER_MS)
+                : throwError(() => error),
+          }),
+          map(wire => (toModel ? toModel(wire) : wire))
+        )
       )
     );
   }
 
-  /**
-   * Get user details by ID
-   */
-  getUser(userId: string): Observable<UserDetails | null> {
-    return this.http
-      .get<UserDetails>(`${this.baseUrl}/admin/users/${userId}`)
-      .pipe(
-        timeout(this.timeout),
-        retry(1),
-        catchError(this.handleError<UserDetails | null>('getUser', null))
-      );
+  private readOrchestrator<W, T>(
+    path: string,
+    toModel: (wire: W) => T,
+    options: ReadOptions = {}
+  ): Promise<ReadResult<T>> {
+    if (options.asked) this.orchestratorCircuit.reset();
+    return settle(() =>
+      this.orchestratorCircuit.execute(() =>
+        firstValueFrom(
+          this.http.get<W>(this.url(path)).pipe(timeout(REQUEST_TIMEOUT_MS), map(toModel))
+        )
+      )
+    );
   }
 
-  /**
-   * Update user active status
-   */
-  updateUserStatus(userId: string, isActive: boolean): Observable<UserMutationResponse> {
-    return this.http
-      .put<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/status`, { isActive })
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('updateUserStatus')));
-  }
-
-  /**
-   * Force logout user (invalidate all tokens)
-   */
-  forceLogout(userId: string): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/force-logout`, {})
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('forceLogout')));
-  }
-
-  /**
-   * Soft delete user
-   */
-  deleteUser(userId: string): Observable<UserMutationResponse> {
-    return this.http
-      .delete<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}`)
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('deleteUser')));
-  }
-
-  /**
-   * Reset user password
-   */
-  resetPassword(userId: string, newPassword: string): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/reset-password`, {
-        newPassword,
-      })
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('resetPassword')));
-  }
-
-  /**
-   * Update user permission level
-   */
-  updatePermission(
-    userId: string,
-    permissionLevel: UserPermissionLevel
-  ): Observable<UserMutationResponse> {
-    return this.http
-      .put<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/permission`, {
-        permissionLevel,
-      })
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('updatePermission')));
-  }
-
-  /**
-   * Update user quota limits
-   */
-  updateQuota(userId: string, quota: UpdateQuotaRequest): Observable<UserMutationResponse> {
-    return this.http
-      .put<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/quota`, quota)
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('updateQuota')));
-  }
-
-  /**
-   * Reset user usage counters
-   */
-  resetUsage(userId: string): Observable<UserMutationResponse> {
-    return this.http
-      .post<UserMutationResponse>(`${this.baseUrl}/admin/users/${userId}/usage/reset`, {})
-      .pipe(timeout(this.timeout), catchError(this.handleMutationError('resetUsage')));
-  }
-
-  // ============================================================================
-  // WebSocket Methods
-  // ============================================================================
-
-  /**
-   * True once disconnect() has been called — a close after that is expected,
-   * not a fault. Reset on the next connect().
-   */
-  private closeExpected = false;
-
-  /**
-   * Connect to the real-time dashboard WebSocket
-   */
-  connect(): void {
-    if (this.ws$) {
-      return; // Already connected
-    }
-
-    this.closeExpected = false;
-    this._connectionState.set('connecting');
-
-    // Determine WebSocket URL
-    const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const host = this.baseUrl ? new URL(this.baseUrl).host : window.location.host;
-    const wsUrl = `${wsProtocol}//${host}/admin/ws`;
-
-    this.ws$ = webSocket<DashboardMessage | ClientMessage>({
-      url: wsUrl,
-      openObserver: {
-        next: () => {
-          this._connectionState.set('connected');
-        },
-      },
-      closeObserver: {
-        next: () => {
-          this._connectionState.set('disconnected');
-          this.ws$ = null;
-        },
-      },
-    });
-
-    // Subscribe to messages
-    this.ws$.subscribe({
-      next: msg => {
-        if (this.isDashboardMessage(msg)) {
-          this.handleMessage(msg);
-          this.wsMessages$.next(msg);
-        }
-      },
-      error: err => {
-        if (isExpectedSocketClose(err, this.closeExpected)) {
-          // Logout, navigation away, or our own disconnect(). Not a fault: a
-          // console.error here fails any a2o scenario that walks through
-          // sign-out, and warn would fire on every single logout.
-          // eslint-disable-next-line no-console -- debug is the honest level for an expected close
-          console.debug('[DoorwayAdmin] WebSocket closed as expected');
-          this._connectionState.set('disconnected');
-        } else {
-          console.error('[DoorwayAdmin] WebSocket error:', err);
-          this._connectionState.set('error');
-        }
-        this.ws$ = null;
-      },
-    });
-  }
-
-  /**
-   * Disconnect from WebSocket
-   */
-  disconnect(): void {
-    // Anything the socket reports from here on is our own doing.
-    this.closeExpected = true;
-    if (this.ws$) {
-      this.ws$.complete();
-      this.ws$ = null;
-    }
-    this._connectionState.set('disconnected');
-  }
-
-  /**
-   * Send a ping to keep connection alive
-   */
-  ping(): void {
-    if (this.ws$ && this._connectionState() === 'connected') {
-      this.ws$.next({ type: 'ping' });
-    }
-  }
-
-  /**
-   * Get observable of WebSocket messages
-   */
-  get messages$(): Observable<DashboardMessage> {
-    return this.wsMessages$.asObservable();
-  }
-
-  // ============================================================================
-  // Private Methods
-  // ============================================================================
-
-  /**
-   * Type guard for dashboard messages
-   */
-  private isDashboardMessage(msg: unknown): msg is DashboardMessage {
-    return typeof msg === 'object' && msg !== null && 'type' in msg;
-  }
-
-  /**
-   * Handle incoming WebSocket message
-   */
-  private handleMessage(msg: DashboardMessage): void {
-    switch (msg.type) {
-      case 'initial_state':
-        this._nodes.set(msg.nodes);
-        this._cluster.set(msg.cluster);
-        break;
-
-      case 'node_update':
-        // Update specific node in list
-        this._nodes.update(nodes => {
-          const idx = nodes.findIndex(n => n.nodeId === msg.nodeId);
-          if (idx >= 0) {
-            const updated = [...nodes];
-            updated[idx] = {
-              ...updated[idx],
-              status: msg.status,
-              combinedScore: msg.combinedScore,
-            };
-            return updated;
-          }
-          return nodes;
-        });
-        break;
-
-      case 'cluster_update':
-        this._cluster.set({
-          onlineNodes: msg.onlineNodes,
-          totalNodes: msg.totalNodes,
-          healthRatio: msg.healthRatio,
-          avgTrustScore: msg.avgTrustScore,
-          avgImpactScore: msg.avgImpactScore,
-        });
-        break;
-
-      case 'heartbeat':
-        // Could trigger a UI pulse or log
-        break;
-
-      case 'pong':
-        // Ping response received
-        break;
-
-      case 'error':
-        console.error('[DoorwayAdmin] Server error:', msg.message);
-        break;
-    }
-  }
-
-  /**
-   * Handle HTTP errors with fallback
-   */
-  private handleError<T>(operation: string, fallback: T) {
-    return (error: HttpErrorResponse): Observable<T> => {
-      // Suppress expected errors: 503 (feature disabled), 401/403 (not authenticated yet)
-      if (error.status === 503 || error.status === 401 || error.status === 403) {
-        // These are expected during startup or when features are disabled -- don't pollute console
-        return of(fallback);
-      }
-
-      console.error(`[DoorwayAdmin] ${operation} failed:`, error.message);
-      return of(fallback);
-    };
-  }
-
-  /**
-   * Handle mutation errors (return failure response instead of fallback)
-   */
-  private handleMutationError(operation: string) {
-    return (error: HttpErrorResponse): Observable<UserMutationResponse> => {
-      console.error(`[DoorwayAdmin] ${operation} failed:`, error.message);
-
-      // Extract error message from response if available
-      const message = error.error?.error ?? error.message ?? 'Operation failed';
-
-      return of({
-        success: false,
-        message,
-      });
-    };
+  private write<A>(
+    request: Observable<A>,
+    confirmed: (answer: A) => boolean
+  ): Promise<WriteResult> {
+    return settleWrite(() => firstValueFrom(request.pipe(timeout(REQUEST_TIMEOUT_MS))), confirmed);
   }
 }

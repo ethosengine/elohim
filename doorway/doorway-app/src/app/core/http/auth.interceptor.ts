@@ -7,15 +7,18 @@
 
 import { HttpInterceptorFn } from '@angular/common/http';
 
-const AUTH_TOKEN_KEY = 'doorway_auth_token';
+import { readStoredToken } from '../../services/doorway-session-token.store';
 
 /**
  * Functional HTTP interceptor that attaches Bearer token from localStorage.
+ *
+ * A request that already says whose it is keeps that: the sign-in page makes one for the person
+ * who has just given their password, before their sign-in is stored.
  */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  const token = readStoredToken();
 
-  if (token) {
+  if (token && !req.headers.has('Authorization')) {
     const authReq = req.clone({
       setHeaders: { Authorization: `Bearer ${token}` },
     });

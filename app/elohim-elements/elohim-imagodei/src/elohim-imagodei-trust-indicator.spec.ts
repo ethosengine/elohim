@@ -57,7 +57,9 @@ describe('<elohim-imagodei-trust-indicator>', () => {
     const hosted = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator trust-mode="doorway-host"></elohim-imagodei-trust-indicator>
     `);
-    expect(hosted.shadowRoot!.querySelector('strong')?.textContent).to.equal('Hosted via');
+    expect(hosted.shadowRoot!.querySelector('strong')?.textContent).to.equal(
+      'This page comes from'
+    );
     const own = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator
         trust-mode="peer-conductor"
@@ -74,9 +76,6 @@ describe('<elohim-imagodei-trust-indicator>', () => {
       ></elohim-imagodei-trust-indicator>
     `);
     expect(el.shadowRoot!.querySelector('strong')?.textContent).to.equal(
-      'Your own device holds your key'
-    );
-    expect(el.shadowRoot!.querySelector('[part="mode"]')?.getAttribute('aria-label')).to.equal(
       'Your own device holds your key'
     );
   });
@@ -112,9 +111,26 @@ describe('<elohim-imagodei-trust-indicator>', () => {
     expect(el.shadowRoot!.querySelector('[part="flywheel-hint"]')).to.be.null;
   });
 
+  it('is text, with nothing to press or tab to, unless a host asks for a button', async () => {
+    const el = await fixture<ElohimImagodeiTrustIndicator>(html`
+      <elohim-imagodei-trust-indicator
+        authority-label="alpha.elohim.host"
+        flywheel-hint
+      ></elohim-imagodei-trust-indicator>
+    `);
+    expect(el.shadowRoot!.querySelectorAll('button, [tabindex], [role]')).to.have.lengthOf(0);
+    expect(el.shadowRoot!.querySelector('[part="label"]')!.textContent).to.match(
+      /This page comes from\s+alpha\.elohim\.host/
+    );
+    el.interactive = true;
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector('button')).to.not.equal(null);
+  });
+
   it('emits trust-indicator-tap on click', async () => {
     const el = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator
+        interactive
         trust-mode="doorway-host"
         authority-label="alpha"
       ></elohim-imagodei-trust-indicator>
@@ -130,6 +146,7 @@ describe('<elohim-imagodei-trust-indicator>', () => {
   it('emits trust-indicator-tap with correct detail for peer-conductor', async () => {
     const el = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator
+        interactive
         trust-mode="peer-conductor"
         authority-label="local-device"
       ></elohim-imagodei-trust-indicator>
@@ -142,9 +159,10 @@ describe('<elohim-imagodei-trust-indicator>', () => {
     expect(detail).to.deep.equal({ trustMode: 'peer-conductor', authorityLabel: 'local-device' });
   });
 
-  it('renders a button element for keyboard interaction', async () => {
+  it('is a real button when a host asks for one', async () => {
     const el = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator
+        interactive
         trust-mode="doorway-host"
         authority-label="alpha"
       ></elohim-imagodei-trust-indicator>
@@ -165,6 +183,18 @@ describe('<elohim-imagodei-trust-indicator>', () => {
     const el = await fixture<ElohimImagodeiTrustIndicator>(html`
       <elohim-imagodei-trust-indicator
         trust-mode="doorway-host"
+        authority-label="alpha.elohim.host"
+      ></elohim-imagodei-trust-indicator>
+    `);
+    const results = await axe.run(el);
+    expect(results.violations, JSON.stringify(results.violations, null, 2)).to.have.lengthOf(0);
+  });
+
+  it('passes axe accessibility audit as a button', async () => {
+    const el = await fixture<ElohimImagodeiTrustIndicator>(html`
+      <elohim-imagodei-trust-indicator
+        interactive
+        flywheel-hint
         authority-label="alpha.elohim.host"
       ></elohim-imagodei-trust-indicator>
     `);
@@ -238,8 +268,7 @@ describe('<elohim-imagodei-trust-indicator> — i18n precondition gate', () => {
     );
     expect(el).to.exist;
     expect(document.documentElement.getAttribute('dir')).to.equal('rtl');
-    const btn = el.shadowRoot!.querySelector('button')!;
-    const rect = btn.getBoundingClientRect();
+    const rect = el.shadowRoot!.querySelector('[part="mode"]')!.getBoundingClientRect();
     expect(rect.width).to.be.greaterThan(0);
     expect(rect.height).to.be.greaterThan(0);
   });

@@ -51,17 +51,7 @@ When(
   async function (this: E2EWorld, humanName: string, tabName: string) {
     const device = requirePwDevice(this, humanName);
     const dashboard = new DoorwayDashboardPage(device.page);
-    await dashboard.switchTab(
-      tabName as
-        | 'overview'
-        | 'nodes'
-        | 'users'
-        | 'resources'
-        | 'federation'
-        | 'pipeline'
-        | 'graduation'
-        | 'topology'
-    );
+    await dashboard.switchTab(tabName);
   }
 );
 
@@ -245,9 +235,9 @@ Then(
             .map(([key]) => key);
 
           // For any capability that is disabled and has a placeholder testid,
-          // confirm the placeholder is rendered. Capabilities with no
-          // placeholder (e.g. federation) are degraded by hiding their cards
-          // without surfacing a stat-card; that's the same "no errors" contract.
+          // confirm the placeholder is rendered. Only the orchestrator has one, on
+          // the Overview; the conductor pool and the message bus are named as "not
+          // set up" by their chip alone, and the console check below covers them.
           for (const key of disabled) {
             const placeholderTestid = `capability-placeholder-${key}`;
             const placeholderLocator = device.page.locator(`[data-testid="${placeholderTestid}"]`);

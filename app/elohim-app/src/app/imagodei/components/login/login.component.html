@@ -6,14 +6,14 @@
   <div slot="header" class="chrome">
     <a class="home" routerLink="/">Elohim home</a>
     @if (authority(); as doorway) {
-      <elohim-imagodei-trust-indicator
-        [attr.trust-mode]="doorway.trustMode"
-        [attr.authority-label]="doorway.authority.label"
-      ></elohim-imagodei-trust-indicator>
+      <p class="served-by" data-testid="served-by">
+        This page comes from {{ doorway.authority.label }}
+      </p>
     }
   </div>
 
   <div slot="primary" class="panel" id="main-content" tabindex="-1">
+    <span class="mark" aria-hidden="true"></span>
     <h1>{{ heading() }}</h1>
 
     @if (errorMessage()) {
@@ -50,12 +50,13 @@
 
       @default {
         @if (creating()) {
+          <h2>Where will you have your account?</h2>
           <p>
             A doorway keeps your account and looks after your data. Choose one, and you will create
             your account there.
           </p>
           <div class="actions">
-            @for (doorway of openDoorways; track doorway.url) {
+            @for (doorway of knownDoorways; track doorway.url) {
               <button
                 type="button"
                 class="primary"
@@ -67,24 +68,27 @@
               </button>
             }
           </div>
-          <h2>Another doorway</h2>
+          <h2>Use a different doorway</h2>
         } @else {
-          <p>Your doorway keeps your account. Tell us which one, and you will sign in there.</p>
+          <p class="lead">
+            Your doorway keeps your account. Tell us which one, and you will sign in there.
+          </p>
         }
 
         <elohim-imagodei-federated-resolver
           #resolver
           [attr.remember-key]="authIdentifierKey"
+          [label]="creating() ? 'The address you would like' : 'Your address'"
+          placeholder="name@alpha.elohim.host"
           (resolved)="onResolved($event)"
           (resolve-error)="onResolveError($event)"
         >
           <span slot="help-text">
             @if (creating()) {
-              Type the name you would like, then &#64; and the doorway, like
-              ruth&#64;your-doorway.host.
+              Type the name you would like, then &#64; and the doorway address, like
+              name&#64;alpha.elohim.host.
             } @else {
-              Your address looks like you&#64;your-doorway.host. The part after the &#64; is your
-              doorway.
+              The part after the &#64; is your doorway.
             }
           </span>
         </elohim-imagodei-federated-resolver>
@@ -92,6 +96,9 @@
     }
 
     @if (step() !== 'login') {
+      @if (!creating()) {
+        <a class="cannot-get-in" routerLink="/identity/recover">Can't get into your account?</a>
+      }
       <p class="aside">
         @if (creating()) {
           Already have an account?
@@ -99,7 +106,6 @@
         } @else {
           New here?
           <a routerLink="/identity/register" [queryParams]="returnParams()">Create an account</a>
-          <a routerLink="/identity/recover">Can't get into your account?</a>
         }
       </p>
     }

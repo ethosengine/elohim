@@ -78,8 +78,3 @@ export const DEFAULT_HTTP_CONFIG: HttpClientConfig = {
     rollingWindowMs: 120000,
   },
 };
-
-/**
- * Operation types for selecting appropriate timeout
- */
-export type OperationType = 'read' | 'write' | 'long-running';

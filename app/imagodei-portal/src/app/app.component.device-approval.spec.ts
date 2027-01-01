@@ -75,7 +75,7 @@ describe('AppComponent — the native device approval page’s header', () => {
     const header = root.querySelectorAll('[slot="header"]');
     expect(header).toHaveLength(1);
     expect(root.querySelector('elohim-imagodei-attestor-row')).toBeNull();
-    expect(root.textContent).not.toMatch(/hosted via|no witnesses/i);
+    expect(root.textContent).not.toMatch(/this page comes from|no witnesses/i);
   });
 
   it('while the person begins their identity in place, says the key will be made here', async () => {

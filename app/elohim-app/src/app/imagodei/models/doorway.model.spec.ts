@@ -7,6 +7,7 @@
 import {
   parseFederatedIdentifier,
   resolveGatewayToDoorwayUrl,
+  sortDoorwaysByRelevance,
   BOOTSTRAP_DOORWAYS,
   type DoorwayInfo,
 } from './doorway.model';
@@ -141,5 +142,25 @@ describe('resolveGatewayToDoorwayUrl', () => {
     it('refuses an attacker domain that merely CONTAINS a known host', () => {
       expect(resolveGatewayToDoorwayUrl('evil.tld/alpha.elohim.host')).toBeNull();
     });
+  });
+});
+
+describe('BOOTSTRAP_DOORWAYS', () => {
+  it('claims neither that a doorway is up nor that it takes new people, which only it can say', () => {
+    for (const doorway of BOOTSTRAP_DOORWAYS) {
+      expect(doorway.status).toBe('unknown');
+      expect(doorway.registrationOpen).toBeUndefined();
+    }
+  });
+
+  it('are put behind a doorway that answered, and before one that said it is closed', () => {
+    const [unasked] = BOOTSTRAP_DOORWAYS;
+    const closed: DoorwayInfo = { ...unasked, id: 'closed', name: 'A', registrationOpen: false };
+    const open: DoorwayInfo = { ...unasked, id: 'open', name: 'Z', registrationOpen: true };
+    expect(sortDoorwaysByRelevance([closed, unasked, open]).map(d => d.id)).toEqual([
+      'open',
+      unasked.id,
+      'closed',
+    ]);
   });
 });

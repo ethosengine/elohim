@@ -18,8 +18,7 @@ export class DoorwayToolbarPage extends BasePage {
   async logout(): Promise<void> {
     await this.testId(TOOLBAR.PROFILE_BUBBLE).click();
     await this.testId(TOOLBAR.LOGOUT).waitFor({ state: 'visible', timeout: 5_000 });
-    // force:true needed because the backdrop overlay covers the logout button
-    await this.testId(TOOLBAR.LOGOUT).click({ force: true });
+    await this.testId(TOOLBAR.LOGOUT).click();
     await this.page.waitForTimeout(2_000);
   }
 

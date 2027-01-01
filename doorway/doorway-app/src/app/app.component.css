@@ -1,0 +1,4 @@
+/* The page itself takes focus only from the skip link; a ring around all of it says nothing. */
+main:focus-visible {
+  outline: none;
+}

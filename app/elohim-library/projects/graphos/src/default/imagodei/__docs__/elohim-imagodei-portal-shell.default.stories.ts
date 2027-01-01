@@ -243,7 +243,7 @@ export const DoorwayHostAuthority: Story = {
       .authority=${doorwayResolution}
     >
       <p slot="primary">Shell with doorway-host authority bound via .authority property.</p>
-      <span slot="footer">Hosted via alpha.elohim.host · Flywheel available</span>
+      <span slot="footer">This page comes from alpha.elohim.host</span>
     </elohim-imagodei-portal-shell>
   `,
   parameters: {

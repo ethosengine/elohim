@@ -1,3 +1,4 @@
+import './register-icon.js';
 import { ElohimButton } from './elohim-button.js';
 import { ElohimCardGrid } from './elohim-card-grid.js';
 import { ElohimComputeTile } from './elohim-compute-tile.js';
@@ -11,7 +12,6 @@ import { ElohimFeedbackMechanismGateway } from './elohim-feedback-mechanism-gate
 import { ElohimGateFeedbackTrigger } from './elohim-gate-feedback-trigger.js';
 import { ElohimGraduatedFeedback } from './elohim-graduated-feedback.js';
 import { ElohimHypercardPanel } from './elohim-hypercard-panel.js';
-import { ElohimIcon } from './elohim-icon.js';
 import { ElohimLangPicker } from './elohim-lang-picker.js';
 import { ElohimMentionBase } from './elohim-mention-base.js';
 import { ElohimNavigator } from './elohim-navigator.js';
@@ -46,10 +46,6 @@ if (!customElements.get('elohim-button')) {
 
 if (!customElements.get('elohim-compute-tile')) {
   customElements.define('elohim-compute-tile', ElohimComputeTile);
-}
-
-if (!customElements.get('elohim-icon')) {
-  customElements.define('elohim-icon', ElohimIcon);
 }
 
 if (!customElements.get('elohim-skeleton')) {

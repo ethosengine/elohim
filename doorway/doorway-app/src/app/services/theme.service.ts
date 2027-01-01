@@ -1,19 +1,26 @@
-import { inject, Injectable, Renderer2, RendererFactory2 } from '@angular/core';
+import { Injectable } from '@angular/core';
 
+import { ElohimTheme, getThemeStore } from 'elohim-core/theme';
 import { BehaviorSubject, Observable } from 'rxjs';
 
-export type Theme = 'light' | 'dark' | 'device';
+export type Theme = ElohimTheme;
 
+/**
+ * Light, dark, or as the device asks: the choice every page of this origin shares.
+ *
+ * elohim-core's ThemeStore holds it, writes it to `<html data-theme>`, where the graphos
+ * tokens read it, and hears it change in another tab or another bundle. This service only
+ * lets Angular watch. index.html applies the saved choice before the first paint.
+ */
 @Injectable({
   providedIn: 'root',
 })
 export class ThemeService {
-  private readonly rendererFactory = inject(RendererFactory2);
-  private readonly renderer: Renderer2 = this.rendererFactory.createRenderer(null, null);
-  private readonly currentTheme$ = new BehaviorSubject<Theme>('device');
+  private readonly store = getThemeStore();
+  private readonly currentTheme$ = new BehaviorSubject<Theme>(this.store.theme);
 
   constructor() {
-    this.loadTheme();
+    this.store.subscribe(theme => this.currentTheme$.next(theme));
   }
 
   getTheme(): Observable<Theme> {
@@ -25,47 +32,10 @@ export class ThemeService {
   }
 
   cycleTheme(): void {
-    const themes: Theme[] = ['device', 'light', 'dark'];
-    const currentIndex = themes.indexOf(this.currentTheme$.value);
-    const nextIndex = (currentIndex + 1) % themes.length;
-    this.setTheme(themes[nextIndex]);
+    this.store.cycle();
   }
 
   setTheme(theme: Theme): void {
-    this.currentTheme$.next(theme);
-    this.applyTheme(theme);
-    this.saveTheme(theme);
-  }
-
-  private applyTheme(theme: Theme): void {
-    const body = document.body;
-
-    this.renderer.removeClass(body, 'theme-light');
-    this.renderer.removeClass(body, 'theme-dark');
-    this.renderer.removeClass(body, 'theme-device');
-
-    this.renderer.addClass(body, `theme-${theme}`);
-    this.renderer.setAttribute(body, 'data-theme', theme);
-  }
-
-  private saveTheme(theme: Theme): void {
-    try {
-      localStorage.setItem('doorway-theme', theme);
-    } catch {
-      // localStorage write failure is non-critical
-    }
-  }
-
-  private loadTheme(): void {
-    try {
-      const savedTheme = localStorage.getItem('doorway-theme') as Theme;
-      if (savedTheme && ['light', 'dark', 'device'].includes(savedTheme)) {
-        this.setTheme(savedTheme);
-      } else {
-        this.setTheme('device');
-      }
-    } catch {
-      this.setTheme('device');
-    }
+    this.store.set(theme);
   }
 }

@@ -14,6 +14,8 @@ import {
 import { loadHouseholdMeshFixture } from '../../src/framework/fixtures/household-mesh.js';
 import { human, registerNewcomer } from '../ui/hosted-human.steps.js';
 
+import { openAccountPart } from './agency-stage.js';
+
 import type { E2EWorld } from '../../src/framework/world.js';
 import type { Page } from 'playwright';
 
@@ -270,8 +272,7 @@ Given(
 );
 When(/^the newcomer opens their account settings(?: again)?$/, async function (this: E2EWorld) {
   await page(this).goto(`${human(this).doorwayUrl}/imagodei/profile`);
-  await page(this).getByRole('tab', { name: 'Network' }).click();
-  await page(this).locator('.step.current').waitFor();
+  await openAccountPart(page(this));
 });
 Then(
   "the account settings offer to move the doorway account onto the newcomer's node",
@@ -367,10 +368,11 @@ Then(
   async function (this: E2EWorld) {
     assert.equal(state(this).reply?.status, 200);
     await page(this).getByTestId('move-to-node-result').waitFor();
+    // The page keeps the keys under "Technical details", closed: in the page, not visible.
+    const keys = (await page(this).getByTestId('move-to-node-keys').textContent()) ?? '';
     assert.ok(
-      (await page(this).getByTestId('move-to-node-result').innerText()).includes(
-        text(state(this).nodeKey).slice(0, 12)
-      )
+      keys.includes(text(state(this).nodeKey).slice(0, 12)),
+      `the page names other keys: "${keys}"`
     );
   }
 );

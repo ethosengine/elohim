@@ -87,7 +87,7 @@ function walk(dir, acc) {
     if (st.isDirectory()) {
       if (e === 'node_modules' || e === 'dist' || e === '.angular') continue;
       walk(p, acc);
-    } else if (/\.component\.(css|ts)$/.test(e) && !/\.spec\.ts$/.test(e)) {
+    } else if (/\.component\.(css|scss|ts)$/.test(e) && !/\.spec\.ts$/.test(e)) {
       acc.push(p);
     }
   }

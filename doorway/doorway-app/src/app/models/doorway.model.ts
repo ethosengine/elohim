@@ -1,9 +1,11 @@
 /**
  * Doorway Admin API Models
  *
- * Types for the doorway operator dashboard, reflecting the
- * compute resources and human-scale metrics exposed by the
- * /admin/* endpoints.
+ * What the doorway's answers say, after DoorwayAdminService has read them. The Rust that
+ * serialises each answer is the authority and is named beside each type.
+ *
+ * A figure the doorway sends but nothing measures is not here at all, or is null: a constant
+ * 0 on the wire is not a reading. Null always means "not measured", never zero.
  */
 
 // ============================================================================
@@ -27,7 +29,8 @@ export type NodeStatus =
 export type StewardTier = 'caretaker' | 'guardian' | 'steward' | 'pioneer';
 
 /**
- * Detailed node information
+ * One node, from routes/admin.rs `NodeDetails`. Ratios (trust, delivery, impact, combined) are
+ * 0 to 1. The usage fields are always null today: nothing reports a heartbeat.
  */
 export interface NodeDetails {
   nodeId: string;
@@ -57,7 +60,8 @@ export interface NodeDetails {
   failedDeliveries: number | null;
   deliverySuccessRate: number | null;
   impactScore: number | null;
-  combinedScore: number;
+  /** Null until a node has reported: the doorway starts every node at a neutral 0.5. */
+  combinedScore: number | null;
 
   // Location
   region: string | null;
@@ -85,138 +89,30 @@ export interface NodesResponse {
 }
 
 // ============================================================================
-// Cluster Models
-// ============================================================================
-
-/**
- * Steward tier distribution
- */
-export interface StewardCounts {
-  pioneers: number;
-  stewards: number;
-  guardians: number;
-  caretakers: number;
-}
-
-/**
- * Reach level coverage
- */
-export interface ReachCoverage {
-  private: number;
-  invited: number;
-  local: number;
-  neighborhood: number;
-  municipal: number;
-  bioregional: number;
-  regional: number;
-  commons: number;
-}
-
-/**
- * Cluster-wide metrics
- */
-export interface ClusterMetrics {
-  region: string;
-  totalNodes: number;
-  onlineNodes: number;
-  healthRatio: number;
-
-  // Aggregate capacity
-  totalCpuCores: number;
-  totalMemoryGb: number;
-  totalStorageTb: number;
-  totalBandwidthMbps: number;
-
-  // Aggregate usage
-  avgCpuUsagePercent: number;
-  avgMemoryUsagePercent: number;
-  totalStorageUsedTb: number;
-  totalActiveConnections: number;
-  totalCustodiedContentGb: number;
-
-  // Human-scale aggregates
-  avgTrustScore: number;
-  avgImpactScore: number;
-  totalHumansServed: number;
-  totalContentCustodied: number;
-  clusterDeliverySuccessRate: number;
-
-  // Distributions
-  stewardCounts: StewardCounts;
-  reachCoverage: ReachCoverage;
-}
-
-// ============================================================================
 // Resource Models
 // ============================================================================
 
 /**
- * Resource utilization
- */
-export interface ResourceUtilization {
-  total: number;
-  used: number;
-  available: number;
-  utilizationPercent: number;
-}
-
-/**
- * Storage utilization
- */
-export interface StorageUtilization {
-  totalTb: number;
-  usedTb: number;
-  availableTb: number;
-  utilizationPercent: number;
-  custodiedContentGb: number;
-}
-
-/**
- * Bandwidth utilization
- */
-export interface BandwidthUtilization {
-  totalMbps: number;
-  activeConnections: number;
-  avgBandwidthPerConnectionMbps: number;
-}
-
-/**
- * Cache performance
+ * The doorway's in-memory answer cache, counted since the doorway started.
  */
 export interface CachePerformance {
   entries: number;
   hits: number;
   misses: number;
-  hitRate: number;
+  /** 0 to 100, as it arrives. Null before the first lookup. */
+  hitRatePercent: number | null;
 }
 
 /**
- * Resource summary
+ * From routes/admin.rs `ResourceSummary`. The answer also has used, available and utilization
+ * for CPU, memory and storage, a storage size, a bandwidth and a connection count; every one
+ * of those is a constant, so they are left out here.
  */
 export interface ResourceSummary {
-  cpu: ResourceUtilization;
-  memory: ResourceUtilization;
-  storage: StorageUtilization;
-  bandwidth: BandwidthUtilization;
+  cpuCores: number;
+  /** The memory of the machine the doorway runs on, not the share the doorway may use. */
+  hostMemoryGb: number;
   cache: CachePerformance;
-}
-
-// ============================================================================
-// Custodian Models
-// ============================================================================
-
-/**
- * Custodian network overview
- */
-export interface CustodianNetwork {
-  registeredCustodians: number;
-  trackedBlobs: number;
-  totalCommitments: number;
-  totalProbes: number;
-  successfulProbes: number;
-  probeSuccessRate: number;
-  totalSelections: number;
-  healthyCustodians: number;
 }
 
 // ============================================================================
@@ -224,7 +120,7 @@ export interface CustodianNetwork {
 // ============================================================================
 
 /**
- * Route source info from registry
+ * Route source info from registry. `sourceType` is steward_peer, dna, external_agent or builtin.
  */
 export interface RouteSourceInfo {
   sourceType: string;
@@ -243,217 +139,124 @@ export interface RouteRegistryResponse {
 }
 
 // ============================================================================
-// WebSocket Models
+// This doorway
 // ============================================================================
 
 /**
- * Node snapshot for WebSocket
+ * How this doorway is doing, from routes/status.rs `StatusResponse` (/status.json). Most of
+ * that answer is snake_case; `federation`, `compute` and the last few fields are camelCase.
+ *
+ * `conductor.connected` is left out: the doorway forces it to true in dev mode, which alpha
+ * runs in. Count the workers instead.
  */
-export interface NodeSnapshot {
-  nodeId: string;
+export interface DoorwayStatus {
+  version: string;
+  devMode: boolean;
+  databaseConnected: boolean;
+  natsConnected: boolean;
+  conductor: { connectedWorkers: number; totalWorkers: number };
+  storage: {
+    configured: boolean;
+    reachable: boolean;
+    healthy: boolean | null;
+    /** An address inside the doorway's own network: Technical details only. */
+    url: string | null;
+    error: string | null;
+  };
+  cache: CachePerformance;
+  federation: {
+    enabled: boolean;
+    selfId: string | null;
+    selfUrl: string | null;
+    /** 0 to 100, over the last seven days. */
+    selfUptimePercent7d: number | null;
+    peerCount: number;
+    /** The doorways this one asks as it answers. A doorway listed nowhere here was not asked. */
+    peers: { doorwayId: string; answer: PeerAnswer }[];
+  };
+  /** RFC 3339: when this doorway's process started. */
+  startedAt: string;
+  uptimeSeconds: number;
+  /** The commit this doorway was built from: Technical details only. */
+  commit: string;
+  activeConnections: number;
+  managedStorageBytes: number;
+  region: string | null;
+  /** Active accounts whose hosting promise has not run out. */
+  humansServed: number | null;
+  contentAvailable: number | null;
+}
+
+/** What another doorway's own health answer said, or that none came. */
+export type PeerAnswer = 'answering' | 'troubled' | 'silent';
+
+/**
+ * GET /health, from routes/health.rs `HealthResponse`, the part a visitor needs. In dev mode
+ * `status` says "online" with no conductor connected: read it together with DoorwayStatus.
+ */
+export interface DoorwayHealth {
   status: string;
-  combinedScore: number;
-  stewardTier: string | null;
-  trustScore: number | null;
-  lastHeartbeatSecsAgo: number | null;
+  registrationOpen: boolean;
 }
 
-/**
- * Cluster snapshot for WebSocket
- */
-export interface ClusterSnapshot {
-  onlineNodes: number;
-  totalNodes: number;
-  healthRatio: number;
-  avgTrustScore: number;
-  avgImpactScore: number;
-}
+/** GET /admin/self-healing, from routes/self_healing.rs `SelfHealingView`. */
+export type { StabilityStatusView } from '../generated/stability-status-view';
 
-/**
- * Dashboard WebSocket messages
- */
-export type DashboardMessage =
-  | { type: 'initial_state'; timestamp: string; nodes: NodeSnapshot[]; cluster: ClusterSnapshot }
-  | {
-      type: 'node_update';
-      timestamp: string;
-      nodeId: string;
-      status: string;
-      combinedScore: number;
-      changes: string[];
-    }
-  | {
-      type: 'cluster_update';
-      timestamp: string;
-      onlineNodes: number;
-      totalNodes: number;
-      healthRatio: number;
-      avgTrustScore: number;
-      avgImpactScore: number;
-    }
-  | { type: 'heartbeat'; timestamp: string; intervalSecs: number }
-  | { type: 'pong'; timestamp: string }
-  | { type: 'error'; message: string };
-
-/**
- * Client WebSocket messages
- */
-export type ClientMessage =
-  | { type: 'subscribe'; topics?: string[] }
-  | { type: 'unsubscribe'; topics?: string[] }
-  | { type: 'ping' };
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/**
- * Get display name for reach level
- */
-export function reachLevelName(level: number): string {
-  const names = [
-    'Private',
-    'Invited',
-    'Local',
-    'Neighborhood',
-    'Municipal',
-    'Bioregional',
-    'Regional',
-    'Commons',
-  ];
-  return names[level] ?? `Level ${level}`;
-}
-
-/**
- * Get color class for node status
- */
-export function statusColor(status: NodeStatus): string {
-  switch (status) {
-    case 'online':
-      return 'text-green-600';
-    case 'degraded':
-      return 'text-yellow-600';
-    case 'offline':
-      return 'text-gray-500';
-    case 'failed':
-      return 'text-red-600';
-    case 'discovered':
-      return 'text-blue-400';
-    case 'registering':
-      return 'text-blue-600';
-    default:
-      return 'text-gray-400';
-  }
-}
-
-/**
- * Get color class for steward tier
- */
-export function tierColor(tier: StewardTier | null): string {
-  switch (tier) {
-    case 'pioneer':
-      return 'text-purple-600';
-    case 'steward':
-      return 'text-indigo-600';
-    case 'guardian':
-      return 'text-blue-600';
-    case 'caretaker':
-      return 'text-green-600';
-    default:
-      return 'text-gray-500';
-  }
-}
+/** GET /p2p/status, from elohim-storage's `P2PStatusInfo` (src/p2p/mod.rs). */
+export type { P2PStatusView } from '../generated/p2p-status-view';
 
 // ============================================================================
 // Pipeline Models
 // ============================================================================
 
 /**
- * Agency pipeline stage counts
+ * Accounts by stage, from routes/admin.rs `PipelineResponse`. The stages overlap:
+ * `registeredTotal` already holds everyone in the later ones, so it is the total and the
+ * numbers are never added up. A count the doorway failed to take arrives as 0.
  */
 export interface PipelineResponse {
-  registered: number;
-  hosted: number;
-  graduating: number;
-  steward: number;
+  registeredTotal: number;
+  registeredActive: number;
+  hostedTotal: number;
+  graduatingCount: number;
+  stewardCount: number;
 }
-
-/**
- * Pipeline stage for display
- */
-export type PipelineStage = 'registered' | 'hosted' | 'graduating' | 'steward';
 
 // ============================================================================
 // Federation Models (Admin)
 // ============================================================================
 
 /**
- * Federated doorway details for admin dashboard
+ * A doorway this one knows, from routes/federation.rs `DoorwaySummary` (snake_case).
+ *
+ * Its `status` is the literal "online" for everyone, so it is left out: a listed doorway is
+ * registered, and nothing measured whether it answers.
  */
 export interface FederatedDoorway {
   id: string;
-  name: string;
   url: string;
   region: string | null;
-  status: string;
-  latencyMs: number | null;
-  humansServed: number;
-  contentAvailable: number;
+  tier: string;
   capabilities: string[];
+  identityRoot: string | null;
+  /** This is the doorway that answered (`self_id` of the same answer). */
   isSelf: boolean;
 }
 
 /**
- * P2P peer connection details
- */
-export interface P2PPeer {
-  peerId: string;
-  address: string;
-  connectionState: string;
-  latencyMs: number | null;
-  connectedSince: string | null;
-  bytesSent: number;
-  bytesReceived: number;
-}
-
-/**
- * Federation doorways response (admin)
- */
-export interface FederationDoorwaysAdminResponse {
-  doorways: FederatedDoorway[];
-  total: number;
-}
-
-/**
- * P2P peers response
- */
-export interface P2PPeersResponse {
-  peers: P2PPeer[];
-  total: number;
-}
-
-// ============================================================================
-// Federation Peer Config Models (Admin)
-// ============================================================================
-
-/**
- * Configured federation peer with enriched status
+ * A peer address an administrator added, from routes/federation.rs
+ * `FederationPeerConfigEntry` (snake_case).
  */
 export interface FederationPeerConfig {
   url: string;
-  reachable: boolean;
+  /**
+   * The wire calls this `reachable`. It means "was found when peers were last looked up", and
+   * stays true for a peer that has since stopped answering.
+   */
+  foundAtLastCheck: boolean;
   doorwayId: string | null;
   region: string | null;
   capabilities: string[];
-}
-
-/**
- * Response from GET /admin/federation/peers
- */
-export interface FederationPeersConfigResponse {
-  peers: FederationPeerConfig[];
-  total: number;
-  selfId: string | null;
 }
 
 // ============================================================================
@@ -461,33 +264,43 @@ export interface FederationPeersConfigResponse {
 // ============================================================================
 
 /**
- * User in graduation pipeline
+ * Someone who has taken their key and is not recorded as running their own node, from
+ * routes/admin_conductors.rs `GraduationPendingUser`. `agentPubKey` is the row's identity.
  */
-export interface GraduationUser {
-  id: string;
+export interface GraduationPendingUser {
   identifier: string;
-  hasExportedKey: boolean;
-  hasLocalConductor: boolean;
-  isSteward: boolean;
-  keyExportedAt: string | null;
-  graduatedAt: string | null;
-  createdAt: string | null;
+  humanId: string;
+  agentPubKey: string;
+  conductorId: string | null;
+  keyExportedAt: Date | null;
 }
 
-/**
- * Graduation pending response
- */
 export interface GraduationPendingResponse {
-  users: GraduationUser[];
+  users: GraduationPendingUser[];
   total: number;
 }
 
 /**
- * Graduation completed response
+ * Someone recorded as running their own node, from routes/admin_conductors.rs
+ * `GraduationCompletedUser`.
  */
+export interface GraduationCompletedUser {
+  identifier: string;
+  humanId: string;
+  agentPubKey: string;
+  stewardshipAt: Date | null;
+  /** This doorway still holds a place for them. */
+  needsCleanup: boolean;
+  conductorId: string | null;
+}
+
 export interface GraduationCompletedResponse {
-  users: GraduationUser[];
+  users: GraduationCompletedUser[];
   total: number;
+  /** Graduated people whose place here has been given back. */
+  freedCapacity: number;
+  /** Graduated people this doorway still holds a place for. */
+  orphanedCount: number;
 }
 
 // ============================================================================
@@ -495,7 +308,8 @@ export interface GraduationCompletedResponse {
 // ============================================================================
 
 /**
- * Server capabilities from GET /admin/capabilities
+ * Server capabilities from GET /admin/capabilities. `federation` is the same reading as `nats`
+ * there (routes/admin.rs `CapabilitiesResponse`), not whether other doorways are known.
  */
 export interface CapabilitiesResponse {
   orchestrator: boolean;
@@ -549,6 +363,10 @@ export interface CloseAccountResponse {
   closed: boolean;
   cellUninstalled: boolean;
   alreadyClosed: boolean;
+  revocationCid?: string;
+  hostedCellGrantRevoked: boolean;
+  /** Parts of the closing that did not go through although the account is closed. */
+  warnings: string[];
 }
 
 // ============================================================================
@@ -561,7 +379,8 @@ export interface CloseAccountResponse {
 export type UserPermissionLevel = 'PUBLIC' | 'AUTHENTICATED' | 'ADMIN';
 
 /**
- * Usage tracking for hosted users
+ * Usage tracking for hosted users. Nothing in the doorway writes these counters yet, so they
+ * arrive as zeros.
  */
 export interface UserUsage {
   storageBytes: number;
@@ -569,12 +388,12 @@ export interface UserUsage {
   projectionQueries: number;
   bandwidthBytes: number;
   bandwidthMb: number;
-  periodStart: string | null;
-  lastUpdated: string | null;
+  periodStart: Date | null;
+  lastUpdated: Date | null;
 }
 
 /**
- * Quota limits and status
+ * Quota limits and status. Percentages are 0 to 100. A limit of 0 means no limit.
  */
 export interface UserQuota {
   storageLimitBytes: number;
@@ -590,7 +409,8 @@ export interface UserQuota {
 }
 
 /**
- * User summary for list view
+ * One account in the list, from routes/admin_users.rs `UserSummary`. `storagePercent` is 0 to
+ * 100. Dates are null when the doorway has none or sent one that cannot be read.
  */
 export interface UserSummary {
   id: string;
@@ -598,8 +418,8 @@ export interface UserSummary {
   identifierType: string;
   permissionLevel: UserPermissionLevel;
   isActive: boolean;
-  createdAt: string | null;
-  lastLoginAt: string | null;
+  createdAt: Date | null;
+  lastLoginAt: Date | null;
   storageUsedMb: number;
   storageLimitMb: number;
   storagePercent: number;
@@ -618,9 +438,9 @@ export interface UserDetails {
   permissionLevel: UserPermissionLevel;
   isActive: boolean;
   tokenVersion: number;
-  createdAt: string | null;
-  updatedAt: string | null;
-  lastLoginAt: string | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+  lastLoginAt: Date | null;
   usage: UserUsage;
   quota: UserQuota;
 }
@@ -636,16 +456,13 @@ export interface UsersResponse {
   totalPages: number;
 }
 
-/**
- * Quota status from enforcement check
- */
-export interface QuotaStatus {
-  allowed: boolean;
-  storageExceeded: boolean;
-  queriesExceeded: boolean;
-  bandwidthExceeded: boolean;
-  message: string | null;
-}
+/** What the account list can be ordered by. */
+export type UserSortField =
+  | 'identifier'
+  | 'permissionLevel'
+  | 'isActive'
+  | 'storageLimit'
+  | 'createdAt';
 
 /**
  * Parameters for listing users
@@ -656,27 +473,8 @@ export interface ListUsersParams {
   search?: string;
   permissionLevel?: UserPermissionLevel;
   isActive?: boolean;
-  overQuota?: boolean;
-  sortBy?: string;
+  sortBy?: UserSortField;
   sortDir?: 'asc' | 'desc';
-}
-
-/**
- * Update quota request
- */
-export interface UpdateQuotaRequest {
-  storageLimitMb?: number;
-  dailyQueryLimit?: number;
-  dailyBandwidthLimitMb?: number;
-  enforceHardLimit?: boolean;
-}
-
-/**
- * Success response for mutations
- */
-export interface UserMutationResponse {
-  success: boolean;
-  message: string;
 }
 
 // ============================================================================
@@ -684,115 +482,29 @@ export interface UserMutationResponse {
 // ============================================================================
 
 /**
- * Get color class for permission level
- */
-export function permissionLevelColor(level: UserPermissionLevel): string {
-  switch (level) {
-    case 'ADMIN':
-      return 'text-purple-600';
-    case 'AUTHENTICATED':
-      return 'text-blue-600';
-    case 'PUBLIC':
-      return 'text-gray-500';
-    default:
-      return 'text-gray-400';
-  }
-}
-
-/**
- * Get display name for permission level
+ * A permission level in words. PUBLIC lets a person sign in and do no more than someone without
+ * an account may.
  */
 export function permissionLevelName(level: UserPermissionLevel): string {
   switch (level) {
     case 'ADMIN':
-      return 'Admin';
+      return 'Administrator';
     case 'AUTHENTICATED':
-      return 'Authenticated';
+      return 'Member';
     case 'PUBLIC':
-      return 'Public';
+      return 'Visitor';
     default:
       return level;
   }
 }
 
 /**
- * Get color class for quota status (usage percentage)
- */
-export function quotaStatusColor(percent: number): string {
-  if (percent >= 100) return 'text-red-600';
-  if (percent >= 80) return 'text-yellow-600';
-  if (percent >= 50) return 'text-blue-600';
-  return 'text-green-600';
-}
-
-/**
  * Format bytes as human-readable string
  */
 export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
+  if (!(bytes > 0)) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
-}
-
-/**
- * Get color for pipeline stage
- */
-export function pipelineStageColor(stage: PipelineStage): string {
-  switch (stage) {
-    case 'registered':
-      return '#6b7280';
-    case 'hosted':
-      return '#3b82f6';
-    case 'graduating':
-      return '#f59e0b';
-    case 'steward':
-      return '#10b981';
-    default:
-      return '#9ca3af';
-  }
-}
-
-/**
- * Get display name for pipeline stage
- */
-export function pipelineStageName(stage: PipelineStage): string {
-  switch (stage) {
-    case 'registered':
-      return 'Registered';
-    case 'hosted':
-      return 'Hosted';
-    case 'graduating':
-      return 'Graduating';
-    case 'steward':
-      return 'Steward';
-    default:
-      return stage;
-  }
-}
-
-/**
- * Get color for connection state
- */
-export function connectionStateColor(state: string): string {
-  switch (state) {
-    case 'connected':
-      return 'text-green-600';
-    case 'connecting':
-      return 'text-yellow-600';
-    case 'disconnected':
-      return 'text-gray-500';
-    default:
-      return 'text-gray-400';
-  }
-}
-
-/**
- * Get quota gauge color based on usage percentage
- */
-export function quotaGaugeColor(percent: number): string {
-  if (percent >= 90) return 'var(--dw-error)';
-  if (percent >= 70) return 'var(--dw-warning)';
-  return 'var(--dw-success)';
 }

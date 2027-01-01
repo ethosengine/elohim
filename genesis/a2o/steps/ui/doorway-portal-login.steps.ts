@@ -92,10 +92,11 @@ function doorwayBase(world: E2EWorld, id: string): string {
  * The portal RENDERS a domain suffix beside the identifier field
  * (`threshold-domain-suffix`, from `gatewayDomain()` =
  * `window.location.hostname` minus a `doorway-` prefix), so a human reads
- * "you are signing in as name@<doorway>". It does NOT send that domain: the
- * submitted body is `{"identifier":"<exactly what was typed>"}`, measured on the
- * local mesh 2026-08-28. So these steps type the bare local part — exactly the
- * string the portal will submit.
+ * "you are signing in as name@<doorway>". It does NOT send that domain: an
+ * address at this doorway is cut to the name alone, an address at another doorway
+ * is refused on the page (`login/account-name.ts` in doorway-app), and the
+ * submitted body is `{"identifier":"<the name>"}`. So these steps type the bare
+ * local part — exactly the string the portal will submit.
  *
  * What the doorway STORES is a different question, and it depends on how that
  * doorway is deployed (`doorway-service/src/routes/auth_routes.rs`,

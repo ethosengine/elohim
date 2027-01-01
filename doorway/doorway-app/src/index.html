@@ -2,16 +2,24 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Doorway Operator Dashboard</title>
+    <title>Elohim doorway</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" type="image/x-icon" href="favicon.ico" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="favicon-16.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+    <!-- The chosen theme, before the first paint. The same key and attribute as ThemeStore in
+         elohim-core, which takes over once the app starts. Nothing chosen: the device decides. -->
+    <script>
+      try {
+        var theme = localStorage.getItem('elohim-theme');
+        if (theme) document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+    </script>
   </head>
   <body>
-    <a href="#main-content" class="skip-link">Skip to main content</a>
     <app-root></app-root>
+    <noscript>This page needs JavaScript. Turn it on for this site, then reload.</noscript>
   </body>
 </html>

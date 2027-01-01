@@ -267,7 +267,7 @@ describe('AppComponent — the root, for a person on their own device', () => {
     expect(calls.some(c => c.url.includes('/auth/me'))).toBe(false);
   });
 
-  it('never says “Hosted via” for a host whose /auth/me names no trust mode', async () => {
+  it('never says “This page comes from” for a host whose /auth/me names no trust mode', async () => {
     routes['/auth/me'] = () => json(200, { authority: { label: '' } });
     const fixture = await render();
     await settle();
@@ -276,7 +276,7 @@ describe('AppComponent — the root, for a person on their own device', () => {
     expect(root.querySelector('[data-testid="portal-header-empty"]')).not.toBeNull();
   });
 
-  it('says nothing in the header when nothing is known, rather than “Hosted via” no one', async () => {
+  it('says nothing in the header when nothing is known, rather than “This page comes from” no one', async () => {
     const fixture = await render();
     const root = fixture.nativeElement as HTMLElement;
     expect(fixture.componentInstance.mode()).toBe('login');

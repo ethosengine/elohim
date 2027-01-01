@@ -173,6 +173,7 @@
           "app/elohim-elements/elohim-core/**",
           "app/elohim-elements/elohim-imagodei/**",
           "app/elohim-elements/custom-elements-manifest.config.mjs",
+          "app/elohim-library/projects/graphos/tokens/**",
           "app/elohim-library/projects/elohim-service/**",
           "app/elohim-library/projects/elohim-identity/**",
           "elohim/sdk/storage-client-ts/**",

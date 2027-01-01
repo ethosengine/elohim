@@ -84,6 +84,8 @@ The W3C Custom Elements spec requires a hyphen and recommends a vendor prefix; w
 
 `./index.ts` is side-effect-free — `import { ElohimButton } from 'elohim-core'` does NOT register the element. Consumers must `import 'elohim-core/register'` explicitly.
 
+The package's elements share one built file, so either of those brings all of them (about 220 kB before a bundler minifies it). A page that needs only icons or the light and dark choice imports `elohim-core/register-icon` and `elohim-core/theme`, which stand alone.
+
 This avoids a tree-shaking trap: with `@customElement` decorator, an unused class import would still register the element via module evaluation, but a tree-shaker dropping the unused import would also drop the registration. Separating the side-effect from the class import makes the contract explicit.
 
 ## Why decisions are this way

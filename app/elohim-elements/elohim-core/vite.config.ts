@@ -8,6 +8,8 @@ export default defineConfig({
       entry: {
         index: resolve(__dirname, 'src/index.ts'),
         register: resolve(__dirname, 'src/register.ts'),
+        'register-icon': resolve(__dirname, 'src/register-icon.ts'),
+        theme: resolve(__dirname, 'src/theme/theme-store.ts'),
         icons: resolve(__dirname, 'src/icons/icon-names.ts'),
         'testing/index': resolve(__dirname, 'src/testing/index.ts'),
       },

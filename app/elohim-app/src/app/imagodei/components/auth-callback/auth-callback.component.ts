@@ -30,6 +30,7 @@ import {
   ElementRef,
   OnInit,
   ViewChild,
+  computed,
   inject,
   signal,
 } from '@angular/core';
@@ -42,6 +43,7 @@ import { type AuthFailure, type AuthResult } from '../../models/auth.model';
 import { AuthService } from '../../services/auth.service';
 import { OAuthAuthProvider } from '../../services/providers/oauth-auth.provider';
 import { SessionMigrationService } from '../../services/session-migration.service';
+import { titleShown } from '../../services/title-shown';
 
 @Component({
   selector: 'app-auth-callback',
@@ -51,7 +53,7 @@ import { SessionMigrationService } from '../../services/session-migration.servic
   template: `
     @if (problem(); as text) {
       <main id="main-content" tabindex="-1">
-        <h1>Sign-in was not finished</h1>
+        <h1>{{ heading() }}</h1>
         <p role="alert">{{ text }}</p>
         <p class="actions">
           <a class="primary" routerLink="/identity/login" [queryParams]="retryParams()">
@@ -62,7 +64,7 @@ import { SessionMigrationService } from '../../services/session-migration.servic
       </main>
     } @else {
       <main id="main-content" tabindex="-1">
-        <h1>Signing you in</h1>
+        <h1>{{ heading() }}</h1>
         <elohim-imagodei-oauth-callback
           #cb
           [attr.code]="code()"
@@ -151,6 +153,10 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
   /** Why the person is not signed in, in their words, or null while there is no problem. */
   readonly problem = signal<string | null>(null);
 
+  readonly heading = computed(() =>
+    this.problem() ? 'Sign-in was not finished' : 'Signing you in'
+  );
+
   /** Takes the person back to sign-in with their destination intact. */
   readonly retryParams = signal<Record<string, string>>({});
 
@@ -161,6 +167,10 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
   private failure: AuthFailure['code'];
 
   @ViewChild('cb') cbRef?: ElementRef<HTMLElement>;
+
+  constructor() {
+    titleShown(this.heading);
+  }
 
   ngOnInit(): void {
     const qp = this.route.snapshot.queryParamMap;
@@ -227,16 +237,28 @@ export class AuthCallbackComponent implements OnInit, AfterViewInit {
     const detail = (e as CustomEvent<{ reason: string; recoverable: boolean }>).detail;
 
     console.error('OAuth callback error:', detail.reason);
-    this.fail(
-      this.failure === 'NETWORK_ERROR'
-        ? 'We could not reach your doorway to finish signing you in. Check your connection, then try again.'
-        : 'Your doorway did not accept this sign-in. It may have taken too long, or the page was opened twice. Try again to start a fresh one.'
-    );
+    this.fail(problemWords(this.failure));
   }
 
   private fail(text: string): void {
     const returnUrl = this.oauth.peekReturnUrl();
     this.retryParams.set(returnUrl ? { returnUrl } : {});
     this.problem.set(text);
+  }
+}
+
+/** Why the sign-in was not finished. The doorway's own words are never shown. */
+function problemWords(failure: AuthFailure['code']): string {
+  switch (failure) {
+    // The code went unanswered, or the doorway had trouble of its own.
+    case 'NETWORK_ERROR':
+      return 'Your doorway could not finish signing you in just now. Check your connection, then try again.';
+    // Found here, before the doorway was asked anything.
+    case 'VALIDATION_ERROR':
+      return 'This sign-in was not started in this tab, or it is already finished. Try again to start a fresh one.';
+    case 'TOKEN_EXPIRED':
+      return 'This sign-in took too long. Try again to start a fresh one.';
+    default:
+      return 'Your doorway did not accept this sign-in. It may have taken too long, or the page was opened twice. Try again to start a fresh one.';
   }
 }

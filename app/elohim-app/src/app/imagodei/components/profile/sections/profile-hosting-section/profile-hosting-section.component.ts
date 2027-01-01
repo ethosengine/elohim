@@ -2,8 +2,6 @@ import 'elohim-core/register';
 
 import { Component, computed, input, CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 
-// @coverage: 4.2% (2026-02-24)
-
 import {
   type HostingAccount,
   type UsageLevel,
@@ -14,10 +12,11 @@ interface Use {
   id: string;
   label: string;
   words: string;
-  percent: number;
+  /** What the doorway allows, said on its own line when there is no use to set beside it. */
+  allowed: string | null;
+  /** The share used. Null when nothing measured it, or when there is no limit to be a share of. */
+  percent: number | null;
   level: UsageLevel;
-  /** False when the doorway set no limit, so there is no share to draw. */
-  limited: boolean;
 }
 
 @Component({
@@ -59,16 +58,23 @@ export class ProfileHostingSectionComponent {
         'Things looked up today',
         account.projectionQueries,
         account.dailyQueryLimit,
-        count
+        count,
+        ' a day'
       ),
       this.use(
         'sent',
         'Sent and received today',
         account.bandwidthBytes,
         account.dailyBandwidthLimit,
-        bytes
+        bytes,
+        ' a day'
       ),
     ];
+  });
+
+  readonly anyMeasured = computed(() => {
+    const { storageBytes, projectionQueries, bandwidthBytes } = this.account();
+    return storageBytes + projectionQueries + bandwidthBytes > 0;
   });
 
   readonly accountUrl = computed(() => {
@@ -96,22 +102,31 @@ export class ProfileHostingSectionComponent {
       : date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
   }
 
+  /**
+   * One line of use. Nothing in the doorway counts use yet (UsageTracker in
+   * doorway-service's admin_users.rs has no caller), so a zero is a field nobody
+   * wrote, not a measured nothing.
+   */
   private use(
     id: string,
     label: string,
     used: number,
     limit: number,
-    show: (value: number) => string
+    show: (value: number) => string,
+    per = ''
   ): Use {
     const limited = limit > 0;
-    const percent = limited ? Math.min(100, (used / limit) * 100) : 0;
+    const measured = used > 0;
+    const percent = limited && measured ? Math.min(100, (used / limit) * 100) : null;
+    let words = 'Not measured';
+    if (measured) words = limited ? `${show(used)} of ${show(limit)}` : show(used);
     return {
       id,
       label,
-      words: limited ? `${show(used)} of ${show(limit)}` : show(used),
+      words,
+      allowed: limited && !measured ? `Allowed: ${show(limit)}${per}` : null,
       percent,
-      level: getUsageLevel(percent),
-      limited,
+      level: getUsageLevel(percent ?? 0),
     };
   }
 }

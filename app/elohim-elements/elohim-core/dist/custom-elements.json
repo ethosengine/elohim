@@ -11053,6 +11053,21 @@
     },
     {
       "kind": "javascript-module",
+      "path": "src/register-icon.ts",
+      "declarations": [],
+      "exports": [
+        {
+          "kind": "custom-element-definition",
+          "name": "elohim-icon",
+          "declaration": {
+            "name": "ElohimIcon",
+            "module": "/src/elohim-icon.js"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "javascript-module",
       "path": "src/register.ts",
       "declarations": [],
       "exports": [
@@ -11070,14 +11085,6 @@
           "declaration": {
             "name": "ElohimComputeTile",
             "module": "/src/elohim-compute-tile.js"
-          }
-        },
-        {
-          "kind": "custom-element-definition",
-          "name": "elohim-icon",
-          "declaration": {
-            "name": "ElohimIcon",
-            "module": "/src/elohim-icon.js"
           }
         },
         {

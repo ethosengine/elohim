@@ -3,11 +3,28 @@
   min-block-size: 100vh;
 }
 
+/* The card a person goes on to is the doorway's (doorway-app, src/styles/portal.css). The two
+   are drawn alike, because one sign-in passes through both. */
 elohim-imagodei-portal-shell {
-  --elohim-portal-max-inline-size: 448px;
-  --elohim-portal-padding: clamp(4rem, 12vh, 8rem) var(--el-space-md) var(--el-space-lg);
-  --elohim-portal-panel-padding: clamp(1rem, 4.5vw, 2.5rem);
-  --elohim-portal-panel-radius: var(--el-radius-md);
+  --elohim-portal-bg:
+    radial-gradient(
+      ellipse 70% 45% at 50% 0%,
+      color-mix(in srgb, var(--el-accent) 12%, transparent),
+      transparent 70%
+    ),
+    var(--el-ground);
+  --elohim-portal-max-inline-size: 420px;
+  --elohim-portal-grid-gap: var(--el-space-sm);
+  /* The top bar floats over the first 3rem. */
+  --elohim-portal-padding: 4rem var(--el-space-sm) var(--el-space-lg);
+  --elohim-portal-panel-bg: var(--el-surface);
+  --elohim-portal-panel-padding: var(--el-space-lg) var(--el-space-lg) var(--el-space-md);
+  --elohim-portal-panel-radius: var(--el-radius-lg);
+}
+
+elohim-imagodei-portal-shell::part(primary-region) {
+  border: 1px solid var(--el-border);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .chrome {
@@ -25,13 +42,27 @@ elohim-imagodei-portal-shell {
   min-block-size: 2.75rem;
 }
 
+.served-by {
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
 .panel {
   display: grid;
-  gap: var(--el-space-md);
+  gap: var(--el-space-sm);
 }
 
 .panel:focus {
   outline: none;
+}
+
+.mark {
+  inline-size: 56px;
+  block-size: 48px;
+  margin-inline: auto;
+  background-color: light-dark(var(--el-green-deep), var(--el-starlight));
+  mask: url('/images/elohim_logo_light.png') center / contain no-repeat;
 }
 
 h1,
@@ -41,33 +72,47 @@ p {
 }
 
 h1 {
+  color: var(--el-text-strong);
   font-family: var(--el-font-display);
-  font-size: 2rem;
-  font-weight: 600;
-  line-height: 1.15;
+  font-size: 1.875rem;
+  font-variation-settings:
+    'SOFT' 50,
+    'WONK' 1;
+  font-weight: 560;
+  line-height: 1.2;
+  text-align: center;
 }
 
 h2 {
+  color: var(--el-text-strong);
   font-family: var(--el-font-display);
-  font-size: 1.375rem;
+  font-size: 1.25rem;
   font-weight: 600;
 }
 
 p {
-  line-height: 1.6;
+  line-height: 1.5;
+}
+
+.lead {
+  margin-block-end: var(--el-space-xs);
+  color: var(--el-text-muted);
+  font-size: 0.9375rem;
+  text-align: center;
 }
 
 a {
   color: var(--el-link);
-  text-underline-offset: 0.2em;
+  text-underline-offset: 3px;
 }
 
 .problem {
-  padding: var(--el-space-sm);
-  border: 1px solid var(--el-error-line);
-  border-radius: var(--el-radius-sm);
+  padding: 0.75rem 1rem;
+  border-inline-start: 3px solid var(--el-error);
+  border-radius: var(--el-radius-md);
   background: var(--el-error-soft);
-  color: var(--el-error);
+  color: var(--el-text-strong);
+  font-size: 0.9375rem;
 }
 
 .actions {
@@ -77,20 +122,24 @@ a {
 
 button,
 elohim-imagodei-federated-resolver::part(submit) {
-  min-block-size: 2.75rem;
-  padding: 0.625rem 1rem;
+  min-block-size: 3rem;
+  padding: 0.75rem 1.5rem;
   border: 1px solid var(--el-border-control);
   border-radius: var(--el-radius-md);
-  background: var(--el-surface);
-  color: var(--el-text);
+  background: transparent;
+  color: var(--el-text-strong);
   font: inherit;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+}
+
+button:hover {
+  background: var(--el-surface-2);
 }
 
 button.primary,
 elohim-imagodei-federated-resolver::part(submit) {
-  border-color: var(--el-action);
+  border-color: transparent;
   background: var(--el-action);
   color: var(--el-on-action);
 }
@@ -100,17 +149,39 @@ elohim-imagodei-federated-resolver::part(submit):hover {
   background: var(--el-action-hover);
 }
 
+/* Busy for a moment, not unavailable. */
 elohim-imagodei-federated-resolver::part(submit):disabled {
-  border-color: var(--el-border-control);
-  background: transparent;
-  color: var(--el-text-muted);
   opacity: 1;
-  cursor: default;
+  cursor: progress;
+}
+
+elohim-imagodei-federated-resolver {
+  --elohim-resolver-gap: 0.375rem;
+  --elohim-resolver-label-size: 0.9375rem;
+}
+
+elohim-imagodei-federated-resolver::part(label) {
+  color: var(--el-text-strong);
+  font-weight: 600;
 }
 
 elohim-imagodei-federated-resolver::part(input) {
   min-block-size: 2.75rem;
-  border-radius: var(--el-radius-sm);
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--el-border-control);
+  border-radius: var(--el-radius-md);
+  background: var(--el-ground);
+  color: var(--el-text-strong);
+}
+
+elohim-imagodei-federated-resolver::part(help) {
+  color: var(--el-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+elohim-imagodei-federated-resolver::part(submit) {
+  margin-block-start: 1rem;
 }
 
 button:focus-visible,
@@ -125,14 +196,35 @@ a:focus-visible {
   font-weight: 400;
 }
 
-.aside {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--el-space-2xs) var(--el-space-xs);
+.cannot-get-in,
+.aside a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  font-weight: 600;
+}
+
+.cannot-get-in {
+  justify-self: center;
   font-size: 0.9375rem;
 }
 
-.aside a {
-  display: inline-block;
-  min-block-size: 1.5rem;
+.aside {
+  padding-block-start: var(--el-space-xs);
+  border-block-start: 1px solid var(--el-border);
+  color: var(--el-text-muted);
+  font-size: 0.9375rem;
+  text-align: center;
+}
+
+@media (width <= 480px) {
+  elohim-imagodei-portal-shell {
+    --elohim-portal-padding: 3.5rem 0.75rem var(--el-space-md);
+    --elohim-portal-panel-padding: var(--el-space-md) var(--el-space-sm) var(--el-space-sm);
+    --elohim-portal-panel-radius: var(--el-radius-md);
+  }
+
+  h1 {
+    font-size: 1.625rem;
+  }
 }

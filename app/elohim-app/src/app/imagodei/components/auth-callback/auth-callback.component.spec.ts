@@ -189,6 +189,30 @@ describe('AuthCallbackComponent (Lit wrapper)', () => {
     expect(el.querySelector('a[href="/identity/login"]')?.textContent).toContain('Try again');
     expect(el.querySelector('a[href="/"]')).not.toBeNull();
     expect(el.textContent).not.toMatch(/oauth|access_denied/i);
+    TestBed.tick();
+    expect(document.title).toBe('Sign-in was not finished | Elohim Protocol');
+  });
+
+  it.each([
+    ['VALIDATION_ERROR', /not started in this tab/],
+    ['TOKEN_EXPIRED', /took too long/],
+    ['NETWORK_ERROR', /could not finish/],
+    ['INVALID_CREDENTIALS', /did not accept/],
+  ])('says what went wrong after %s, never the words it came with', async (code, words) => {
+    await setup();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mockOAuth.handleCallback.mockResolvedValue({ success: false, error: 'server words', code });
+    const cb = fixture.nativeElement.querySelector('elohim-imagodei-oauth-callback');
+    await expect(cb.exchangeCode('abc', 'xyz')).rejects.toThrow();
+
+    component.onError(
+      new CustomEvent('error', { detail: { reason: 'server words', recoverable: true } })
+    );
+    fixture.detectChanges();
+
+    const said = (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
+    expect(said?.textContent).toMatch(words);
+    expect(said?.textContent).not.toContain('server words');
   });
 
   it('keeps where the person was going through a second try', async () => {

@@ -1,12 +1,10 @@
 /**
  * Browser Auth Step Definitions — drive the real login UI via Playwright.
  *
- * The hosted login flow uses an OAuth-style redirect:
- *   1. App navigates to /identity/login
- *   2. App redirects to doorway's /threshold/login (OAuth authorize page)
- *   3. User fills identifier + password on doorway's login form
- *   4. Doorway redirects back to app /auth/callback?code=...
- *   5. App processes callback and navigates to /lamad (or returnUrl)
+ * These steps sign a hosted human in at their doorway's own portal, with no app
+ * asking: `/threshold/login` takes the name and password, keeps the session in the
+ * doorway's own pages and opens the page `returnUrl` names. The crossing from an app
+ * and back with a code is driven by steps/auth/agency.steps.ts.
  *
  * Selectors are managed by page objects in src/framework/pages/.
  * Angular apps expose `data-testid` attributes; page objects consume them.
@@ -37,6 +35,8 @@ import { E2EWorld } from '../../src/framework/world.js';
 
 const LOGIN_PATH = '/identity/login';
 const THRESHOLD_PATH = '/threshold/login';
+/** Where the doorway's portal keeps a sign-in (doorway-session-token.store.ts). */
+const DOORWAY_TOKEN_KEY = 'doorway_auth_token';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -103,10 +103,7 @@ Given(
 // ---------------------------------------------------------------------------
 
 /**
- * Full browser login flow via OAuth redirect.
- *
- * The app at alpha.elohim.host redirects to doorway's /threshold/login,
- * where the user fills credentials, then redirects back via /auth/callback.
+ * Sign in at the doorway's own portal, with no app asking.
  *
  * Example: When Matthew logs in through the browser on doorway "alpha"
  */
@@ -118,15 +115,15 @@ When(
 
     // A HOSTED human signs in at their doorway's own portal — the doorway is the
     // identity provider, and it is the only surface that ever sees the password.
-    // `returnUrl` brings the browser back to the app afterwards, which is what
-    // makes the app-shell assertion below meaningful.
+    // `returnUrl` names a page of the doorway's own, so '/' is its landing page and
+    // not the app.
     await device.navigate(`${THRESHOLD_PATH}?returnUrl=${encodeURIComponent('/')}`);
 
     // Fill credentials and submit via page object
     const loginPage = new ThresholdLoginPage(device.page);
     await loginPage.login(human.credentials.identifier, human.credentials.password);
 
-    // Wait for redirect back to app (past /threshold and /auth/callback)
+    // Wait to be past the sign-in page
     await device.page.waitForURL(
       (url: URL) =>
         !url.pathname.includes(THRESHOLD_PATH) && !url.pathname.includes('/auth/callback'),
@@ -180,7 +177,7 @@ When(
  * Logout through the browser UI.
  *
  * Clicks the profile bubble in the header to open the dropdown menu,
- * then clicks "Log out".
+ * then clicks "Sign out".
  *
  * Example: When Matthew logs out through the browser UI
  */
@@ -223,6 +220,13 @@ Then(
     // Verify app shell rendered
     const shell = new AppShellPage(device.page);
     await shell.waitForReady();
+
+    // Every bundle's root element is also there for a stranger, so ask for the session itself.
+    const token = await device.page.evaluate(
+      (key: string) => localStorage.getItem(key),
+      DOORWAY_TOKEN_KEY
+    );
+    assert.ok(token, `${humanName} sees the page at ${url}, but this browser holds no sign-in`);
   }
 );
 

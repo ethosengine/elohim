@@ -7,216 +7,20 @@
  */
 
 // ============================================================================
-// Node Models
-// ============================================================================
-
-/**
- * Health status of a node
- */
-export type NodeStatus =
-  | 'discovered'
-  | 'registering'
-  | 'online'
-  | 'degraded'
-  | 'offline'
-  | 'failed';
-
-/**
- * Steward tier levels
- */
-export type StewardTier = 'caretaker' | 'guardian' | 'steward' | 'pioneer';
-
-/**
- * Detailed node information
- */
-export interface NodeDetails {
-  nodeId: string;
-  status: NodeStatus;
-  natsProvisioned: boolean;
-  lastHeartbeatSecsAgo: number | null;
-
-  // Technical resource metrics
-  cpuCores: number | null;
-  memoryGb: number | null;
-  storageTb: number | null;
-  bandwidthMbps: number | null;
-  cpuUsagePercent: number | null;
-  memoryUsagePercent: number | null;
-  storageUsageTb: number | null;
-  activeConnections: number | null;
-  custodiedContentGb: number | null;
-
-  // Human-scale metrics
-  stewardTier: StewardTier | null;
-  maxReachLevel: number | null;
-  activeReachLevels: number[] | null;
-  trustScore: number | null;
-  humansServed: number | null;
-  contentCustodied: number | null;
-  successfulDeliveries: number | null;
-  failedDeliveries: number | null;
-  deliverySuccessRate: number | null;
-  impactScore: number | null;
-  combinedScore: number;
-
-  // Location
-  region: string | null;
-}
-
-/**
- * Node counts by status
- */
-export interface NodeStatusCounts {
-  online: number;
-  degraded: number;
-  offline: number;
-  failed: number;
-  discovering: number;
-  registering: number;
-}
-
-/**
- * Response from GET /admin/nodes
- */
-export interface NodesResponse {
-  total: number;
-  byStatus: NodeStatusCounts;
-  nodes: NodeDetails[];
-}
-
-// ============================================================================
-// Cluster Models
-// ============================================================================
-
-/**
- * Steward tier distribution
- */
-export interface StewardCounts {
-  pioneers: number;
-  stewards: number;
-  guardians: number;
-  caretakers: number;
-}
-
-/**
- * Reach level coverage
- */
-export interface ReachCoverage {
-  private: number;
-  invited: number;
-  local: number;
-  neighborhood: number;
-  municipal: number;
-  bioregional: number;
-  regional: number;
-  commons: number;
-}
-
-/**
- * Cluster-wide metrics
- */
-export interface ClusterMetrics {
-  region: string;
-  totalNodes: number;
-  onlineNodes: number;
-  healthRatio: number;
-
-  // Aggregate capacity
-  totalCpuCores: number;
-  totalMemoryGb: number;
-  totalStorageTb: number;
-  totalBandwidthMbps: number;
-
-  // Aggregate usage
-  avgCpuUsagePercent: number;
-  avgMemoryUsagePercent: number;
-  totalStorageUsedTb: number;
-  totalActiveConnections: number;
-  totalCustodiedContentGb: number;
-
-  // Human-scale aggregates
-  avgTrustScore: number;
-  avgImpactScore: number;
-  totalHumansServed: number;
-  totalContentCustodied: number;
-  clusterDeliverySuccessRate: number;
-
-  // Distributions
-  stewardCounts: StewardCounts;
-  reachCoverage: ReachCoverage;
-}
-
-// ============================================================================
 // Resource Models
 // ============================================================================
 
 /**
- * Resource utilization
- */
-export interface ResourceUtilization {
-  total: number;
-  used: number;
-  available: number;
-  utilizationPercent: number;
-}
-
-/**
- * Storage utilization
- */
-export interface StorageUtilization {
-  totalTb: number;
-  usedTb: number;
-  availableTb: number;
-  utilizationPercent: number;
-  custodiedContentGb: number;
-}
-
-/**
- * Bandwidth utilization
- */
-export interface BandwidthUtilization {
-  totalMbps: number;
-  activeConnections: number;
-  avgBandwidthPerConnectionMbps: number;
-}
-
-/**
- * Cache performance
- */
-export interface CachePerformance {
-  entries: number;
-  hits: number;
-  misses: number;
-  hitRate: number;
-}
-
-/**
- * Resource summary
+ * The part of GET /admin/resources (doorway-service admin.rs `ResourceSummary`) that something
+ * measures. The answer also sends how much is in use, and storage and bandwidth, as fixed
+ * numbers: they are left out so that no page can show them.
  */
 export interface ResourceSummary {
-  cpu: ResourceUtilization;
-  memory: ResourceUtilization;
-  storage: StorageUtilization;
-  bandwidth: BandwidthUtilization;
-  cache: CachePerformance;
-}
-
-// ============================================================================
-// Custodian Models
-// ============================================================================
-
-/**
- * Custodian network overview
- */
-export interface CustodianNetwork {
-  registeredCustodians: number;
-  trackedBlobs: number;
-  totalCommitments: number;
-  totalProbes: number;
-  successfulProbes: number;
-  probeSuccessRate: number;
-  totalSelections: number;
-  healthyCustodians: number;
+  /** Processor cores this doorway may use. */
+  cpu: { total: number };
+  /** Gigabytes in the whole machine, not this doorway's share. */
+  memory: { total: number };
+  cache: { entries: number; hits: number; misses: number };
 }
 
 // ============================================================================
@@ -279,24 +83,3 @@ export type ClientMessage =
   | { type: 'subscribe'; topics?: string[] }
   | { type: 'unsubscribe'; topics?: string[] }
   | { type: 'ping' };
-
-// ============================================================================
-// Helpers
-// ============================================================================
-
-/**
- * Get display name for reach level
- */
-export function reachLevelName(level: number): string {
-  const names = [
-    'Private',
-    'Invited',
-    'Local',
-    'Neighborhood',
-    'Municipal',
-    'Bioregional',
-    'Regional',
-    'Commons',
-  ];
-  return names[level] ?? `Level ${level}`;
-}

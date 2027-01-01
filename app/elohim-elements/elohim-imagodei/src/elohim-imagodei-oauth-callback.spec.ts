@@ -70,7 +70,7 @@ describe('<elohim-imagodei-oauth-callback>', () => {
 
   it('does NOT auto-exchange when code is missing', async () => {
     let called = false;
-    const el = await fixture<ElohimImagodeiOauthCallback>(html`
+    await fixture<ElohimImagodeiOauthCallback>(html`
       <elohim-imagodei-oauth-callback
         state="xyz"
         .exchangeCode=${async (): Promise<ExchangeOutcome> => {
@@ -85,7 +85,7 @@ describe('<elohim-imagodei-oauth-callback>', () => {
 
   it('does NOT auto-exchange when state is missing', async () => {
     let called = false;
-    const el = await fixture<ElohimImagodeiOauthCallback>(html`
+    await fixture<ElohimImagodeiOauthCallback>(html`
       <elohim-imagodei-oauth-callback
         code="abc"
         .exchangeCode=${async (): Promise<ExchangeOutcome> => {
@@ -198,6 +198,8 @@ describe('<elohim-imagodei-oauth-callback>', () => {
     const errorEl = el.shadowRoot!.querySelector('[part="error"]');
     expect(errorEl).to.exist;
     expect(errorEl?.getAttribute('role')).to.equal('alert');
+    expect(errorEl?.textContent).to.include('was not finished');
+    expect(el.shadowRoot!.textContent).to.not.include('token_expired');
   });
 
   it('skeleton has aria-busy=true during exchange', async () => {

@@ -1,0 +1,108 @@
+<section aria-labelledby="nodes-heading">
+  <h2 id="nodes-heading">The nodes it takes new records from</h2>
+
+  <app-read-notice [read]="health" what="the nodes" />
+  @if (health.value()) {
+    @if (connections().length > 0) {
+      <ul class="connections" aria-labelledby="nodes-heading">
+        @for (connection of connections(); track connection.id; let i = $index) {
+          <li class="card">
+            <span>Node {{ i + 1 }}</span>
+            <span class="status-badge" [class]="connection.state">{{ connection.words }}</span>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="aside">This doorway does not listen to any node.</p>
+    }
+  }
+
+  @if (orchestratorOff()) {
+    <p class="aside" data-testid="nodes-no-orchestrator">
+      No orchestrator is set up on this doorway, so it keeps no list of machines.
+    </p>
+  }
+</section>
+
+<section aria-labelledby="storage-heading">
+  <h2 id="storage-heading">Its own storage node</h2>
+  <app-read-notice [read]="storageNode" what="this doorway's storage node" />
+  @if (storageNode.value(); as node) {
+    <div class="figures">
+      <app-figure
+        class="card"
+        label="Other storage nodes connected"
+        [value]="node.connectedPeers"
+        note="directly to this one"
+      />
+      <app-figure
+        class="card"
+        label="Records that differ from another node's copy"
+        [value]="differing().value"
+        [missingText]="differing().missing"
+        [note]="differing().note"
+      />
+    </div>
+  }
+</section>
+
+<details class="technical">
+  <summary>Technical details</summary>
+  @if (connections().length > 0) {
+    <dl>
+      @for (connection of connections(); track connection.id; let i = $index) {
+        <dt>Node {{ i + 1 }}</dt>
+        <dd>{{ connection.id }}</dd>
+      }
+    </dl>
+  }
+  @if (storageNode.value(); as node) {
+    <dl>
+      <dt>Its storage node</dt>
+      <dd>{{ node.peerId }}</dd>
+      <dt>Addresses</dt>
+      @for (address of node.listenAddresses; track address) {
+        <dd>{{ address }}</dd>
+      } @empty {
+        <dd>None</dd>
+      }
+      <dt>Reachability</dt>
+      <dd>{{ node.natStatus }}</dd>
+    </dl>
+  }
+  @if (!orchestratorOff()) {
+    <app-read-notice [read]="machines" what="the machines it has registered" />
+    @if (machines.value(); as list) {
+      <p>
+        Machines registered with its orchestrator. It registers itself when it starts and finds no
+        others by itself, so this says nothing about how the network is doing.
+      </p>
+      <dl>
+        @for (machine of list; track machine.nodeId) {
+          <dt>{{ machine.nodeId }}</dt>
+          <dd>
+            {{ machine.lastHeartbeatSecsAgo === null ? 'Not checked since' : machine.status }},
+            region {{ machine.region ?? 'not set' }}
+          </dd>
+        }
+      </dl>
+    }
+  }
+</details>
+
+<!-- The doorway has no measurement of any of these to read. -->
+<details id="dashboard-topology" class="technical" data-testid="operator-topology">
+  <summary>What this doorway does not check yet</summary>
+  <dl>
+    <dt>Whether its name can be looked up</dt>
+    <dd>Not checked</dd>
+    <dt>Its security certificate</dt>
+    <dd>Not checked</dd>
+    <dt>Whether it can be reached from outside</dt>
+    <dd>Not checked</dd>
+    <dt>How far its copies are behind</dt>
+    <dd>Not measured</dd>
+    <dt>How many storage nodes stand behind it</dt>
+    <dd data-testid="topology-stewards-count">Not measured</dd>
+  </dl>
+</details>

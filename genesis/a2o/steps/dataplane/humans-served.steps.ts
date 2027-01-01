@@ -78,6 +78,7 @@ import {
 } from '../../src/framework/fixtures/hosted-cell.js';
 import { householdMeshDir } from '../../src/framework/fixtures/household-mesh.js';
 import { fixtureCredentials, getFixture } from '../../src/framework/fixtures/humans.js';
+import { shownNumber } from '../../src/framework/utils/shown-number.js';
 
 import type { AccountResponse, StatusResponse } from '../../src/framework/api/doorway-client.js';
 import type { E2EWorld } from '../../src/framework/world.js';
@@ -574,8 +575,8 @@ Then(
     const text = (
       await s.landingDevice.page.getByTestId(LANDING_HUMANS_SERVED_TESTID).innerText()
     ).trim();
-    const shown = Number(text);
-    assert.ok(Number.isFinite(shown), `humans-served card shows "${text}", not a number.`);
+    const shown = shownNumber(text);
+    assert.notEqual(shown, null, `humans-served card shows "${text}", not a number.`);
     // The sentence asserts against a LIVE status read: this scenario never
     // runs a separate "When the status of doorway ... is read" step, so read
     // it here (lazily, once, with the same reader the When step uses) rather
@@ -595,8 +596,8 @@ Then(
     const text = (
       await s.landingDevice.page.getByTestId(LANDING_HUMANS_SERVED_TESTID).innerText()
     ).trim();
-    assert.notEqual(text, '—');
-    assert.equal(Number(text), expected);
+    // A figure nobody measured reads "Not measured", which is no number either.
+    assert.equal(shownNumber(text), expected, `humans-served card shows "${text}".`);
   }
 );
 

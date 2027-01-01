@@ -19,3 +19,6 @@ T4 wire-truth remap. Sibling nits from same review: dev-mode synthesis returns
 conductor_id None (cosmetic "runs own conductor" for everyone in dev);
 doorway-admin.service.ts:425 inline session-token shape could reuse generated
 SessionTokenResponse.
+
+2026-12-31: still open. The account page's "Status" row was a constant "Active" that no answer carries, so the page no
+longer has it.

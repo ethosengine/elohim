@@ -1,34 +1,66 @@
-import { describe, expect, it } from 'vitest';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
 
-import { isExpectedSocketClose } from './doorway-admin.service';
+import { DEFAULT_HTTP_CONFIG } from '../core/http/http-config';
+import { DoorwayAdminService } from './doorway-admin.service';
 
-/**
- * After "Logout through the browser UI" the console printed
- * `[DoorwayAdmin] WebSocket error: CloseEvent` on /threshold/ — and the a2o
- * After-hook fails a scenario on any console error. The socket had not failed;
- * it ended, because the human left. Only genuinely unexpected closes stay
- * errors.
- */
-describe('isExpectedSocketClose', () => {
-  it('treats anything after our own disconnect() as expected', () => {
-    // Once disconnect() has run, nothing the socket reports is news — whatever
-    // shape it arrives in.
-    expect(isExpectedSocketClose({ code: 1006 }, true)).toBe(true);
-    expect(isExpectedSocketClose(new Error('boom'), true)).toBe(true);
-    expect(isExpectedSocketClose(undefined, true)).toBe(true);
+describe('DoorwayAdminService', () => {
+  let service: DoorwayAdminService;
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [provideHttpClient(), provideHttpClientTesting()],
+    });
+    service = TestBed.inject(DoorwayAdminService);
+    http = TestBed.inject(HttpTestingController);
   });
 
-  it('treats normal / going-away / no-status closes as expected', () => {
-    expect(isExpectedSocketClose({ code: 1000 }, false)).toBe(true); // normal
-    expect(isExpectedSocketClose({ code: 1001 }, false)).toBe(true); // navigating away
-    expect(isExpectedSocketClose({ code: 1005 }, false)).toBe(true); // no status
+  afterEach(() => {
+    http.verify();
+    vi.useRealTimers();
   });
 
-  it('still reports a genuinely unexpected close as an error', () => {
-    expect(isExpectedSocketClose({ code: 1006 }, false)).toBe(false); // abnormal
-    expect(isExpectedSocketClose({ code: 1011 }, false)).toBe(false); // server error
-    expect(isExpectedSocketClose(new Error('connection refused'), false)).toBe(false);
-    expect(isExpectedSocketClose(null, false)).toBe(false);
-    expect(isExpectedSocketClose('CloseEvent', false)).toBe(false);
+  const refuse = { status: 403, statusText: 'Forbidden' };
+  const fail = { status: 500, statusText: 'Internal Server Error' };
+
+  it('says a list was refused, and does not ask twice', async () => {
+    vi.useFakeTimers();
+    const read = service.listUsers();
+    http.expectOne('/admin/users').flush({ error: 'Admin permission required' }, refuse);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await read).toEqual({ kind: 'refused', status: 403 });
+  });
+
+  it('tries a failed read once more before saying so', async () => {
+    vi.useFakeTimers();
+    const read = service.getPipeline();
+    http.expectOne('/admin/pipeline').flush(null, fail);
+    await vi.advanceTimersByTimeAsync(5000);
+    http.expectOne('/admin/pipeline').flush(null, fail);
+    expect(await read).toEqual({ kind: 'failed', status: 500 });
+  });
+
+  it('always sends a read a person asked for, however many failed before', async () => {
+    for (let i = 0; i < DEFAULT_HTTP_CONFIG.circuitBreaker.failureThreshold; i++) {
+      const read = service.getNodes();
+      http.expectOne('/admin/nodes').flush(null, fail);
+      await read;
+    }
+    expect(await service.getNodes()).toEqual({ kind: 'failed', status: null });
+    http.expectNone('/admin/nodes');
+
+    const asked = service.getNodes({ asked: true });
+    http.expectOne('/admin/nodes').flush({ nodes: [], total: 0, byStatus: {} });
+    expect((await asked).kind).toBe('ok');
+  });
+
+  it('records a graduation by agent key, and says whom the doorway recorded', async () => {
+    const write = service.recordAsGraduated('uhCAk/key+1');
+    http
+      .expectOne('/admin/graduation/force/uhCAk%2Fkey%2B1')
+      .flush({ status: 'graduated', identifier: 'ana' });
+    expect(await write).toMatchObject({ kind: 'done', recorded: 'ana' });
   });
 });

@@ -12,11 +12,14 @@ export interface FederatedResolveOutcome {
   ok: boolean;
   /** Canonical doorway URL on success. */
   doorwayUrl?: string;
-  /** Human-readable failure reason on failure (surfaced in the UI). */
+  /** Why not, in words for the person: shown beside the field as it is. */
   reason?: string;
 }
 
 export type ResolveIdentifierFn = (identifier: string) => Promise<FederatedResolveOutcome>;
+
+/** Said when the lookup failed and the host gave no words of its own. */
+const NOT_FOUND = 'We couldn’t find that doorway. Check the address and try again.';
 
 /**
  * <elohim-imagodei-federated-resolver> — input element for federated
@@ -24,7 +27,8 @@ export type ResolveIdentifierFn = (identifier: string) => Promise<FederatedResol
  * `resolveIdentifier` callback to discover the doorway endpoint.
  *
  * Emits `resolved` with `{ identifier, doorwayUrl }` on success, or
- * `resolve-error` with `{ identifier, reason }` on failure.
+ * `resolve-error` with `{ identifier, reason }` on failure. An empty field is not looked up: it
+ * says what to type, with `placeholder` as the example, and emits nothing.
  *
  * Persists the last-used identifier to `localStorage` under `rememberKey`
  * (default `elohim_auth_identifier`, matching the Angular `AUTH_IDENTIFIER_KEY`
@@ -33,8 +37,10 @@ export type ResolveIdentifierFn = (identifier: string) => Promise<FederatedResol
  * @element elohim-imagodei-federated-resolver
  *
  * @prop {ResolveIdentifierFn} resolveIdentifier - injected async resolver callback;
- *   defaults to a no-op that returns `{ ok: false, reason: 'no-resolver' }`
- * @prop {string} placeholder - input placeholder text
+ *   defaults to one that finds nothing
+ * @prop {string} label - what the field is called (default: "Your address"); a page that creates
+ *   an account can say something else
+ * @prop {string} placeholder - an example address; also given to someone who submits nothing
  * @prop {string} rememberKey - localStorage key for persistence (default: `elohim_auth_identifier`)
  *
  * @slot help-text - optional hint text rendered below the input
@@ -151,14 +157,16 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
 
   /**
    * Injected async callback that resolves a federated identifier to a doorway
-   * URL. Consumers MUST provide a real implementation — the default returns
-   * `{ ok: false, reason: 'no-resolver' }` so the element is usable in tests
-   * and stories without a real resolver wired up.
+   * URL. Consumers MUST provide a real implementation — the default finds
+   * nothing, so the element is usable in tests and stories without one.
    */
   @property({ attribute: false })
-  resolveIdentifier: ResolveIdentifierFn = async () => ({ ok: false, reason: 'no-resolver' });
+  resolveIdentifier: ResolveIdentifierFn = () => Promise.resolve({ ok: false });
 
-  /** Placeholder text for the identifier input. */
+  /** What the field is called. */
+  @property() label = 'Your address';
+
+  /** An example address, in the empty field and in what an empty submit is told. */
   @property() placeholder = 'you@your-doorway.host';
 
   /**
@@ -185,7 +193,7 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
   override render() {
     return html`
       <form part="form" @submit=${this._onSubmit}>
-        <label part="label" for="federated-input">Sign in as</label>
+        <label part="label" for="federated-input">${this.label}</label>
         <input
           part="input"
           id="federated-input"
@@ -199,9 +207,9 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
           }}
           ?disabled=${this._busy}
           aria-invalid=${this._error ? 'true' : 'false'}
-          aria-describedby=${this._error ? 'federated-error' : ''}
+          aria-describedby=${this._error ? 'federated-error federated-help' : 'federated-help'}
         />
-        <div part="help">
+        <div part="help" id="federated-help">
           <slot name="help-text"></slot>
         </div>
         ${this._error
@@ -209,8 +217,8 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
               <div part="error" id="federated-error" role="alert">${this._error}</div>
             `
           : ''}
-        <button type="submit" part="submit" ?disabled=${this._busy || !this._value.trim()}>
-          ${this._busy ? 'Resolving…' : 'Continue'}
+        <button type="submit" part="submit" ?disabled=${this._busy}>
+          ${this._busy ? 'Finding your doorway…' : 'Continue'}
         </button>
       </form>
     `;
@@ -219,11 +227,17 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
   private async _onSubmit(e: Event): Promise<void> {
     e.preventDefault();
     if (this._busy) return;
+    const identifier = this._value.trim();
+    if (!identifier) {
+      this._error = `Type your address, like ${this.placeholder}.`;
+      return this._focusField();
+    }
     this._error = null;
     this._busy = true;
-    const identifier = this._value.trim();
     try {
-      const outcome = await this.resolveIdentifier(identifier);
+      const outcome = await this.resolveIdentifier(identifier).catch(
+        (): FederatedResolveOutcome => ({ ok: false })
+      );
       if (outcome.ok && outcome.doorwayUrl) {
         try {
           localStorage.setItem(this.rememberKey, identifier);
@@ -238,7 +252,7 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
           })
         );
       } else {
-        this._error = outcome.reason ?? 'resolution failed';
+        this._error = outcome.reason ?? NOT_FOUND;
         this.dispatchEvent(
           new CustomEvent('resolve-error', {
             detail: { identifier, reason: this._error },
@@ -250,6 +264,13 @@ export class ElohimImagodeiFederatedResolver extends CapabilityAwareElement(LitE
     } finally {
       this._busy = false;
     }
+    // The field lost the focus while it was busy; put the person back in it.
+    if (this._error) await this._focusField();
+  }
+
+  private async _focusField(): Promise<void> {
+    await this.updateComplete;
+    this.shadowRoot?.getElementById('federated-input')?.focus();
   }
 }
 

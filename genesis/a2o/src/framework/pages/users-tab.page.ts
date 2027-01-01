@@ -1,12 +1,12 @@
 /**
  * UsersTabPage — page object for the Users tab on the doorway dashboard.
  *
- * Encapsulates user search, detail overlay, and user management actions
- * from doorway-app/src/app/components/dashboard/.
+ * Encapsulates account search, the panel about one account, and changes to it,
+ * from doorway-app/src/app/components/dashboard/tabs/users-tab.component.html.
  */
 
 import { BasePage } from './base.page.js';
-import { DOORWAY_DASHBOARD } from './selectors.js';
+import { CONFIRM_DIALOG, DOORWAY_DASHBOARD } from './selectors.js';
 
 export class UsersTabPage extends BasePage {
   /** Wait for the users search input to become visible. */
@@ -22,9 +22,8 @@ export class UsersTabPage extends BasePage {
     await this.testId(DOORWAY_DASHBOARD.USERS_SEARCH).fill(query);
   }
 
-  /** Open the user detail overlay by clicking on a user row identifier. */
+  /** Open the panel about one account by pressing its name in the table. */
   async openUserDetail(identifier: string): Promise<void> {
-    // Click the table row containing the identifier text
     await this.page.locator(`tr`).getByText(identifier).first().click();
     await this.testId(DOORWAY_DASHBOARD.USER_DETAIL_OVERLAY).waitFor({
       state: 'visible',
@@ -32,23 +31,20 @@ export class UsersTabPage extends BasePage {
     });
   }
 
-  /** Toggle user active/suspended status in the detail overlay. */
+  /** Deactivate or activate the open account, and answer yes to the question that follows. */
   async toggleUserStatus(): Promise<void> {
     await this.testId(DOORWAY_DASHBOARD.USER_DETAIL_TOGGLE_STATUS).click();
+    await this.testId(CONFIRM_DIALOG.CONFIRM).click();
   }
 
-  /** Delete user via the detail overlay. */
+  /** Delete the open account, and answer yes to the question that follows. */
   async deleteUser(): Promise<void> {
     await this.testId(DOORWAY_DASHBOARD.USER_DETAIL_DELETE).click();
+    await this.testId(CONFIRM_DIALOG.CONFIRM).click();
   }
 
   /** Close the user detail overlay. */
   async closeDetail(): Promise<void> {
     await this.testId(DOORWAY_DASHBOARD.USER_DETAIL_CLOSE).click();
-  }
-
-  /** Force logout a user via the detail overlay. */
-  async forceLogout(): Promise<void> {
-    await this.testId(DOORWAY_DASHBOARD.USER_DETAIL_LOGOUT).click();
   }
 }

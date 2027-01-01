@@ -27,6 +27,7 @@ import {
   TOOLBAR,
 } from '../../src/framework/pages/selectors.js';
 import { ThresholdLoginPage } from '../../src/framework/pages/threshold-login.page.js';
+import { assertCurrentStage } from '../auth/agency-stage.js';
 
 import type { AuthResponse } from '../../src/framework/api/doorway-client.js';
 import type { E2EWorld } from '../../src/framework/world.js';
@@ -42,7 +43,7 @@ const HOSTED_HUMAN_CLOSE_TIMEOUT_MS = 20_000;
 // eslint-disable-next-line sonarjs/no-hardcoded-passwords -- required ephemeral E2E credential
 const PASSWORD = 'Test2026!';
 
-/** IDs absent from the shared selector registry because their UI is being built in parallel. */
+/** Test ids only this file reads (doorway-app: threshold-register and doorway-account). */
 const TEST_ID = {
   registerError: 'threshold-register-error',
   accountIdentifier: 'account-identifier',
@@ -50,7 +51,7 @@ const TEST_ID = {
   closeInput: 'account-close-confirm-input',
   closeConfirm: 'account-close-confirm',
   closeError: 'account-close-error',
-  /** S2 Task 11 adds these to the account page; agreed here per S1 plan Task 4 Step 2. */
+  /** Each is drawn only when the doorway sends that fact. */
   hostedByHousehold: 'account-hosted-by-household',
   hostedUntil: 'account-hosted-until',
 } as const;
@@ -456,9 +457,7 @@ browserThen(
 browserThen(
   'the agency pipeline marks {string} as the current step',
   async (_world, device, label) => {
-    const step = (await pipeline(device)).find(item => item.label === label);
-    assert.ok(step, `Agency pipeline has no "${label}" step.`);
-    assert.ok(step.classes.includes('current'), `${label} is not the current agency step.`);
+    await assertCurrentStage(device.page, label);
   }
 );
 

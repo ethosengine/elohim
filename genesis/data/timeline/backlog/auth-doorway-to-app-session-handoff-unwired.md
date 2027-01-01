@@ -76,3 +76,23 @@ Custodian composing the session client and the storage client over a single
 store. Do that first; then the handoff is two small commits — `returnUrl` in the
 portal, redemption at app bootstrap — and the three scenarios above become the
 proof it worked.
+
+## 2026-12-31: what has changed, and what is still split
+
+Read in source; the lane above was not run again.
+
+- Correction: "The portal's login ignores `returnUrl` entirely" is no longer true. Since a276a4bc6 (2026-10-05) the
+  portal follows a checked `returnUrl` (`threshold-login.component.ts`, `safeReturnUrl`; `guards/auth.guard.ts`).
+  Without one, a person lands on their account page and not on the operator dashboard.
+- New: "Go into Elohim", on the account page and on the landing page, opens the main app's sign-in, which sends the
+  person back to the doorway at the same address. There they press "Continue" once and type no password. If the app is
+  signed in as someone else, it does not let that person in. The app and the doorway still hold a sign-in each. This was
+  walked with mocked answers only, not against a real doorway.
+- Still split: the main app keeps its session under `elohim-auth-token` and the portal under `doorway_auth_token`. So a
+  person signed in to the app can be asked to sign in again on `/threshold/account`; the app's links there say so.
+- Signing out in either one now clears both where they share an address, and closing the account does too. A sign-in that
+  only ran out leaves the other alone. On separate addresses the two stores cannot see each other, so the other stays
+  signed in.
+- Neither page may claim that the person is signed out everywhere: the server ends no session
+  (`security-doorway-logout-token-version-revocation`).
+- Closes, for this half, when both read one store on one address and a single-use code carries the session between two.

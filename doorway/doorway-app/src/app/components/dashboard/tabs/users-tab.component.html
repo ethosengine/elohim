@@ -1,0 +1,291 @@
+<h2>Accounts</h2>
+@if (!list.refused()) {
+  <div class="fields">
+    <label class="field field--wide">
+      Search by name
+      <input
+        type="search"
+        autocapitalize="none"
+        [value]="search()"
+        (input)="setSearch($any($event.target).value)"
+        data-testid="users-search"
+      />
+    </label>
+    <label class="field">
+      Permission
+      <select
+        [value]="permissionFilter()"
+        (change)="setPermissionFilter($any($event.target).value)"
+        data-testid="users-permission-filter"
+      >
+        <option value="all">Any</option>
+        @for (level of permissionLevels; track level) {
+          <option [value]="level">{{ permissionLevelName(level) }}</option>
+        }
+      </select>
+    </label>
+    <label class="field">
+      Status
+      <select
+        [value]="activeFilter()"
+        (change)="setActiveFilter($any($event.target).value)"
+        data-testid="users-active-filter"
+      >
+        <option value="all">Any</option>
+        <option value="true">Active</option>
+        <option value="false">Deactivated</option>
+      </select>
+    </label>
+    <!-- On a phone, where the table has no headings to press. -->
+    <label class="field sort-choice">
+      Sort by
+      <select (change)="chooseSort($any($event.target).value)" data-testid="users-sort">
+        @for (column of columns; track column.field) {
+          <option [value]="column.field" [selected]="column.field === sortField()">
+            {{ column.label }}
+          </option>
+        }
+      </select>
+    </label>
+  </div>
+}
+
+<app-read-notice [read]="list" what="the accounts" />
+@if (list.value(); as page) {
+  <p #count class="count" role="status" tabindex="-1">{{ countText() }}</p>
+  @if (page.users.length > 0) {
+    <table [attr.aria-busy]="list.busy()">
+      <caption class="sr-only">Accounts. Press a name to see one person.</caption>
+      <thead>
+        <tr>
+          @for (column of columns; track column.field) {
+            <th scope="col" [attr.aria-sort]="ariaSort(column.field)">
+              <button
+                type="button"
+                class="sort"
+                (click)="setSort(column.field)"
+                [attr.data-testid]="'users-sort-' + column.testid"
+              >
+                {{ column.label }}
+                @if (sortField() === column.field) {
+                  <elohim-icon
+                    [attr.name]="sortDir() === 'asc' ? 'arrow_drop_up' : 'arrow_drop_down'"
+                  />
+                }
+              </button>
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (user of page.users; track user.id) {
+          <tr>
+            <th scope="row">
+              <button type="button" class="name" (click)="viewUser(user.id)">
+                <app-address [address]="user.identifier" />
+              </button>
+              @if (isMine(user)) {
+                {{ ' ' }}
+                <span class="badge you" data-testid="users-you">You</span>
+              }
+            </th>
+            <td data-label="Permission">{{ permissionLevelName(user.permissionLevel) }}</td>
+            <td data-label="Status" [class.spare]="user.isActive">
+              <span class="badge" [class.badge--off]="!user.isActive">
+                {{ user.isActive ? 'Active' : 'Deactivated' }}
+              </span>
+            </td>
+            <td data-label="Storage limit" class="spare">
+              {{ limitText(user.storageLimitMb, 'MB') }}
+            </td>
+            <td data-label="Created" class="spare">{{ user.createdAt | recorded }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  }
+
+  @if (page.totalPages > 1) {
+    <nav class="pages" aria-label="Pages of accounts">
+      <button
+        type="button"
+        [disabled]="earlier() || page.page <= 1"
+        (click)="turnPage(page.page - 1)"
+        data-testid="users-page-prev"
+      >
+        Previous
+      </button>
+      <span>Page {{ page.page }} of {{ page.totalPages }}</span>
+      <button
+        type="button"
+        [disabled]="earlier() || page.page >= page.totalPages"
+        (click)="turnPage(page.page + 1)"
+        data-testid="users-page-next"
+      >
+        Next
+      </button>
+    </nav>
+  }
+}
+
+<dialog
+  #panel
+  closedby="any"
+  aria-labelledby="user-detail-heading"
+  data-testid="user-detail-overlay"
+  (close)="onPanelClosed()"
+>
+  <header>
+    <h2 id="user-detail-heading">
+      @if (detail.value(); as user) {
+        <app-address [address]="user.identifier" />
+        @if (isMine(user)) {
+          {{ ' ' }}
+          <span class="badge you">You</span>
+        }
+      } @else {
+        One account
+      }
+    </h2>
+    <button
+      type="button"
+      aria-label="Close"
+      (click)="panel.close()"
+      data-testid="user-detail-close"
+    >
+      <elohim-icon name="close" />
+    </button>
+  </header>
+
+  <div role="status">
+    @if (outcome(); as said) {
+      <p class="outcome" [class.outcome--problem]="said.problem">{{ said.text }}</p>
+    }
+    @if (ownStillUnread() && !ownAccount()) {
+      <p class="outcome outcome--problem">We tried again just now, and it still didn't load.</p>
+    }
+  </div>
+  @if (openUserId()) {
+    <app-read-notice [read]="detail" what="this account" />
+  }
+  @if (detail.value(); as user) {
+    <dl>
+      <dt>Permission</dt>
+      <dd>{{ permissionLevelName(user.permissionLevel) }}</dd>
+      <dt>Status</dt>
+      <dd>
+        <span class="badge" [class.badge--off]="!user.isActive">
+          {{ user.isActive ? 'Active' : 'Deactivated' }}
+        </span>
+      </dd>
+      <dt>Created</dt>
+      <dd>{{ user.createdAt | recorded }}</dd>
+      @if (user.lastLoginAt) {
+        <dt>Last signed in</dt>
+        <dd>{{ user.lastLoginAt | recorded: 'medium' }}</dd>
+      }
+    </dl>
+
+    @if (user.usage.lastUpdated) {
+      <h3>What they use</h3>
+    } @else {
+      <h3>What they may use</h3>
+      <p>What they do use is not measured yet.</p>
+    }
+    <dl>
+      @for (line of useLines(user); track line.label) {
+        <dt>{{ line.label }}</dt>
+        <dd>{{ line.text }}</dd>
+      }
+    </dl>
+
+    @if (isMine(user) || !access.refusal() || !outcome()?.problem) {
+      <h3 #changeHeading tabindex="-1">Change this account</h3>
+    }
+    @if (isMine(user)) {
+      <!-- prettier-ignore -->
+      <p data-testid="user-detail-own">
+        This is your own account. Another administrator has to change it. To close it yourself, see
+        <a routerLink="/account">your account page</a>.
+      </p>
+    } @else if (!access.refusal() && !ownAccount()) {
+      <p data-testid="user-detail-own-unknown">
+        We couldn't load your own account, so nothing can be changed here yet.
+      </p>
+      <button
+        type="button"
+        [attr.aria-disabled]="readingOwn() || null"
+        (click)="readOwnAccount($event)"
+        data-testid="user-detail-own-retry"
+      >
+        {{ readingOwn() ? 'Trying…' : 'Try again' }}
+      </button>
+    } @else if (!access.refusal() || !outcome()?.problem) {
+      <app-write-access-notice />
+    }
+    @if (!access.refusal() && ownAccount() && !isMine(user)) {
+      <div class="fields">
+        <label class="field">
+          Permission
+          <select
+            (change)="chosenLevel.set($any($event.target).value)"
+            data-testid="user-detail-permission"
+          >
+            @for (level of permissionLevels; track level) {
+              <option
+                [value]="level"
+                [selected]="level === (chosenLevel() ?? user.permissionLevel)"
+              >
+                {{ permissionLevelName(level) }}
+              </option>
+            }
+          </select>
+        </label>
+        <button
+          type="button"
+          [attr.aria-disabled]="
+            changing() || (chosenLevel() ?? user.permissionLevel) === user.permissionLevel || null
+          "
+          (click)="changePermission(user)"
+          data-testid="user-detail-change-permission"
+        >
+          Change permission
+        </button>
+      </div>
+      <div class="fields">
+        <button
+          type="button"
+          [attr.aria-disabled]="changing() || null"
+          (click)="toggleStatus(user)"
+          data-testid="user-detail-toggle-status"
+        >
+          {{ user.isActive ? 'Deactivate' : 'Activate' }}
+        </button>
+        <button
+          type="button"
+          class="danger"
+          [attr.aria-disabled]="changing() || null"
+          (click)="deleteUser(user)"
+          data-testid="user-detail-delete"
+        >
+          Delete account
+        </button>
+      </div>
+      <p data-testid="user-detail-logout">
+        A change here does not end a sign-in that is already open.
+      </p>
+    }
+
+    <details>
+      <summary>Technical details</summary>
+      <dl>
+        <dt>Kind of name</dt>
+        <dd>{{ user.identifierType }}</dd>
+        <dt>Person</dt>
+        <dd>{{ user.humanId }}</dd>
+        <dt>Key</dt>
+        <dd>{{ user.agentPubKey }}</dd>
+      </dl>
+    </details>
+  }
+</dialog>

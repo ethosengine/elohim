@@ -6,18 +6,20 @@
  * - init() without a stored token resolves unauthenticated WITHOUT probing
  *   /auth/account (the anonymous-page 401-noise guard)
  * - init() with a stored token probes /auth/account and hydrates the signals
- * - a ?session_token URL param is exchanged via GET /auth/exchange-session
- *   (DoorwaySessionClient walking), stored under the legacy localStorage
- *   key, and scrubbed from the URL
+ * - a ?session_token URL param always leaves the address; it is exchanged via
+ *   GET /auth/exchange-session and stored under the legacy localStorage key
+ *   only when nobody is signed in here, and the page says who is
  * - logout() clears the legacy key, resets the account, and navigates home —
  *   even when the server-side POST /auth/logout fails
  */
 
 import { TestBed } from '@angular/core/testing';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { of } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { vi, type Mock } from 'vitest';
 
+import { NotificationService } from '../core/notifications/notification.service';
 import { AccountResponse } from '../models/doorway.model';
 import { AuthStateService } from './auth-state.service';
 import { DoorwayAdminService } from './doorway-admin.service';
@@ -86,6 +88,10 @@ describe('AuthStateService', () => {
   function service(): AuthStateService {
     return TestBed.inject(AuthStateService);
   }
+  const said = () =>
+    TestBed.inject(NotificationService)
+      .notifications()
+      .map(n => n.message);
 
   describe('init', () => {
     it('should resolve unauthenticated without probing /auth/account when no token is stored', async () => {
@@ -137,6 +143,9 @@ describe('AuthStateService', () => {
       // The freshly stored token feeds straight into the account probe.
       expect(mockAdmin.getAccount).toHaveBeenCalledTimes(1);
       expect(auth.isAuthenticated()).toBe(true);
+      expect(said()).toEqual([
+        'You are now signed in as operator@example.com. If that is not you, sign out.',
+      ]);
     });
 
     it('should resolve unauthenticated when the session_token exchange fails', async () => {
@@ -151,6 +160,310 @@ describe('AuthStateService', () => {
       expect(mockAdmin.getAccount).not.toHaveBeenCalled();
       expect(auth.isAuthenticated()).toBe(false);
       expect(auth.isLoading()).toBe(false);
+      expect(said()).toEqual([
+        'The link you opened could not sign you in. It works once, and only for a minute. You can sign in here instead.',
+      ]);
+    });
+
+    it('does not call a link used up when the doorway is in trouble', async () => {
+      window.history.replaceState({}, '', '/?session_token=transfer-1');
+      fetchMock.mockResolvedValue(jsonResponse({ error: 'busy' }, 503));
+      await service().init();
+      expect(window.location.search).toBe('');
+      expect(said()).toEqual([
+        'The link you opened could not sign you in just now. Go back and open it again, or sign in here.',
+      ]);
+    });
+  });
+
+  describe('a link that carries a sign-in, when someone is signed in here', () => {
+    const WREN = {
+      token: 'link-jwt',
+      humanId: 'human-2',
+      agentPubKey: 'agent-key-2',
+      identifier: 'wren',
+      expiresAt: 1750000000,
+    };
+
+    beforeEach(() => {
+      localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt');
+      window.history.replaceState({}, '', '/account?session_token=transfer-1&tab=usage');
+      fetchMock.mockResolvedValue(jsonResponse(WREN));
+    });
+
+    it('keeps who is signed in, and says who that is', async () => {
+      const auth = service();
+      const starting = auth.init();
+      // Before anything is asked: a reload or a copy of the address must not carry it on.
+      expect(window.location.search).toBe('?tab=usage');
+      await starting;
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('stored-jwt');
+      expect(auth.account()).toEqual(STEWARD_ACCOUNT);
+      expect(said()).toEqual(['You are signed in here as operator@example.com.']);
+    });
+
+    it('keeps the sign-in whose account cannot be read just now', async () => {
+      mockAdmin.getAccount.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 503 }))
+      );
+      await service().init();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('stored-jwt');
+      expect(said()).toEqual(['You are signed in here.']);
+    });
+
+    it('is used when the sign-in stored here turns out to have ended', async () => {
+      mockAdmin.getAccount.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 401 }))
+      );
+      const auth = service();
+      await auth.init();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('link-jwt');
+      expect(auth.sessionEnded()).toBe(false);
+      expect(said()).toEqual(['You are now signed in as wren. If that is not you, sign out.']);
+    });
+
+    it('does not replace a sign-in made while the doorway was answering', async () => {
+      localStorage.clear();
+      let answer: (response: Response) => void = () => undefined;
+      fetchMock.mockReturnValue(new Promise<Response>(resolve => (answer = resolve)));
+      const auth = service();
+      const starting = auth.init();
+      auth.storeToken('typed-here');
+      answer(jsonResponse(WREN));
+      await starting;
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('typed-here');
+      expect(auth.account()).toEqual(STEWARD_ACCOUNT);
+      expect(said()).toEqual(['You are signed in here as operator@example.com.']);
+    });
+  });
+
+  describe('what a link that carries a sign-in leaves on the page', () => {
+    const NOW_WREN = 'You are now signed in as wren. If that is not you, sign out.';
+    const WREN = { token: 'link-jwt', identifier: 'wren' };
+    const spent = () => fetchMock.mockResolvedValue(jsonResponse({ error: 'expired' }, 401));
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      window.history.replaceState({}, '', '/account?session_token=transfer-1');
+      fetchMock.mockResolvedValue(jsonResponse(WREN));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('goes away by itself for someone who was signed in already', async () => {
+      localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt');
+      await service().init();
+      expect(said()).toHaveLength(1);
+      vi.advanceTimersByTime(60_000);
+      expect(said()).toEqual([]);
+    });
+
+    it('stays for someone it signed in, while they stay signed in', async () => {
+      const auth = service();
+      await auth.init();
+      await auth.refresh();
+      vi.advanceTimersByTime(60_000);
+      expect(said()).toEqual([NOW_WREN]);
+    });
+
+    it.each<[string, (auth: AuthStateService) => unknown]>([
+      ['signing out', auth => auth.logout()],
+      ['closing the account', auth => auth.clearLocalSession()],
+      ['a sign-in that ended', auth => auth.endSession('link-jwt')],
+      ['another sign-in', auth => auth.storeToken('typed-here')],
+      [
+        'signing out in another tab',
+        () => {
+          localStorage.clear();
+          globalThis.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_KEY }));
+        },
+      ],
+    ])('names nobody after %s', async (_, change) => {
+      const auth = service();
+      await auth.init();
+      expect(said()).toEqual([NOW_WREN]);
+      fetchMock.mockResolvedValue(jsonResponse({ success: true }));
+      await change(auth);
+      expect(said()).toEqual([]);
+    });
+
+    it('does not say that it failed once the person has signed in another way', async () => {
+      spent();
+      const auth = service();
+      await auth.init();
+      expect(said()).toHaveLength(1);
+      auth.storeToken('typed-here');
+      expect(said()).toEqual([]);
+    });
+
+    it('says that it is signing the person in, and gives up on a doorway that is too slow', async () => {
+      fetchMock.mockImplementation(
+        (_url: string, { signal }: RequestInit) =>
+          new Promise((_, reject) =>
+            signal?.addEventListener('abort', () => reject(new DOMException('', 'AbortError')))
+          )
+      );
+      const auth = service();
+      const starting = auth.init();
+      expect(said()).toEqual(['Signing you in…']);
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(said()).toEqual(['Signing you in…']);
+      expect(auth.isLoading()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1500);
+      await starting;
+      expect(auth.isLoading()).toBe(false);
+      expect(said()).toEqual([
+        'The link you opened could not sign you in just now. Go back and open it again, or sign in here.',
+      ]);
+    });
+  });
+
+  describe('an account that cannot be read', () => {
+    const answerWith = (status: number, error?: unknown) =>
+      mockAdmin.getAccount.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status, error }))
+      );
+
+    beforeEach(() => localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt'));
+
+    it('is still a signed-in person when the doorway is in trouble', async () => {
+      answerWith(503);
+      const auth = service();
+      await auth.init();
+
+      expect(auth.isAuthenticated()).toBe(true);
+      expect(auth.accountUnread()).toBe(true);
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('stored-jwt');
+
+      mockAdmin.getAccount.mockReturnValue(of(STEWARD_ACCOUNT));
+      await auth.refresh();
+      expect(auth.accountUnread()).toBe(false);
+      expect(auth.account()).toEqual(STEWARD_ACCOUNT);
+    });
+
+    it('is an ended sign-in, forgotten and explained, when the doorway refuses it', async () => {
+      answerWith(401);
+      const auth = service();
+      await auth.init();
+
+      expect(auth.isAuthenticated()).toBe(false);
+      expect(auth.sessionEnded()).toBe(true);
+      expect(auth.accountGone()).toBe(false);
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      expect(said()).toEqual([]);
+    });
+
+    it('is an ended sign-in, and known to be a lost account, when the doorway no longer has it', async () => {
+      answerWith(404, { error: 'User not found', code: 'USER_NOT_FOUND' });
+      const auth = service();
+      await auth.init();
+
+      expect(auth.isAuthenticated()).toBe(false);
+      expect(auth.sessionEnded()).toBe(true);
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      // The sign-in page has the sentence for it.
+      expect(auth.accountGone()).toBe(true);
+      expect(said()).toEqual([]);
+
+      auth.storeToken('next-person');
+      expect(auth.accountGone()).toBe(false);
+    });
+
+    it.each<[string, unknown]>([
+      ['a proxy’s page', '<html><body>404 Not Found</body></html>'],
+      ['nothing', null],
+      ['no code', { error: 'User not found' }],
+      ['another code', { error: 'Not found', code: 'NOT_FOUND' }],
+    ])('is still a signed-in person when a 404 carries %s', async (_, body) => {
+      answerWith(404, body);
+      const auth = service();
+      await auth.init();
+
+      expect(auth.accountUnread()).toBe(true);
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('stored-jwt');
+      expect(said()).toEqual([]);
+    });
+  });
+
+  describe('another tab', () => {
+    const NEXT: AccountResponse = { ...STEWARD_ACCOUNT, humanId: 'human-2', identifier: 'wren' };
+    /** Another tab wrote (or removed) the sign-in; the browser tells this one. */
+    const elsewhere = (token: string | null): void => {
+      if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+      else localStorage.removeItem(AUTH_TOKEN_KEY);
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_KEY }));
+    };
+
+    beforeEach(() => localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt'));
+
+    it('keeps its newer sign-in when the old one is refused late', async () => {
+      const late = new Subject<AccountResponse>();
+      mockAdmin.getAccount.mockReturnValueOnce(late);
+      const auth = service();
+      const reading = auth.refresh();
+      localStorage.setItem(AUTH_TOKEN_KEY, 'newer-jwt');
+      mockAdmin.getAccount.mockReturnValue(of(NEXT));
+      late.error(new HttpErrorResponse({ status: 401 }));
+      await reading;
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('newer-jwt');
+      expect(auth.sessionEnded()).toBe(false);
+      expect(auth.account()?.identifier).toBe('wren');
+
+      await auth.endSession('stored-jwt');
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('newer-jwt');
+    });
+
+    it('is followed when it signs someone else in, or out', async () => {
+      const auth = service();
+      await auth.init();
+      expect(auth.shownToken()).toBe('stored-jwt');
+
+      localStorage.setItem(AUTH_TOKEN_KEY, 'newer-jwt');
+      expect(auth.shownToken()).toBeNull();
+      const next = new Subject<AccountResponse>();
+      mockAdmin.getAccount.mockReturnValue(next);
+      expect(auth.ownAccount()).toEqual(STEWARD_ACCOUNT);
+      elsewhere('newer-jwt');
+      // Until the doorway answers, nobody can say whose the new sign-in is.
+      expect(auth.ownAccount()).toBeNull();
+      next.next(NEXT);
+      next.complete();
+      await vi.waitFor(() => expect(auth.ownAccount()?.identifier).toBe('wren'));
+      expect(auth.shownToken()).toBe('newer-jwt');
+
+      elsewhere(null);
+      expect(auth.isAuthenticated()).toBe(false);
+      expect(auth.sessionEnded()).toBe(false);
+    });
+  });
+
+  describe('what a person leaves behind at this address', () => {
+    beforeEach(() => {
+      localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt');
+      localStorage.setItem('elohim-auth-token', 'main-app-jwt');
+      localStorage.setItem('holochain-signing-credentials', '{}');
+      localStorage.setItem('elohim-theme', 'dark');
+      document.cookie = 'elohim_session=yes; Path=/; SameSite=Lax';
+    });
+    afterEach(() => {
+      document.cookie = 'elohim_session=; Path=/; Max-Age=0';
+    });
+
+    it('is no sign-in at all after leaving, the main app and its cookie included', () => {
+      service().clearLocalSession();
+      expect(Object.keys(localStorage)).toEqual(['elohim-theme']);
+      expect(document.cookie).not.toContain('elohim_session');
+    });
+
+    it('is the main app’s own sign-in when only this one ran out', async () => {
+      mockAdmin.getAccount.mockReturnValue(
+        throwError(() => new HttpErrorResponse({ status: 401 }))
+      );
+      await service().init();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      expect(localStorage.getItem('elohim-auth-token')).toBe('main-app-jwt');
     });
   });
 
@@ -187,34 +500,21 @@ describe('AuthStateService', () => {
       expect(mockRouter.navigate).toHaveBeenCalledWith(['/']);
     });
 
-    it('should clear local state and navigate immediately, not waiting for a hung server logout', async () => {
-      vi.useFakeTimers();
+    it('signs out at once, and a slow doorway cannot end the next sign-in', async () => {
       localStorage.setItem(AUTH_TOKEN_KEY, 'stored-jwt');
-      // Mock fetch to return a never-resolving promise (hung socket).
-      fetchMock.mockReturnValue(new Promise(() => {}));
+      let answer: (response: Response) => void = () => undefined;
+      fetchMock.mockReturnValue(new Promise<Response>(resolve => (answer = resolve)));
       const auth = service();
 
-      // Start logout but don't await yet so we can check state before network settles.
-      const logoutPromise = auth.logout();
-
-      // Even though the fetch hasn't settled, navigate and the account signal
-      // should have been cleared synchronously.
+      const leaving = auth.logout();
       expect(auth.isAuthenticated()).toBe(false);
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
       expect(mockRouter.navigate).toHaveBeenCalledWith(['/']);
 
-      // Fast-forward past the 30s timeout to complete the logout promise.
-      vi.advanceTimersByTime(30_000);
-      await logoutPromise;
-
-      // Switch back to real timers before checking localStorage, as the
-      // sessionClient's finally block may run on real timer schedule.
-      vi.useRealTimers();
-
-      // The key contract is that local state (account signal and navigation)
-      // happened synchronously without waiting for the network. The token clear
-      // is eventually handled by the sessionClient's finally block (which waits
-      // for the race to resolve, then the client clears it).
-      expect(mockRouter.navigate).toHaveBeenCalledWith(['/']);
+      auth.storeToken('next-person');
+      answer(jsonResponse({ success: true, message: 'ok' }));
+      await leaving;
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('next-person');
     });
   });
 

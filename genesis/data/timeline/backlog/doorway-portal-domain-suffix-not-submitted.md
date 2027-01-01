@@ -88,3 +88,21 @@ submits, with the reasoning recorded inline
 (`genesis/a2o/steps/ui/doorway-portal-login.steps.ts`). **When this row is resolved, that
 registration and its comment are what must change** — the test encodes today's contract on
 purpose, so a fix to the contract fails it loudly rather than passing by accident.
+
+## 2026-12-31: the doorway now does resolution 2, where it knows its own address
+
+Read in source; no sign-in was run. Correction: "the doorway resolves nothing" has been out of date since 849448ebb
+(2026-06-23), which is older than this row. Sign-in and registration both put the name under the doorway's own domain
+(`normalize_identifier`, `routes/auth_routes.rs:1515`; the domain comes from `DOORWAY_URL`, `gateway_domain`, `:990`).
+Sign-in then also tries the bare name, for older accounts. Where `DOORWAY_URL` is not set, as in local work, names are
+kept as typed. That is probably what was measured above on localhost, but that setting was not recorded.
+
+The same function drops any other domain without a word: `name@another-doorway` is treated as `name` here, at sign-in
+and at registration. The doorway should refuse such a name and say why, because only its own page warns today.
+
+The page now accepts `name` or `name@this-doorway` and always sends the name alone. It hides the suffix while the field
+holds an `@`, and takes this doorway's own address away only when the person leaves the field or submits. For an address
+at another doorway it sends nothing. It offers a link when one listed doorway keeps accounts there, and otherwise says
+that it knows none or that several claim it. On localhost it does not judge the address and sends the name.
+Whether a doorway may claim a domain at all is row 48 of `2026-12-31-frontend-sweep-findings-for-other-owners.md`.
+Closes when a browser scenario signs in both ways on a doorway that has its address set, and on one that does not.

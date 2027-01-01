@@ -39,6 +39,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  min-width: 44px;
   min-height: 44px;
   text-decoration: none;
   color: var(--el-text-strong);
@@ -51,7 +52,7 @@
   display: block;
   width: 32px;
   height: 28px;
-  background-color: var(--el-mark);
+  background-color: light-dark(var(--el-green-deep), var(--el-starlight));
   -webkit-mask: url('/threshold/images/elohim_logo_light.png') center / contain no-repeat;
   mask: url('/threshold/images/elohim_logo_light.png') center / contain no-repeat;
 }
@@ -67,8 +68,11 @@
 }
 
 .nav-link {
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.375rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border-radius: var(--el-radius-md);
   text-decoration: none;
   color: var(--el-text);
   font-size: 0.875rem;
@@ -118,47 +122,59 @@
   }
 }
 
-/* Profile bubble */
+/* A 44px target around a 36px mark. */
 .profile-bubble {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
-  border: none;
-  background: var(--el-action);
-  color: var(--el-on-action);
-  font-weight: 600;
-  font-size: 0.875rem;
-  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: box-shadow 0.15s;
-}
-
-.profile-bubble:hover {
-  box-shadow: 0 0 0 2px var(--el-focus);
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
 }
 
 .profile-initials {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--el-action);
+  color: var(--el-on-action);
+  font-family: var(--el-font-ui);
+  font-size: 0.9375rem;
+  font-weight: 600;
   line-height: 1;
   user-select: none;
 }
 
+.profile-bubble:hover .profile-initials {
+  background: var(--el-action-hover);
+}
+
 /* ============================================================================
-   Profile Dropdown
+   Account menu
    ============================================================================ */
 
 .profile-dropdown {
   position: absolute;
   top: calc(100% + 0.5rem);
   right: 0;
+  width: max-content;
   min-width: 240px;
+  max-width: min(320px, calc(100vw - 2rem));
+  max-height: calc(100vh - 72px);
+  overflow: auto;
   background: var(--el-surface);
   border: 1px solid var(--el-border);
-  border-radius: 0.5rem;
-  box-shadow: var(--el-shadow-card);
+  border-radius: var(--el-radius-md);
+  box-shadow: var(--el-shadow-medium);
   z-index: 300;
-  overflow: hidden;
 }
 
 .dropdown-identity {
@@ -168,19 +184,6 @@
   padding: 0.875rem 1rem;
 }
 
-.identity-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  background: var(--el-action);
-  color: var(--el-on-action);
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 .identity-info {
   display: flex;
   flex-direction: column;
@@ -188,65 +191,69 @@
 }
 
 .identity-name {
-  font-weight: 500;
-  font-size: 0.875rem;
   color: var(--el-text-strong);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.identity-mode {
-  font-size: 0.75rem;
-  color: var(--el-text);
+.identity-detail {
+  color: var(--el-text-muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
 }
 
-.dropdown-divider {
-  height: 1px;
-  background: var(--el-border);
+.dropdown-list,
+.dropdown-row {
   margin: 0;
+  border-block-start: 1px solid var(--el-border);
+}
+
+.dropdown-list {
+  padding: 0.25rem 0;
+  list-style: none;
+}
+
+.phone-only {
+  display: none;
 }
 
 .dropdown-item {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
-  padding: 0.625rem 1rem;
-  font-size: 0.875rem;
-  color: var(--el-text-strong);
-  text-decoration: none;
-  background: none;
+  min-height: 44px;
+  padding: 0 1rem;
   border: none;
+  background: none;
+  color: var(--el-text-strong);
+  font: inherit;
+  font-size: 0.9375rem;
+  text-align: start;
+  text-decoration: none;
   cursor: pointer;
-  text-align: left;
-  transition: background 0.15s;
 }
 
 .dropdown-item:hover {
   background: var(--el-surface-2);
 }
 
-.dropdown-item.cta {
-  color: var(--el-link);
-  font-weight: 500;
+/* Inside the scrolling menu, a ring drawn outside the row would be cut off. */
+.dropdown-item:focus-visible {
+  outline-offset: -2px;
 }
 
-.dropdown-item.logout {
-  color: var(--el-warm);
-}
-
-.external-icon {
-  font-size: 0.75rem;
-  margin-left: 0.25rem;
-  opacity: 0.6;
+.dropdown-item--last {
+  border-block-start: 1px solid var(--el-border);
 }
 
 .dropdown-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.375rem 1rem;
-  font-size: 0.875rem;
+  padding: 0.25rem 0.5rem 0.25rem 1rem;
   color: var(--el-text);
+  font-size: 0.9375rem;
 }
 
 /* ============================================================================
@@ -272,47 +279,26 @@
 }
 
 /* ============================================================================
-   Anonymous Auth Buttons
+   Signed out: quiet links, so that the page's own button is the one that stands out
    ============================================================================ */
 
-.btn-ghost {
-  white-space: nowrap;
+.way-in {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
-  padding: 0.5rem 0.875rem;
-  border-radius: 0.375rem;
+  min-height: 44px;
+  padding: 0 0.625rem;
+  border-radius: var(--el-radius-md);
+  color: var(--el-link);
   font-size: 0.875rem;
   font-weight: 500;
   text-decoration: none;
-  color: var(--el-text);
-  transition:
-    color 0.15s,
-    background 0.15s;
-}
-
-.btn-ghost:hover {
-  color: var(--el-text-strong);
-  background: var(--el-surface-2);
-}
-
-.btn-primary-sm {
   white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  min-height: 40px;
-  padding: 0.5rem 1rem;
-  border-radius: 0.375rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  text-decoration: none;
-  background: var(--el-action);
-  color: var(--el-on-action);
-  transition: background 0.15s;
 }
 
-.btn-primary-sm:hover {
-  background: var(--el-action-hover);
+.way-in:hover {
+  background: var(--el-surface-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* ============================================================================
@@ -324,16 +310,21 @@
     padding: 0 1rem;
   }
 
-  .brand-name {
-    display: none;
-  }
-
   .toolbar-nav {
     display: none;
   }
+
+  /* The sign-in page leads there, and so does the landing page. */
+  .way-in--wide {
+    display: none;
+  }
+
+  .phone-only {
+    display: list-item;
+  }
 }
 
-/* Narrow phones (down to 320px): keep both actions on one line. */
+/* Narrow phones (down to 320px): keep everything on one line. */
 @media (width <= 400px) {
   .toolbar-content {
     padding: 0 0.75rem;
@@ -341,11 +332,5 @@
 
   .toolbar-right {
     gap: 0.25rem;
-  }
-
-  .btn-ghost,
-  .btn-primary-sm {
-    padding: 0.5rem 0.625rem;
-    font-size: 0.8125rem;
   }
 }

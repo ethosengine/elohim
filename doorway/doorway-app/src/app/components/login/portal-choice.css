@@ -1,0 +1,33 @@
+/* One question and its answers, in place of the form: go on as whoever is signed in,
+   or not. Shared by sign in and create account. */
+
+.portal-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.portal-choice p {
+  margin: 0;
+  color: var(--el-text-strong);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A link-styled button: the way to the form must read as a choice, not a control. */
+.choice-other {
+  align-self: center;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  background: none;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+/* The footer's links stand on their own line, so each is a full touch target. */
+.portal-footer .portal-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}

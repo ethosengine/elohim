@@ -10,7 +10,7 @@
  * James (intimate-circle), and Marta (recovery-witness). These neighbors have his
  * back — the social trust model is visible, not buried in settings.
  *
- * The login-card renders the peer-conductor copy: "Unlock your conductor."
+ * The login-card renders the peer-conductor copy: "Unlock your node."
  *
  * Sources of truth (per elohim-library/CLAUDE.md):
  *   1. Types — AuthorityResolution, AttestorRef, OAuthProviderRef from elohim-imagodei.
@@ -179,7 +179,7 @@ const meta: Meta = {
     docs: {
       description: {
         component: `
-**Unlock your conductor.**
+**Unlock your node.**
 
 Matthew has graduated from doorway-host to peer-conductor. His keys live on his
 own device; alpha.elohim.host routes network ingress but does not hold his credentials.
@@ -194,7 +194,7 @@ The attestor-row is populated: Susan (qahal-elder), James (intimate-circle), Mar
 for him. Social trust is visible at the point of entry — not buried in a "security"
 settings tab.
 
-The login-card uses peer-conductor copy: "Unlock your conductor."
+The login-card uses peer-conductor copy: "Unlock your node."
 
 Library B — primitive untouched; tokens from projects/graphos/tokens.
         `.trim(),
@@ -234,7 +234,7 @@ export const Default: Story = {
         ></elohim-imagodei-login-card>
 
         <span slot="footer">
-          Unlocking your conductor at alpha.elohim.host &middot;
+          Unlocking your node through alpha.elohim.host &middot;
           <a href="/identity/recovery" style="color: inherit;">need your recovery witnesses?</a>
         </span>
       </elohim-imagodei-portal-shell>
@@ -248,7 +248,7 @@ export const Default: Story = {
           'The ◇ glyph in sky-blue is the peer-conductor signal. Susan, James, ' +
           'and Marta appear in the attestor-row — their presence communicates "your neighbors ' +
           'are part of how you recover if something goes wrong," not as a technical footnote ' +
-          'but as visible social infrastructure. Login-card copy: "Unlock your conductor."',
+          'but as visible social infrastructure. Login-card copy: "Unlock your node."',
       },
     },
   },
@@ -282,7 +282,7 @@ export const Dark: Story = {
         ></elohim-imagodei-login-card>
 
         <span slot="footer">
-          Unlocking your conductor at alpha.elohim.host &middot;
+          Unlocking your node through alpha.elohim.host &middot;
           <a href="/identity/recovery" style="color: inherit;">need your recovery witnesses?</a>
         </span>
       </elohim-imagodei-portal-shell>
@@ -329,7 +329,7 @@ export const WithCredentialError: Story = {
         ></elohim-imagodei-login-card>
 
         <span slot="footer">
-          Unlocking your conductor at alpha.elohim.host &middot;
+          Unlocking your node through alpha.elohim.host &middot;
           <a href="/identity/recovery" style="color: inherit;">need your recovery witnesses?</a>
         </span>
       </elohim-imagodei-portal-shell>
@@ -338,7 +338,7 @@ export const WithCredentialError: Story = {
       const card = document.getElementById('mode-b-login-card-err');
       if (card && 'setError' in card) {
         (card as unknown as { setError: (msg: string) => void }).setError(
-          'conductor key did not match — check your passphrase and try again, or ask Susan, James, or Marta for recovery help'
+          'That passphrase didn’t match. Check it and try again, or ask Susan, James or Marta to help you back in.'
         );
       }
     }, 50);

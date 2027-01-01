@@ -42,6 +42,8 @@ export interface SessionTokenOutcome {
   ok: boolean;
   /** HTTP status when the server answered (absent on a network/throw). */
   status?: number;
+  /** The node's own word for a refusal, when it gave one. Never shown to a person. */
+  error?: string;
   /** The redeemed local session, present only on a 201. */
   session?: LocalSessionView;
 }
@@ -60,7 +62,12 @@ export interface LoginInput {
 
 export interface LoginOutcome {
   redirect?: string;
+  /** The server's own text for a refusal. Never shown to a person: see `sign-in-words.ts`. */
   error?: string;
+  /** HTTP status of a refusal. */
+  status?: number;
+  /** Seconds to wait, when a slowed sign-in says so. */
+  retryAfter?: number;
 }
 
 export interface ConsentRequest {
@@ -107,7 +114,8 @@ export class StandaloneResolver {
 
   /**
    * Submits credentials to /auth/login. The doorway validates and returns a
-   * redirect path on success, or an error message on failure.
+   * redirect path on success, or the refusal on failure. Rejects when no
+   * answer came back at all.
    */
   async loginWithPassword(input: LoginInput): Promise<LoginOutcome> {
     const resp = await fetch('/auth/login', {
@@ -118,15 +126,23 @@ export class StandaloneResolver {
     });
     if (!resp.ok) {
       let error = `http-${resp.status}`;
+      let retryAfter = Number(resp.headers.get('retry-after'));
       try {
-        const body = (await resp.json()) as { error?: string };
+        const body = (await resp.json()) as { error?: string; retryAfter?: number };
         if (body.error) error = body.error;
+        retryAfter = Number(body.retryAfter) || retryAfter;
       } catch {
         // body may not be JSON — keep the http-status fallback
       }
-      return { error };
+      return {
+        error,
+        status: resp.status,
+        ...(retryAfter > 0 ? { retryAfter: Math.ceil(retryAfter) } : {}),
+      };
     }
-    return (await resp.json()) as LoginOutcome;
+    // Signed in, whatever the body holds; without one there is nowhere to be sent.
+    const body = (await resp.json().catch(() => null)) as LoginOutcome | null;
+    return body?.redirect ? { redirect: body.redirect } : {};
   }
 
   /**
@@ -142,8 +158,8 @@ export class StandaloneResolver {
    * carries the values across the wire and reports the outcome — it computes no
    * trust truth of its own.
    *
-   * Returns `{ ok: true, session }` on 201; `{ ok: false, status }` on
-   * 401 (redeem failed / expired / replayed) or 403 (issuer not trusted);
+   * Returns `{ ok: true, session }` on 201; `{ ok: false, status, error? }` on
+   * any other answer, with the node's own word for it when it gave one;
    * `{ ok: false }` with no status on a network error.
    */
   async loginWithSessionToken(
@@ -158,13 +174,35 @@ export class StandaloneResolver {
         body: JSON.stringify({ sessionToken, doorwayUrl }),
       });
       if (resp.status !== 201) {
-        return { ok: false, status: resp.status };
+        const answer: unknown = await resp.json().catch(() => null);
+        const { error } = (answer ?? {}) as { error?: unknown };
+        return {
+          ok: false,
+          status: resp.status,
+          ...(typeof error === 'string' ? { error } : {}),
+        };
       }
       const session = (await resp.json()) as LocalSessionView;
       return { ok: true, status: resp.status, session };
     } catch {
       // Network error — conductor/storage unreachable. No status to report.
       return { ok: false };
+    }
+  }
+
+  /**
+   * The name of whoever is signed in at this node, by `GET /auth/me`: null when
+   * nobody is, undefined when the node did not say.
+   */
+  async whoIsSignedIn(): Promise<string | null | undefined> {
+    try {
+      const resp = await fetch('/auth/me', { credentials: 'include' });
+      if (resp.status === 401) return null;
+      if (!resp.ok) return undefined;
+      const { identifier } = (await resp.json()) as { identifier?: string };
+      return identifier ?? '';
+    } catch {
+      return undefined;
     }
   }
 

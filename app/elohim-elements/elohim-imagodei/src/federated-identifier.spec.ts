@@ -77,39 +77,38 @@ describe('parseFederatedIdentifier', () => {
 
 // ─── resolveGatewayToDoorwayUrl ─────────────────────────────────────────────
 
+// A typed host must never become the origin a password is sent to: only a doorway
+// that is already known, by its own host or by what it declares, is ever returned.
 describe('resolveGatewayToDoorwayUrl', () => {
-  it('uses the convention for an unknown 3-part domain', () => {
-    const result = resolveGatewayToDoorwayUrl('staging.elohim.host', []);
-    expect(result.ok).to.be.true;
-    if (result.ok) expect(result.doorway.url).to.equal('https://doorway-staging.elohim.host');
+  const custom = { url: 'https://doorway-custom.example.com', id: 'custom' };
+
+  for (const host of [
+    'staging.elohim.host',
+    'elohim.host',
+    'doorway-alpha.elohim.host',
+    'x.evil.tld',
+  ]) {
+    it(`invents no doorway for an unknown host (${host})`, () => {
+      const refused = { ok: false, reason: 'unknown-gateway' };
+      expect(resolveGatewayToDoorwayUrl(host, [])).to.deep.equal(refused);
+      expect(resolveGatewayToDoorwayUrl(host)).to.deep.equal(refused);
+    });
+  }
+
+  it('finds a known doorway by its own host', () => {
+    expect(resolveGatewayToDoorwayUrl('Doorway-Custom.example.com', [custom])).to.deep.equal({
+      ok: true,
+      doorway: custom,
+    });
   });
 
-  it('falls back to the domain directly for a 2-part domain', () => {
-    const result = resolveGatewayToDoorwayUrl('elohim.host', []);
-    expect(result.ok).to.be.true;
-    if (result.ok) expect(result.doorway.url).to.equal('https://elohim.host');
-  });
-
-  it('does not double-prefix an already-prefixed doorway domain', () => {
-    const result = resolveGatewayToDoorwayUrl('doorway-alpha.elohim.host', []);
-    expect(result.ok).to.be.true;
-    if (result.ok) expect(result.doorway.url).to.not.include('doorway-doorway-');
-  });
-
-  it('returns a known doorway URL when the domain matches by URL content', () => {
-    const knownDoorways = [{ url: 'https://doorway-custom.example.com', id: 'custom' }];
-    const result = resolveGatewayToDoorwayUrl('custom.example.com', knownDoorways);
-    expect(result.ok).to.be.true;
-    if (result.ok) {
-      expect(result.doorway.url).to.equal('https://doorway-custom.example.com');
-      expect(result.doorway.id).to.equal('custom');
-    }
-  });
-
-  it('defaults knownDoorways to [] when omitted', () => {
-    // Should not throw; uses convention or fallback
-    const result = resolveGatewayToDoorwayUrl('test.elohim.host');
-    expect(result.ok).to.be.true;
-    if (result.ok) expect(result.doorway.url).to.equal('https://doorway-test.elohim.host');
+  it('finds a known doorway by the host it declares, and not by a likeness in its address', () => {
+    expect(resolveGatewayToDoorwayUrl('custom.example.com', [custom]).ok).to.be.false;
+    const declared = { ...custom, gatewayDomain: 'custom.example.com' };
+    expect(resolveGatewayToDoorwayUrl('custom.example.com', [declared])).to.deep.equal({
+      ok: true,
+      doorway: custom,
+    });
+    expect(resolveGatewayToDoorwayUrl('custom.example.com.evil.tld', [declared]).ok).to.be.false;
   });
 });

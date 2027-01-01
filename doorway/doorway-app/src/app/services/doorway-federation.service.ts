@@ -3,7 +3,7 @@
  *
  * REST-based doorway discovery for the doorway-app.
  * Fetches federation doorway list from the current doorway's API
- * and provides health checking + OAuth redirect URL building.
+ * and builds the addresses that lead a person to another doorway.
  */
 
 import { Injectable, inject } from '@angular/core';
@@ -19,7 +19,11 @@ import {
 // Types
 // =============================================================================
 
-/** Doorway summary from the federation API */
+/**
+ * Doorway summary from the federation API: routes/federation.rs `DoorwaySummary`, which has no
+ * rename_all and so arrives in snake_case. `status` is the literal "online" for every doorway;
+ * it says a doorway is listed, not that it answered. DoorwayStatus.federation.peers has that.
+ */
 export interface FederationDoorway {
   id: string;
   url: string;
@@ -48,20 +52,13 @@ export interface FederationDoorwaysResponse {
   total: number;
 }
 
-/** Doorway with health check results */
-export interface FederationDoorwayWithHealth extends FederationDoorway {
-  latencyMs: number | null;
-  isReachable: boolean;
-}
-
-/** OAuth params needed for redirect */
+/** An app's request to have a person signed in and sent back to it. */
 export interface OAuthParams {
   clientId: string;
   redirectUri: string;
   responseType: string;
   state: string;
   scope?: string;
-  loginHint?: string;
 }
 
 // =============================================================================
@@ -73,16 +70,21 @@ export class DoorwayFederationService implements DoorwayAddressResolver {
   private readonly http = inject(HttpClient);
   private readonly resolutions = new Map<string, DoorwayResolution>();
 
-  /** Fetch known doorways from this doorway's federation endpoint */
+  /** Fetch known doorways from this doorway's federation endpoint. Rejects when it cannot. */
   async loadDoorways(): Promise<FederationDoorwaysResponse> {
     const response = await firstValueFrom(
       this.http.get<FederationDoorwaysResponse>('/api/v1/federation/doorways')
     );
-    for (const doorway of response.doorways) {
+    const doorways = response.doorways.map(doorway => ({
+      ...doorway,
+      // The wire says null for a doorway with no region.
+      region: doorway.region ?? undefined,
+    }));
+    for (const doorway of doorways) {
       const resolution = federationDoorwayResolution(doorway);
       this.resolutions.set(resolution.identity, resolution);
     }
-    return response;
+    return { ...response, doorways };
   }
 
   resolve(identity: string): DoorwayResolution {
@@ -91,55 +93,6 @@ export class DoorwayFederationService implements DoorwayAddressResolver {
       throw new Error(`No discovered addresses for doorway identity "${identity}"`);
     }
     return resolution;
-  }
-
-  /** Health-check a single doorway */
-  async checkHealth(doorway: FederationDoorway): Promise<FederationDoorwayWithHealth> {
-    const start = performance.now();
-    const identity = doorway.identity_root ?? doorway.signing_key ?? doorway.id;
-    const resolution = this.resolutions.get(identity) ?? federationDoorwayResolution(doorway);
-    for (const candidate of gatewayCandidates(resolution)) {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5000);
-      try {
-        await fetch(`${candidate}/health`, {
-          signal: controller.signal,
-          mode: 'no-cors',
-        });
-        return {
-          ...doorway,
-          url: candidate,
-          latencyMs: Math.round(performance.now() - start),
-          isReachable: true,
-        };
-      } catch {
-        // Try the next signed/configured candidate.
-      } finally {
-        clearTimeout(timeout);
-      }
-    }
-    return { ...doorway, latencyMs: null, isReachable: false };
-  }
-
-  /** Build OAuth redirect URL for a federated doorway */
-  buildOAuthRedirectUrl(doorway: FederationDoorway, oauthParams: OAuthParams): string {
-    const params = new URLSearchParams({
-      client_id: oauthParams.clientId,
-      redirect_uri: oauthParams.redirectUri,
-      response_type: oauthParams.responseType,
-      state: oauthParams.state,
-    });
-    if (oauthParams.scope) {
-      params.set('scope', oauthParams.scope);
-    }
-    if (oauthParams.loginHint) {
-      params.set('login_hint', oauthParams.loginHint);
-    }
-
-    // Redirect to the target doorway's authorize endpoint
-    const baseUrl =
-      gatewayCandidates(federationDoorwayResolution(doorway))[0] ?? doorway.url.replace(/\/$/, '');
-    return `${baseUrl}/auth/authorize?${params.toString()}`;
   }
 }
 
@@ -160,4 +113,11 @@ export function federationDoorwayResolution(doorway: FederationDoorway): Doorway
       },
     ],
   };
+}
+
+/** The address a person's browser goes to for this doorway, with no slash at the end. */
+export function doorwayGateway(doorway: FederationDoorway): string {
+  return (
+    gatewayCandidates(federationDoorwayResolution(doorway))[0] ?? doorway.url.replace(/\/$/, '')
+  );
 }

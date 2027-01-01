@@ -85,6 +85,14 @@ A keyboard user meets it before "Skip to main content" on every page.
 
 `doorway/doorway-app`, toolbar component, on a phone.
 
+- Added 2026-12-31, second sweep: it is on every `/threshold/` page, and the link also went to the wrong place. Its
+  address resolved against `<base href="/threshold/">`, so pressing it left the page, and lost a half-filled sign-in
+  form, for the landing page. The toolbar's sign-in and create-account buttons were under 44 px high.
+- CLOSED 2026-12-31 by the page repair of the same day, which is not deployed yet. There is one skip link
+  (`app.component.html`). Pressing it moves the focus to the page's own main part and leaves the address and a
+  half-filled form alone. The home link is named "Doorway home", and the links in the header are at least 44 px high. A
+  spec in `app.component.spec.ts` holds the skip link to this.
+
 ## Quizzes (the sophia repository)
 
 ### Row 11 — Each answer holds a hidden button that still takes focus
@@ -158,6 +166,11 @@ may break them, so it needs a try.
 The forms for answering a challenge and for appealing, the recovery interview, and several quiz modes.
 They were kept because they are unfinished and not superseded. About 28,900 lines in all are reached by
 neither bundle.
+
+Added 2026-12-31, second sweep: five shared identity elements in `app/elohim-elements/elohim-imagodei/src` that no page
+uses: `introspection-panel`, `settings-palette`, and the three only those two use, `protected-tier-marker`,
+`setting-control` and `steward-configure-banner`. A search by name found them only in their own package and its stories;
+elements created by name while running were not checked. Use them or retire them.
 
 ## This device's tools
 
@@ -246,6 +259,323 @@ The only refusals in three days of `doorway_membrane_verdict_total` were in two 
 - Not checked: whether visitors behind one ingress share a count. `client_ip_from_xff` falls back to the peer address
   when `X-Forwarded-For` holds a single address.
 - Done when: ten openings of that lesson in a minute from one address are all answered, and a flood is still refused.
+
+- State on 2026-12-31: the fix went ahead of these page repairs, in that day's release. What remains is the check above,
+  on alpha, once the doorways have restarted.
+
+## The doorway's own pages: what its server sends
+
+Found on 2026-12-31 in the second sweep, of `/threshold/` (dashboard, landing, account, sign-in). Each cause below
+was read in the Rust on that day. Paths without a folder are under `doorway/doorway-service/src/`. "Meanwhile" is what
+the pages do after the repair of the same day, read in their templates; that repair is not deployed yet. "The
+dashboard" is the doorway's own, at `/threshold/dashboard`. The main app has a second one at `/doorway`.
+Row 33 was used and withdrawn, so these start at 34. Permission checks are not covered here: see habit
+`operator-dashboard-under-standing`.
+
+### Row 34 — Most dashboard figures about people and machines are fixed numbers
+
+A person sees 0 people, 0 content, 0.0% trust, impact and delivery, idle processors and memory, and "1 of 1 online".
+
+- `routes/admin.rs`, `handle_cluster_metrics`: every total starts at 0 and is filled only from `social_metrics`. Its one
+  writer, `update_heartbeat_with_metrics` (`orchestrator/mod.rs:153`), has no caller, and neither has
+  `process_heartbeat` (`orchestrator/heartbeat.rs:95`).
+- `handle_resources` in the same file writes used, percent and connections as literal zeros, and copies "available"
+  from "total".
+- `orchestrator/node_bootstrap.rs:159-160`: storage 0.0 and bandwidth 1000 are constants. Memory is the host's
+  (`/proc/meminfo`), not this container's limit. Processor cores are real.
+- The one listed node is the doorway itself. It is marked online at start and nothing marks it down; its score of 0.5
+  is the starting value (`orchestrator/mod.rs:145`). `/admin/resources` answers for this one process under the name
+  of a cluster.
+- Meanwhile: the dashboard leaves out the totals, the scores and the gauges, and shows what `/status.json` and
+  `/admin/self-healing` measure. Of this answer it keeps the processor cores and the memory "in the whole machine", and
+  says that how much is in use is not measured. The listed node stands under "Technical details" as "Not checked since".
+  The main app's `/doorway` page no longer reads `/admin/nodes` or `/admin/cluster`. In place of "Devices up: 1 of 1" it
+  shows how many of the doorway's node connections are without trouble, from `/admin/self-healing`.
+- Closes when: an unmeasured figure is sent as null, memory is read against the container's limit, and either
+  heartbeats are recorded or the social totals are removed from the answer.
+- Related: habit `liveness-has-one-source` (red) for "is it here now"; `hub-enablement-dial-readiness-2026-06-21` rows
+  B1, B2 and C3 for capacity and for finding other nodes. Severity: medium.
+
+### Row 35 — The doorway keeps a list of custodians that nothing fills
+
+A person sees 0 registered, 0 healthy and 0.0% success. `register_custodian` and `register_commitment`
+(`services/custodian.rs:382`, `:704`) are called only by tests, yet a check runs over the empty list every 60 seconds
+(`spawn_health_probe_task`, started in `server/http.rs`). A success rate with no checks is sent as 0.0. The "No Blob Fan-Out" rule in
+`doorway/CLAUDE.md` says the doorway does not choose who holds a file, so the list is unlikely to be filled.
+
+- Meanwhile: no page reads the list. The main app's `/doorway` page has lost its card "Who keeps copies", which told its
+  reader "No one keeps copies for this doorway yet".
+- Closes when: the service, its timer and `/admin/custodians` are retired.
+  `routes/stream.rs:184` still asks the list for addresses and always gets none, so it goes in the same change.
+  Severity: low.
+
+### Row 36 — The dashboard's live connection carries one message and then nothing
+
+The page said "Connected" while no figure came that way. Each connection makes its own hub
+(`routes/dashboard_ws.rs:373`), and `start_heartbeat_task`, `broadcast_node_update` and `broadcast_cluster_update` have
+no callers. If they did, their fields would leave as snake_case (`:74-92`) and the page reads camelCase.
+
+- Meanwhile: the dashboard reads its figures over HTTP and says nothing about a live connection.
+- Closes when: `/admin/ws` is retired, or one shared hub sends real changes in camelCase. Severity: low.
+
+### Row 37 — Two dashboard answers name the wrong thing
+
+- `routes/admin.rs`, `handle_capabilities`: `federation` is `state.nats.is_some()`, the same test as `nats`. Federation
+  uses the peer list and the shared registry, so a doorway without the message bus would read as not federating.
+  Derive it from the doorway's identity and peers.
+- The same answer says whether a part existed at start-up, not whether it works now. Name it so.
+- `handle_route_registry` in the same file overwrites `stewardUrl` for each route, so it names the last storage peer in
+  the list and gives that one peer credit for every route. Send one entry for each peer with its own count.
+- Meanwhile: the dashboard does not list federation among the parts. The others stand in a closed list, "What was set up
+  when this doorway started", which says that a part set up may still not be working. The address is not shown, and the
+  count of routes says that each is counted once for each node that offers it.
+- Severity: low.
+
+### Row 38 — The list of accounts cannot be sorted, searched or filtered correctly
+
+All in `routes/admin_users.rs`.
+
+- Dates leave as `d.to_string()` (`:1718-1719`, `:1742-1752`), which is not a standard form. The browser could not
+  read them and the table broke on the first real account. `account_stamp` in `routes/auth_routes.rs` already writes
+  the right form for the account page; use it here.
+- The page's names for permission, active, created and storage are not stored names, so those sorts did nothing. Accept
+  a short list of names and refuse others.
+- Search for plain text: a search with `+` or `(` in it finds nobody.
+- The over-quota filter runs after the page of 20 is cut, while the total is counted before it (`:781-838`). The total
+  is wrong and pages come back nearly empty. Put the test in the query.
+- Meanwhile: the page reads both date forms, sends stored names and escapes the search text. Its quota filter is
+  removed.
+- Closes when: all four are done and a test reads the dates back as RFC 3339. Severity: medium.
+
+### Row 39 — Use and last sign-in are shown as measured when they are not
+
+Everyone's account page said 0% of storage, queries and bandwidth, and an administrator read the same for everyone. The
+doorway does not measure use yet, so it should send nothing there and not zero. The date of the last sign-in is not
+recorded either (`last_login_at`).
+
+- Meanwhile: a person's account page says what is allowed, and that the doorway does not measure use yet. In the main app
+  it says "Not measured" beside what is allowed. The
+  administrator's page shows what is allowed and no longer offers the reset. "Last
+  signed in" is left out when no date is sent; the main app's profile says "Not recorded".
+- Closes when: requests are counted for the person who made them, the daily count starts again each day, the answer
+  sends `last_updated` or null so that "none" differs from "not measured", and sign-in writes `last_login_at`.
+- When it does, look at the `@wip` scenario "A brand new account reads as nothing used rather than as nothing known"
+  in `genesis/a2o/features/auth/hosted-human/03-my-account.feature`: it is true only once usage is measured.
+- Related: row 2, the same fault in storage's answers. Severity: medium.
+
+### Row 40 — The counts of accounts by stage include people who have left, and read a failure as none
+
+- `routes/admin.rs`: the count of accounts ever registered includes closed ones. The count of hosted places takes every
+  account that still names a conductor. An administrator's delete (`routes/admin_users.rs:1288-1299`) does not clear that
+  name. A person's own closing does not either (`close_account_row_update`, `routes/auth_routes.rs:439`), although it
+  withdraws the hosting promise and tries to remove the hosted cell. So people who have left still hold a place in it.
+- The counts of the later stages do not leave out closed accounts either.
+- Each count that fails is sent as 0. With no database, some answers say 200 with a total of 0 and others say 503.
+- Meanwhile: the page shows the counts with plain names and no "conversion rates". It says that every stage but the first
+  still counts closed accounts. It leaves them out of the people ready to move, so that count can be higher than the
+  names below it. The Overview shows "People with a current hosting promise" instead. A failed count still reads as none.
+- Closes when: the counts leave out closed accounts, a delete gives back the hosted place, either way of leaving clears
+  the conductor's name once the cell is removed, and an answer that could not be counted is null or 503.
+  Severity: medium.
+
+### Row 41 — "Graduated" is answered even when the person's hosted place was not removed
+
+`handle_force_graduation` (`routes/admin_conductors.rs:729-829`) clears `conductor_id`, then tries to remove the hosted
+cell. If the removal fails it logs a warning and still answers `graduated`. The doorway finds the places it still has to
+give back by that same mark, which is already gone, so nobody is told and the place counts as given back. Read in
+source; not run.
+
+- Meanwhile: the page can only repeat the server's answer, and says "Given back".
+- Closes when: the place is cleared after the removal succeeds, or the answer says the removal is still owed and the
+  account stays on the clean-up list.
+- Related: habit `graduates-onto-own-key` (red); `doorway-registry-prune-matches-app-id-only`. Severity: medium.
+
+### Row 42 — Federation answers use the wrong field style, and the peer table has no peers in it
+
+All in `routes/federation.rs`.
+
+- `FederationDoorwaysResponse`, `DoorwaySummary`, `FederationPeerConfigEntry` and `FederationPeersConfigResponse` have
+  no `rename_all`, so `self_id` and `doorway_id` leave Rust in snake_case, against the boundary rule. The page read the
+  other spelling and never marked "this doorway". Other doorways read the same answer, so change readers first.
+- `project_p2p_peers` (`:328`) builds a single row, from the storage node's own id. State, delay and byte counts are
+  not sent. The true number of connected peers is sent beside it. Storage's `/p2p/status` already carries samples for
+  each peer (`transportPaths`, `elohim/elohim-storage/src/http.rs:5346`).
+- "Reachable" for a configured peer means only that it is in the saved list, and that list is kept when every fetch
+  fails (`services/federation.rs:1842`).
+- Peers added or removed by hand live in memory (`services/federation.rs:1715-1742`) and are lost at a restart.
+- Adding a peer forgets the others: `handle_admin_add_federation_peer` (`:502`) asks `refresh_peer_cache` about the new
+  address alone, and that replaces the whole saved list when the new one answers.
+- Removing a peer also drops every doorway learnt through it (`:570-572`), until the next full look-up.
+- Meanwhile: the page maps both styles and shows the number of other storage nodes connected as one figure. It says that
+  a change lasts until a restart, and that "Found" is from the last time one answered. After adding a peer it asks for a
+  full look-up. After removing one it does not.
+- Closes when: the answers are camelCase, rows describe other peers or are removed, "reachable" carries the time of the
+  last answer, adding or removing one peer leaves the others known, and the peer list survives a restart.
+- The fixed word "online" for each doorway is recorded in `doorway-registry-ttl-unenforced-no-heartbeat`.
+  Severity: medium.
+
+### Row 43 — The Topology answer reports checks that were never made
+
+`services/dashboard_topology.rs`. `build_public_surface` ignores the address it is given and returns "name resolves",
+"certificate invalid" and "reachable from outside" as fixed values. `collect_storage_stewards` returns an empty list.
+Delay is 0, "shared items" is 0, "online" is true, and direction is one fixed word. "Projected" and "known" are the
+same number. The hit rate is real but covers the time since the doorway started, not 24 hours. The name comes from
+`DOORWAY_HOSTNAME`, which no manifest in this repository sets, so it reads "localhost".
+
+- Meanwhile: no page reads this answer. The dashboard has a closed list, "What this doorway does not check yet", with
+  "Not checked" or "Not measured" for each. The hit rate stands on the Overview, from `/status.json`.
+- Closes when: each field is measured or null. The view's types and its schema change together, and the a2o topology
+  steps with them. `features/resilience/observable-distribution.feature:129` reads that list, and changes when
+  a field is measured. `doorway-substrate-stats-unmeasured-not-zero` states the same rule for `/status`. Severity: high for whoever
+  reads the answer directly, because an operator could act on "reachable" or on "certificate invalid".
+
+### Row 44 — The health answer says "online" and "open" without looking
+
+- `routes/health.rs`: the status can read "online" when the conductor is not connected. Only a failing storage
+  connection changes it.
+- `routes/health.rs:789`: `registration_open` is a fixed true. A doorway has no way to close registration.
+- `StatusResponse` in `routes/status.rs` has no name for the doorway, so the landing page has only its address; and
+  `version` is the crate's version, the same for each build. The real build is in `compute.build`.
+- Meanwhile: the landing page and the header stop offering an account if `registrationOpen` is ever false. The landing
+  page also reads `/status.json`, so it says "Online, but not everything is working" when no conductor or no storage
+  answers, and "Not known whether everything is working" when there is no health answer. It is headed "A doorway to
+  Elohim", with the address.
+- In the main app no doorway is called "online" or "open" before it has answered `/health`: not one from the built-in
+  list, the workspace's own, one learnt from another doorway, or one known only by its address. The profile page says
+  "Not checked yet" for a doorway nobody has asked, where it said "Could not be reached".
+- Closes when: the status follows the conductor in every mode, registration is a setting, and an operator can name the
+  doorway. Severity: medium.
+
+### Row 45 — The sign-in and account pages cannot learn four things they need from the doorway
+
+- Which app sent the person. The doorway knows its registered apps and their allowed return addresses
+  (`get_registered_clients`, `db/schemas/oauth_session.rs:137`), but no answer gives an app's name, so the page can
+  only show names it was built with. A public read of the name, and whether a return address is allowed, would do.
+- How to say no. No route returns `access_denied` to the app, so the page has no true "Cancel".
+- Why a person's own node is missing. `handle_portal_host` (`routes/auth_routes.rs`, about 5445-5463) answers
+  `reachable: false` with no hosts both when there are none and when storage could not be read.
+- That a sign-in has ended. `handle_authorize` (`routes/auth_routes.rs:4817`) answers a page's own request that carries
+  an expired sign-in with a redirect to the sign-in page (302), not with 401. It already tells such requests apart, but
+  only when they succeed.
+- Also: `handle_register` (`routes/auth_routes.rs:1565`) replaces only an exactly empty display name, so a name of
+  spaces is stored.
+- Meanwhile: an app the page has no name for gets neither Continue nor the form. There is no "Cancel"; a link back to the
+  app stands there only when the app is at this same address. When the node lookup fails, the account page says nothing
+  about a node. The page takes a redirect as an ended sign-in, and trims the name itself.
+- Closes when: the four answers exist and a name of spaces is treated as empty. Severity: medium.
+
+### Row 46 — Every doorway is "Emerging", because nothing raises the level
+
+The level is written as "Emerging" at registration
+(`elohim/holochain/dna/infrastructure/zomes/infrastructure/src/lib.rs:411`). `update_doorway_tier` (`:1006`) would raise
+it after 7 days at 95% uptime, but nothing found in this repository calls it. Calling it would not help yet: it reads
+daily summaries from `get_doorway_summaries` (`:874`), which always returns an empty list, so the answer is "Emerging".
+
+- Meanwhile: the page does not show the level.
+- Closes when: daily uptime is recorded and read, and the doorway then calls the update on a schedule; or the level is
+  retired. Severity: low.
+
+### Row 47 — The answer about the doorway's own health leaves out what explains it
+
+`/admin/self-healing`, composed in `routes/self_healing.rs`.
+
+- A node reads "Degraded" both when it was lost and is being tried again (`record_reconnect`,
+  `elohim/elohim-compute/src/peers.rs:87`) and when it is connected but once fell behind (`main.rs:1508`); the second
+  stays until the next reconnection. The doorway holds the reason in words, and the answer drops it.
+- It sends `caughtUp`, which storage's own comment says is not a sign of agreement
+  (`elohim/elohim-storage/src/p2p/projection_reconcile.rs:2085`), and leaves out `converged`, `sweeps` and `peersAsked`,
+  which are. Without them a 0 can mean "nothing differs" or "nothing was compared".
+- Of the pages it draws it sends the total and the share that stalled or timed out. Pages that failed or came out empty
+  are counted (`elohim/elohim-render/src/stats.rs`) and not sent.
+- `available` is the room left for writes only, while `shedTotal` counts reads and writes that were refused. Visitors
+  refused by the request limit are in neither; they are only in the metric `doorway_membrane_verdict_total`.
+- Meanwhile: the dashboard says "Reconnecting or behind", takes the comparison from storage's `/p2p/status` and says "Not
+  compared yet" when nothing was, says that failed and empty pages are not told apart, and does not use `available`.
+- Closes when: the answer carries the reason, the three comparison fields, the failed and empty pages, and room and
+  refusals for reads and writes apart. Severity: low.
+
+### Row 48 — A doorway's account domain is not proven
+
+The doorway works out its account domain from its own address (`gateway_domain`, `routes/auth_routes.rs`), and the pages
+use the same rule. Nothing yet proves that a doorway may speak for the domain it shows.
+
+- Meanwhile: where a doorway's name and address differ, the pages show the address too, and links name the address. The
+  doorway picker warns when two doorways share a name. At sign-in a doorway at the exact address comes first, and when
+  several claim a domain without one the page offers no link and says why.
+- Closes when: a doorway proves its domain, for example with a record at that domain that names its signing key, and an
+  unproven claim is not listed under that name. Changing the validation moves the DNA hash. Severity: medium.
+- Related: `doorway-portal-domain-suffix-not-submitted`, for how a typed name meets the domain.
+
+### Row 50 — An administrator can delete, deactivate or demote themselves, even as the last one
+
+One click on the wrong row can leave a doorway that nobody can administer.
+
+- Meanwhile: the dashboard marks the reader's own account "You" and offers no change to it there.
+- Closes when: the doorway refuses each of the three for the caller's own account, and refuses to delete, deactivate or
+  demote its last active administrator. Severity: medium.
+
+### Row 51 — The node's own sign-in page has no gate and is published by hand
+
+`app/imagodei-portal` is served at `/auth/portal`. No `build-manifest.json` names it, so no gate and no pipeline runs its
+137 tests, its type check or its build. The bytes people get are the bundle pinned in `genesis/blobs/manifest.json`,
+which was last changed before the page repairs of 2026-12-31. A landing on `dev` therefore changes nothing a person sees.
+
+- Meanwhile: its tests, type check and production build were run by hand for those repairs, and pass.
+- Closes when: a gate project covers the page, and a landing that changes it also builds and publishes it, or says
+  plainly that it did not. Severity: medium.
+
+## Stories about the doorway's own pages
+
+### Row 49 — Stories that still describe the old doorway pages
+
+The pages at `/threshold/` changed on 2026-12-31 and the stories did not: a `.feature` file goes through the blind-reader
+loop, which that repair did not run. Each line was compared with the page's template on that day; none was run. Story
+paths are under `genesis/a2o/features/`, step paths under `genesis/a2o/`. "Step too" means the words are also a step's own
+text, in the file named, and both change in one edit.
+
+- `auth/hosted-human/06-reaching-the-app.feature`. No step exists for line 104 yet.
+  - :48 `("Hosted via" and the doorway's own name)` → `("This page comes from" and the doorway's address)`
+  - :104 → `And the trust chrome reads "This page comes from" and names doorway "alpha"`
+  - `auth/hosted-human/README.md:181` → `- the trust chrome reads "This page comes from" and names doorway "X"`
+- `auth/threshold-login-domain-scoping.feature`. The steps stay.
+  - :24 → `Scenario: Identifier input keeps only my name once I leave the field, if I paste my whole address`
+- `auth/agency-pipeline-coherence.feature`
+  - :8-9 `"Agency Pipeline" with steps {hosted, key_export, install_app, steward}` → `"Your journey" with the steps Hosted,
+    Your own key, Your own device and Steward`
+  - :17-29 and :38-46, the two `@wip` notes: delete. The page names "Hosted Steward" and the doorway's address, does not
+    tick Steward early, and marks Hosted as where a hosted person is. Drop the `@wip` tags only after a run.
+  - :52 → `And the page offers to move the account onto my own node, with my own key as the next step`. Step too:
+    `steps/auth/agency.steps.ts:901`.
+- `auth/hosted-human/03-my-account.feature`, all `@wip`, no steps yet. The doorway sends 0 for use it never counts
+  (Row 39), so the page shows what is allowed and says once that use is not measured yet.
+  - :95 → `Scenario: A brand new account says its use is not measured yet, and still shows what it may use`
+  - :99 → `Then the account page says that use is not measured for each thing the doorway spends`, and the same words at
+    `auth/hosted-human/README.md:201`
+  - :100 `And the doorway answers that nothing has been used on that account`: delete, with `README.md:205`
+  - :89-91 ask for the use itself. They stay as they are, and stay `@wip` until Row 39 closes.
+- `dataplane/doorway-humans-served.feature`
+  - :31 `Zero and dash are different answers. A dash means` → `Zero and "Not measured" are different answers. "Not
+    measured" means`
+  - :84 → `Then the humans-served card shows 0 rather than "Not measured"`. Step too:
+    `steps/dataplane/humans-served.steps.ts:592`.
+- `auth/recovery/recovery-m5-doorway-handoff-to-steward.feature`
+  - :18, :21 and :29 `"Manage from your steward →"` → `"Open on my own node"`, the button's name on the doorway's account
+    page. The steps then find it by name. First point the step `I navigate to doorway/account`
+    (`steps/ui/account-m5.steps.ts:300`) at `/threshold/account`: it opens `/account`, which is the main app's page, and
+    there the button still says "Manage from your steward".
+- `delivery/spa-bundle-delivery.feature`. `/threshold` opens the landing page; the dashboard is `/threshold/dashboard`.
+  - :101 → `Scenario: /threshold is still accessible as the doorway's own pages`
+  - :105 → `Then the response is the doorway's own pages`. Step too: `steps/mesh/spa-bundle-delivery.steps.ts:362`.
+- `resilience/observable-distribution.feature:129-135`. Changed on 2026-12-31 with its steps and page object, because its old
+  words claimed a snapshot that no page shows (Row 43) and passed all the same. The scenario now reads the words on the page.
+  It was not run. A blind reader read the whole file once on 2026-12-31. Its one finding in the changed scenario, a comment
+  that seemed to contradict the step above it, is fixed. Its verdict on the file is REVISE, for older parts this change did not
+  touch, and those findings are open for the story's owner: the feature names only an operator while many scenarios serve a
+  learner; doorway, shefa, EPR, commons reach, the omni toolbar and shem are never explained; Act III is never defined; and
+  "I", Matthew and "the operator" are not told apart.
+- `peer-oauth-portal/rp-consent.feature:9` (`@wip`) names an app, `graphos-designer`, that `doorway-service/src` does not
+  mention. It cannot pass until that app is registered, or the story names one that is.
+- Closes when: each line is changed or declined, through the blind-reader loop. Severity: low.
 
 ## Closes when
 

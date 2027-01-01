@@ -1,6 +1,6 @@
 /* Shared portal layout lives in src/styles/portal.css (one place for sign in,
    create account and device approval). Only what is particular to this page. */
 
-.federated-section {
-  margin-top: 0.25rem;
+.portal-footer p + p {
+  margin-top: 0.75rem;
 }

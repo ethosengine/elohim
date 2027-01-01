@@ -6,7 +6,7 @@
  *
  * The login-card is the credential step of the peer OAuth portal. It renders a
  * password form and/or OAuth provider buttons. Copy adapts to trustMode:
- * "Sign in with password" (doorway-host) vs "Unlock your conductor" (peer-conductor).
+ * "Sign in with password" (doorway-host) vs "Unlock your node" (peer-conductor).
  * The consumer calls `setError(message)` to surface async errors. Per spec §3.4.
  */
 
@@ -47,7 +47,7 @@ const meta: Meta = {
 Renders a password form (\`allowPassword=true\`) and/or OAuth provider buttons
 (\`oauthProviders=[...]\`). Copy adapts to \`trustMode\`:
 - \`doorway-host\` → "Sign in with password"
-- \`peer-conductor\` → "Unlock your conductor"
+- \`peer-conductor\` → "Unlock your node"
 
 The \`unlock-prompt\` slot supports the Tauri local-key-unlock flow.
 The consumer calls \`setError(message)\` to surface async credential failures.
@@ -206,7 +206,7 @@ export const PeerConductorCopy: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Peer-conductor copy: `trustMode="peer-conductor"` changes the label to "Unlock your conductor" and the submit to "Unlock". OPERATIONAL framing — not philosophical.',
+        story: 'Peer-conductor copy: `trustMode="peer-conductor"` changes the label to "Unlock your node" and the submit to "Unlock". OPERATIONAL framing — not philosophical.',
       },
     },
   },

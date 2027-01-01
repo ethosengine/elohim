@@ -88,7 +88,6 @@ describe('<elohim-imagodei-portal-shell> — authority property (host-pre-fetch 
       { parentNode: wrapper }
     );
     await fresh.updateComplete;
-    wrapper.remove();
     // authority-needed fires in firstUpdated which is synchronous after fixture resolves
     expect(neededFired).to.be.true;
   });
@@ -111,7 +110,6 @@ describe('<elohim-imagodei-portal-shell> — authority property (host-pre-fetch 
       { parentNode: wrapper }
     );
     await el.updateComplete;
-    wrapper.remove();
     expect(fired).to.be.false;
   });
 

@@ -40,3 +40,11 @@ the operate-doorway resolver has no production caller and the commitment it read
 diesel-direct, so it is not yet a network record.
 
 DELTA 2026-12-17 — Alpha CI selects Matthew by peer name, verifies the installed bootstrap steward and checks the authored record against storage. Genesis passed 768 tests (9 skipped) and the storage regression preserved both deputy capabilities and the doorway scope. Live issuance and dashboard standing remain unverified.
+
+DELTA 2026-12-31 (RED preserved; source reading during the doorway page sweep, no live probe and no code change).
+CORRECTION to the 2026-10-16 entry: the writing routes it lists as having no authorization have had an interim Admin
+check since fb3c12867 (2026-10-16; `is_operator_actuator`, `src/auth/http_permission.rs`, applied in `src/server/http.rs`
+before a body is read). That check reads a permission level, not standing, so the invariant still does not hold for them.
+The dashboard now says that managing people needs an administrator, and it stops offering a change once the server has
+answered 401 or 403. That is wording, not a gate. Next: slice S1b of the plan
+`2026-10-16-doorway-operator-surface-under-standing-plan.md`.

@@ -97,7 +97,9 @@ export class SecuritySigninPane extends BasePage {
     return this.testId(`pending-${dhtAnchorHash}`).textContent();
   }
 
-  // -- Portal host redirect (doorway-app) ------------------------------------
+  // -- Portal host redirect --------------------------------------------------
+  // This pane's button. doorway-app's account page has one under the same test id, which reads
+  // "Open on my own node".
 
   /** Check whether the "Manage from your steward" redirect button is visible. */
   async isPortalHostRedirectVisible(): Promise<boolean> {

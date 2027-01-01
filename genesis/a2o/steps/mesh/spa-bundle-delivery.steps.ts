@@ -352,10 +352,11 @@ Then('the response is not the SPA index.html', function (this: E2EWorld) {
 });
 
 /**
- * Narrowed real check: /threshold proxies to the doorway-app operator bundle
- * (doorway/doorway-service/src/routes/threshold.rs). At the HTTP layer a 2xx
- * HTML response is the falsifiable signal available; it cannot distinguish
- * the operator dashboard's content from any other Angular shell by body
+ * Narrowed real check: /threshold proxies to the doorway-app bundle
+ * (doorway/doorway-service/src/routes/threshold.rs), whose first page is the
+ * doorway's landing page; the dashboard is /threshold/dashboard. At the HTTP
+ * layer a 2xx HTML response is the falsifiable signal available; it cannot
+ * distinguish doorway-app from any other Angular shell by body
  * alone — the "does not intercept" step below carries the more specific claim.
  */
 Then('the response is the operator dashboard', function (this: E2EWorld) {

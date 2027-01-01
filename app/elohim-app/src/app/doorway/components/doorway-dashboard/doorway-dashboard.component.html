@@ -8,34 +8,51 @@
     </button>
   </elohim-page-header>
 
-  @if (cluster(); as c) {
-    @if (error(); as message) {
-      <p class="notice caution" role="status">{{ message }}</p>
-    } @else if (readAt(); as time) {
+  @if (hasFigures()) {
+    @if (readAt(); as time) {
       <p class="quiet">Updated at {{ time | date: 'shortTime' }}. It refreshes every 30 seconds.</p>
     }
 
     <elohim-card-grid surface style="--elohim-card-grid-min: 18rem">
-      <section class="stack" aria-labelledby="devices-heading">
-        <h2 id="devices-heading">Devices up</h2>
-        <p class="figure">{{ c.onlineNodes }} of {{ c.totalNodes }}</p>
+      <section class="stack" aria-labelledby="nodes-heading">
+        <h2 id="nodes-heading">Nodes it takes new records from</h2>
+        @if (problemText(health()); as problem) {
+          <p class="notice caution" role="status">{{ problem }}</p>
+        }
+        @if (connected(); as count) {
+          <p class="figure">{{ count }}</p>
+          <p class="quiet">connected without trouble</p>
+        } @else if (health().value) {
+          <p>This doorway does not listen to any node.</p>
+        }
       </section>
 
-      <section class="stack" aria-labelledby="capacity-heading">
-        <h2 id="capacity-heading">What they have</h2>
-        <dl class="facts">
-          @for (fact of capacity(); track fact.label) {
+      <section class="stack" aria-labelledby="machine-heading">
+        <h2 id="machine-heading">The machine it runs on</h2>
+        @if (problemText(machine()); as problem) {
+          <p class="notice caution" role="status">{{ problem }}</p>
+        }
+        @if (machine().value; as m) {
+          <dl class="facts">
             <div>
-              <dt>{{ fact.label }}</dt>
-              <dd>{{ fact.value }}</dd>
+              <dt>Processor it may use</dt>
+              <dd>{{ measured(m.cpu.total, m.cpu.total === 1 ? 'core' : 'cores') }}</dd>
             </div>
-          }
-        </dl>
+            <div>
+              <dt>Memory in the whole machine</dt>
+              <dd>{{ measured(m.memory.total, 'GB') }}</dd>
+            </div>
+          </dl>
+          <p class="quiet">How much of either is in use is not measured.</p>
+        }
       </section>
 
       <section class="stack" aria-labelledby="cache-heading">
         <h2 id="cache-heading">Ready answers</h2>
-        @if (resources()?.cache; as cache) {
+        @if (problemText(machine()); as problem) {
+          <p class="notice caution" role="status">{{ problem }}</p>
+        }
+        @if (machine().value?.cache; as cache) {
           <p>Content kept close, so it need not be fetched again.</p>
           <dl class="facts">
             <div>
@@ -51,178 +68,17 @@
               <dd>{{ formatNumber(cache.hits + cache.misses) }}</dd>
             </div>
           </dl>
-        } @else {
-          <p class="quiet">We couldn't load this one.</p>
         }
       </section>
-
-      <section class="stack" aria-labelledby="custodians-heading">
-        <h2 id="custodians-heading">Who keeps copies</h2>
-        @if (custodians(); as keepers) {
-          @if (keepers.registeredCustodians === 0) {
-            <p>
-              No one keeps copies for this doorway yet. If its device is lost, what only it holds is
-              lost too.
-            </p>
-          } @else {
-            <dl class="facts">
-              <div>
-                <dt>Keeping copies</dt>
-                <dd>{{ formatNumber(keepers.registeredCustodians) }}</dd>
-              </div>
-              <div>
-                <dt>In good health</dt>
-                <dd>{{ formatNumber(keepers.healthyCustodians) }}</dd>
-              </div>
-              <div>
-                <dt>Items followed</dt>
-                <dd>{{ formatNumber(keepers.trackedBlobs) }}</dd>
-              </div>
-              <div>
-                <dt>Checks that found the copy</dt>
-                <dd>
-                  {{
-                    formatShare(
-                      keepers.successfulProbes,
-                      keepers.totalProbes - keepers.successfulProbes
-                    )
-                  }}
-                </dd>
-              </div>
-            </dl>
-          }
-        } @else {
-          <p class="quiet">We couldn't load this one.</p>
-        }
-      </section>
-
-      @if (stewardDistribution().length > 0) {
-        <section class="stack" aria-labelledby="stewards-heading">
-          <h2 id="stewards-heading">Who looks after the devices</h2>
-          <dl class="facts">
-            @for (tier of stewardDistribution(); track tier.tier) {
-              <div>
-                <dt>{{ tier.tier }}</dt>
-                <dd>{{ tier.count }}</dd>
-              </div>
-            }
-          </dl>
-        </section>
-      }
-
-      @if (reached().length > 0) {
-        <section class="stack" aria-labelledby="reach-heading">
-          <h2 id="reach-heading">How far its content goes</h2>
-          <dl class="facts">
-            @for (level of reached(); track level.name) {
-              <div>
-                <dt>{{ level.name }}</dt>
-                <dd>{{ formatNumber(level.count) }}</dd>
-              </div>
-            }
-          </dl>
-        </section>
-      }
-
-      @if (measured().length > 0) {
-        <section class="stack" aria-labelledby="care-heading">
-          <h2 id="care-heading">How well it serves</h2>
-          <dl class="facts">
-            @for (fact of measured(); track fact.label) {
-              <div>
-                <dt>{{ fact.label }}</dt>
-                <dd>{{ fact.value }}</dd>
-              </div>
-            }
-          </dl>
-        </section>
-      }
     </elohim-card-grid>
-
-    @if (unmeasured().length > 0) {
-      <p class="quiet" data-testid="doorway-unmeasured">
-        Not measured on this doorway yet: {{ unmeasured().join(', ') }}.
-      </p>
-    }
-
-    <section class="part" aria-labelledby="nodes-heading">
-      <div class="row spread">
-        <h2 id="nodes-heading">Each device</h2>
-        @if (nodes().length > 1) {
-          <div class="field">
-            <label for="node-state">Show</label>
-            <select
-              id="node-state"
-              [value]="statusFilter()"
-              (change)="onStatusFilterChange($event)"
-            >
-              <option value="all">All of them</option>
-              @for (state of filterStates; track state) {
-                <option [value]="state">{{ statusLabel(state) }}</option>
-              }
-            </select>
-          </div>
-        }
-      </div>
-      @if (nodesUnread()) {
-        <p class="notice caution">We couldn't load the list of devices.</p>
-      } @else if (sortedNodes().length === 0) {
-        <p>
-          {{
-            nodes().length === 0 ? 'No device has reported in yet.' : 'No device is in that state.'
-          }}
-        </p>
-      } @else {
-        <div class="scroll" role="region" aria-label="Table of devices" tabindex="0">
-          <table>
-            <thead>
-              <tr>
-                @for (column of columns; track column.field) {
-                  <th scope="col" [attr.aria-sort]="ariaSort(column.field)">
-                    <button type="button" (click)="setSort(column.field)">
-                      {{ column.label }}
-                      @if (sortField() === column.field) {
-                        <elohim-icon
-                          [attr.name]="
-                            sortDirection() === 'asc' ? 'arrow_upward' : 'arrow_downward'
-                          "
-                        ></elohim-icon>
-                      }
-                    </button>
-                  </th>
-                }
-                <th scope="col">Last heard from</th>
-                <th scope="col">Region</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (node of sortedNodes(); track node.nodeId) {
-                <tr>
-                  <th scope="row">{{ node.nodeId }}</th>
-                  <td>
-                    <span
-                      class="tag"
-                      [class.good]="node.status === 'online'"
-                      [class.caution]="node.status === 'degraded' || node.status === 'failed'"
-                    >
-                      {{ statusLabel(node.status) }}
-                    </span>
-                  </td>
-                  <td>{{ tierLabel(node.stewardTier) }}</td>
-                  <td>{{ formatPercent(node.trustScore) }}</td>
-                  <td>{{ formatPercent(overall(node)) }}</td>
-                  <td>{{ formatTime(node.lastHeartbeatSecsAgo) }}</td>
-                  <td>{{ node.region && node.region !== 'default' ? node.region : 'Not set' }}</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
-    </section>
   } @else if (loading()) {
     <elohim-state-panel state="loading">
       <h2 slot="heading">Loading how the doorway is doing</h2>
+    </elohim-state-panel>
+  } @else if (refused()) {
+    <elohim-state-panel state="not-permitted">
+      <h2 slot="heading">These figures are not open to you</h2>
+      <p>Only the people who run this doorway may see them. Asking again will not help.</p>
     </elohim-state-panel>
   } @else {
     <elohim-state-panel state="could-not-load" (retry)="refresh()">

@@ -500,7 +500,7 @@
     },
     "pnpm-lock.yaml": {
       "mode": "100644",
-      "sha256": "ff19f2ba49b50120c085c5b4f888cc457456ee91f4992948401164fd3a6a7f59",
+      "sha256": "a6cbd33ec4c8bb882040889b8005dd937249ac250d74fb1cbf6912f1fdcf79fa",
       "site": "audited local Node importer, resolution integrity and dependency closure"
     },
     "pnpm-workspace.yaml": {

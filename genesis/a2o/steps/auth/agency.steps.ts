@@ -103,7 +103,10 @@ const STEP_LABEL = '.step-label';
 const CONTEXT_BANNER = '.context-banner';
 const GRADUATION_CTA = '.graduation-cta';
 const USAGE_SECTION = '.usage-section';
-const KEY_EXPORT_REQUIREMENT = 'export cryptographic keys';
+/** The panel, inside the call to action, that moves the account onto the person's own node. */
+const MOVE_TO_NODE_PANEL = '[data-testid="move-to-node-panel"]';
+/** The words the journey uses for the `key_export` step. */
+const KEY_EXPORT_LABEL = 'Your own key';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 const AUTH_ROUTES_RS = 'doorway/doorway-service/src/routes/auth_routes.rs';
@@ -315,17 +318,17 @@ async function trimmedText(locator: PWLocator): Promise<string> {
  *
  * The human is a RELYING-PARTY visitor at elohim-app: the app leaves for the
  * doorway's `/auth/authorize`, the doorway's own portal (`/threshold/login`)
- * takes the password, and the doorway redirects back to the app's
- * `/auth/callback` with a code the app exchanges at `/auth/token`. Only after
+ * takes the password, asks before it leaves for an app on another origin,
+ * and the doorway redirects back to the app's `/auth/callback` with a code the app exchanges at `/auth/token`. Only after
  * that exchange does elohim-app hold a session — which is the precondition
  * every badge assertion in this feature depends on.
  *
  * Why the authorize endpoint and not the portal directly: `/threshold/login`
  * is a portal, not a hand-off. With no OAuth params on the URL it signs the
- * human in to the DOORWAY and lands them on `/threshold/dashboard`
- * (threshold-login.component.ts — `this.router.navigate(['/dashboard'])`),
- * and it never reads a `returnUrl`. elohim-app is left anonymous, so the next
- * step times out on a profile bubble that was never going to render.
+ * human in to the DOORWAY and lands them on `/threshold/account`, or on the
+ * page a `returnUrl` names, which is only ever one of the doorway's own pages.
+ * elohim-app is left anonymous, so the next step times out on a profile bubble
+ * that was never going to render.
  *
  * The one thing staged here is the CSRF nonce elohim-app itself writes before
  * it leaves (`OAuthAuthProvider.beginAuthorizeFlow` → sessionStorage
@@ -371,7 +374,10 @@ async function loginViaDoorwayOAuth(
   await device.page.goto(authorize.toString(), { waitUntil: 'domcontentloaded' });
 
   const loginPage = new ThresholdLoginPage(device.page);
+  await loginPage.waitForReady();
+  const portalOrigin = new URL(device.page.url()).origin;
   await loginPage.login(human.credentials.identifier, human.credentials.password);
+  if (portalOrigin !== appOrigin) await loginPage.continueTo(new URL(appOrigin).host);
 
   await device.page.waitForURL(
     (url: URL) =>
@@ -903,21 +909,32 @@ Then(
     const cta = device.page.locator(GRADUATION_CTA);
     await waitVisible(cta);
 
-    const requirements = (await cta.locator('.requirements li').allTextContents()).map(t =>
-      t.replaceAll(/\s+/g, ' ').trim()
-    );
+    // The card offers the move itself, and says it ends in a key only the person holds.
+    await waitVisible(cta.locator(MOVE_TO_NODE_PANEL));
+    const words = await trimmedText(cta);
     assert.ok(
-      requirements.some(t => t.toLowerCase().includes(KEY_EXPORT_REQUIREMENT)),
-      `The Graduate-to-Steward CTA does not list key export. Requirements: ${requirements.join(' | ')}`
+      words.includes('a key that only you hold'),
+      `The Graduate-to-Steward CTA does not say the person will hold their own key: ${words}`
     );
 
-    const met = (await cta.locator('.requirements li.met').allTextContents()).map(t =>
-      t.toLowerCase()
-    );
+    // key_export is the NEXT gate: the step right after the one the person is at, and not done.
+    const journey = device.page.locator(PIPELINE_STEP);
+    const steps: { label: string; classes: string[] }[] = [];
+    for (let i = 0; i < (await journey.count()); i++) {
+      const step = journey.nth(i);
+      steps.push({
+        label: await trimmedText(step.locator(STEP_LABEL)),
+        classes: ((await step.getAttribute('class')) ?? '').split(/\s+/),
+      });
+    }
+    const next = steps[steps.findIndex(s => s.classes.includes('current')) + 1];
+    const seen = steps.map(s => `${s.label} [${s.classes.join(' ')}]`).join(' | ');
     assert.ok(
-      !met.some(t => t.includes(KEY_EXPORT_REQUIREMENT)),
-      'Key export is already marked met, so it is not the NEXT gate.'
+      steps.some(s => s.classes.includes('current')),
+      `No step of the journey is marked current: ${seen}`
     );
+    assert.equal(next?.label, KEY_EXPORT_LABEL, `Key export is not the next gate: ${seen}`);
+    assert.ok(!next.classes.includes('completed'), `Key export is already done: ${seen}`);
     return undefined;
   }
 );

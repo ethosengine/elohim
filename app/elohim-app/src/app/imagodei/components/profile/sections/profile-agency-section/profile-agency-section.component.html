@@ -60,10 +60,16 @@
     @if (canMoveToNode()) {
       @if (moveToNodeUrl(); as url) {
         <div class="actions">
-          <a class="button primary" [href]="url" data-testid="move-to-node-entry">
+          <a
+            class="button primary"
+            [href]="url"
+            aria-describedby="move-link-note"
+            data-testid="move-to-node-entry"
+          >
             Move this account onto my own device
           </a>
         </div>
+        <p class="quiet" id="move-link-note">Your doorway may ask you to sign in again.</p>
       }
     }
 

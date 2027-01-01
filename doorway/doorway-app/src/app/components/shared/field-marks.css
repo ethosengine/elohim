@@ -1,0 +1,23 @@
+/* The browser draws its own arrow and its own clear mark, in its own place and colour. */
+select {
+  appearance: none;
+  padding-inline-end: calc(var(--el-space-sm) + 1.25rem);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--el-text-muted) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--el-text-muted) 50%);
+  background-position:
+    right calc(var(--el-space-sm) + 5px) center,
+    right var(--el-space-sm) center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+input[type='search']::-webkit-search-cancel-button {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  background:
+    linear-gradient(45deg, transparent 45%, var(--el-text-muted) 45% 55%, transparent 55%),
+    linear-gradient(-45deg, transparent 45%, var(--el-text-muted) 45% 55%, transparent 55%);
+  cursor: pointer;
+}

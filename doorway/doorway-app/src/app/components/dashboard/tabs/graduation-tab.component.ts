@@ -1,169 +1,183 @@
-/**
- * Graduation Tab Component
- *
- * Two tables: pending graduation (key exported, not yet steward)
- * and completed graduates. Includes force-graduate action per user.
- */
+import { Component, inject, signal } from '@angular/core';
 
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ConfirmDialogService } from '../../../core/notifications/confirm-dialog.service';
 import { NotificationService } from '../../../core/notifications/notification.service';
+import { Read, anyAnswered, type ReadOptions } from '../../../core/read/read';
+import type {
+  GraduationCompletedResponse,
+  GraduationPendingResponse,
+  GraduationPendingUser,
+} from '../../../models/doorway.model';
 import { DoorwayAdminService } from '../../../services/doorway-admin.service';
-import { GraduationUser } from '../../../models/doorway.model';
+import { AddressComponent } from '../../shared/address.component';
+import { FigureComponent } from '../../shared/figure.component';
+import { ReadNoticeComponent } from '../../shared/read-notice.component';
+import { RecordedPipe } from '../../shared/recorded.pipe';
+import type { DashboardTab } from './dashboard-tab';
+import { WriteAccess, WriteAccessNoticeComponent } from './write-access';
 
+/** People moving to their own node: those who have taken their key, and those who have moved. */
 @Component({
   selector: 'app-graduation-tab',
-  standalone: true,
-  imports: [CommonModule],
+  imports: [
+    AddressComponent,
+    FigureComponent,
+    ReadNoticeComponent,
+    RecordedPipe,
+    WriteAccessNoticeComponent,
+  ],
+  providers: [WriteAccess],
   template: `
-    <div class="graduation-tab">
-      @if (loading()) {
-        <div class="loading-state">
-          <div class="spinner"></div>
-          <p>Loading graduation data...</p>
-        </div>
-      } @else {
-        <!-- Pending Graduation -->
-        <section class="graduation-section">
-          <h3>Pending Graduation ({{ pending().length }})</h3>
-          @if (pending().length > 0) {
-            <table class="graduation-table">
-              <thead>
+    <h2>Moving to their own node</h2>
+    <app-write-access-notice />
+    <section>
+      <h3 #ready tabindex="-1">Ready to move</h3>
+      <p class="lead">
+        People who have taken their key and are not yet recorded as running their own node.
+      </p>
+      <app-read-notice
+        [read]="pending"
+        what="the people who are ready to move"
+        [empty]="pending.value()?.users?.length === 0"
+        emptyText="Nobody is ready to move right now."
+      />
+      @if (pending.value()?.users; as users) {
+        @if (users.length > 0) {
+          <table>
+            <caption class="sr-only">People who are ready to move</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Took their key</th>
+                @if (access.offered()) {
+                  <th scope="col"><span class="sr-only">Change</span></th>
+                }
+              </tr>
+            </thead>
+            <tbody>
+              @for (user of users; track user.agentPubKey) {
                 <tr>
-                  <th>Identifier</th>
-                  <th>Key Exported</th>
-                  <th>Local Conductor</th>
-                  <th>Key Export Date</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (user of pending(); track user.id) {
-                  <tr>
-                    <td class="identifier">{{ user.identifier }}</td>
-                    <td>
-                      <span class="bool-badge" [class.yes]="user.hasExportedKey">
-                        {{ user.hasExportedKey ? 'Yes' : 'No' }}
-                      </span>
-                    </td>
-                    <td>
-                      <span class="bool-badge" [class.yes]="user.hasLocalConductor">
-                        {{ user.hasLocalConductor ? 'Yes' : 'No' }}
-                      </span>
-                    </td>
-                    <td class="date">{{ user.keyExportedAt | date: 'short' }}</td>
-                    <td>
+                  <th scope="row"><app-address [address]="user.identifier" /></th>
+                  <td data-label="Took their key">{{ user.keyExportedAt | recorded }}</td>
+                  @if (access.offered()) {
+                    <td class="act">
                       <button
-                        class="btn-graduate"
-                        (click)="forceGraduate(user)"
-                        [disabled]="graduating().has(user.id)"
+                        type="button"
+                        [attr.aria-label]="'Record ' + user.identifier + ' as graduated'"
+                        (click)="recordAsGraduated(user, ready)"
+                        [attr.aria-disabled]="recording() === user.agentPubKey || null"
                       >
-                        @if (graduating().has(user.id)) {
-                          Graduating...
-                        } @else {
-                          Force Graduate
-                        }
+                        {{
+                          recording() === user.agentPubKey ? 'Recording…' : 'Record as graduated'
+                        }}
                       </button>
                     </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <div class="empty-state">No users pending graduation</div>
-          }
-        </section>
-
-        <!-- Completed Graduation -->
-        <section class="graduation-section">
-          <h3>Completed ({{ completed().length }})</h3>
-          @if (completed().length > 0) {
-            <table class="graduation-table">
-              <thead>
-                <tr>
-                  <th>Identifier</th>
-                  <th>Graduated</th>
-                  <th>Account Created</th>
+                  }
                 </tr>
-              </thead>
-              <tbody>
-                @for (user of completed(); track user.id) {
-                  <tr>
-                    <td class="identifier">{{ user.identifier }}</td>
-                    <td class="date">{{ user.graduatedAt | date: 'short' }}</td>
-                    <td class="date">{{ user.createdAt | date: 'short' }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <div class="empty-state">No graduated users yet</div>
-          }
-        </section>
+              }
+            </tbody>
+          </table>
+        }
       }
-    </div>
+    </section>
+
+    <section>
+      <h3>Moved</h3>
+      <p class="lead">People recorded as running their own node.</p>
+      <app-read-notice
+        [read]="completed"
+        what="the people who have moved"
+        [empty]="completed.value()?.users?.length === 0"
+        emptyText="Nobody has moved to their own node yet."
+      />
+      @if (completed.value(); as done) {
+        @if (done.users.length > 0) {
+          <div class="figures">
+            <app-figure label="Places given back" [value]="done.freedCapacity" />
+            <app-figure label="Places still held here" [value]="done.orphanedCount" />
+          </div>
+          <table>
+            <caption class="sr-only">People who have moved</caption>
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Graduated</th>
+                <th scope="col">Their place here</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (user of done.users; track user.agentPubKey) {
+                <tr>
+                  <th scope="row"><app-address [address]="user.identifier" /></th>
+                  <td data-label="Graduated">{{ user.stewardshipAt | recorded }}</td>
+                  <td data-label="Their place here">
+                    {{ user.needsCleanup ? 'Still holds a place on this doorway' : 'Given back' }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        }
+      }
+    </section>
   `,
-  styleUrl: './graduation-tab.component.css',
+  styleUrl: './tab-blocks.css',
+  styles: `
+    h2 {
+      margin-bottom: var(--el-space-sm);
+    }
+  `,
 })
-export class GraduationTabComponent implements OnInit {
-  private readonly adminService = inject(DoorwayAdminService);
+export class GraduationTabComponent implements DashboardTab {
+  private readonly admin = inject(DoorwayAdminService);
   private readonly notify = inject(NotificationService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  protected readonly access = inject(WriteAccess);
 
-  readonly loading = signal(true);
-  readonly pending = signal<GraduationUser[]>([]);
-  readonly completed = signal<GraduationUser[]>([]);
-  readonly graduating = signal<Set<string>>(new Set());
+  readonly pending = new Read<GraduationPendingResponse>(() => this.admin.getGraduationPending());
+  readonly completed = new Read<GraduationCompletedResponse>(() =>
+    this.admin.getGraduationCompleted()
+  );
+  /** The agent key of the person being recorded. */
+  readonly recording = signal<string | null>(null);
 
-  ngOnInit(): void {
-    this.loadData();
+  refresh(options?: ReadOptions): Promise<boolean> {
+    return anyAnswered([this.access.load(options), this.reread(options)]);
   }
 
-  async loadData(): Promise<void> {
-    this.loading.set(true);
-
-    try {
-      const [pendingRes, completedRes] = await Promise.all([
-        this.adminService.getGraduationPending().toPromise(),
-        this.adminService.getGraduationCompleted().toPromise(),
-      ]);
-
-      if (pendingRes) {
-        this.pending.set(pendingRes.users);
-      }
-      if (completedRes) {
-        this.completed.set(completedRes.users);
-      }
-    } catch {
-      // Errors handled by service fallbacks
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
-  async forceGraduate(user: GraduationUser): Promise<void> {
-    // Mark as in-progress
-    this.graduating.update(set => {
-      const next = new Set(set);
-      next.add(user.id);
-      return next;
+  /** `heading` takes the focus when the row that had it is gone. */
+  async recordAsGraduated(user: GraduationPendingUser, heading: HTMLElement): Promise<void> {
+    if (this.recording()) return;
+    const name = user.identifier;
+    const yes = await this.confirmDialog.confirm({
+      title: `Record ${name} as graduated?`,
+      text: `This records that ${name} runs their own node and removes the place this doorway holds for them.`,
+      action: 'Record as graduated',
+      danger: true,
     });
+    if (!yes) return;
 
-    try {
-      const result = await this.adminService.forceGraduate(user.id).toPromise();
-      if (result?.success) {
-        this.notify.success('User graduated to steward');
-        await this.loadData();
-      } else {
-        this.notify.error('Failed to graduate user: ' + (result?.message ?? 'Unknown error'));
-      }
-    } catch {
-      this.notify.error('Failed to graduate user');
-    } finally {
-      this.graduating.update(set => {
-        const next = new Set(set);
-        next.delete(user.id);
-        return next;
-      });
+    this.recording.set(user.agentPubKey);
+    const result = await this.admin.recordAsGraduated(user.agentPubKey);
+    this.access.heed(result);
+    this.recording.set(null);
+    if (result.kind === 'done' && result.recorded !== name) {
+      this.notify.warning(
+        result.recorded
+          ? `The doorway says it recorded ${result.recorded} as running their own node, not ${name}.`
+          : `The doorway did not say whom it recorded, so it may not be ${name}. Look for them under Moved.`
+      );
+    } else {
+      const done = `${name} is recorded as running their own node.`;
+      this.notify.outcome(result, `record ${name} as graduated`, done);
     }
+    if (result.kind === 'done') {
+      await this.reread();
+      heading.focus();
+    }
+  }
+
+  private reread(options?: ReadOptions): Promise<boolean> {
+    return anyAnswered([this.pending.load(options), this.completed.load(options)]);
   }
 }

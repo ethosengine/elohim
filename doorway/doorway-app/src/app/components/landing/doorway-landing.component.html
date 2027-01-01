@@ -1,0 +1,148 @@
+<div class="landing">
+  @if (authState.justLeft() && !authState.isAuthenticated()) {
+    <p #left class="left" role="status" tabindex="-1" data-testid="landing-signed-out">
+      You are signed out of {{ address }}.
+      <a routerLink="/login" class="link">Sign in</a>
+    </p>
+  }
+  <section class="welcome">
+    <div class="words">
+      <h1>A doorway to Elohim</h1>
+      <p class="address">
+        <span>{{ address }}</span>
+        @if (condition(); as condition) {
+          @if (!unreachable()) {
+            <span class="condition" [class]="condition.tone">
+              <span class="dot" aria-hidden="true"></span>
+              {{ condition.words }}
+            </span>
+          }
+        }
+      </p>
+      <p class="lead">
+        A doorway is a computer someone keeps running so that anyone can come into Elohim, a commons
+        tended by the people in it, from a browser.
+      </p>
+
+      @if (unreachable()) {
+        <div class="unreachable" role="alert">
+          <p>We couldn't reach this doorway.</p>
+          <button
+            type="button"
+            class="button"
+            data-testid="landing-retry"
+            [attr.aria-disabled]="busy()"
+            (click)="busy() || load(true)"
+          >
+            {{ busy() ? 'Trying…' : 'Try again' }}
+          </button>
+        </div>
+      }
+
+      <div class="actions">
+        @if (authState.isLoading()) {
+          <span class="button button--waiting" aria-hidden="true"></span>
+        } @else if (authState.isAuthenticated()) {
+          <a [href]="mainApp()" class="button button--first" data-testid="landing-go-in">
+            Go into Elohim
+          </a>
+          <a routerLink="/account" class="button" data-testid="landing-account">
+            Go to your account
+          </a>
+        } @else {
+          @if (takesAccounts()) {
+            <a
+              routerLink="/register"
+              class="button button--first"
+              data-testid="landing-create-account"
+            >
+              Create an account
+            </a>
+          }
+          <a
+            routerLink="/login"
+            class="button"
+            [class.button--first]="!takesAccounts()"
+            data-testid="landing-sign-in"
+          >
+            Sign in
+          </a>
+          <!-- The doorway's own front page, outside this app. -->
+          <a href="/" class="link" data-testid="landing-look-around">Look around</a>
+        }
+      </div>
+    </div>
+
+    <img
+      src="/threshold/images/doorway.jpg"
+      alt="A figure of light stepping through a doorway, with stars all around"
+      width="768"
+      height="515"
+    />
+  </section>
+
+  @if (!unreachable()) {
+    <div class="below">
+      <section aria-labelledby="landing-here">
+        <h2 id="landing-here">At this doorway</h2>
+        <app-read-notice [read]="status" what="this doorway's figures" />
+        @if (status.value(); as here) {
+          <dl>
+            <div>
+              <dt>People hosted here</dt>
+              <!-- A story reads this testid as a number, so nothing else may stand in it. -->
+              <dd data-testid="landing-humans-served" [class.missing]="here.humansServed === null">
+                {{ figureText(here.humansServed) }}
+              </dd>
+              <dd class="note">People whose place in Elohim this doorway keeps.</dd>
+            </div>
+            <div>
+              <dt>Records held here</dt>
+              <dd [class.missing]="here.contentAvailable === null">
+                {{ figureText(here.contentAvailable) }}
+              </dd>
+              <dd class="note">Everything it has a copy of, not only lessons.</dd>
+            </div>
+          </dl>
+        }
+        @if (authState.isAuthenticated()) {
+          <a routerLink="/dashboard" class="link" data-testid="landing-dashboard">
+            This doorway's figures
+          </a>
+        }
+      </section>
+
+      <section aria-labelledby="landing-others">
+        <h2 id="landing-others">Other doorways</h2>
+        <app-read-notice
+          [read]="list"
+          what="the other doorways"
+          [empty]="others().length === 0"
+          emptyText="This doorway doesn't know of any others yet."
+        />
+        @if (othersShown().length > 0) {
+          <ul>
+            @for (doorway of othersShown(); track doorway.id) {
+              <li>
+                <span class="name">
+                  {{ doorway.name }}
+                  @if (doorway.address !== doorway.name) {
+                    <span class="real-address">at {{ doorway.address }}</span>
+                  }
+                </span>
+                <app-doorway-standing [standing]="doorway.standing" />
+              </li>
+            }
+          </ul>
+          <a routerLink="/doorways" class="link" data-testid="landing-doorways">
+            {{
+              others().length > othersShown().length
+                ? 'See all the doorways'
+                : 'Use a different doorway'
+            }}
+          </a>
+        }
+      </section>
+    </div>
+  }
+</div>

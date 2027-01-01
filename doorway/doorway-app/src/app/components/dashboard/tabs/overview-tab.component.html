@@ -1,0 +1,142 @@
+<section aria-labelledby="overview-heading">
+  <h2 id="overview-heading">How it is doing</h2>
+
+  <app-read-notice [read]="status" what="this doorway's figures" />
+  @if (health.state().kind !== 'loading') {
+    <app-read-notice [read]="health" what="its connections to nodes" />
+  }
+
+  <div class="figures">
+    @if (storage(); as reading) {
+      <app-figure class="card" label="Storage" [value]="reading.value" [note]="reading.note" />
+    }
+    @if (health.value()) {
+      <app-figure
+        class="card"
+        label="Nodes connected without trouble"
+        [value]="nodesConnected()"
+        note="the nodes it takes new records from"
+      />
+    }
+    @if (status.value(); as s) {
+      <app-figure
+        class="card"
+        label="People with a current hosting promise"
+        [value]="s.humansServed"
+        note="active accounts whose promise has not run out"
+      />
+      <app-figure
+        class="card"
+        label="Records held here"
+        [value]="s.contentAvailable"
+        [note]="contentNote()"
+      />
+      <app-figure
+        class="card"
+        label="Up since"
+        [value]="s.startedAt | recorded: 'MMM d, y, h:mm a'"
+        [note]="uptimeNote()"
+      />
+      <app-figure
+        class="card"
+        label="Other doorways it knows"
+        [value]="s.federation.peerCount"
+        note="besides this one"
+      />
+    }
+  </div>
+</section>
+
+<section id="dashboard-resources" tabindex="-1" aria-labelledby="machine-heading">
+  <h2 id="machine-heading">The machine it runs on</h2>
+  @if (orchestratorOff()) {
+    <p class="aside" data-testid="capability-placeholder-orchestrator">
+      <span data-testid="overview-no-orchestrator">
+        <span data-testid="resources-no-orchestrator">
+          No orchestrator is set up on this doorway, so nothing has looked at its machine.
+        </span>
+      </span>
+    </p>
+  } @else {
+    <app-read-notice [read]="machine" what="the figures about its machine" />
+    @if (machine.value(); as m) {
+      <div class="figures">
+        <app-figure
+          class="card"
+          label="Processor cores"
+          [value]="m.cpuCores"
+          note="that this doorway may use"
+        />
+        <app-figure
+          class="card"
+          label="Memory in the whole machine"
+          [value]="m.hostMemoryGb || null"
+          unit="GB"
+          note="this doorway may be allowed only a part of it"
+        />
+      </div>
+      <p class="aside">How much of either is in use is not measured.</p>
+    }
+  }
+</section>
+
+@if (status.value() || health.value()) {
+  <section aria-labelledby="work-heading">
+    <h2 id="work-heading">Its work since it started</h2>
+    <div class="figures">
+      @if (status.value(); as s) {
+        <app-figure
+          class="card"
+          label="Answered from memory"
+          [value]="s.cache.hitRatePercent"
+          unit="%"
+          [digits]="1"
+          [note]="lookupsNote()"
+        />
+      }
+      @if (health.value(); as h) {
+        <app-figure
+          class="card"
+          label="Requests turned away"
+          [value]="h.admission?.shedTotal"
+          note="because it was already answering as many at once as it allows; any refused for asking too often are not counted here"
+        />
+        <app-figure
+          class="card"
+          label="Pages it tried to draw"
+          [value]="h.render.total"
+          [note]="unfinishedNote()"
+        />
+      }
+    </div>
+  </section>
+}
+
+<details class="technical">
+  <summary>Technical details</summary>
+  @if (status.value(); as s) {
+    <dl>
+      <dt>Version</dt>
+      <dd>{{ s.version }} (build {{ s.commit }})</dd>
+      <dt>Development mode</dt>
+      <dd>{{ s.devMode ? 'On' : 'Off' }}</dd>
+      <dt>Region</dt>
+      <dd>{{ s.region ?? 'Not set' }}</dd>
+      <dt>Storage address</dt>
+      <dd>{{ s.storage.url ?? 'Not set' }}</dd>
+      @if (s.storage.error) {
+        <dt>Storage problem</dt>
+        <dd>{{ s.storage.error }}</dd>
+      }
+    </dl>
+  }
+  <app-read-notice [read]="routes" what="the routes" />
+  @if (routes.value(); as registry) {
+    <dl>
+      <dt>Route entries</dt>
+      <dd>{{ figureText(registry.totalRoutes) }}, counted once for each node that offers one</dd>
+      <dt>Storage route list</dt>
+      <dd>{{ registry.stewardRegistered ? 'Received' : 'Not received yet' }}</dd>
+    </dl>
+  }
+</details>

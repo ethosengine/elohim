@@ -1,193 +1,123 @@
 /**
- * Doorway Browser Component
+ * The doorways this one knows, for a person choosing where to sign in, or where to have
+ * an account (`?for=register`).
  *
- * Displays a grid of federated doorways fetched from the current doorway's
- * federation API. Users can pick a different doorway to authenticate with,
- * which redirects them to that doorway's /auth/authorize endpoint with
- * the original OAuth params preserved.
+ * What brought them is in the address, read by the same checks as on the sign-in
+ * page. A card leads to that doorway's own page, with the name to fill in. The page
+ * to go back to is a page of this doorway, so only this one's sign-in gets it.
  *
- * Route: /threshold/doorways?client_id=...&redirect_uri=...&state=...
+ * An app's request is for this doorway alone: the app takes the answer back to the
+ * doorway it asked. So while an app waits, the other cards lead nowhere and the page
+ * says to choose in the app, which starts a request of its own.
  */
 
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+
+import { gatewayDomain } from '../../core/gateway-domain';
+import { Read, settle } from '../../core/read/read';
+import type { DoorwayStatus } from '../../models/doorway.model';
+import { AuthStateService } from '../../services/auth-state.service';
+import { DoorwayAdminService } from '../../services/doorway-admin.service';
 import {
   DoorwayFederationService,
-  FederationDoorwayWithHealth,
-  OAuthParams,
+  doorwayGateway,
+  type FederationDoorwaysResponse,
 } from '../../services/doorway-federation.service';
+import { ReadNoticeComponent } from '../shared/read-notice.component';
+import {
+  TO_REGISTER,
+  appName,
+  portalRequestParams,
+  readPortalRequest,
+} from '../login/portal-request';
+import { DoorwayStandingComponent } from './doorway-standing.component';
+import { knownDoorways, type KnownDoorway } from './known-doorway';
+
+/** Fewer cards than this are quicker to read than to search. */
+const WORTH_SEARCHING = 5;
 
 @Component({
   selector: 'app-doorway-browser',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [DoorwayStandingComponent, FormsModule, ReadNoticeComponent, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './doorway-browser.component.html',
-  styleUrl: './doorway-browser.component.css',
+  styleUrls: ['./doorway-browser.component.css', '../shared/field-marks.css'],
 })
-export class DoorwayBrowserComponent implements OnInit {
-  private readonly route = inject(ActivatedRoute);
+export class DoorwayBrowserComponent {
   private readonly federation = inject(DoorwayFederationService);
+  private readonly admin = inject(DoorwayAdminService);
+  private readonly authState = inject(AuthStateService);
 
-  // State
-  readonly loading = signal(true);
-  readonly error = signal('');
-  readonly doorways = signal<FederationDoorwayWithHealth[]>([]);
-  readonly selfId = signal<string | null>(null);
-  readonly oauthParams = signal<OAuthParams | null>(null);
+  private readonly params = inject(ActivatedRoute).snapshot.queryParams;
+  /** What brought this person here to choose a doorway. */
+  private readonly request = readPortalRequest(this.params);
+  /** They have no account yet and want one. */
+  readonly creating = this.params['for'] === TO_REGISTER.for;
+  /** What a card does, and the page of a doorway that does it. */
+  readonly act = this.creating ? 'Create an account' : 'Sign in';
+  readonly page = this.creating ? 'register' : 'login';
+  /** The app that is waiting, or null when none is. */
+  readonly waitingApp = this.request.app && (appName(this.request.app) ?? 'the app');
+  /** All of it, for this doorway's own page. */
+  readonly pageParams = portalRequestParams(this.request);
+  /** The person came to do one thing, whether or not someone is signed in here. */
+  private readonly awaited =
+    this.creating || this.request.app !== null || this.request.returnUrl !== null;
 
-  // Filters
-  searchQuery = '';
-  regionFilter = '';
+  readonly list = new Read<FederationDoorwaysResponse>(() =>
+    settle(() => this.federation.loadDoorways())
+  );
+  /** Holds what this doorway found when it asked the others. */
+  private readonly status = new Read<DoorwayStatus>(() => this.admin.getStatus());
 
-  // Computed
-  readonly regions = computed(() => {
-    const all = this.doorways()
-      .map(d => d.region)
-      .filter(Boolean) as string[];
-    return [...new Set(all)].sort();
+  /** Its findings arrived. Without them nobody knows whether it asked. */
+  readonly askedOthers = computed(() => this.status.state().kind === 'ok');
+
+  readonly search = signal('');
+  readonly region = signal('');
+
+  readonly doorways = computed(() => {
+    const list = this.list.value();
+    return list ? knownDoorways(list, this.status.state()) : [];
   });
 
-  readonly filteredDoorways = computed(() => {
-    let result = this.doorways();
-    const query = this.searchQuery.toLowerCase().trim();
-    if (query) {
-      result = result.filter(
-        d =>
-          d.id.toLowerCase().includes(query) ||
-          d.url.toLowerCase().includes(query) ||
-          (d.region ?? '').toLowerCase().includes(query)
-      );
-    }
-    if (this.regionFilter) {
-      result = result.filter(d => d.region === this.regionFilter);
-    }
-    return result;
+  readonly regions = computed(() =>
+    [...new Set(this.doorways().flatMap(d => d.region ?? []))].sort((a, b) => a.localeCompare(b))
+  );
+
+  readonly shown = computed(() => {
+    const search = this.search().trim().toLowerCase();
+    const region = this.region();
+    return this.doorways().filter(
+      d =>
+        (!region || d.region === region) &&
+        `${d.name} ${d.listed.url} ${d.region ?? ''}`.toLowerCase().includes(search)
+    );
   });
 
-  readonly loginUrl = computed(() => {
-    const params = this.oauthParams();
-    if (params) {
-      const searchParams = new URLSearchParams({
-        client_id: params.clientId,
-        redirect_uri: params.redirectUri,
-        response_type: params.responseType,
-        state: params.state,
-      });
-      if (params.scope) {
-        searchParams.set('scope', params.scope);
-      }
-      return `/threshold/login?${searchParams.toString()}`;
-    }
-    return '/threshold/login';
-  });
+  readonly searchable = computed(() => this.doorways().length >= WORTH_SEARCHING);
 
-  ngOnInit(): void {
-    this.parseOAuthParams();
-    this.loadDoorways();
+  /** Already signed in at this doorway, and nothing is waiting for an answer. */
+  readonly signedIn = computed(() => !this.awaited && this.authState.isAuthenticated());
+  readonly deciding = computed(() => !this.awaited && this.authState.isLoading());
+
+  readonly hereName = computed(
+    () =>
+      this.doorways().find(d => d.standing === 'here')?.name ??
+      gatewayDomain(globalThis.location.host)
+  );
+
+  constructor() {
+    void this.list.load();
+    void this.status.load();
   }
 
-  private parseOAuthParams(): void {
-    const params = this.route.snapshot.queryParams;
-    const clientId = params['client_id'];
-    const redirectUri = params['redirect_uri'];
-    const responseType = params['response_type'];
-    const state = params['state'];
-    const scope = params['scope'];
-
-    if (clientId && redirectUri && state) {
-      this.oauthParams.set({
-        clientId,
-        redirectUri,
-        responseType: responseType ?? 'code',
-        state,
-        scope,
-      });
-    }
-  }
-
-  private async loadDoorways(): Promise<void> {
-    this.loading.set(true);
-    this.error.set('');
-
-    try {
-      const response = await this.federation.loadDoorways();
-      this.selfId.set(response.self_id);
-
-      // Convert to health-check type (initially unknown)
-      const withHealth: FederationDoorwayWithHealth[] = response.doorways.map(d => ({
-        ...d,
-        latencyMs: null,
-        isReachable: false,
-      }));
-      this.doorways.set(withHealth);
-      this.loading.set(false);
-
-      // Run health checks in parallel (non-blocking)
-      this.runHealthChecks(response.doorways);
-    } catch (err) {
-      this.loading.set(false);
-      this.error.set(err instanceof Error ? err.message : 'Failed to load doorways');
-    }
-  }
-
-  private async runHealthChecks(
-    doorways: {
-      id: string;
-      url: string;
-      region?: string;
-      tier: string;
-      capabilities: string[];
-      status: string;
-    }[]
-  ): Promise<void> {
-    const checks = doorways.map(d => this.federation.checkHealth(d));
-    const results = await Promise.allSettled(checks);
-
-    const updated = results.map((r, i) => {
-      if (r.status === 'fulfilled') {
-        return r.value;
-      }
-      return {
-        ...doorways[i],
-        latencyMs: null,
-        isReachable: false,
-      } as FederationDoorwayWithHealth;
-    });
-
-    this.doorways.set(updated);
-  }
-
-  isSelf(doorway: FederationDoorwayWithHealth): boolean {
-    return doorway.id === this.selfId();
-  }
-
-  selectDoorway(doorway: FederationDoorwayWithHealth): void {
-    const params = this.oauthParams();
-
-    if (this.isSelf(doorway)) {
-      // Same doorway - go back to login
-      window.location.href = this.loginUrl();
-      return;
-    }
-
-    if (params) {
-      // Different doorway - redirect to its authorize endpoint
-      const url = this.federation.buildOAuthRedirectUrl(doorway, params);
-      window.location.href = url;
-    }
-  }
-
-  applySearch(): void {
-    // Triggers computed re-evaluation via template binding
-  }
-
-  applyRegionFilter(): void {
-    // Triggers computed re-evaluation via template binding
-  }
-
-  retry(): void {
-    this.loadDoorways();
+  /** Where a card for another doorway leads. Never carries `returnUrl`: that page is here. */
+  pageAddress({ listed }: KnownDoorway): string {
+    const { loginHint } = this.request;
+    const page = `${doorwayGateway(listed)}/threshold/${this.page}`;
+    return loginHint ? `${page}?${new URLSearchParams({ login_hint: loginHint })}` : page;
   }
 }

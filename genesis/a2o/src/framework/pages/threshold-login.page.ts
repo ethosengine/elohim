@@ -6,6 +6,8 @@
  * doorway-app/src/app/components/login/threshold-login.component.ts.
  */
 
+import { localPart } from '../doorway-identity.js';
+
 import { BasePage } from './base.page.js';
 import { THRESHOLD } from './selectors.js';
 
@@ -15,12 +17,33 @@ export class ThresholdLoginPage extends BasePage {
     await this.testId(THRESHOLD.IDENTIFIER).waitFor({ state: 'visible', timeout: 15_000 });
   }
 
-  /** Fill credentials and submit the login form. */
+  /**
+   * Fill credentials and submit the login form.
+   *
+   * Types the name alone, as a person does beside the domain the form shows. The fixtures carry
+   * whole addresses, some at a domain that is no doorway's (`@test.elohim.host`), and the form
+   * now refuses an address that lives at another doorway instead of sending it. The doorway adds
+   * its own domain to the name.
+   */
   async login(identifier: string, password: string): Promise<void> {
     await this.waitForReady();
-    await this.testId(THRESHOLD.IDENTIFIER).fill(identifier);
+    await this.testId(THRESHOLD.IDENTIFIER).fill(localPart(identifier));
     await this.testId(THRESHOLD.PASSWORD).fill(password);
     await this.testId(THRESHOLD.SUBMIT).click();
+  }
+
+  /**
+   * Go on to the app that asked, when it is on another origin than this page: after the password
+   * the page waits for a button that names the app's host.
+   */
+  async continueTo(host: string): Promise<void> {
+    const button = this.testId(THRESHOLD.CONTINUE_SUBMIT);
+    await button.waitFor({ state: 'visible', timeout: 15_000 });
+    const words = ((await button.textContent()) ?? '').replaceAll(/\s+/g, ' ').trim();
+    if (!words.endsWith(` at ${host}`)) {
+      throw new Error(`The button to the app should name ${host}, and says "${words}"`);
+    }
+    await button.click();
   }
 
   /**

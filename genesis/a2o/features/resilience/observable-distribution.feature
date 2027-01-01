@@ -126,14 +126,14 @@ Feature: Observable + contract-aware auto-distribute
     And the "net" line reflects Matthew is net-hosted on balance
 
   @browser-only @resilience-p1 @act:i
-  Scenario: Doorway operator dashboard topology tab is reachable
+  Scenario: The doorway's dashboard says what it does not check yet
     Given human "Matthew" is logged in on doorway-app "alpha" with device
     And an operator opens the doorway admin dashboard
-    When the operator clicks the "topology" tab
-    Then the tab renders a federation snapshot from "/admin/dashboard/topology"
-    And the snapshot shows known stewards and recent gossip windows
-    # Observability gate: the operator must be able to see what doorway sees of
-    # the substrate without leaving the admin shell.
+    When the operator follows "What this doorway does not check yet" from the Overview
+    Then the page lists what this doorway does not check yet
+    And the number of storage nodes behind it reads "Not measured"
+    # The doorway's own answer fills these in with made-up values, so the page names each one as unchecked
+    # instead of repeating the value.
 
   # --- Inline distribution telemetry on content cards ----------------------
   # T49+T50. Substrate hydrates DistributionSummary on EPR head responses; the

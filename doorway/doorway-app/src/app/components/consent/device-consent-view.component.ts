@@ -44,6 +44,22 @@ const DOORWAY_WORDS = approvalWords({
   callerNotLocalHeading: 'Not signed from here',
 });
 
+/** The shared words, with what is true of a doorway only. */
+const CARD_WORDS: typeof DOORWAY_WORDS.card = {
+  ...DOORWAY_WORDS.card,
+  refusal: {
+    ...DOORWAY_WORDS.card.refusal,
+    // No doorway answers /auth/consent/* (`handle_auth_request` in auth_routes.rs has no such
+    // route); only a person's own node does. So this is "not yet", never "right now".
+    consent_unavailable: 'This doorway can’t approve devices yet, so nothing was signed.',
+  },
+  // Heard, not seen. The card rounds up, so 4:06 on the clock was read out as "about 5 minutes".
+  announceMinutes: minutes =>
+    minutes === 1
+      ? 'Less than a minute left to use this code.'
+      : `At most ${minutes} minutes left to use this code.`,
+};
+
 const EMPTY_REQUEST: ConsentViewResponse = {
   clientId: '',
   label: '',
@@ -171,7 +187,7 @@ export class DeviceConsentViewComponent {
   readonly signInAgain = output<void>();
   readonly expired = output<void>();
 
-  readonly cardStrings = DOORWAY_WORDS.card;
+  readonly cardStrings = CARD_WORDS;
   /** The standing line below says what the approval rests on; the trail need not guess. */
   readonly trailStrings = DOORWAY_WORDS.trail;
 

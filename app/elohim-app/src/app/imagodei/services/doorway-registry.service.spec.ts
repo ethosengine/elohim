@@ -9,7 +9,12 @@ import { provideHttpClientTesting, HttpTestingController } from '@angular/common
 import { DoorwayRegistryService } from './doorway-registry.service';
 import { HolochainClientService } from '../../elohim/services/holochain-client.service';
 import { signal } from '@angular/core';
-import type { DoorwayInfo } from '../models/doorway.model';
+import { environment } from '../../../environments/environment';
+import {
+  BOOTSTRAP_DOORWAYS,
+  sortDoorwaysByRelevance,
+  type DoorwayInfo,
+} from '../models/doorway.model';
 import { vi, Mock } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 
@@ -43,6 +48,17 @@ describe('DoorwayRegistryService', () => {
     status: 'online',
     registrationOpen: true,
     vouchCount: 5,
+  };
+
+  /** Load the list while every doorway that is asked stays unreachable. */
+  const loadUnanswered = async (): Promise<DoorwayInfo[]> => {
+    let loading = true;
+    const load = service.loadDoorways().finally(() => (loading = false));
+    while (loading) {
+      httpMock.match(() => true).forEach(r => r.error(new ProgressEvent('error')));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return load;
   };
 
   beforeEach(() => {
@@ -264,14 +280,7 @@ describe('DoorwayRegistryService', () => {
 
   describe('getDoorwayById', () => {
     it('should return doorway by ID', async () => {
-      // Manually set doorways via loadDoorways fallback
-      const loadPromise = service.loadDoorways();
-
-      // Let it fall through to bootstrap list
-      const requests = httpMock.match(() => true);
-      requests.forEach(r => r.error(new ProgressEvent('error')));
-
-      await loadPromise;
+      await loadUnanswered();
 
       // Bootstrap doorways should be available
       const doorways = service.doorways();
@@ -289,12 +298,7 @@ describe('DoorwayRegistryService', () => {
 
   describe('getDoorwayByUrl', () => {
     it('should return doorway by URL', async () => {
-      const loadPromise = service.loadDoorways();
-
-      const requests = httpMock.match(() => true);
-      requests.forEach(r => r.error(new ProgressEvent('error')));
-
-      await loadPromise;
+      await loadUnanswered();
 
       const doorways = service.doorways();
       if (doorways.length > 0) {
@@ -315,13 +319,7 @@ describe('DoorwayRegistryService', () => {
 
   describe('loadDoorways', () => {
     it('should set loading state while loading', async () => {
-      const loadPromise = service.loadDoorways();
-
-      // Flush all pending requests
-      const requests = httpMock.match(() => true);
-      requests.forEach(r => r.error(new ProgressEvent('error')));
-
-      await loadPromise;
+      await loadUnanswered();
       expect(service.isLoading()).toBe(false);
     });
 
@@ -368,13 +366,7 @@ describe('DoorwayRegistryService', () => {
     it('should use bootstrap list as last resort', async () => {
       (mockHolochainClient.isConnected as Mock).mockReturnValue(false);
 
-      const loadPromise = service.loadDoorways();
-
-      // Fail all HTTP requests
-      const requests = httpMock.match(() => true);
-      requests.forEach(r => r.error(new ProgressEvent('error')));
-
-      const result = await loadPromise;
+      const result = await loadUnanswered();
 
       // Should get bootstrap doorways
       expect(result.length).toBeGreaterThan(0);
@@ -401,6 +393,68 @@ describe('DoorwayRegistryService', () => {
 
       expect(service.error()).toBeNull();
     });
+  });
+
+  it('says nothing about a doorway it knows but has not asked', async () => {
+    service.selectDoorwayByUrl(environment.client!.doorwayUrl!);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ doorways: [{ id: 'heard-of', url: 'https://heard-of.example' }] }),
+      })
+    );
+
+    await loadUnanswered();
+    vi.unstubAllGlobals();
+
+    const known = service.doorwaysWithHealth();
+    expect(known.map(d => d.id)).toContain('heard-of');
+    // The selected one, the built-in ones and the one heard of.
+    expect(known).toHaveLength(BOOTSTRAP_DOORWAYS.length + 2);
+    for (const { status, registrationOpen, isReachable, lastHealthCheck } of known) {
+      expect({ status, registrationOpen, isReachable, lastHealthCheck }).toEqual({
+        status: 'unknown',
+        registrationOpen: undefined,
+        isReachable: null,
+        lastHealthCheck: null,
+      });
+    }
+  });
+
+  it('lists each doorway once, whatever name or id another doorway gives it', async () => {
+    // Chosen before, and kept under the id the doorway has for itself.
+    service.selectDoorway({ ...mockDoorway, id: 'apex', url: 'https://elohim.host' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          doorways: [
+            { id: 'apex-by-its-peer', url: 'https://elohim.host/' },
+            { id: 'alpha-by-its-peer', url: 'https://alpha.elohim.host' },
+          ],
+        }),
+      })
+    );
+
+    await loadUnanswered();
+    vi.unstubAllGlobals();
+
+    const listed = service.doorwaysWithHealth();
+    expect(listed.map(d => d.url).sort()).toEqual([
+      'https://doorway-alpha.elohim.host',
+      'https://elohim.host',
+    ]);
+    // The page marks the doorway in use by its id.
+    expect(listed.find(d => d.url === 'https://elohim.host')?.id).toBe('apex');
+  });
+
+  it('chooses no doorway for the person, and offers alpha first', async () => {
+    expect(service.selectedUrl()).toBeNull();
+    expect(sortDoorwaysByRelevance(BOOTSTRAP_DOORWAYS)[0].url).toBe(
+      'https://doorway-alpha.elohim.host'
+    );
   });
 
   // ==========================================================================

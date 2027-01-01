@@ -62,7 +62,7 @@ describe('accountGuard', () => {
 
   it('does not carry the doorway hand-off token into the return address', async () => {
     auth.stillSignedIn.mockReturnValue(false);
-    handoff.consumeHandoffToken.mockResolvedValue(false);
+    handoff.consumeHandoffToken.mockResolvedValue('failed');
 
     const tree = address(
       await open('/account/security?session_token=secret&doorway_url=https://d')
@@ -73,7 +73,7 @@ describe('accountGuard', () => {
 
   it('takes a used hand-off token out of the address before the page opens', async () => {
     auth.stillSignedIn.mockReturnValue(true);
-    handoff.consumeHandoffToken.mockResolvedValue(true);
+    handoff.consumeHandoffToken.mockResolvedValue('signed-in');
 
     const result = await open('/account/security?session_token=secret&doorway_url=');
 

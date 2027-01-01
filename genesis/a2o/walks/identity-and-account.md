@@ -45,3 +45,16 @@ Where a signed-in person looks for who they are and how they sign in. Every rout
   - Depends on: walks__session-crosses-bundle-seam#1, walks__product-tokens-and-shell#1
   - Done when: `/account/security` shows the product's minimum chrome (per the shell decision) and its settings content or an explicit message why it cannot load; recheck capture shows more than the heading and menu.
   - Finding ids: SHELL-03
+
+## 2026-12-31: what the pages do since
+
+Read in source after two repairs of the pages. The views were not walked again, so nothing above is ticked.
+
+- LEARN-02: the sign-in and create-account pages carry a checked return address between them. After the doorway answers,
+  the app opens that address, also when it belongs to the Lamad bundle, and `/lamad` when there was none. The walked
+  failure was not tried again on a deployed doorway, and neither was an address that leads nowhere.
+- SHELL-02: `/identity` leads to `/identity/profile` for someone signed in and to `/identity/login` for anyone else.
+- SHELL-03: `/account/security` stands in the shared frame with the top bar. Loading, signed out, not allowed and could
+  not load each have their own words, with a next step where there is one.
+- New on `/identity/login`: the page asks which doorway keeps the account and never asks for a password. "Go into
+  Elohim", on the doorway's own account page, leads here and back to the doorway for one press of "Continue".

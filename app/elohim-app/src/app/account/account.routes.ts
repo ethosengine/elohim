@@ -1,14 +1,9 @@
 /**
  * Account Routes — lazy-loaded under /account.
  *
- * All routes are protected by accountGuard which:
- *   1. Exchanges any ?session_token handoff from doorway
- *   2. Confirms authentication
- *   3. Pre-loads AccountView
- *
- * Child components are created in Task 18 (account-shell + panes).
- * Route structure is defined here so app.routes.ts can reference ACCOUNT_ROUTES
- * and the lazy chunk boundary is established in this task.
+ * accountGuard protects the account's own pages: it settles a sign-in carried in
+ * the link, confirms that someone is signed in, and starts loading the account.
+ * Only /account/sign-in-link is open, for someone whose link did not sign them in.
  */
 
 import { Routes } from '@angular/router';
@@ -18,6 +13,25 @@ import { pageTitle } from '@app/elohim/utils/page-title';
 import { accountGuard } from './guards/account-guard';
 
 export const ACCOUNT_ROUTES: Routes = [
+  // Before the guarded frame, whose empty path would match it too.
+  {
+    path: 'sign-in-link',
+    loadComponent: async () =>
+      import('@app/elohim/components/elohim-navigator/place-layout.component').then(
+        m => m.PlaceLayoutComponent
+      ),
+    data: { place: 'account' },
+    children: [
+      {
+        path: '',
+        loadComponent: async () =>
+          import('./components/sign-in-link/sign-in-link.component').then(
+            m => m.SignInLinkComponent
+          ),
+        ...pageTitle('Account: Sign in'),
+      },
+    ],
+  },
   {
     path: '',
     canActivate: [accountGuard],

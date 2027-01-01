@@ -52,3 +52,11 @@ the tests mounted the DNA under its real role name `lamad`.
 2. In the same commit, the three tests fail on any refusal.
 3. A scenario closes an account and reads the revocation back from the network.
 4. Decide what to do for accounts already closed, whose keys were never revoked.
+
+## 2026-12-31: the doorway side of asking for recovery
+
+Read in source. The doorway's three recovery routes answer 501, "not built" (`routes/auth_routes.rs`, near :4473, :4514
+and :4562), so a person who forgot their password had no way forward on the sign-in page. The page now says, under
+"Can't get into your account?", that this doorway can't reset a password or give an account back yet, and to ask the
+people who run it. The server can set a new password for an administrator (`handle_reset_password`,
+`routes/admin_users.rs`), but no page offers that. Those routes come after steps 0 and 1 above.

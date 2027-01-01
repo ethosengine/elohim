@@ -8,7 +8,10 @@ import {
 } from 'elohim-core/testing';
 
 import './register.js';
-import { ElohimImagodeiLoginCard as ElohimImagodeiLoginCardClass } from './elohim-imagodei-login-card.js';
+import {
+  ANSWER_TIMEOUT_MS,
+  ElohimImagodeiLoginCard as ElohimImagodeiLoginCardClass,
+} from './elohim-imagodei-login-card.js';
 import type { ElohimImagodeiLoginCard, OAuthProviderRef } from './elohim-imagodei-login-card.js';
 
 const PROVIDERS: OAuthProviderRef[] = [
@@ -100,6 +103,67 @@ describe('<elohim-imagodei-login-card>', () => {
     expect(detail.remember).to.equal(true);
   });
 
+  it('tells a password manager whose password it is, in the same form', async () => {
+    const el = await fixture<ElohimImagodeiLoginCard>(html`
+      <elohim-imagodei-login-card
+        .rememberedIdentifier=${'matthew@alpha'}
+      ></elohim-imagodei-login-card>
+    `);
+    const who = el.shadowRoot!.querySelector<HTMLInputElement>('input[autocomplete="username"]')!;
+    const pw = el.shadowRoot!.querySelector<HTMLInputElement>('input[type="password"]')!;
+    expect(who.value).to.equal('matthew@alpha');
+    expect(who.readOnly).to.equal(true);
+    expect(who.form).to.equal(pw.form);
+  });
+
+  describe('while the host is answering', () => {
+    const submitted = async () => {
+      const el = await fixture<ElohimImagodeiLoginCard>(html`
+        <elohim-imagodei-login-card></elohim-imagodei-login-card>
+      `);
+      const pw = el.shadowRoot!.querySelector<HTMLInputElement>('input[type="password"]')!;
+      const button = el.shadowRoot!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+      pw.value = 'secret';
+      pw.dispatchEvent(new Event('input'));
+      await el.updateComplete;
+      button.click();
+      await el.updateComplete;
+      return { el, pw, button };
+    };
+
+    it('stays busy until told, then puts the person back in the password', async () => {
+      const { el, pw, button } = await submitted();
+      await new Promise(r => setTimeout(r, 20));
+      await el.updateComplete;
+      expect(button.disabled).to.equal(true);
+      expect(button.textContent).to.include('Signing in…');
+
+      el.setError('That name and password do not match.');
+      await el.updateComplete;
+      await el.updateComplete;
+      expect(button.disabled).to.equal(false);
+      expect(el.shadowRoot!.activeElement).to.equal(pw);
+    });
+
+    it('lets go of the form when the host never answers', async () => {
+      const real = globalThis.setTimeout;
+      let giveUp: (() => void) | undefined;
+      globalThis.setTimeout = ((run: () => void, ms?: number) => {
+        if (ms === ANSWER_TIMEOUT_MS) giveUp = run;
+        return real(run, ms);
+      }) as typeof globalThis.setTimeout;
+      try {
+        const { el, button } = await submitted();
+        expect(button.disabled).to.equal(true);
+        giveUp!();
+        await el.updateComplete;
+        expect(button.disabled).to.equal(false);
+      } finally {
+        globalThis.setTimeout = real;
+      }
+    });
+  });
+
   it('submit button is disabled when password field is empty', async () => {
     const el = await fixture<ElohimImagodeiLoginCard>(html`
       <elohim-imagodei-login-card .allowPassword=${true}></elohim-imagodei-login-card>
@@ -180,8 +244,7 @@ describe('<elohim-imagodei-login-card>', () => {
     const hostLabel = elHost.shadowRoot!.querySelector('label[for="pw"]')?.textContent ?? '';
     const peerLabel = elPeer.shadowRoot!.querySelector('label[for="pw"]')?.textContent ?? '';
     expect(hostLabel).to.not.equal(peerLabel);
-    // peer copy must reference unlock or conductor
-    expect(peerLabel.toLowerCase()).to.match(/unlock|conductor/);
+    expect(peerLabel).to.equal('Unlock your node');
   });
 
   it('doorway-host label references sign in', async () => {
@@ -233,6 +296,7 @@ describe('<elohim-imagodei-login-card>', () => {
     `);
     const pw = el.shadowRoot!.querySelector('input[type="password"]') as HTMLInputElement;
     expect(pw.getAttribute('aria-invalid')).to.equal('false');
+    expect(pw.hasAttribute('aria-describedby')).to.equal(false);
   });
 
   it('password input has aria-invalid=true after setError', async () => {
@@ -313,6 +377,7 @@ describe('<elohim-imagodei-login-card> — a11y precondition gate', () => {
   it('passes axe accessibility audit in peer-conductor mode', async () => {
     const el = await fixture<ElohimImagodeiLoginCard>(html`
       <elohim-imagodei-login-card
+        .rememberedIdentifier=${'matthew@alpha'}
         .allowPassword=${true}
         .trustMode=${'peer-conductor'}
       ></elohim-imagodei-login-card>

@@ -22,7 +22,7 @@ import { Injectable, signal, computed, inject } from '@angular/core';
 
 // @coverage: 72.2% (2026-02-24)
 
-import { catchError, of, timeout, firstValueFrom } from 'rxjs';
+import { catchError, of, race, timeout, timer, firstValueFrom } from 'rxjs';
 
 import { FederationRegistryAnchor } from '@app/elohim/integrity';
 import { HolochainClientService } from '@app/elohim/services/holochain-client.service';
@@ -62,7 +62,8 @@ const MAX_CONCURRENT_HEALTH_CHECKS = 5;
  * The workspace developer registers and logs in against it, and its chaperone
  * provisions their agent — so it is a real doorway in the registry, not a
  * special case. The vendor's hostname convention is resolved by the fence
- * (`app/workspace-runtime/`), never here.
+ * (`app/workspace-runtime/`), never here. Like the bootstrap list, it says where
+ * the doorway is, never how it is.
  */
 function createWorkspaceDoorway(): DoorwayInfo {
   return {
@@ -73,10 +74,14 @@ function createWorkspaceDoorway(): DoorwayInfo {
     region: 'global', // Use 'global' as catch-all for dev
     operator: 'Local Development',
     features: [], // No special features for local dev
-    status: 'online',
-    registrationOpen: true,
+    status: 'unknown',
     vouchCount: 0,
   };
+}
+
+/** The hosts a listed doorway goes by besides its own address. */
+function otherNames({ gatewayDomain, alsoAt = [] }: DoorwayInfo): string[] {
+  return gatewayDomain ? [gatewayDomain, ...alsoAt] : alsoAt;
 }
 
 // =============================================================================
@@ -108,6 +113,9 @@ export class DoorwayRegistryService {
 
   /** Error state */
   private readonly errorSignal = signal<string | null>(null);
+
+  /** Asking the doorway chosen last time whether it is one, while that is under way. */
+  private recheck: Promise<void> | null = null;
 
   /** Health check results */
   private readonly healthMapSignal = signal<Map<string, DoorwayWithHealth>>(new Map());
@@ -144,25 +152,28 @@ export class DoorwayRegistryService {
   /** Current error */
   readonly error = this.errorSignal.asReadonly();
 
-  /** Doorways with health info attached (always includes selected doorway) */
+  /**
+   * Doorways with health info attached (always includes selected doorway). The
+   * selected one keeps the id it was chosen by, which is how pages mark it.
+   */
   readonly doorwaysWithHealth = computed(() => {
     const healthMap = this.healthMapSignal();
     const doorways = this.doorways();
     const selected = this.selectedSignal()?.doorway;
 
     // Ensure the selected doorway is always in the list
-    const hasSelected = selected && doorways.some(d => d.id === selected.id);
-    const allDoorways = hasSelected || !selected ? doorways : [selected, ...doorways];
+    const isSelected = (d: DoorwayInfo) => !!selected && this.sameDoorway(d, selected);
+    const allDoorways = !selected || doorways.some(isSelected) ? doorways : [selected, ...doorways];
 
-    return allDoorways.map(
-      d =>
-        healthMap.get(d.id) ?? {
-          ...d,
-          latencyMs: null,
-          lastHealthCheck: new Date().toISOString(),
-          isReachable: false,
-        }
-    );
+    return allDoorways.map(d => ({
+      ...(healthMap.get(d.id) ?? {
+        ...d,
+        latencyMs: null,
+        lastHealthCheck: null,
+        isReachable: null,
+      }),
+      id: selected && isSelected(d) ? selected.id : d.id,
+    }));
   });
 
   /** Whether a doorway has been selected */
@@ -331,6 +342,33 @@ export class DoorwayRegistryService {
   getDoorwayByUrl(url: string): DoorwayInfo | undefined {
     const normalized = this.normalizeUrl(url);
     return this.doorwaysSignal().find(d => this.normalizeUrl(d.url) === normalized);
+  }
+
+  /**
+   * The origin to ask about a sign-in that a link says `url` issued, or null
+   * when this app has no reason to trust that address: it is not the doorway
+   * this person uses here, nor one that is built in or configured. A built-in doorway
+   * is also known by the name its accounts carry and by its other addresses. The list
+   * loaded from other doorways does not count. What comes back is the address the app
+   * already had, never the one in the link.
+   *
+   * The link may have opened the app, which then is still asking the doorway
+   * this person uses here to answer for itself. That answer is waited for, a while.
+   */
+  async trustedOrigin(url: string): Promise<string | null> {
+    const host = this.hostOf(url);
+    if (!host) return null;
+
+    const chosen = this.selectedUrlUnverified();
+    if (this.recheck && chosen && this.hostOf(chosen) === host) {
+      await firstValueFrom(race(this.recheck, timer(HEALTH_CHECK_TIMEOUT_MS)));
+    }
+
+    const builtIn = BOOTSTRAP_DOORWAYS.flatMap(d => [d.url, ...otherNames(d)]);
+    const known = [this.selectedUrl(), ...builtIn, ...this.configuredOrigins()].find(
+      address => !!address && this.hostOf(address) === host
+    );
+    return known ? new URL(this.normalizeUrl(known)).origin : null;
   }
 
   // ===========================================================================
@@ -556,7 +594,9 @@ export class DoorwayRegistryService {
       this.selectedSignal.set({ ...selection, verified: trusted });
 
       if (!trusted) {
-        void this.reverifyRestoredSelection(selection.doorway.url);
+        this.recheck = this.reverifyRestoredSelection(selection.doorway.url).finally(() => {
+          this.recheck = null;
+        });
       }
     } catch {
       // Invalid stored data, clear it
@@ -571,7 +611,7 @@ export class DoorwayRegistryService {
 
   /**
    * Merge existing doorways with federation peers from the selected doorway.
-   * Deduplicates by ID, tagging federation-sourced entries.
+   * Each doorway is listed once: existing entries take priority.
    */
   private async mergeWithFederationPeers(doorways: DoorwayInfo[]): Promise<DoorwayInfo[]> {
     const selectedUrl = this.selectedUrl();
@@ -580,12 +620,12 @@ export class DoorwayRegistryService {
     const peers = await this.fetchFederationPeers(selectedUrl);
     if (peers.length === 0) return doorways;
 
-    // Deduplicate by ID — existing entries take priority
-    const existingIds = new Set(doorways.map(d => d.id));
-    const newPeers = peers.filter(p => !existingIds.has(p.id));
+    const merged = [...doorways];
+    for (const peer of peers) {
+      if (!merged.some(d => this.sameDoorway(d, peer))) merged.push(peer);
+    }
 
-    if (newPeers.length > 0) {
-      const merged = [...doorways, ...newPeers];
+    if (merged.length > doorways.length) {
       this.doorwaysSignal.set(merged);
       return merged;
     }
@@ -594,7 +634,8 @@ export class DoorwayRegistryService {
   }
 
   /**
-   * Fetch federation peers from the selected doorway's federation endpoint.
+   * Fetch federation peers from the selected doorway's federation endpoint. It
+   * hears of them from another doorway, so how they are is not known yet.
    */
   private async fetchFederationPeers(baseUrl: string): Promise<DoorwayInfo[]> {
     try {
@@ -613,8 +654,7 @@ export class DoorwayRegistryService {
         region: (d.region ?? 'global') as DoorwayInfo['region'],
         operator: 'Federation',
         features: [] as DoorwayInfo['features'],
-        status: 'online' as DoorwayInfo['status'],
-        registrationOpen: false,
+        status: 'unknown' as DoorwayInfo['status'],
       }));
     } catch {
       return [];
@@ -657,6 +697,18 @@ export class DoorwayRegistryService {
     return configured ? this.minimalDoorway(configured) : null;
   }
 
+  /** Whether two entries are one doorway, by whatever id or address each names it. */
+  private sameDoorway(a: DoorwayInfo, b: DoorwayInfo): boolean {
+    return a.id === b.id || this.mainHost(a) === this.mainHost(b);
+  }
+
+  /** The host a doorway is listed at, when its address is another name of a listed one. */
+  private mainHost({ url }: DoorwayInfo): string {
+    const host = this.hostOf(url);
+    const listed = BOOTSTRAP_DOORWAYS.find(d => otherNames(d).some(n => this.hostOf(n) === host));
+    return (listed ? this.hostOf(listed.url) : host) ?? url;
+  }
+
   /** Lowercased host (with port) of a URL, or null when it does not parse. */
   private hostOf(url: string): string | null {
     try {
@@ -677,7 +729,6 @@ export class DoorwayRegistryService {
       operator: '',
       features: [],
       status: 'unknown',
-      registrationOpen: true,
     };
   }
 

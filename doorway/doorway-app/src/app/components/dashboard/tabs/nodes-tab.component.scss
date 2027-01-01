@@ -1,0 +1,30 @@
+@use '../tab-shared';
+
+.connections {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  gap: var(--el-space-xs);
+  margin: var(--el-space-sm) 0 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--el-space-xs);
+    padding: var(--el-space-xs) var(--el-space-sm);
+  }
+}
+
+.status-badge {
+  &.connected {
+    background: var(--el-success-soft);
+    color: var(--el-success);
+  }
+
+  &.troubled {
+    background: var(--el-caution-soft);
+    color: var(--el-caution);
+  }
+}

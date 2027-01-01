@@ -1,11 +1,11 @@
 import { CapabilityAwareElement, type IconName } from 'elohim-core';
-import { css, html, LitElement } from 'lit';
+import { css, html, LitElement, nothing } from 'lit';
 import { property } from 'lit/decorators.js';
 
 export type TrustMode = 'doorway-host' | 'peer-conductor';
 
 /**
- * The chip's mode words. A host replaces either through `strings` when its
+ * The mode words. A host replaces either through `strings` when its
  * own words are truer for the person in front of it; the English defaults
  * fill whatever is not supplied.
  */
@@ -17,14 +17,15 @@ export interface TrustIndicatorStrings {
 }
 
 export const TRUST_INDICATOR_STRINGS_EN: TrustIndicatorStrings = {
-  hostedLabel: 'Hosted via',
+  hostedLabel: 'This page comes from',
   ownNodeLabel: 'Your conductor —',
 };
 
 /**
- * <elohim-imagodei-trust-indicator> — small chip showing where the conductor
- * lives. Two modes, two glyphs, two accent colors. Tap emits a tap event
- * that consumers (omnibar, portal-shell) can surface a details panel from.
+ * <elohim-imagodei-trust-indicator> — a small line saying where this page
+ * comes from, or whose device holds the key. Two modes, two glyphs, two
+ * accent colors. It is text: a host that opens something from it sets
+ * `interactive`, and only then is it a button that says it was pressed.
  *
  * Security framing: the trust mode is OPERATIONAL (which conductor signs
  * for you), NOT philosophical. Both modes carry the same community-attested
@@ -35,10 +36,11 @@ export const TRUST_INDICATOR_STRINGS_EN: TrustIndicatorStrings = {
  *
  * @prop {TrustMode} trustMode - 'doorway-host' | 'peer-conductor'
  * @prop {string} authorityLabel - human-readable authority description
- * @prop {boolean} flywheelHint - render the "you can graduate" hint (doorway-host only)
+ * @prop {boolean} flywheelHint - say that the person can move to their own node (doorway-host only)
+ * @prop {boolean} interactive - be a button, for a host that listens to `trust-indicator-tap` (default: false)
  * @prop {Partial<TrustIndicatorStrings>} strings - Replace the mode words (property only)
  *
- * @fires {CustomEvent<{trustMode: TrustMode, authorityLabel: string}>} trust-indicator-tap
+ * @fires {CustomEvent<{trustMode: TrustMode, authorityLabel: string}>} trust-indicator-tap - Pressed (only when `interactive`)
  *
  * @cssprop --elohim-trust-bg - Chip background color (default: transparent)
  * @cssprop --elohim-trust-fg - Chip foreground / text color (default: inherit)
@@ -50,10 +52,10 @@ export const TRUST_INDICATOR_STRINGS_EN: TrustIndicatorStrings = {
  * @cssprop --elohim-trust-padding-inline - Inline-axis padding
  * @cssprop --elohim-trust-hint-size - Font size for the flywheel hint span
  *
- * @csspart mode - The outer button element; carries data-mode attribute
+ * @csspart mode - The outer element (a button when `interactive`); carries data-mode attribute
  * @csspart glyph - The mode-differentiating icon span (aria-hidden)
  * @csspart label - The text content span
- * @csspart flywheel-hint - The "(flywheel)" graduation hint span; absent when not shown
+ * @csspart flywheel-hint - The "you can move to your own node" hint span; absent when not shown
  *
  * @capabilityMaxLens standard
  * @capabilityThemes light, dark
@@ -72,7 +74,7 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
       font: inherit;
     }
 
-    button {
+    [part='mode'] {
       display: inline-flex;
       align-items: center;
       gap: 0.5rem;
@@ -85,9 +87,12 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
       border-radius: var(--elohim-trust-radius, 999px);
       background: var(--elohim-trust-bg, transparent);
       color: var(--elohim-trust-fg, inherit);
-      cursor: pointer;
       font: inherit;
       text-align: start;
+    }
+
+    button {
+      cursor: pointer;
     }
 
     button:hover,
@@ -121,7 +126,7 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
     }
 
     @media (forced-colors: active) {
-      button {
+      [part='mode'] {
         border: 1px solid CanvasText;
         background: Canvas;
         color: CanvasText;
@@ -139,6 +144,8 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
   @property({ attribute: 'trust-mode' }) trustMode: TrustMode = 'doorway-host';
   @property({ attribute: 'authority-label' }) authorityLabel = '';
   @property({ attribute: 'flywheel-hint', type: Boolean }) flywheelHint = false;
+  /** Be a button that emits `trust-indicator-tap`; plain text otherwise. */
+  @property({ type: Boolean }) interactive = false;
   /** Replace the mode words; unspecified keys use the English defaults. */
   @property({ attribute: false }) strings: Partial<TrustIndicatorStrings> = {};
 
@@ -147,33 +154,31 @@ export class ElohimImagodeiTrustIndicator extends CapabilityAwareElement(LitElem
     const modeIcon: IconName = isDoorwayHost ? 'door_front' : 'dns';
     const words = { ...TRUST_INDICATOR_STRINGS_EN, ...this.strings };
     const modeLabel = isDoorwayHost ? words.hostedLabel : words.ownNodeLabel;
-    const showFlywheelHint = this.flywheelHint && isDoorwayHost;
-
-    return html`
-      <button
-        type="button"
-        part="mode"
-        data-mode=${this.trustMode}
-        aria-label="${[modeLabel, this.authorityLabel].filter(Boolean).join(' ')}${showFlywheelHint
-          ? ' (flywheel — you can graduate to your own conductor)'
-          : ''}"
-        @click=${this._onTap}
-      >
-        <elohim-icon part="glyph" name=${modeIcon}></elohim-icon>
-        <span part="label">
-          <strong>${modeLabel}</strong>
-          ${this.authorityLabel}
-        </span>
-        ${showFlywheelHint
-          ? html`
-              <span part="flywheel-hint">(flywheel)</span>
-            `
-          : ''}
-      </button>
+    const content = html`
+      <elohim-icon part="glyph" name=${modeIcon}></elohim-icon>
+      <span part="label">
+        <strong>${modeLabel}</strong>
+        ${this.authorityLabel}
+      </span>
+      ${this.flywheelHint && isDoorwayHost
+        ? html`
+            <span part="flywheel-hint">You can move to your own node</span>
+          `
+        : nothing}
     `;
+
+    return this.interactive
+      ? html`
+          <button type="button" part="mode" data-mode=${this.trustMode} @click=${this._onTap}>
+            ${content}
+          </button>
+        `
+      : html`
+          <span part="mode" data-mode=${this.trustMode}>${content}</span>
+        `;
   }
 
-  private _onTap = () => {
+  private readonly _onTap = () => {
     this.dispatchEvent(
       new CustomEvent('trust-indicator-tap', {
         detail: { trustMode: this.trustMode, authorityLabel: this.authorityLabel },

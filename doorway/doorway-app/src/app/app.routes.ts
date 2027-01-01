@@ -42,14 +42,14 @@ export const routes: Routes = [
       import('./components/dashboard/doorway-dashboard.component').then(
         m => m.DoorwayDashboardComponent
       ),
-    title: 'Operator Dashboard',
+    title: 'This doorway',
     canActivate: [authGuard],
   },
   {
     path: 'login',
     loadComponent: () =>
       import('./components/login/threshold-login.component').then(m => m.ThresholdLoginComponent),
-    title: 'Sign In',
+    title: 'Sign in',
   },
   {
     path: 'register',
@@ -57,7 +57,7 @@ export const routes: Routes = [
       import('./components/register/threshold-register.component').then(
         m => m.ThresholdRegisterComponent
       ),
-    title: 'Create Account',
+    title: 'Create an account',
   },
   {
     // No authGuard: the page asks this doorway whether it takes device
@@ -75,13 +75,13 @@ export const routes: Routes = [
       import('./components/doorway-browser/doorway-browser.component').then(
         m => m.DoorwayBrowserComponent
       ),
-    title: 'Select Doorway',
+    title: 'Choose a doorway',
   },
   {
     path: 'account',
     loadComponent: () =>
       import('./components/account/doorway-account.component').then(m => m.DoorwayAccountComponent),
-    title: 'My Account',
+    title: 'Your account',
     canActivate: [authGuard],
   },
   {

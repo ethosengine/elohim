@@ -5,8 +5,8 @@
  * When a graduated steward logs in at a doorway, the doorway (acting as OAuth
  * relying party, NOT identity authority) redirects the browser to this portal
  * host carrying an opaque single-use `session_token` and the issuer origin
- * `doorway_url`. This controller redeems that token at the steward's own
- * storage backend, then re-runs the normal `/auth/me` discovery so the portal
+ * `doorway_url`. When nobody is signed in here, this controller redeems that
+ * token at the steward's own storage backend, then re-runs the normal `/auth/me` discovery so the portal
  * shell proceeds exactly as a locally-authenticated peer-native session.
  *
  * Service gravity: UX-surface. The doorway owns token issuance; the steward's
@@ -29,13 +29,15 @@ export interface StewardHandoff {
   doorwayUrl: string;
 }
 
-export type StewardLoginStatus = 'authenticated' | 'failed' | 'unreachable';
+export type StewardLoginStatus = 'authenticated' | 'kept' | 'failed' | 'unreachable';
 
 export interface StewardLoginOutcome {
   status: StewardLoginStatus;
-  /** Non-scary message to display on failure/unreachable. Empty on success. */
+  /** Non-scary message to display on failure/unreachable. Empty otherwise. */
   message: string;
-  /** Where the "return to your doorway" action should send the person. */
+  /** Who was signed in already, and still is ('' when the node gave no name). */
+  signedInAs?: string;
+  /** Where "return to your doorway" leads: only to a doorway this node knows. */
   returnToDoorwayUrl?: string;
 }
 
@@ -72,10 +74,16 @@ export function readStewardHandoff(search: string): StewardHandoff | null {
   return { sessionToken, doorwayUrl };
 }
 
+/** What the node answers after asking a doorway it knows: refused, or no answer. */
+const KNOWN_DOORWAY_ANSWERS = new Set(['invalid_token', 'doorway_unreachable']);
+
 const UNREACHABLE_MESSAGE =
-  "Your conductor isn't reachable right now. Your account is still safe — " +
-  'this just means the device that holds your identity is offline. ' +
-  'You can try again in a moment.';
+  'The device that holds your account did not answer just now. ' +
+  'Your account is still safe. Wait a moment, then reload this page to try again.';
+
+const NOT_KNOWN_MESSAGE =
+  'We could not confirm that this link came from your doorway, so it was not used. ' +
+  'Your account is still safe. Open your doorway yourself and sign in there again.';
 
 const FAILED_MESSAGE =
   "We couldn't complete the hand-off from your doorway. Nothing about your " +
@@ -86,10 +94,15 @@ const FAILED_MESSAGE =
  * Redeem the handoff token and, on success, hand control back to the normal
  * discovery path. Maps the redemption outcome to a display state:
  *
+ *  - someone is signed in here already → 'kept': the token is not used, the code
+ *                     leaves the URL, and the caller goes on as that person.
  *  - 201            → re-run /auth/me discovery, strip the code from the URL,
  *                     preserve any OAuth params for the consent flow.
- *  - 401 / 403      → 'failed' with a non-scary message + return-to-doorway.
- *  - network error  → 'unreachable' (conductor offline) + return-to-doorway.
+ *  - the node says the doorway refused the token, or did not answer
+ *                   → 'failed' with a non-scary message + return-to-doorway.
+ *  - any other answer → 'failed'; nothing says this node knows that doorway, so
+ *                     no way there is offered.
+ *  - no answer      → 'unreachable' (conductor offline).
  */
 export async function runStewardLogin(
   resolver: StandaloneResolver,
@@ -97,6 +110,15 @@ export async function runStewardLogin(
   search: string,
   effects: StewardLoginEffects
 ): Promise<StewardLoginOutcome> {
+  const signedInAs = await resolver.whoIsSignedIn();
+  if (signedInAs === undefined) {
+    return { status: 'unreachable', message: UNREACHABLE_MESSAGE };
+  }
+  if (signedInAs !== null) {
+    effects.stripHandoffParams(search);
+    return { status: 'kept', message: '', signedInAs };
+  }
+
   const result = await resolver.loginWithSessionToken(handoff.sessionToken, handoff.doorwayUrl);
 
   if (result.ok) {
@@ -114,14 +136,14 @@ export async function runStewardLogin(
 
   // No status ⇒ the storage backend was unreachable (conductor offline).
   if (result.status === undefined) {
-    return {
-      status: 'unreachable',
-      message: UNREACHABLE_MESSAGE,
-      returnToDoorwayUrl: handoff.doorwayUrl,
-    };
+    return { status: 'unreachable', message: UNREACHABLE_MESSAGE };
   }
 
-  // 401 (redeem failed / expired / replayed) or 403 (issuer not trusted).
+  // Only a node that knows the doorway asks it, and only then gives one of these answers.
+  if (!KNOWN_DOORWAY_ANSWERS.has(result.error ?? '')) {
+    return { status: 'failed', message: NOT_KNOWN_MESSAGE };
+  }
+
   return {
     status: 'failed',
     message: FAILED_MESSAGE,

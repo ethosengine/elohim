@@ -365,6 +365,15 @@ describe('AuthService', () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     });
 
+    it("signs the person out of the doorway's own pages at this address too", async () => {
+      signInAs('adam');
+      localStorageMock['doorway_auth_token'] = 'token-of-adam';
+
+      await service.logout();
+
+      expect(localStorageMock['doorway_auth_token']).toBeUndefined();
+    });
+
     it('leaves the next sign-in alone when the doorway answers the sign-out late', async () => {
       let answer!: (value: Response) => void;
       vi.mocked(globalThis.fetch).mockReturnValue(new Promise(resolve => (answer = resolve)));

@@ -8,27 +8,19 @@
 import { BasePage } from './base.page.js';
 import { DOORWAY_DASHBOARD } from './selectors.js';
 
-/** Tab names that map to dashboard tab testids. */
-type DashboardTab =
-  | 'overview'
-  | 'nodes'
-  | 'users'
-  | 'resources'
-  | 'federation'
-  | 'pipeline'
-  | 'graduation'
-  | 'topology';
-
-const TAB_MAP: Record<DashboardTab, string> = {
+const TAB_MAP = {
   overview: DOORWAY_DASHBOARD.TAB_OVERVIEW,
   nodes: DOORWAY_DASHBOARD.TAB_NODES,
   users: DOORWAY_DASHBOARD.TAB_USERS,
-  resources: DOORWAY_DASHBOARD.TAB_RESOURCES,
   federation: DOORWAY_DASHBOARD.TAB_FEDERATION,
-  pipeline: DOORWAY_DASHBOARD.TAB_PIPELINE,
-  graduation: DOORWAY_DASHBOARD.TAB_GRADUATION,
-  topology: DOORWAY_DASHBOARD.TAB_TOPOLOGY,
-};
+} as const;
+
+/** The dashboard's four tabs. */
+export type DashboardTab = keyof typeof TAB_MAP;
+
+function isDashboardTab(name: string): name is DashboardTab {
+  return Object.hasOwn(TAB_MAP, name);
+}
 
 export class DoorwayDashboardPage extends BasePage {
   /** Wait for the overview tab to become visible (dashboard loaded). */
@@ -39,24 +31,49 @@ export class DoorwayDashboardPage extends BasePage {
     });
   }
 
-  /** Switch to a dashboard tab by name. */
-  async switchTab(name: DashboardTab): Promise<void> {
+  /** Open a dashboard tab by name, and wait until the page marks it as the open one. */
+  async switchTab(name: string): Promise<void> {
+    if (!isDashboardTab(name)) {
+      const tabs = Object.keys(TAB_MAP).join(', ');
+      throw new Error(`The dashboard has no "${name}" tab. Its tabs are: ${tabs}.`);
+    }
     const testid = TAB_MAP[name];
-    if (!testid) throw new Error(`Unknown dashboard tab: "${name}"`);
     await this.testId(testid).click();
+    await this.locate(`[data-testid="${testid}"][aria-selected="true"]`).waitFor({
+      state: 'visible',
+      timeout: 5_000,
+    });
   }
 
-  /** Get the currently active tab name by checking aria-selected or active class. */
-  async activeTab(): Promise<string | null> {
-    for (const [name, testid] of Object.entries(TAB_MAP)) {
-      const el = this.testId(testid);
-      const isVisible = await el.isVisible();
-      if (!isVisible) continue;
-      // Check for active/selected state via class or aria attribute
-      const text = await el.textContent();
-      if (text) return name;
+  /** The tab the page marks as selected, or null when it marks none. */
+  async activeTab(): Promise<DashboardTab | null> {
+    for (const name of Object.keys(TAB_MAP).filter(isDashboardTab)) {
+      if ((await this.testId(TAB_MAP[name]).getAttribute('aria-selected')) === 'true') return name;
     }
     return null;
+  }
+
+  /** From the Overview, follow the link to what this doorway does not check yet, and open it. */
+  async openTopology(): Promise<void> {
+    await this.testId(DOORWAY_DASHBOARD.TOPOLOGY_LINK).click();
+    // The list is a disclosure: closed, its heading alone already counts as visible.
+    await this.locate(`[data-testid="${DOORWAY_DASHBOARD.TOPOLOGY_PANEL}"][open]`).waitFor({
+      state: 'visible',
+      timeout: 15_000,
+    });
+  }
+
+  /** What the operator sees beside each thing this doorway does not check yet. */
+  async topologyAnswers(): Promise<string[]> {
+    const answers = this.testId(DOORWAY_DASHBOARD.TOPOLOGY_PANEL).locator('dd:visible');
+    return (await answers.allTextContents()).map(answer => answer.trim());
+  }
+
+  async topologyStewardsCount(): Promise<string> {
+    const count = this.locate(
+      `[data-testid="${DOORWAY_DASHBOARD.TOPOLOGY_STEWARDS_COUNT}"]:visible`
+    );
+    return (await count.innerText()).trim();
   }
 
   /** Click the dashboard refresh button. */
@@ -64,18 +81,19 @@ export class DoorwayDashboardPage extends BasePage {
     await this.testId(DOORWAY_DASHBOARD.REFRESH).click();
   }
 
-  /** Check whether the error retry button is visible. */
+  /** Whether what was set up could not be read. A tab says its own failures itself. */
   async hasError(): Promise<boolean> {
     return this.testId(DOORWAY_DASHBOARD.ERROR_RETRY).isVisible();
   }
 
-  /** Whether the capabilities badge is rendered. */
+  /** Whether the list of what was set up is on the page. It is a closed disclosure. */
   async hasCapabilitiesBadge(): Promise<boolean> {
     return this.testId(DOORWAY_DASHBOARD.CAPABILITIES_BADGE).isVisible();
   }
 
   /**
-   * Read the set of capability chips and their enabled state.
+   * Read the set of capability chips and their enabled state. They sit in a closed disclosure,
+   * so they are in the page without being visible.
    * Returns a map keyed by capability key (e.g. 'orchestrator') -> enabled boolean.
    */
   async readCapabilities(): Promise<Record<string, boolean>> {

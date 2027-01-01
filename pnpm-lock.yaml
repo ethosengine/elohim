@@ -1060,6 +1060,15 @@ importers:
       '@fontsource-variable/fraunces':
         specifier: ^5.2.9
         version: 5.2.9
+      '@fontsource-variable/jetbrains-mono':
+        specifier: ^5.2.8
+        version: 5.2.8
+      '@fontsource-variable/source-serif-4':
+        specifier: ^5.2.9
+        version: 5.2.9
+      elohim-core:
+        specifier: workspace:*
+        version: link:../../app/elohim-elements/elohim-core
       elohim-imagodei:
         specifier: workspace:*
         version: link:../../app/elohim-elements/elohim-imagodei

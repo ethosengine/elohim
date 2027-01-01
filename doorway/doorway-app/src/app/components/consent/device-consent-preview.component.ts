@@ -199,7 +199,9 @@ export class DeviceConsentPreviewComponent {
           state: failed ? 'failed' : 'working',
         },
       ]);
-      login.error.set(failed ? 'Invalid credentials' : '');
+      login.error.set(
+        failed ? 'That name and password don’t match. Check both and try again.' : ''
+      );
       login.state.set(failed ? 'form' : 'authenticating');
     }
     const register = this.register();

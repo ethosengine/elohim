@@ -137,12 +137,26 @@ describe('<elohim-imagodei-federated-resolver>', () => {
     expect(submit.disabled).to.equal(false);
   });
 
-  it('submit button is disabled when input is empty', async () => {
+  it('tells someone who submits an empty field what to type, and puts them in it', async () => {
+    let asked = 0;
     const el = await fixture<ElohimImagodeiFederatedResolver>(html`
-      <elohim-imagodei-federated-resolver></elohim-imagodei-federated-resolver>
+      <elohim-imagodei-federated-resolver
+        placeholder="name@doorway.example"
+        .resolveIdentifier=${async (): Promise<FederatedResolveOutcome> => {
+          asked++;
+          return { ok: false, reason: 'asked' };
+        }}
+      ></elohim-imagodei-federated-resolver>
     `);
     const submit = el.shadowRoot!.querySelector('button[type="submit"]') as HTMLButtonElement;
-    expect(submit.disabled).to.equal(true);
+    submit.click();
+    await el.updateComplete;
+    expect(asked).to.equal(0);
+    expect(el.shadowRoot!.querySelector('[role="alert"]')?.textContent).to.equal(
+      'Type your address, like name@doorway.example.'
+    );
+    await new Promise(r => setTimeout(r, 0));
+    expect(el.shadowRoot!.activeElement?.id).to.equal('federated-input');
   });
 
   it('input has aria-invalid=false in default state', async () => {
@@ -189,6 +203,50 @@ describe('<elohim-imagodei-federated-resolver>', () => {
     const alert = el.shadowRoot!.querySelector('[role="alert"]');
     expect(alert).to.exist;
     expect(alert!.textContent).to.include('not-found');
+  });
+
+  it('ties the help text, and after a refusal the reason too, to the field', async () => {
+    const el = await fixture<ElohimImagodeiFederatedResolver>(html`
+      <elohim-imagodei-federated-resolver
+        .resolveIdentifier=${async (): Promise<FederatedResolveOutcome> => {
+          throw new TypeError('Failed to fetch');
+        }}
+      >
+        <span slot="help-text">Like name@alpha.elohim.host.</span>
+      </elohim-imagodei-federated-resolver>
+    `);
+    const root = el.shadowRoot!;
+    const input = root.querySelector('input')!;
+    /** The elements the field says describe it. */
+    const describedBy = () =>
+      input
+        .getAttribute('aria-describedby')!
+        .split(' ')
+        .map(id => root.getElementById(id));
+    expect(describedBy()).to.deep.equal([root.querySelector('[part="help"]')]);
+    expect(root.querySelector('[part="help"] slot')).to.not.equal(null);
+
+    input.value = 'ada@nowhere.host';
+    input.dispatchEvent(new Event('input'));
+    root.querySelector('form')!.requestSubmit();
+    await new Promise(r => setTimeout(r, 10));
+    await el.updateComplete;
+    const [reason, help] = describedBy();
+    // A lookup that broke says so in words, never with the error it threw.
+    expect(reason!.textContent).to.include('We couldn’t find that doorway');
+    expect(help).to.equal(root.querySelector('[part="help"]'));
+    expect(root.activeElement).to.equal(input);
+  });
+
+  it('asks for "Your address", or for whatever the page calls it', async () => {
+    const el = await fixture<ElohimImagodeiFederatedResolver>(html`
+      <elohim-imagodei-federated-resolver></elohim-imagodei-federated-resolver>
+    `);
+    const input = el.shadowRoot!.querySelector('input')!;
+    expect(input.labels![0]!.textContent).to.equal('Your address');
+    el.label = 'The address you would like';
+    await el.updateComplete;
+    expect(input.labels![0]!.textContent).to.equal('The address you would like');
   });
 
   it('uses default rememberKey=elohim_auth_identifier when not specified', async () => {

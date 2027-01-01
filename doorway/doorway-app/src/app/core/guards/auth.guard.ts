@@ -8,9 +8,18 @@
  */
 
 import { inject } from '@angular/core';
-import { CanActivateFn, Router, UrlTree } from '@angular/router';
+import {
+  CanActivateFn,
+  DefaultUrlSerializer,
+  PRIMARY_OUTLET,
+  Router,
+  UrlTree,
+} from '@angular/router';
 
 import { AuthStateService } from '../../services/auth-state.service';
+
+/** The pages for getting in. */
+export const WAYS_IN: ReadonlySet<string> = new Set(['/login', '/register']);
 
 /** Query parameter the login page reads to return a person to where they were. */
 export const RETURN_URL_PARAM = 'returnUrl';
@@ -18,12 +27,24 @@ export const RETURN_URL_PARAM = 'returnUrl';
 /**
  * A return target the login page may navigate to: an absolute path inside this
  * app. Anything that could leave the app (a scheme, `//host`, `/\host`) is
- * refused, so a crafted login link cannot bounce a person elsewhere.
+ * refused, so a crafted login link cannot bounce a person elsewhere. So are the two
+ * pages for getting in: someone who has just got in is not taken back to them.
  */
 export function safeReturnUrl(value: unknown): string | null {
   if (typeof value !== 'string' || !value.startsWith('/')) return null;
   if (value.startsWith('//') || value.startsWith('/\\')) return null;
-  return value;
+  const page = pageOf(value);
+  return page === null || WAYS_IN.has(page) ? null : value;
+}
+
+/** The page the router opens for an address, however it is written; null when it can read none. */
+function pageOf(address: string): string | null {
+  try {
+    const { children } = new DefaultUrlSerializer().parse(address).root;
+    return `/${(children[PRIMARY_OUTLET]?.segments ?? []).map(({ path }) => path).join('/')}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The login page, remembering where to come back to. */

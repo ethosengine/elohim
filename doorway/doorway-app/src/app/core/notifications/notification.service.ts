@@ -1,12 +1,15 @@
 /**
  * Notification Service
  *
- * Centralized toast/notification system replacing alert() dialogs.
- * Provides success, error, warning, and info notifications that
- * auto-dismiss after a configurable timeout.
+ * Short messages about something a person just did, shown by NotificationToastComponent.
+ * A success or a piece of information goes away by itself, unless the person is on it or it was
+ * said to stay. A problem stays until it is dismissed, or until the same act is tried again and ends some other
+ * way. The same message twice is one message, counted.
  */
 
-import { Injectable, signal, computed } from '@angular/core';
+import { Injectable, signal } from '@angular/core';
+
+import { writeProblem, type WriteResult } from '../read/write';
 
 export type NotificationType = 'success' | 'error' | 'warning' | 'info';
 
@@ -14,45 +17,87 @@ export interface Notification {
   id: number;
   type: NotificationType;
   message: string;
-  dismissAt: number;
+  /** How many times it was said. */
+  times: number;
+  /** The act it reports on, if it tells how one ended. */
+  act?: string;
+  /** It does not go away by itself. */
+  stays?: boolean;
 }
 
-const DEFAULT_DURATION_MS = 5000;
-const ERROR_DURATION_MS = 8000;
+export type NoticeOptions = Pick<Notification, 'act' | 'stays'>;
+
+const SHOWN_FOR_MS = 6000;
 
 @Injectable({ providedIn: 'root' })
 export class NotificationService {
   private nextId = 0;
+  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly _notifications = signal<Notification[]>([]);
   readonly notifications = this._notifications.asReadonly();
-  readonly hasNotifications = computed(() => this._notifications().length > 0);
 
   success(message: string): void {
-    this.add('success', message, DEFAULT_DURATION_MS);
+    this.add('success', message);
   }
 
   error(message: string): void {
-    this.add('error', message, ERROR_DURATION_MS);
+    this.add('error', message);
   }
 
-  warning(message: string): void {
-    this.add('warning', message, DEFAULT_DURATION_MS);
+  /** Hands back the message's id, for `dismiss`. */
+  warning(message: string, options?: NoticeOptions): number {
+    return this.add('warning', message, options);
   }
 
-  info(message: string): void {
-    this.add('info', message, DEFAULT_DURATION_MS);
+  /** Hands back the message's id, for `dismiss`. */
+  info(message: string, options?: NoticeOptions): number {
+    return this.add('info', message, options);
+  }
+
+  /**
+   * Say how a change ended, and hand back whether it was made. `act` finishes "We couldn't …";
+   * `done` is the sentence for success.
+   */
+  outcome(result: WriteResult, act: string, done: string): boolean {
+    // What was said of the last try is no longer so.
+    this._notifications().forEach(n => n.act === act && this.dismiss(n.id));
+    if (result.kind === 'done') this.add('success', done, { act });
+    else this.add('error', writeProblem(result, act), { act });
+    return result.kind === 'done';
   }
 
   dismiss(id: number): void {
+    this.hold(id);
     this._notifications.update(list => list.filter(n => n.id !== id));
   }
 
-  private add(type: NotificationType, message: string, duration: number): void {
-    const id = this.nextId++;
-    const dismissAt = Date.now() + duration;
+  /** Keep it on screen while the person's pointer or focus is on it. */
+  hold(id: number): void {
+    clearTimeout(this.timers.get(id));
+    this.timers.delete(id);
+  }
 
-    this._notifications.update(list => [...list, { id, type, message, dismissAt }]);
+  /** Let it go away by itself again, if it is of the kind that does. */
+  release(id: number): void {
+    this.hold(id);
+    const said = this._notifications().find(n => n.id === id);
+    if (said && !said.stays && (said.type === 'success' || said.type === 'info')) {
+      this.timers.set(
+        id,
+        setTimeout(() => this.dismiss(id), SHOWN_FOR_MS)
+      );
+    }
+  }
 
-    setTimeout(() => this.dismiss(id), duration);
+  private add(type: NotificationType, message: string, options?: NoticeOptions): number {
+    const same = this._notifications().find(n => n.type === type && n.message === message);
+    const id = same?.id ?? this.nextId++;
+    this._notifications.update(list =>
+      same
+        ? list.map(n => (n.id === id ? { ...n, times: n.times + 1 } : n))
+        : [...list, { id, type, message, times: 1, ...options }]
+    );
+    this.release(id);
+    return id;
   }
 }

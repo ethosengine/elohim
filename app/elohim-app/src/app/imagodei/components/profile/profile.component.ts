@@ -173,6 +173,7 @@ export class ProfileComponent implements OnInit, OnDestroy {
   readonly attestations = this.identityService.attestations;
   readonly isLoading = this.identityService.isLoading;
   readonly did = this.identityService.did;
+  readonly identifier = this.authService.identifier;
   readonly identityState = this.identityService.identity;
   readonly profileFailed = computed(() => this.identityService.error() !== null);
 

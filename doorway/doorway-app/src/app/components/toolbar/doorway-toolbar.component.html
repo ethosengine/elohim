@@ -1,79 +1,95 @@
 <header class="dw-toolbar">
   <div class="toolbar-content">
-    <!-- LEFT: Brand + Nav -->
     <div class="toolbar-left">
-      <a routerLink="/" class="toolbar-brand">
+      <a routerLink="/" class="toolbar-brand" aria-label="Doorway home">
         <span class="brand-logo" aria-hidden="true"></span>
         <span class="brand-name">Doorway</span>
       </a>
       @if (authState.isAuthenticated()) {
-        <nav class="toolbar-nav">
-          <a routerLink="/dashboard" routerLinkActive="active" class="nav-link">Dashboard</a>
-          <a routerLink="/doorways" routerLinkActive="active" class="nav-link">Doorways</a>
+        <nav class="toolbar-nav" aria-label="Doorway pages">
+          @for (page of pages; track page.path) {
+            <a
+              [routerLink]="page.path"
+              routerLinkActive="active"
+              ariaCurrentWhenActive="page"
+              class="nav-link"
+            >
+              {{ page.label }}
+            </a>
+          }
         </nav>
       }
     </div>
 
-    <!-- RIGHT: Auth State -->
-    <div class="toolbar-right">
+    <div class="toolbar-right" #account (focusout)="onFocusOut($event, account)">
       @if (authState.isLoading()) {
-        <div class="toolbar-skeleton"></div>
+        <div class="toolbar-skeleton" aria-hidden="true"></div>
       } @else if (authState.isAuthenticated()) {
-        <!-- Profile Bubble -->
         <button
+          #bubble
+          type="button"
           class="profile-bubble"
-          (click)="toggleDropdown($event)"
+          (click)="toggleDropdown()"
+          [attr.aria-label]="'Account menu, ' + name()"
           [attr.aria-expanded]="dropdownOpen()"
-          aria-haspopup="true"
+          aria-controls="account-menu"
           data-testid="toolbar-profile-bubble"
         >
           <span class="profile-initials">{{ authState.initials() }}</span>
         </button>
 
         @if (dropdownOpen()) {
-          <!-- Dropdown -->
-          <div class="profile-dropdown" role="menu">
+          <div class="profile-dropdown" id="account-menu">
             <div class="dropdown-identity">
-              <div class="identity-avatar">{{ authState.initials() }}</div>
+              <span class="profile-initials" aria-hidden="true">{{ authState.initials() }}</span>
               <div class="identity-info">
-                <span class="identity-name">{{ authState.account()?.identifier }}</span>
-                <span class="identity-mode">{{ authState.modeLabel() }}</span>
+                @if (authState.account(); as person) {
+                  <span class="identity-name">{{ person.displayName || person.identifier }}</span>
+                  @if (person.displayName) {
+                    <span class="identity-detail">{{ person.identifier }}</span>
+                  }
+                  @if (authState.modeLabel(); as standing) {
+                    <span class="identity-detail">{{ standing }}</span>
+                  }
+                } @else {
+                  <span class="identity-name">You are signed in</span>
+                  <span class="identity-detail">We couldn't load your account.</span>
+                }
               </div>
             </div>
-            <div class="dropdown-divider"></div>
-            <a
-              routerLink="/account"
-              class="dropdown-item"
-              role="menuitem"
-              (click)="closeDropdown()"
-            >
-              My Account
-            </a>
-            @if (authState.isSteward()) {
-              <a href="/identity/profile" class="dropdown-item" role="menuitem">
-                Imagodei Profile
-                <span class="external-icon">&#8599;</span>
-              </a>
-            } @else {
-              <a
-                routerLink="/account"
-                fragment="graduation"
-                class="dropdown-item cta"
-                role="menuitem"
-                (click)="closeDropdown()"
-              >
-                Become a Steward
-              </a>
-            }
-            <div class="dropdown-divider"></div>
+            <ul class="dropdown-list">
+              <li>
+                <a routerLink="/account" class="dropdown-item" (click)="closeDropdown()">
+                  Your account
+                </a>
+              </li>
+              @if (mayMove()) {
+                <li>
+                  <a
+                    routerLink="/account"
+                    fragment="graduation"
+                    class="dropdown-item"
+                    (click)="goToMove()"
+                  >
+                    Move to your own node
+                  </a>
+                </li>
+              }
+              @for (page of pages; track page.path) {
+                <li class="phone-only">
+                  <a [routerLink]="page.path" class="dropdown-item" (click)="closeDropdown()">
+                    {{ page.label }}
+                  </a>
+                </li>
+              }
+            </ul>
             <div class="dropdown-row">
               <span>Theme</span>
               <app-theme-toggle [inline]="true" />
             </div>
-            <div class="dropdown-divider"></div>
             <button
-              class="dropdown-item logout"
-              role="menuitem"
+              type="button"
+              class="dropdown-item dropdown-item--last"
               (click)="onLogout()"
               data-testid="toolbar-logout"
             >
@@ -82,16 +98,22 @@
           </div>
         }
       } @else {
-        <!-- Anonymous -->
         <app-theme-toggle [inline]="true" />
-        <a routerLink="/login" class="btn-ghost">Sign in</a>
-        <a routerLink="/register" class="btn-primary-sm">Create account</a>
+        @if (offersWayIn()) {
+          <a routerLink="/login" class="way-in">Sign in</a>
+          @if (takesAccounts()) {
+            <a routerLink="/register" class="way-in way-in--wide">Create an account</a>
+          }
+        }
       }
     </div>
   </div>
 </header>
 @if (dropdownOpen()) {
+  <!-- For the pointer. The keyboard has Escape, and leaving the menu closes it. -->
   <button
+    type="button"
+    tabindex="-1"
     class="dropdown-backdrop"
     aria-label="Close menu"
     data-testid="toolbar-backdrop"

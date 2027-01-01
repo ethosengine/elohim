@@ -8,16 +8,26 @@
  * 3. Registers auth credentials with doorway (which creates the Holochain
  *    identity — human entry in imagodei zome — server-side)
  * 4. On success, generates authorization code and redirects back to elohim-app
+ *    (at another host by way of the sign-in page, which names that host first),
+ *    or without an app goes to the page that was asked for, or to /account
  *
  * This enables the thin-federated architecture where any doorway
  * can be an identity provider for elohim-app.
  */
 
-import { Component, OnInit, inject, signal, computed } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  CUSTOM_ELEMENTS_SCHEMA,
+  ChangeDetectorRef,
+  Component,
+  ElementRef,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 
 // Wire shape (/auth/register) is the schema-contract-pinned generated
@@ -26,15 +36,30 @@ import { firstValueFrom } from 'rxjs';
 import type { AuthResponse } from '../../generated/auth-response';
 import { gatewayDomain } from '../../core/gateway-domain';
 import { AuthStateService } from '../../services/auth-state.service';
-
-/** OAuth params from query string */
-interface OAuthParams {
-  clientId: string;
-  redirectUri: string;
-  responseType: string;
-  state: string;
-  scope?: string;
-}
+import type { OAuthParams } from '../../services/doorway-federation.service';
+import { AddressComponent } from '../shared/address.component';
+import { ACCOUNT_READY } from '../account/account-ready';
+import { livesHere, readTypedAccount, tidyAccount } from '../login/account-name';
+import { requestAppCode } from '../login/app-code';
+import {
+  appHome,
+  appName,
+  chooseInApp,
+  otherHost,
+  portalLink,
+  portalRequestParams,
+  readPortalRequest,
+  registerElsewhereLink,
+  whyNotApp,
+  type PortalRequest,
+} from '../login/portal-request';
+import {
+  MADE_CANNOT_GO_ON,
+  MADE_NOT_KEPT,
+  registerProblem,
+  type PortalProblem,
+} from '../login/portal-words';
+import { WaitingAppComponent } from '../login/waiting-app.component';
 
 /** Registration form state */
 interface RegisterForm {
@@ -45,25 +70,33 @@ interface RegisterForm {
 }
 
 /** State machine for registration flow */
-type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
+type RegisterState = 'form' | 'registering' | 'authorizing';
+
+type RegisterView = 'unknown-app' | 'checking' | 'signed-in' | 'form' | 'authorizing';
 
 @Component({
   selector: 'app-threshold-register',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [AddressComponent, FormsModule, WaitingAppComponent],
+  schemas: [CUSTOM_ELEMENTS_SCHEMA],
+  host: { '(window:pageshow)': 'onPageShow($event)' },
   template: `
     <div class="portal-page">
       <section class="portal-card" aria-labelledby="threshold-register-title">
         <span class="portal-mark" role="img" aria-label="Elohim"></span>
         <div class="portal-heading">
-          <h1 id="threshold-register-title">Create your account</h1>
-          <p>Welcome. This takes a minute.</p>
+          <h1 id="threshold-register-title">
+            {{ view() === 'signed-in' ? 'Welcome back' : 'Create your account' }}
+          </h1>
+          @if (view() === 'form') {
+            <p>Welcome. This takes a minute.</p>
+          }
         </div>
 
-        @if (oauthParams()) {
-          <!-- prettier-ignore -->
+        @if (view() === 'form' && oauthParams()) {
           <p class="portal-context oauth-info">
-            Create an account to continue to <strong class="app-name">{{ clientDisplayName() }}</strong>.
+            Create an account to continue to
+            <strong class="app-name"><app-waiting-app [app]="oauthParams()" end="." /></strong>
           </p>
         }
 
@@ -77,18 +110,63 @@ type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
               (click)="clearError()"
               data-testid="threshold-register-error-dismiss"
             >
-              ×
+              <elohim-icon name="close" />
             </button>
           </div>
         }
 
-        @if (state() === 'form' || state() === 'registering') {
-          <form
-            class="portal-form"
-            (ngSubmit)="onSubmit(registerForm.valid)"
-            #registerForm="ngForm"
-            [attr.aria-busy]="busy() ? 'true' : null"
-          >
+        @if (view() === 'unknown-app') {
+          <div class="portal-choice" data-testid="threshold-register-unknown-app">
+            <p role="alert">{{ appProblem() }}</p>
+            <a class="btn-secondary" href="/threshold/register">Create an account here anyway</a>
+          </div>
+        }
+
+        @if (view() === 'checking') {
+          <div class="loading-state" role="status">
+            <p>Checking whether you’re signed in…</p>
+          </div>
+        }
+
+        @if (view() === 'signed-in') {
+          <div class="portal-choice" data-testid="threshold-register-signed-in">
+            <p>
+              @if (signedInAs(); as who) {
+                You are signed in as
+                <strong><app-address [address]="who" /></strong>
+              } @else {
+                You are signed in at
+                <strong>{{ gatewayDomain() }}</strong>
+              }
+            </p>
+            <button
+              type="button"
+              class="btn-primary"
+              data-testid="threshold-register-go-on"
+              (click)="goOn()"
+            >
+              @if (oauthParams()) {
+                <span>
+                  Continue to
+                  <app-waiting-app [app]="oauthParams()" />
+                </span>
+              } @else {
+                {{ request().returnUrl ? 'Continue' : 'Go to your account' }}
+              }
+            </button>
+            <button
+              type="button"
+              class="portal-link choice-other"
+              data-testid="threshold-register-another-account"
+              (click)="makeAnotherAccount()"
+            >
+              Create another account
+            </button>
+          </div>
+        }
+
+        @if (view() === 'form') {
+          <form class="portal-form" (ngSubmit)="onSubmit()" [attr.aria-busy]="busy() || null">
             <div class="portal-field">
               <label for="displayName">Your name</label>
               <input
@@ -122,12 +200,12 @@ type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
                   name="email"
                   [ngModel]="form.email"
                   (ngModelChange)="onIdentifierChange($event)"
+                  (blur)="tidyUsername()"
                   required
                   autocomplete="username"
                   [readonly]="busy()"
                   autocapitalize="none"
                   spellcheck="false"
-                  pattern="[^@\\s]+"
                   inputmode="text"
                   class="identifier-input"
                   data-testid="threshold-register-email"
@@ -136,10 +214,12 @@ type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
                     usernameError() ? 'username-error username-hint' : 'username-hint'
                   "
                 />
+                <!-- Out of the way while the field holds a whole address of its own. -->
                 <span
                   class="domain-suffix"
                   data-testid="threshold-register-domain-suffix"
                   aria-hidden="true"
+                  [style.display]="form.email.includes('@') ? 'none' : null"
                 >
                   &#64;{{ gatewayDomain() }}
                 </span>
@@ -149,7 +229,13 @@ type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
               }
               <!-- prettier-ignore -->
               <p class="input-hint" id="username-hint">
-                Your account will live at <strong>{{ gatewayDomain() }}</strong>, so choose only the part before the &#64;.
+                Your account will live at <strong>{{ gatewayDomain() }}</strong>.
+                Want it somewhere else?
+                @if (oauthParams(); as app) {
+                  {{ chooseDoorway(app) }}
+                } @else {
+                  <a class="portal-link" [href]="federatedRegisterUrl()" data-testid="threshold-register-federated">Use a different doorway</a>
+                }
               </p>
             </div>
 
@@ -201,75 +287,92 @@ type RegisterState = 'form' | 'registering' | 'authorizing' | 'error';
               data-testid="threshold-register-submit"
               [attr.aria-disabled]="busy() ? 'true' : null"
             >
-              {{ busy() ? 'Creating your account…' : 'Create account' }}
+              {{ busy() ? 'Creating your account…' : 'Create an account' }}
             </button>
-
-            @if (oauthParams()) {
-              <div class="federated-section">
-                <div class="divider"><span>or</span></div>
-                <a
-                  [href]="federatedRegisterUrl()"
-                  class="federated-link"
-                  data-testid="threshold-register-federated"
-                >
-                  Create an account at a different doorway
-                </a>
-              </div>
-            }
           </form>
         }
 
-        @if (state() === 'authorizing') {
+        @if (view() === 'authorizing') {
           <div class="loading-state" role="status">
             <div class="trace" aria-hidden="true">
               <span></span>
               <span></span>
               <span></span>
             </div>
-            <p>Taking you to {{ clientDisplayName() }}…</p>
+            <p>
+              Taking you to
+              <app-waiting-app [app]="oauthParams()" end="…" />
+            </p>
           </div>
         }
 
-        @if (state() === 'error') {
-          <div class="error-state">
-            <button
-              class="btn-secondary"
-              type="button"
-              (click)="retry()"
-              data-testid="threshold-register-retry"
-            >
-              Try again
-            </button>
+        @if (view() === 'form' || (view() !== 'unknown-app' && appHome())) {
+          <div class="portal-footer">
+            @if (view() === 'form') {
+              <p>
+                Already have an account?
+                <a
+                  class="portal-link"
+                  [href]="loginUrl()"
+                  data-testid="threshold-register-login-link"
+                >
+                  Sign in
+                </a>
+              </p>
+            }
+            @if (appHome(); as home) {
+              <p>
+                <a class="portal-link" [href]="home" data-testid="threshold-register-back-to-app">
+                  Back to {{ clientDisplayName() }}
+                </a>
+              </p>
+            }
           </div>
         }
-
-        <div class="portal-footer">
-          <p>
-            Already have an account?
-            <a class="portal-link" [href]="loginUrl()" data-testid="threshold-register-login-link">
-              Sign in
-            </a>
-          </p>
-        </div>
       </section>
     </div>
   `,
-  styleUrl: './threshold-register.component.css',
+  styleUrls: ['../login/portal-choice.css', './threshold-register.component.css'],
 })
 export class ThresholdRegisterComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private readonly authState = inject(AuthStateService);
+  private readonly changes = inject(ChangeDetectorRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   // State
   readonly state = signal<RegisterState>('form');
   readonly error = signal<string>('');
-  readonly oauthParams = signal<OAuthParams | null>(null);
+  /** What brought the person here, read once from the address. */
+  readonly request = signal<PortalRequest>({ app: null, returnUrl: null, loginHint: null });
+  readonly oauthParams = computed(() => this.request().app);
   /** True once the person has tried to submit — field messages show from then on. */
   readonly attempted = signal(false);
   /** The request is in flight: the button says so and the form holds still. */
   readonly busy = computed(() => this.state() === 'registering');
+  /** Signed in already, and asked to make one more account. */
+  readonly wantsAnotherAccount = signal(false);
+
+  /** Why the app that asked is offered nothing. */
+  readonly appProblem = computed(() => {
+    const app = this.oauthParams();
+    return app && whyNotApp(app);
+  });
+
+  /** The one thing this page shows. */
+  readonly view = computed<RegisterView>(() => {
+    if (this.appProblem()) return 'unknown-app';
+    if (this.state() === 'authorizing') return 'authorizing';
+    if (this.state() === 'registering' || this.wantsAnotherAccount()) return 'form';
+    // Nobody signed in means nothing to wait for: the form is there at once.
+    if (this.authState.isLoading()) return this.authState.storedToken() ? 'checking' : 'form';
+    return this.authState.isAuthenticated() ? 'signed-in' : 'form';
+  });
+
+  /** Who is signed in here; empty when the doorway could not say. */
+  readonly signedInAs = computed(() => this.authState.account()?.identifier ?? '');
 
   // Form model
   form: RegisterForm = {
@@ -284,76 +387,42 @@ export class ThresholdRegisterComponent implements OnInit {
   readonly gatewayDomain = computed(() => gatewayDomain(window.location.hostname));
 
   readonly clientDisplayName = computed(() => {
-    const params = this.oauthParams();
-    if (!params) return 'Unknown App';
-
-    // Map known client IDs to friendly names
-    const clientNames: Record<string, string> = {
-      'elohim-app': 'Elohim App',
-      'doorway-app': 'Doorway Dashboard',
-    };
-
-    return clientNames[params.clientId] ?? params.clientId;
+    const app = this.oauthParams();
+    return (app && appName(app)) ?? 'the app';
   });
 
-  readonly loginUrl = computed(() => {
-    // Link to login page with same OAuth params
-    const params = this.oauthParams();
-    if (params) {
-      const searchParams = new URLSearchParams({
-        client_id: params.clientId,
-        redirect_uri: params.redirectUri,
-        response_type: params.responseType,
-        state: params.state,
-      });
-      if (params.scope) {
-        searchParams.set('scope', params.scope);
-      }
-      return `/threshold/login?${searchParams.toString()}`;
-    }
-    return '/threshold/login';
+  /** The app's own first page, when it is safe to link to. */
+  readonly appHome = computed(() => {
+    const app = this.oauthParams();
+    return app && appHome(app, window.location.origin);
   });
 
-  readonly federatedRegisterUrl = computed(() => {
-    const params = this.oauthParams();
-    if (params) {
-      const searchParams = new URLSearchParams({
-        client_id: params.clientId,
-        redirect_uri: params.redirectUri,
-        response_type: params.responseType,
-        state: params.state,
-      });
-      if (params.scope) {
-        searchParams.set('scope', params.scope);
-      }
-      return `/threshold/doorways?${searchParams.toString()}`;
-    }
-    return '/threshold/doorways';
-  });
+  readonly loginUrl = computed(() => portalLink('login', this.request()));
+  readonly federatedRegisterUrl = computed(() => registerElsewhereLink(this.request()));
 
   ngOnInit(): void {
-    // Parse OAuth params from URL
-    this.parseOAuthParams();
+    const request = readPortalRequest(this.route.snapshot.queryParams);
+    this.request.set(request);
+    this.form.email = tidyAccount(request.loginHint ?? '', window.location.hostname);
   }
 
-  private parseOAuthParams(): void {
-    const params = this.route.snapshot.queryParams;
-
-    const clientId = params['client_id'];
-    const redirectUri = params['redirect_uri'];
-    const responseType = params['response_type'];
-    const state = params['state'];
-    const scope = params['scope'];
-
-    if (clientId && redirectUri && state) {
-      this.oauthParams.set({
-        clientId,
-        redirectUri,
-        responseType: responseType ?? 'code',
-        state,
-        scope,
-      });
+  /** Back can show this page as it was left, on the way to the app: offer the way on again. */
+  async onPageShow({ persisted }: PageTransitionEvent): Promise<void> {
+    if (!persisted) return;
+    const wasLeaving = this.state() === 'authorizing';
+    if (wasLeaving) {
+      this.form.password = this.form.confirmPassword = '';
+      this.attempted.set(false);
+      this.wantsAnotherAccount.set(false);
+      this.state.set('form');
     }
+    await this.authState.init();
+    if (wasLeaving) this.focusOn('.portal-choice .btn-primary, #displayName');
+  }
+
+  /** How to choose a doorway in the app that waits. */
+  chooseDoorway(app: OAuthParams): string {
+    return chooseInApp(app, window.location.origin);
   }
 
   /** Message for the name field, once a submit has been tried. */
@@ -364,8 +433,12 @@ export class ThresholdRegisterComponent implements OnInit {
   /** Message for the username field, once a submit has been tried. */
   usernameError(): string | null {
     if (!this.attempted()) return null;
-    if (!this.form.email) return 'Choose a username.';
-    if (/\s/.test(this.form.email)) return 'A username can’t contain spaces.';
+    const account = readTypedAccount(this.form.email);
+    if (!account.name) return 'Choose a username.';
+    if (/\s/.test(account.name)) return 'A username can’t contain spaces.';
+    if (!livesHere(account, window.location.hostname)) {
+      return `Accounts made here end in @${this.gatewayDomain()}. Choose only the part before the @.`;
+    }
     return null;
   }
 
@@ -386,64 +459,94 @@ export class ThresholdRegisterComponent implements OnInit {
     return this.attempted() && !confirmPassword ? 'Type the password again.' : null;
   }
 
+  /** The first field that needs another look, in the order they are read. */
+  private firstFieldInError(): string | null {
+    if (this.displayNameError()) return '#displayName';
+    if (this.usernameError()) return '#email';
+    if (this.passwordError()) return '#password';
+    return this.confirmError() ? '#confirmPassword' : null;
+  }
+
   /**
-   * @param formValid the template form's validity; the button is never
-   *   disabled, so an incomplete form explains itself instead of looking dead.
+   * The button is never disabled, so an incomplete form explains itself instead of
+   * looking dead: every refusal here has words beside its field, and takes the person there.
    */
-  async onSubmit(formValid: boolean | null = true): Promise<void> {
+  async onSubmit(): Promise<void> {
     if (this.state() !== 'form') return; // already in flight
     this.attempted.set(true);
-    // Validate form
-    if (formValid === false || !this.form.displayName || !this.form.email || !this.form.password) {
-      return;
-    }
-
-    // Mismatch and length are explained beside their fields (confirmError /
-    // passwordError); nothing is sent until they are right.
-    if (this.form.password !== this.form.confirmPassword || this.form.password.length < 8) {
-      return;
-    }
-
     this.error.set('');
+    this.tidyUsername();
+    const wrong = this.firstFieldInError();
+    if (wrong) return this.focusOn(wrong);
 
-    try {
-      // Register. The doorway creates the Holochain identity INSIDE
-      // /auth/register (call_create_human / provision_agent) — there is no
-      // client-side identity step to show a spinner for.
-      this.state.set('registering');
-      const authResult = await this.registerCredentials();
-
-      if (!authResult) {
-        throw new Error('Registration failed');
-      }
-
-      // Store token so the auth interceptor can attach it to subsequent requests
-      this.authState.storeToken(authResult.token);
-
-      // Step 3: If OAuth flow, generate authorization code
-      const params = this.oauthParams();
-      if (params) {
-        this.state.set('authorizing');
-        await this.authorizeOAuth(authResult.token, params);
-      } else {
-        // Direct registration (no OAuth) - refresh auth state and redirect to dashboard
-        await this.authState.refresh();
-        this.router.navigate(['/dashboard']);
-      }
-    } catch (err) {
+    // The doorway creates the Holochain identity INSIDE /auth/register
+    // (call_create_human / provision_agent) — there is no client-side identity
+    // step to show a spinner for.
+    this.state.set('registering');
+    const answer = await this.registerCredentials();
+    if ('problem' in answer) {
       this.state.set('form');
-      if (err instanceof HttpErrorResponse) {
-        const errorMsg = err.error?.error ?? err.error?.message ?? 'Registration failed';
-        // Handle specific error codes
-        if (err.status === 409) {
-          this.error.set('That username is already taken here. Try another, or sign in.');
-        } else {
-          this.error.set(errorMsg);
-        }
+      this.error.set(answer.problem.message);
+      if (answer.problem.field) {
+        this.focusOn(`#${answer.problem.field}`);
       } else {
-        this.error.set(err instanceof Error ? err.message : 'An error occurred');
+        this.showMessage();
       }
+      return;
     }
+
+    await this.enter(answer.session.token).catch((error: unknown) => {
+      console.error('[threshold-register] Could not go on after registering:', error);
+      this.stay(MADE_CANNOT_GO_ON);
+    });
+  }
+
+  /** The account is made. Take the person in. */
+  private async enter(token: string): Promise<void> {
+    if (!this.authState.storeToken(token)) return this.stay(MADE_NOT_KEPT);
+
+    const app = this.oauthParams();
+    // An app at another host waits for the button that names it, on the sign-in page.
+    if (app && !otherHost(app, window.location.origin)) {
+      this.state.set('authorizing');
+      const outcome = await requestAppCode(token, app);
+      if (outcome.kind === 'ok') {
+        window.location.href = outcome.goTo;
+        return;
+      }
+      // The account is made and signed in; only the way to the app failed. The sign-in page
+      // offers to continue there, and says what is wrong if it fails again.
+    }
+    await this.authState.refresh();
+    // The page that comes next says that the account is ready, unless it is one they asked for.
+    this.goOn(ACCOUNT_READY);
+  }
+
+  /**
+   * Go to where the person was headed. With an app waiting that is the sign-in page,
+   * which asks before it hands anyone over.
+   */
+  goOn(state?: typeof ACCOUNT_READY): void {
+    const request = this.request();
+    if (request.app) {
+      this.router.navigate(['/login'], { queryParams: portalRequestParams(request), state });
+    } else if (request.returnUrl) {
+      this.router.navigateByUrl(request.returnUrl);
+    } else {
+      this.router.navigate(['/account'], { state });
+    }
+  }
+
+  /** Nothing is on its way any more, and the account is made: say why the person is still here. */
+  private stay(why: string): void {
+    this.state.set('form');
+    this.error.set(why);
+    this.showMessage();
+  }
+
+  makeAnotherAccount(): void {
+    this.wantsAnotherAccount.set(true);
+    this.focusOn('#displayName');
   }
 
   /**
@@ -459,76 +562,50 @@ export class ThresholdRegisterComponent implements OnInit {
    * identity itself when they are, so there is nothing for the browser to
    * create first.
    */
-  private async registerCredentials(): Promise<AuthResponse | null> {
-    const response = await firstValueFrom(
+  private registerCredentials(): Promise<
+    { session: AuthResponse } | { problem: PortalProblem<'email' | 'password'> }
+  > {
+    return firstValueFrom(
       this.http.post<AuthResponse>('/auth/register', {
         humanId: '',
         agentPubKey: '',
-        identifier: this.form.email,
+        identifier: readTypedAccount(this.form.email).name,
         identifierType: 'email',
         password: this.form.password,
-        displayName: this.form.displayName,
+        displayName: this.form.displayName.trim(),
       })
+    ).then(
+      session => ({ session }),
+      (error: unknown) => ({ problem: registerProblem(error) })
     );
-    return response;
   }
 
-  /**
-   * Complete OAuth authorization flow.
-   * Redirects user back to elohim-app with authorization code.
-   */
-  private async authorizeOAuth(token: string, params: OAuthParams): Promise<void> {
-    // Call /auth/authorize with the token to get the authorization code
-    // The backend will redirect us to the client's redirect_uri
-    const authorizeUrl = new URL('/auth/authorize', window.location.origin);
-    authorizeUrl.searchParams.set('client_id', params.clientId);
-    authorizeUrl.searchParams.set('redirect_uri', params.redirectUri);
-    authorizeUrl.searchParams.set('response_type', params.responseType);
-    authorizeUrl.searchParams.set('state', params.state);
-    if (params.scope) {
-      authorizeUrl.searchParams.set('scope', params.scope);
-    }
-
-    // Request authorization code. Backend returns JSON { redirect_uri }
-    // when it sees a Bearer token (SPA flow), avoiding cross-origin 302.
-    const response = await fetch(authorizeUrl.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (response.ok) {
-      const data = await response.json();
-      if (data.redirect_uri) {
-        window.location.href = data.redirect_uri;
-      } else {
-        this.error.set('Authorization completed but no redirect received');
-        this.state.set('error');
-      }
-    } else {
-      throw new Error('Authorization failed');
-    }
-  }
-
-  /**
-   * Strip any '@' segment as the human types. The doorway re-qualifies every
-   * identifier to `localpart@<gateway domain>` (`normalize_identifier` in
-   * auth_routes.rs), so a typed foreign domain is never honoured — showing it
-   * in the field promises an account this doorway will not create. Same rule
-   * as threshold-login.
-   */
+  /** The text is left alone while it is being typed; see {@link tidyUsername}. */
   onIdentifierChange(value: string): void {
-    const atIndex = value.indexOf('@');
-    this.form.email = atIndex === -1 ? value : value.slice(0, atIndex);
+    this.form.email = value;
+  }
+
+  /**
+   * "ada@this-doorway" becomes "ada", once the person has left the field or submitted.
+   * An address at another doorway is not accepted here: see {@link usernameError}.
+   */
+  tidyUsername(): void {
+    this.form.email = tidyAccount(this.form.email, window.location.hostname);
   }
 
   clearError(): void {
     this.error.set('');
   }
 
-  retry(): void {
-    this.state.set('form');
-    this.error.set('');
+  /** On a small screen the button is far below the message: bring the message into view. */
+  private showMessage(): void {
+    this.changes.detectChanges();
+    this.host.nativeElement.querySelector('.error-banner')?.scrollIntoView?.({ block: 'center' });
+  }
+
+  /** Draw what just changed first: the message must be there when its field is read out. */
+  private focusOn(selector: string): void {
+    this.changes.detectChanges();
+    this.host.nativeElement.querySelector<HTMLElement>(selector)?.focus();
   }
 }

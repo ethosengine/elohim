@@ -85,8 +85,11 @@ export interface DeviceConsentStrings {
   copied: string;
   selectedToCopy: string;
   commandSelectedToCopy: string;
+  /** The one remaining time, seen beside the code and heard when it appears. */
   countdown: (clock: string) => string;
+  /** Heard, not seen, as the clock reaches a whole minute. */
   announceMinutes: (minutes: number) => string;
+  /** Heard, not seen, near the end. */
   announceSeconds: (seconds: number) => string;
   expiredHeading: string;
   expiredBody: string;
@@ -108,7 +111,6 @@ export interface DeviceConsentStrings {
   refusalHeading: Partial<Record<KnownDeviceRefusalCode, string>>;
   refusal: Record<KnownDeviceRefusalCode, string>;
   refusedUnknown: string;
-  refusalCodeLabel: string;
   /** Leads the terminal command a refusal may carry (`command`). */
   wayThroughLead: string;
   copyCommand: string;
@@ -169,9 +171,7 @@ export const DEVICE_CONSENT_STRINGS_EN: DeviceConsentStrings = {
   commandSelectedToCopy: 'The command is selected. Copy it with your keyboard or menu.',
   countdown: clock => `Good for ${clock} more`,
   announceMinutes: minutes =>
-    minutes === 1
-      ? 'About 1 minute left to use this code.'
-      : `About ${minutes} minutes left to use this code.`,
+    minutes === 1 ? '1 minute left to use this code.' : `${minutes} minutes left to use this code.`,
   announceSeconds: seconds => `${seconds} seconds left to use this code.`,
   expiredHeading: 'This code has run out',
   expiredBody:
@@ -222,7 +222,6 @@ export const DEVICE_CONSENT_STRINGS_EN: DeviceConsentStrings = {
     session_proof_replayed: SESSION_UNCONFIRMED,
   },
   refusedUnknown: 'Something stopped this request. Start again from the terminal on your device.',
-  refusalCodeLabel: 'Reference',
   wayThroughLead: 'Approve on a device that is already yours:',
   copyCommand: 'Copy command',
 };
@@ -239,21 +238,13 @@ const KNOWN_ACTS = new Set<string>(ACT_ORDER);
  */
 const isolate = (value: string): string => `⁨${value}⁩`;
 
-/**
- * Codes that are not a refusal at all — a step the person takes before the
- * approval goes ahead. They carry no reference code, which reads as a fault.
- */
-const NOT_A_REFUSAL = new Set<string>([
-  'consent_reauthentication_asked',
-  'session_proof_missing',
-  'session_proof_invalid',
-  'session_proof_stale',
-  'session_proof_replayed',
-]);
 const isolateOpt = (value?: string): string | undefined => (value ? isolate(value) : undefined);
 
 /** Seconds-remaining thresholds below one minute at which the live region speaks. */
 const ANNOUNCE_SECONDS = [30, 10];
+
+/** How long a spoken time stays readable: the clock moves on, and it must not contradict it. */
+const ANNOUNCED_FOR_MS = 3000;
 
 /**
  * <elohim-imagodei-device-consent-card> — a person approves a device that is
@@ -287,7 +278,7 @@ const ANNOUNCE_SECONDS = [30, 10];
  * @prop {string} hostLabel - The doorway or node name (optional)
  * @prop {string} code - One-time code to paste (phase `code`)
  * @prop {number} expiresAt - Code expiry, epoch ms (phase `code`)
- * @prop {string} refusalCode - Machine code for phase `refused`
+ * @prop {string} refusalCode - Machine code for phase `refused`; it chooses the words and is never shown
  * @prop {string} command - Phase `refused`: the way through, a terminal command to run on a device that is already the person's (optional)
  * @prop {'this-machine'|'network'|'held'} handedBackTo - Where the code went in phase `handed-back`: a terminal here, the device over the private network, or held for the device to collect itself (default this-machine)
  * @prop {DeviceConsentStringOverrides} strings - Replace any visible sentence; refusal sentences and headings merge per code (property only)
@@ -331,7 +322,6 @@ const ANNOUNCE_SECONDS = [30, 10];
  * @csspart copy - The copy button
  * @csspart countdown - The visible countdown
  * @csspart message - Body sentence of the handed-back / declined / refused / expired phases
- * @csspart refusal-code - The raw refusal code (small, quotable)
  * @csspart way-through - The line leading a refusal's terminal command
  * @csspart command - A refusal's terminal command (selected whole to copy)
  * @csspart copy-command - The copy button for the command
@@ -383,8 +373,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
     }
 
     .muted,
-    [part='signed-in'],
-    [part='refusal-code'] {
+    [part='signed-in'] {
       opacity: var(--elohim-device-consent-muted-opacity, 0.8);
       font-size: 0.875rem;
     }
@@ -680,7 +669,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
   /** Code expiry, epoch milliseconds (phase `code`). */
   @property({ attribute: 'expires-at', type: Number }) expiresAt?: number;
 
-  /** Machine code for phase `refused`. */
+  /** Machine code for phase `refused`: it chooses the words and is never shown. */
   @property({ attribute: 'refusal-code' }) refusalCode?: string;
 
   /**
@@ -709,6 +698,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
 
   private _tick?: ReturnType<typeof setInterval>;
   private _expiryTimer?: ReturnType<typeof setTimeout>;
+  private _announcedTimer?: ReturnType<typeof setTimeout>;
   private _expiredFor?: number;
   private _lastAnnounced?: string;
 
@@ -757,6 +747,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this._stopClock();
+    clearTimeout(this._announcedTimer);
   }
 
   override connectedCallback(): void {
@@ -779,6 +770,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
     if (changed.has('phase') || changed.has('expiresAt')) {
       this._now = Date.now();
       this._lastAnnounced = undefined;
+      clearTimeout(this._announcedTimer);
       this._announcement = '';
       if (this.phase === 'code' && typeof this.expiresAt === 'number') {
         const remaining = this.expiresAt - this._now;
@@ -824,6 +816,7 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
     const remaining = this.expiresAt - this._now;
     if (remaining <= 0) {
       this._stopClock();
+      clearTimeout(this._announcedTimer);
       this._announcement = this._s.expiredHeading;
       this._fireExpired();
       return;
@@ -845,31 +838,26 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
   }
 
   /**
-   * Low-frequency live announcement: once per whole minute, then at 30s and
-   * 10s. Never every second.
+   * Low-frequency live announcement: the clock as it reads when the code
+   * appears, then each whole minute as it is reached, then 30s and 10s. Never
+   * every second, and never a time the visible clock does not show.
    */
   private _announce(remainingMs: number): void {
     const seconds = Math.ceil(remainingMs / 1000);
-    let key: string | undefined;
-    let text: string | undefined;
-    if (seconds > 60) {
-      const minutes = Math.ceil(seconds / 60);
-      key = `m${minutes}`;
-      text = this._s.announceMinutes(minutes);
-    } else {
-      const mark = ANNOUNCE_SECONDS.find(t => seconds <= t && seconds > t - 5);
-      if (mark !== undefined) {
-        key = `s${mark}`;
-        text = this._s.announceSeconds(mark);
-      } else if (this._lastAnnounced === undefined) {
-        key = 'm1';
-        text = this._s.announceMinutes(1);
-      }
-    }
-    if (key && text && key !== this._lastAnnounced) {
-      this._lastAnnounced = key;
-      this._announcement = text;
-    }
+    const minutes = Math.ceil(seconds / 60);
+    const mark = ANNOUNCE_SECONDS.find(t => seconds <= t && seconds > t - 5);
+    const first = this._lastAnnounced === undefined;
+    if (mark === undefined && seconds < 60 && !first) return;
+    const key = mark === undefined ? `m${minutes}` : `s${mark}`;
+    if (key === this._lastAnnounced) return;
+    this._lastAnnounced = key;
+    if (first) this._announcement = this._s.countdown(this._clock());
+    else if (mark === undefined) this._announcement = this._s.announceMinutes(minutes);
+    else this._announcement = this._s.announceSeconds(seconds);
+    clearTimeout(this._announcedTimer);
+    this._announcedTimer = setTimeout(() => {
+      this._announcement = '';
+    }, ANNOUNCED_FOR_MS);
   }
 
   private _clock(): string {
@@ -1101,14 +1089,6 @@ export class ElohimImagodeiDeviceConsentCard extends CapabilityAwareElement(LitE
       ${this._heading(heading)}
       <p part="message">${sentence}</p>
       ${this.command ? this._renderCommand(this.command) : nothing}
-      ${code && !NOT_A_REFUSAL.has(code)
-        ? html`
-            <p part="refusal-code">
-              ${s.refusalCodeLabel}:
-              <code>${code}</code>
-            </p>
-          `
-        : nothing}
     `;
   }
 

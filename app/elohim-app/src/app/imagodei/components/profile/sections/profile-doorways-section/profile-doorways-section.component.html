@@ -4,7 +4,7 @@
     A doorway is where you come in. Knowing more than one means you can still get in when the first
     is down.
   </p>
-  @if (showRecoveryContext() && doorways().length > 0) {
+  @if (showRecoveryContext() && allAsked()) {
     <p class="quiet">{{ onlineDoorwayCount() }} of {{ doorways().length }} can be reached now.</p>
   }
 
@@ -23,7 +23,7 @@
           <p class="quiet">
             {{ doorway.url }}
             <br />
-            {{ doorway.isReachable ? 'Can be reached now' : 'Could not be reached' }}
+            {{ reachText(doorway) }}
           </p>
           @if (doorway.id === activeDoorwayId() && registrationContext(); as reg) {
             <dl class="facts">

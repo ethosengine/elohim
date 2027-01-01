@@ -175,11 +175,25 @@ export class ElohimImagodeiPortalShell extends CapabilityAwareElement(LitElement
     }
   }
 
+  /** Before the render, so the header never shows the previous authority. */
+  protected override willUpdate(changed: PropertyValues): void {
+    super.willUpdate?.(changed);
+    if (changed.has('authority') && this.authority !== null) {
+      this._applyAuthority(this.authority);
+    }
+  }
+
   protected override updated(changed: PropertyValues): void {
     super.updated?.(changed);
 
     if (changed.has('authority') && this.authority !== null) {
-      this._applyAuthority(this.authority);
+      this.dispatchEvent(
+        new CustomEvent('authority-resolved', {
+          detail: this.authority,
+          bubbles: true,
+          composed: true,
+        })
+      );
     }
 
     if (changed.has('step')) {
@@ -203,13 +217,6 @@ export class ElohimImagodeiPortalShell extends CapabilityAwareElement(LitElement
     if (res.flywheelHint !== undefined) {
       this.flywheelHint = res.flywheelHint;
     }
-    this.dispatchEvent(
-      new CustomEvent('authority-resolved', {
-        detail: res,
-        bubbles: true,
-        composed: true,
-      })
-    );
   }
 
   private _propagateContextToSlots(): void {

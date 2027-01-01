@@ -52,6 +52,12 @@ export class ProfileDoorwaysSectionComponent {
     return this.doorways().filter(d => d.isReachable).length;
   });
 
+  /** Until every doorway has been asked, a count would call the others down. */
+  readonly allAsked = computed(() => {
+    const doorways = this.doorways();
+    return doorways.length > 0 && doorways.every(d => d.isReachable !== null);
+  });
+
   readonly setAsPrimary = output<string>();
   readonly validateDoorway = output<string>();
   readonly addDoorway = output<string>();
@@ -121,6 +127,11 @@ export class ProfileDoorwaysSectionComponent {
     // Fallback: open without token (user will need to log in)
     // eslint-disable-next-line no-restricted-syntax -- SSR-safe: browser-only profile-doorway-visit surface, never SSR-rendered
     window.open(`${doorwayUrl}/threshold`, '_blank', 'noopener');
+  }
+
+  reachText({ isReachable }: DoorwayWithHealth): string {
+    if (isReachable === null) return 'Not checked yet';
+    return isReachable ? 'Can be reached now' : 'Could not be reached';
   }
 
   formatDate(iso: string | null): string | null {

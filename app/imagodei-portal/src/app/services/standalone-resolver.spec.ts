@@ -120,12 +120,17 @@ describe('StandaloneResolver', () => {
 
     it('returns ok=false with status 401 when the token is rejected (expired/replayed)', async () => {
       global.fetch = vi.fn().mockResolvedValueOnce(new Response(
-        JSON.stringify({ error: 'redeem failed' }),
+        JSON.stringify({ error: 'invalid_token' }),
         { status: 401, headers: { 'content-type': 'application/json' } },
       ));
       const out = await resolver.loginWithSessionToken('stale', 'https://alpha.elohim.host');
-      expect(out.ok).toBe(false);
-      expect(out.status).toBe(401);
+      expect(out).toEqual({ ok: false, status: 401, error: 'invalid_token' });
+    });
+
+    it('returns the status alone when the answer is not in the node’s words', async () => {
+      global.fetch = vi.fn().mockResolvedValueOnce(new Response('<h1>Not found</h1>', { status: 404 }));
+      const out = await resolver.loginWithSessionToken('code', 'https://alpha.elohim.host');
+      expect(out).toEqual({ ok: false, status: 404 });
     });
 
     it('returns ok=false with status 403 when the issuer is not trusted', async () => {

@@ -1,0 +1,352 @@
+<div class="account-page">
+  <header class="page-header">
+    <h1>Your account</h1>
+    <a routerLink="/" class="text-link" data-testid="account-back">Back to this doorway</a>
+  </header>
+
+  @if (justMade()) {
+    <p #ready class="notice notice--done" role="status" tabindex="-1" data-testid="account-ready">
+      Your account is ready.
+    </p>
+  }
+
+  @if (moveReturnError(); as problem) {
+    <p class="notice notice--problem" role="alert" data-testid="move-to-node-error">
+      {{ problem }}
+    </p>
+  }
+  @if (moved(); as keys) {
+    <div class="notice notice--done" role="status" data-testid="move-to-node-result">
+      <p>Your account now answers to your own node.</p>
+      <details>
+        <summary>Technical details</summary>
+        <dl class="keys" data-testid="move-to-node-keys">
+          <dt>Key now</dt>
+          <dd>{{ keys.now }}</dd>
+          @if (account()?.previousAgentPubKey; as before) {
+            <dt>Key before</dt>
+            <dd>{{ before }}</dd>
+          }
+        </dl>
+      </details>
+    </div>
+  }
+
+  <app-read-notice [read]="accountRead" what="your account" retryTestid="account-retry" />
+
+  @if (account(); as acct) {
+    <a class="btn-primary go-in" [href]="mainApp()" data-testid="account-go-in">Go into Elohim</a>
+
+    <section class="card">
+      <h2>Who you are here</h2>
+      <dl class="facts">
+        @if (acct.displayName) {
+          <div>
+            <dt>Name</dt>
+            <dd>{{ acct.displayName }}</dd>
+          </div>
+        }
+        <div>
+          <dt>Username</dt>
+          <dd data-testid="account-identifier"><app-address [address]="acct.identifier" /></dd>
+        </div>
+        <div>
+          <dt>Member since</dt>
+          <dd>{{ acct.createdAt | recorded }}</dd>
+        </div>
+        @if (acct.lastLoginAt) {
+          <div>
+            <dt>Last signed in</dt>
+            <dd>{{ acct.lastLoginAt | recorded: 'medium' }}</dd>
+          </div>
+        }
+      </dl>
+    </section>
+
+    <!-- Who lends the machine, and until when. A row the doorway does not send is not drawn. -->
+    @if (acct.hostedByHousehold || acct.hostedCellValidUntil) {
+      <section class="card">
+        <h2>Hosted by a household</h2>
+        <p>
+          The space kept for you runs on someone else's machine. They promised it where anyone can
+          check.
+        </p>
+        <dl class="facts">
+          @if (acct.hostedByHousehold; as household) {
+            <div>
+              <dt>Hosted by</dt>
+              <dd data-testid="account-hosted-by-household">{{ household }}</dd>
+            </div>
+          }
+          @if (acct.hostedCellValidUntil; as until) {
+            <div>
+              <dt>Promised until</dt>
+              <dd data-testid="account-hosted-until">{{ until | recorded }}</dd>
+            </div>
+          }
+        </dl>
+      </section>
+    }
+
+    @if (standing() === 'hosted-steward') {
+      <div class="context-banner" data-testid="account-hosted-steward-banner">
+        <elohim-icon class="banner-icon" name="info" />
+        <div>
+          <strong>Hosted Steward</strong>
+          <p>
+            Accessing through {{ gatewayDomain }}. This doorway still keeps a space for you, so what
+            you do here goes through it and not through your own node.
+          </p>
+        </div>
+      </div>
+    }
+
+    <section class="card usage-section">
+      <h2>What you may use here</h2>
+      @if (!usageMeasured()) {
+        <p>This doorway does not measure yet how much you use.</p>
+      }
+      <div class="gauge-grid">
+        @for (figure of usage(); track figure.label) {
+          <app-figure [label]="figure.label" [value]="figure.value" [note]="figure.note" />
+        }
+      </div>
+    </section>
+
+    <section class="card pipeline-section">
+      <h2 id="journey-heading">Your journey</h2>
+      @switch (standing()) {
+        @case ('operator') {
+          <p>This account runs the doorway itself, so these steps are not about it.</p>
+        }
+        @case ('unknown') {
+          <p>This doorway has not recorded how far along you are.</p>
+        }
+        @default {
+          <p>From being hosted here to running your own node.</p>
+        }
+      }
+      <ol class="pipeline-stepper" aria-labelledby="journey-heading">
+        @for (step of steps; track step.key) {
+          @let completed = journey().done.has(step.key);
+          @let current = journey().current === step.key;
+          <li
+            class="step"
+            [class.completed]="completed"
+            [class.current]="current"
+            [attr.aria-current]="current ? 'step' : null"
+          >
+            <span class="step-marker" aria-hidden="true">
+              @if (completed) {
+                <elohim-icon name="check" />
+              } @else {
+                {{ $index + 1 }}
+              }
+            </span>
+            <div class="step-content">
+              <span class="step-label">{{ step.label }}</span>
+              <span class="step-desc">{{ step.description }}</span>
+            </div>
+            @if (journey().current) {
+              <span class="step-state">
+                {{ stepState(step.key) }}
+              </span>
+            }
+          </li>
+        }
+      </ol>
+    </section>
+
+    @if (canMoveToNode()) {
+      <section class="card graduation-cta" id="graduation" #graduation>
+        <h2>When you want your own node</h2>
+        <p>
+          On your own node, your account answers to a key that only you hold. This doorway stops
+          keeping a space for you.
+        </p>
+        <details id="move-to-node" data-testid="move-to-node-panel" [open]="moveOpen()">
+          <summary>Move this account onto my node</summary>
+          <form (ngSubmit)="moveToNode()">
+            <p>
+              First this doorway checks your password. Then your node opens and asks you to agree,
+              and brings you back here. Nothing changes until you agree there.
+            </p>
+            <div class="portal-field">
+              <label for="node-address">Your node's address</label>
+              <input
+                id="node-address"
+                name="nodeAddress"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                [(ngModel)]="nodeAddress"
+                [attr.aria-invalid]="moveError()?.field === 'address' || null"
+                [attr.aria-describedby]="moveError() ? 'move-error' : null"
+                data-testid="move-to-node-address"
+                placeholder="https://my-node.example"
+              />
+            </div>
+            <div class="portal-field">
+              <label for="node-password">Your password for this doorway</label>
+              <input
+                id="node-password"
+                name="nodePassword"
+                type="password"
+                autocomplete="current-password"
+                [(ngModel)]="nodePassword"
+                [attr.aria-invalid]="moveError()?.field === 'password' || null"
+                [attr.aria-describedby]="moveError() ? 'move-error' : null"
+                data-testid="move-to-node-password"
+              />
+            </div>
+            @if (moveError(); as problem) {
+              <p
+                class="notice notice--problem"
+                id="move-error"
+                role="alert"
+                data-testid="move-to-node-error"
+              >
+                {{ problem.text }}
+              </p>
+            }
+            <button
+              type="submit"
+              class="btn-primary"
+              [disabled]="moving()"
+              data-testid="move-to-node-submit"
+            >
+              {{ moving() ? 'Opening your node…' : 'Continue on my node' }}
+            </button>
+          </form>
+        </details>
+      </section>
+    }
+
+    @if (portalHost.value(); as host) {
+      @if (host.hostUrl || host.allHosts?.length) {
+        <section class="card">
+          <h2>Your own node</h2>
+          @if (host.hostUrl) {
+            <p>Your node is reachable. You can look after your account there too.</p>
+            @if (openError()) {
+              <p class="notice notice--problem" role="alert">
+                We couldn't open your node just now.
+              </p>
+            }
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="opening()"
+              (click)="openOwnNode(host.hostUrl)"
+              data-testid="portal-host-redirect"
+            >
+              {{ openError() ? 'Try again' : 'Open on my own node' }}
+            </button>
+          } @else {
+            <p>This doorway knows of your node, but it is not answering right now.</p>
+          }
+        </section>
+      }
+    }
+
+    <!-- Offered to everyone: trying the network must cost nothing a person cannot take back. -->
+    <section class="card close-account">
+      <h2>Close this account</h2>
+      @switch (standing()) {
+        @case ('own-node') {
+          <p>Your sign-in here will stop working. Your node and what you wrote there stay yours.</p>
+        }
+        @case ('own-device') {
+          <p>
+            Your sign-in here will stop working. Your device and what you wrote there stay yours.
+          </p>
+        }
+        @case ('hosted') {
+          <p>
+            Your sign-in will stop working, and this doorway will remove the space it keeps for you.
+          </p>
+        }
+        @case ('hosted-steward') {
+          <p>
+            Your sign-in will stop working, and this doorway will remove the space it keeps for you.
+          </p>
+        }
+        @default {
+          <p>Your sign-in at this doorway will stop working.</p>
+        }
+      }
+      <p>
+        This doorway keeps a record that the account existed. What you already shared stays with the
+        people who hold it. Closing does not unsay it.
+      </p>
+
+      @if (closeRequested()) {
+        <form class="close-confirm" (ngSubmit)="confirmClose()">
+          <div class="portal-field">
+            <label for="close-confirm-input">
+              Type
+              <strong><app-address [address]="acct.identifier" /></strong>
+              to confirm
+            </label>
+            <input
+              #closeInput
+              id="close-confirm-input"
+              name="confirmIdentifier"
+              type="text"
+              autocomplete="off"
+              autocapitalize="none"
+              spellcheck="false"
+              [attr.aria-invalid]="closeError() ? 'true' : null"
+              [attr.aria-describedby]="closeError() ? 'close-error' : null"
+              [ngModel]="confirmIdentifier()"
+              (ngModelChange)="confirmIdentifier.set($event)"
+              data-testid="account-close-confirm-input"
+            />
+          </div>
+          @if (closeError(); as message) {
+            <p
+              class="notice notice--problem"
+              id="close-error"
+              role="alert"
+              data-testid="account-close-error"
+            >
+              {{ message }}
+            </p>
+          }
+          <div class="close-actions">
+            <button
+              class="btn-danger"
+              type="submit"
+              [disabled]="closing()"
+              data-testid="account-close-confirm"
+            >
+              {{ closing() ? 'Closing…' : 'Close my account' }}
+            </button>
+            <button
+              class="btn-secondary"
+              type="button"
+              [disabled]="closing()"
+              (click)="cancelClose()"
+            >
+              Keep my account
+            </button>
+          </div>
+        </form>
+      } @else {
+        <button
+          #closeBegin
+          class="btn-danger"
+          type="button"
+          (click)="beginClose()"
+          data-testid="account-close-begin"
+        >
+          Close this account
+        </button>
+      }
+    </section>
+
+    <p class="profile-line">
+      <a [href]="profileInApp()" class="text-link">Your profile in Elohim</a>
+    </p>
+  }
+</div>

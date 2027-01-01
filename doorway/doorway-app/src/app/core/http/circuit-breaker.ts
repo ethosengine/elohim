@@ -36,13 +36,15 @@ export class CircuitBreaker {
 
   constructor(
     private readonly name: string,
-    private readonly config: CircuitBreakerConfig
+    private readonly config: CircuitBreakerConfig,
+    /** Which errors say the service is in trouble. A refusal, for example, does not. */
+    private readonly counts: (error: unknown) => boolean = () => true
   ) {}
 
   /**
    * Check if request should be allowed
    */
-  async execute<T>(fn: () => Promise<T>): Promise<T> {
+  execute<T>(fn: () => Promise<T>): Promise<T> {
     // Clean up old failures outside rolling window
     this.cleanupFailures();
 
@@ -55,18 +57,23 @@ export class CircuitBreaker {
         this.lastStateChange = Date.now();
       } else {
         const resetIn = this.config.resetTimeoutMs - timeSinceOpen;
-        throw new CircuitBreakerOpenError(`Circuit breaker '${this.name}' is OPEN`, resetIn);
+        return Promise.reject(
+          new CircuitBreakerOpenError(`Circuit breaker '${this.name}' is OPEN`, resetIn)
+        );
       }
     }
 
-    try {
-      const result = await fn();
-      this.recordSuccess();
-      return result;
-    } catch (error) {
-      this.recordFailure(error as Error);
-      throw error;
-    }
+    // Not try/await: zone.js would report the handled rejection as uncaught.
+    return fn().then(
+      result => {
+        this.recordSuccess();
+        return result;
+      },
+      (error: unknown) => {
+        if (this.counts(error)) this.recordFailure(error as Error);
+        throw error;
+      }
+    );
   }
 
   /**

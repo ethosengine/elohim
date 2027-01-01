@@ -290,7 +290,8 @@ export class AuthService {
 
   /**
    * Sign out. This device forgets the sign-in at once, before anything is asked
-   * of the doorway: whoever closes the page now must not stay signed in.
+   * of the doorway: whoever closes the page now must not stay signed in. That
+   * includes the doorway's own pages, when they are at this address.
    */
   async logout(): Promise<void> {
     const { provider, token } = this.authSignal();
@@ -298,6 +299,7 @@ export class AuthService {
     this.clearTimers();
     if (token) this.tellDoorwayOfSignOut(token);
     this.sessionStore.clear();
+    this.sessionStore.clearDoorwayPages();
     this.updateState(INITIAL_AUTH_STATE);
 
     // Call provider logout if available

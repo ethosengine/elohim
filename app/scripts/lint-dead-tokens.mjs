@@ -7,7 +7,7 @@
 // light fallback, in both themes, so dark pages carried white cards and grey text.
 //
 // THE RULE: a name read by var() is alive when
-//   - the graphos token artifact, which both bundles load, declares it, or
+//   - the graphos token artifact, which every bundle loads, declares it, or
 //   - the component that reads it declares or sets it (same directory), or
 //   - it is an override seam: an element publishes it, or a component documents it
 //     where it is read, as `@cssprop --name`, for its host to set.
@@ -30,8 +30,14 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const APP = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-// First-party source that reaches a browser through either bundle.
-const SHIPPED = ['elohim-app/src', 'lamad/src', 'elohim-elements', 'elohim-library/projects'];
+// First-party source that reaches a browser through one of the three bundles.
+const SHIPPED = [
+  'elohim-app/src',
+  'lamad/src',
+  '../doorway/doorway-app/src',
+  'elohim-elements',
+  'elohim-library/projects',
+];
 const SKIP_DIR = new Set([
   'node_modules',
   'dist',

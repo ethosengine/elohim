@@ -9,6 +9,7 @@
  *   (b) 201             → params stripped + /auth/me consulted + authenticated
  *   (c) 401             → failure state with return-to-doorway action
  *   (d) no params       → existing flow untouched (regression)
+ *   (e) signed in here  → the link changes nothing, and the page says so
  */
 // Enable Angular's JIT compiler facade so partially-compiled library
 // injectables (CommonModule → PlatformLocation) resolve when the component
@@ -80,6 +81,12 @@ function localSession201(): Response {
 describe('AppComponent — doorway→steward handoff', () => {
   let calls: FetchCall[];
 
+  /** Nobody is signed in here until the exchange has been made. */
+  const meOnceExchanged = (): Response =>
+    calls.some(c => c.url.includes('/session/exchange'))
+      ? meResponse()
+      : new Response(JSON.stringify({ error: 'no active session' }), { status: 401 });
+
   beforeEach(() => {
     calls = [];
   });
@@ -102,7 +109,7 @@ describe('AppComponent — doorway→steward handoff', () => {
     installLocation('?session_token=opaque&doorway_url=https://alpha.elohim.host');
     routeFetch({
       '/session/exchange': localSession201,
-      '/auth/me': meResponse,
+      '/auth/me': meOnceExchanged,
     });
 
     const cmp = new AppComponent();
@@ -122,7 +129,7 @@ describe('AppComponent — doorway→steward handoff', () => {
     installLocation('?session_token=opaque&doorway_url=https://alpha.elohim.host');
     routeFetch({
       '/session/exchange': localSession201,
-      '/auth/me': meResponse,
+      '/auth/me': meOnceExchanged,
     });
 
     const cmp = new AppComponent();
@@ -154,7 +161,7 @@ describe('AppComponent — doorway→steward handoff', () => {
     );
     routeFetch({
       '/session/exchange': localSession201,
-      '/auth/me': meResponse,
+      '/auth/me': meOnceExchanged,
       '/auth/authorize/prepare': () =>
         new Response(
           JSON.stringify({
@@ -182,7 +189,7 @@ describe('AppComponent — doorway→steward handoff', () => {
     installLocation('?session_token=stale&doorway_url=https://alpha.elohim.host');
     routeFetch({
       '/session/exchange': () =>
-        new Response(JSON.stringify({ error: 'redeem failed' }), {
+        new Response(JSON.stringify({ error: 'invalid_token' }), {
           status: 401,
           headers: { 'content-type': 'application/json' },
         }),
@@ -202,6 +209,45 @@ describe('AppComponent — doorway→steward handoff', () => {
     expect(cmp.stewardMessage()).toMatch(/safe/i);
     // No crypto-bro language; should NOT contain "wallet"/"keys"/"crypto".
     expect(cmp.stewardMessage().toLowerCase()).not.toMatch(/wallet|crypto|seed phrase/);
+  });
+
+  it.each([
+    ['', 'login'],
+    ['&client_id=graphos-designer&claims=imagodei.displayName', 'consent'],
+  ])('(e) keeps whoever is signed in, and goes on as them (%s)', async (asked, mode) => {
+    installLocation(`?session_token=opaque&doorway_url=https://alpha.elohim.host${asked}`);
+    routeFetch({
+      '/session/exchange': localSession201,
+      '/auth/me': () => new Response(JSON.stringify({ identifier: 'ruth' }), { status: 200 }),
+      '/auth/authorize/prepare': () => new Response(JSON.stringify({ requestedClaims: [] })),
+    });
+
+    const cmp = new AppComponent();
+    await cmp.ngOnInit();
+
+    expect(calls.some(c => c.url.includes('/session/exchange'))).toBe(false);
+    expect(cmp.keptSignIn()).toBe('ruth');
+    expect(cmp.mode()).toBe(mode);
+    const replace = window.history.replaceState as unknown as ReturnType<typeof vi.fn>;
+    expect(replace.mock.calls[0][2]).not.toContain('session_token');
+  });
+
+  it('(e2) does not say someone is signed in above a form asking them to sign in', async () => {
+    installLocation('?session_token=opaque&doorway_url=https://alpha.elohim.host');
+    routeFetch({
+      '/auth/me': () => new Response(JSON.stringify({ identifier: 'ruth' }), { status: 200 }),
+      '/auth/identity/standing': () =>
+        new Response(JSON.stringify({ code: 'consent_not_signed_in', hasIdentity: true, signInSecretSet: true }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+
+    const cmp = new AppComponent();
+    await cmp.ngOnInit();
+
+    expect(cmp.mode()).toBe('sign-in');
+    expect(cmp.keptSignIn()).toBeNull();
   });
 
   it('(d) no params → existing flow untouched (no /session/exchange, stays login)', async () => {

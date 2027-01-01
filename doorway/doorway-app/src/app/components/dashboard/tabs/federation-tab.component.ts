@@ -1,329 +1,312 @@
-/**
- * Federation Tab Component
- *
- * Three sections:
- * 1. Configured Peers — admin controls for add/remove/refresh federation peer URLs
- * 2. Discovered Doorways — read-only card grid from DHT + peer cache
- * 3. P2P Peers — table of libp2p peer connections
- */
+import { Component, inject, signal } from '@angular/core';
 
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { NotificationService } from '../../../core/notifications/notification.service';
+import { ConfirmDialogService } from '../../../core/notifications/confirm-dialog.service';
+import { gatewayDomain } from '../../../core/gateway-domain';
+import { Read, anyAnswered, type ReadOptions } from '../../../core/read/read';
+import { writeProblem, type WriteResult } from '../../../core/read/write';
+import type { FederatedDoorway, FederationPeerConfig } from '../../../models/doorway.model';
 import { DoorwayAdminService } from '../../../services/doorway-admin.service';
-import {
-  FederatedDoorway,
-  FederationPeerConfig,
-  P2PPeer,
-  formatBytes,
-} from '../../../models/doorway.model';
+import { ReadNoticeComponent } from '../../shared/read-notice.component';
+import type { DashboardTab } from './dashboard-tab';
+import { WriteAccess, WriteAccessNoticeComponent } from './write-access';
 
+/** What a doorway lists as its services, in words. An unknown one is shown as it came. */
+const SERVICES: Record<string, string> = {
+  gateway: 'use in a browser',
+  bootstrap: 'finding other devices',
+  signal: 'connecting devices',
+};
+
+/**
+ * The address a person means by what they typed: "https://" where they gave no scheme, and
+ * nothing after the host. Null when it is not an address.
+ */
+export function doorwayAddress(typed: string): string | null {
+  const text = typed.trim();
+  const address = /^[a-z][a-z\d+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+  if (!URL.canParse(address)) return null;
+  const { protocol, origin } = new URL(address);
+  return protocol === 'https:' || protocol === 'http:' ? origin : null;
+}
+
+/** An address as a person reads it. "http://" stays, because it matters. */
+function shortAddress(url: string): string {
+  return url.replace(/^https:\/\//, '').replace(/\/$/, '');
+}
+
+/** The name people know a doorway by, as the list of doorways to choose from gives it. */
+function doorwayName(url: string): string {
+  return URL.canParse(url) ? gatewayDomain(new URL(url).host) : shortAddress(url);
+}
+
+/** How a change ended. */
+interface Outcome {
+  text: string;
+  tone: 'done' | 'caution' | 'problem';
+}
+
+/** Other doorways: the ones this one was told to look up, and the ones it knows. */
 @Component({
   selector: 'app-federation-tab',
-  standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [ReadNoticeComponent, WriteAccessNoticeComponent],
+  providers: [WriteAccess],
   template: `
-    <div class="federation-tab">
-      @if (loading()) {
-        <div class="loading-state">
-          <div class="spinner"></div>
-          <p>Loading federation data...</p>
-        </div>
-      } @else {
-        <!-- Configured Peers (Admin) -->
-        <section class="peers-config-section">
-          <div class="section-header">
-            <h3>Configured Peers ({{ peerConfig().length }})</h3>
-            <button
-              class="btn btn-sm btn-secondary"
-              (click)="refreshPeers()"
-              [disabled]="refreshing()"
-              data-testid="federation-refresh"
-            >
-              {{ refreshing() ? 'Refreshing...' : 'Refresh' }}
-            </button>
-          </div>
+    @if (outcome()?.tone !== 'problem') {
+      <app-write-access-notice />
+    }
+    <section>
+      <h2 #lookups tabindex="-1">Doorways this one looks up</h2>
+      <p class="lead">
+        Changes to this list last until this doorway restarts. "Found" is from the last time one of
+        them answered, so it can be out of date.
+      </p>
 
-          <!-- Add peer input -->
-          <div class="add-peer-row">
+      @if (access.offered()) {
+        <form class="fields" novalidate (submit)="$event.preventDefault(); addPeer(typed)">
+          <label class="field field--wide">
+            Doorway address
             <input
-              type="text"
-              class="peer-url-input"
-              placeholder="https://doorway-example.elohim.host"
-              [(ngModel)]="newPeerUrl"
-              (keyup.enter)="addPeer()"
-              [disabled]="addingPeer()"
+              #typed
+              type="url"
+              autocapitalize="none"
+              autocomplete="off"
+              placeholder="doorway.example.org"
+              aria-describedby="peer-problem"
+              [attr.aria-invalid]="notAnAddress()"
+              (input)="notAnAddress.set(false)"
               data-testid="federation-peer-url"
             />
+          </label>
+          <button
+            type="submit"
+            class="primary"
+            [attr.aria-disabled]="addingPeer() || null"
+            data-testid="federation-add-peer"
+          >
+            {{ addingPeer() ? 'Adding…' : 'Add this doorway' }}
+          </button>
+          @if (peers.value()?.length) {
             <button
-              class="btn btn-sm btn-primary"
-              (click)="addPeer()"
-              [disabled]="addingPeer() || !newPeerUrl"
-              data-testid="federation-add-peer"
+              type="button"
+              (click)="checkPeers()"
+              [attr.aria-disabled]="checking() || null"
+              data-testid="federation-refresh"
             >
-              {{ addingPeer() ? 'Adding...' : 'Add Peer' }}
+              {{ checking() ? 'Looking…' : 'Look them up now' }}
             </button>
-          </div>
-
-          @if (peerConfig().length > 0) {
-            <table class="config-table">
-              <thead>
-                <tr>
-                  <th>URL</th>
-                  <th>Status</th>
-                  <th>Doorway</th>
-                  <th>Region</th>
-                  <th>Capabilities</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (peer of peerConfig(); track peer.url) {
-                  <tr>
-                    <td class="url-cell">{{ peer.url }}</td>
-                    <td>
-                      <span
-                        class="status-dot"
-                        [class.reachable]="peer.reachable"
-                        [class.unreachable]="!peer.reachable"
-                      ></span>
-                      {{ peer.reachable ? 'Reachable' : 'Unreachable' }}
-                    </td>
-                    <td>{{ peer.doorwayId ?? '-' }}</td>
-                    <td>{{ peer.region ?? '-' }}</td>
-                    <td>
-                      @for (cap of peer.capabilities; track cap) {
-                        <span class="cap-badge">{{ cap }}</span>
-                      }
-                      @if (peer.capabilities.length === 0) {
-                        <span class="text-muted">-</span>
-                      }
-                    </td>
-                    <td>
-                      <button
-                        class="btn btn-sm btn-danger"
-                        (click)="removePeer(peer.url)"
-                        [disabled]="removingPeer() === peer.url"
-                      >
-                        {{ removingPeer() === peer.url ? 'Removing...' : 'Remove' }}
-                      </button>
-                    </td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <div class="empty-state">
-              No federation peers configured. Add a peer URL above to start federating.
-            </div>
           }
-        </section>
-
-        <!-- Doorway Grid -->
-        <section class="doorway-section">
-          <h3>Discovered Doorways ({{ doorways().length }})</h3>
-          <div class="doorway-grid">
-            @for (dw of doorways(); track dw.id) {
-              <div class="doorway-card" [class.self]="dw.isSelf">
-                <div class="dw-header">
-                  <span class="dw-status" [class]="dw.status"></span>
-                  <span class="dw-name">{{ dw.name || dw.id }}</span>
-                  @if (dw.isSelf) {
-                    <span class="self-tag">Self</span>
-                  }
-                </div>
-                <div class="dw-details">
-                  <div class="dw-detail">
-                    <span class="label">URL</span>
-                    <span class="value url">{{ dw.url }}</span>
-                  </div>
-                  @if (dw.region) {
-                    <div class="dw-detail">
-                      <span class="label">Region</span>
-                      <span class="value">{{ dw.region }}</span>
-                    </div>
-                  }
-                  <div class="dw-detail">
-                    <span class="label">Status</span>
-                    <span class="value status-text" [class]="dw.status">
-                      {{ dw.status | titlecase }}
-                    </span>
-                  </div>
-                  @if (dw.latencyMs !== null) {
-                    <div class="dw-detail">
-                      <span class="label">Latency</span>
-                      <span class="value">{{ dw.latencyMs }}ms</span>
-                    </div>
-                  }
-                  <div class="dw-detail">
-                    <span class="label">Humans</span>
-                    <span class="value">{{ dw.humansServed | number }}</span>
-                  </div>
-                  <div class="dw-detail">
-                    <span class="label">Content</span>
-                    <span class="value">{{ dw.contentAvailable | number }}</span>
-                  </div>
-                </div>
-                @if (dw.capabilities.length > 0) {
-                  <div class="dw-caps">
-                    @for (cap of dw.capabilities; track cap) {
-                      <span class="cap-badge">{{ cap }}</span>
-                    }
-                  </div>
-                }
-              </div>
-            } @empty {
-              <div class="empty-state">No federated doorways found</div>
-            }
-          </div>
-        </section>
-
-        <!-- P2P Peers Table -->
-        <section class="peers-section">
-          <h3>P2P Peers ({{ peers().length }})</h3>
-          @if (peers().length > 0) {
-            <table class="peers-table">
-              <thead>
-                <tr>
-                  <th>Peer ID</th>
-                  <th>State</th>
-                  <th>Latency</th>
-                  <th>Connected Since</th>
-                  <th>Sent</th>
-                  <th>Received</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (peer of peers(); track peer.peerId) {
-                  <tr>
-                    <td class="peer-id">{{ peer.peerId | slice: 0 : 16 }}...</td>
-                    <td>
-                      <span class="conn-badge" [class]="peer.connectionState">
-                        {{ peer.connectionState | titlecase }}
-                      </span>
-                    </td>
-                    <td>{{ peer.latencyMs !== null ? peer.latencyMs + 'ms' : '-' }}</td>
-                    <td>{{ peer.connectedSince | date: 'short' }}</td>
-                    <td>{{ formatBytesHelper(peer.bytesSent) }}</td>
-                    <td>{{ formatBytesHelper(peer.bytesReceived) }}</td>
-                  </tr>
-                }
-              </tbody>
-            </table>
-          } @else {
-            <div class="empty-state">No P2P peers connected</div>
+        </form>
+        <div id="peer-problem" role="alert">
+          @if (notAnAddress()) {
+            <p class="problem">Enter a web address, such as doorway.example.org.</p>
           }
-        </section>
+        </div>
       }
-    </div>
+      <div role="status" data-testid="federation-outcome">
+        @if (outcome(); as said) {
+          <p class="outcome" [class]="'outcome--' + said.tone">{{ said.text }}</p>
+        }
+      </div>
+
+      <app-read-notice
+        [read]="peers"
+        what="the doorways this one looks up"
+        [empty]="peers.value()?.length === 0"
+        emptyText="This doorway has not been told to look up any other."
+      />
+      @if (peers.value()?.length) {
+        <table>
+          <caption class="sr-only">Doorways this one looks up</caption>
+          <thead>
+            <tr>
+              <th scope="col">Doorway</th>
+              <th scope="col">Result of the last look-up</th>
+              @if (access.offered()) {
+                <th scope="col"><span class="sr-only">Change</span></th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (peer of peers.value(); track peer.url) {
+              <tr>
+                <th scope="row">
+                  {{ doorwayName(peer.url) }}
+                  @if (shortAddress(peer.url) !== doorwayName(peer.url)) {
+                    <span class="address">at {{ shortAddress(peer.url) }}</span>
+                  }
+                </th>
+                <td data-label="Last look-up">
+                  {{ peer.foundAtLastCheck ? 'Found' : 'Not found' }}
+                </td>
+                @if (access.offered()) {
+                  <td class="act">
+                    <button
+                      type="button"
+                      class="danger"
+                      [attr.aria-label]="'Remove ' + shortAddress(peer.url)"
+                      (click)="removePeer(peer.url, lookups)"
+                      [attr.aria-disabled]="removingPeer() === peer.url || null"
+                    >
+                      {{ removingPeer() === peer.url ? 'Removing…' : 'Remove' }}
+                    </button>
+                  </td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
+    </section>
+
+    <section>
+      <h2>Doorways this one knows</h2>
+      <p class="lead">
+        Doorways that registered with the network or were found by looking them up. Being listed
+        does not mean that one is answering now.
+      </p>
+      <app-read-notice
+        [read]="doorways"
+        what="the doorways this one knows"
+        [empty]="doorways.value()?.length === 0"
+        emptyText="This doorway knows no others yet."
+      />
+      <ul class="doorways">
+        @for (doorway of doorways.value(); track doorway.id) {
+          <li>
+            <h3>{{ doorwayName(doorway.url) }}</h3>
+            @if (doorway.isSelf) {
+              <p class="here">This doorway</p>
+            }
+            @if (doorway.region) {
+              <p>{{ doorway.region }}</p>
+            }
+            @if (doorway.capabilities.length > 0) {
+              <p>Offers {{ services(doorway.capabilities) }}</p>
+            }
+            <details>
+              <summary>Technical details</summary>
+              <p>{{ doorway.url }}</p>
+              <p>{{ doorway.id }}</p>
+            </details>
+          </li>
+        }
+      </ul>
+    </section>
   `,
-  styleUrl: './federation-tab.component.css',
+  styleUrls: ['./tab-blocks.css', './federation-tab.component.css'],
 })
-export class FederationTabComponent implements OnInit {
-  private readonly adminService = inject(DoorwayAdminService);
-  private readonly notify = inject(NotificationService);
+export class FederationTabComponent implements DashboardTab {
+  private readonly admin = inject(DoorwayAdminService);
+  private readonly confirmDialog = inject(ConfirmDialogService);
+  protected readonly access = inject(WriteAccess);
 
-  readonly loading = signal(true);
-  readonly doorways = signal<FederatedDoorway[]>([]);
-  readonly peers = signal<P2PPeer[]>([]);
-  readonly peerConfig = signal<FederationPeerConfig[]>([]);
+  readonly peers = new Read<FederationPeerConfig[]>(() => this.admin.getFederationPeers());
+  readonly doorways = new Read<FederatedDoorway[]>(() => this.admin.getFederationDoorways());
 
-  // Admin control state
-  newPeerUrl = '';
+  readonly notAnAddress = signal(false);
   readonly addingPeer = signal(false);
   readonly removingPeer = signal<string | null>(null);
-  readonly refreshing = signal(false);
+  readonly checking = signal(false);
+  /** How the last change ended. It stays until the next one starts. */
+  readonly outcome = signal<Outcome | null>(null);
 
-  readonly formatBytesHelper = formatBytes;
+  protected readonly shortAddress = shortAddress;
+  protected readonly doorwayName = doorwayName;
 
-  ngOnInit(): void {
-    this.loadData();
+  refresh(options?: ReadOptions): Promise<boolean> {
+    if (options?.asked) this.outcome.set(null);
+    return anyAnswered([this.access.load(options), this.rereadDoorways(options)]);
   }
 
-  async loadData(): Promise<void> {
-    this.loading.set(true);
+  protected services(names: string[]): string {
+    return names.map(name => SERVICES[name] ?? name).join(', ');
+  }
 
-    try {
-      const [doorwaysRes, peersRes, configRes] = await Promise.all([
-        this.adminService.getFederationDoorways().toPromise(),
-        this.adminService.getP2PPeers().toPromise(),
-        this.adminService.getFederationPeerConfig().toPromise(),
-      ]);
-
-      if (doorwaysRes) {
-        this.doorways.set(doorwaysRes.doorways);
-      }
-      if (peersRes) {
-        this.peers.set(peersRes.peers);
-      }
-      if (configRes) {
-        this.peerConfig.set(configRes.peers);
-      }
-    } catch {
-      // Errors handled by service fallbacks
-    } finally {
-      this.loading.set(false);
+  async addPeer(field: HTMLInputElement): Promise<void> {
+    if (this.addingPeer()) return;
+    this.outcome.set(null);
+    const url = doorwayAddress(field.value);
+    this.notAnAddress.set(!url);
+    if (!url) {
+      field.focus();
+      return;
     }
-  }
-
-  async addPeer(): Promise<void> {
-    const url = this.newPeerUrl.trim();
-    if (!url) return;
+    const name = shortAddress(url);
+    const yes = await this.confirmDialog.confirm({
+      title: `Add ${name}?`,
+      text: 'This doorway asks it which doorways it knows, now and from time to time. This lasts until this doorway restarts.',
+      action: 'Add',
+    });
+    if (!yes) return;
 
     this.addingPeer.set(true);
-    try {
-      const result = await this.adminService.addFederationPeer(url).toPromise();
-      if (result?.success) {
-        this.newPeerUrl = '';
-        await this.reloadPeerConfig();
-      } else {
-        this.notify.error(result?.message ?? 'Failed to add peer');
-      }
-    } catch {
-      this.notify.error('Failed to add peer');
-    } finally {
-      this.addingPeer.set(false);
+    const result = this.access.heed(await this.admin.addFederationPeer(url));
+    if (result.kind === 'done') {
+      field.value = '';
+      // Adding one leaves the others as not found until all of them are looked up again.
+      await this.admin.refreshFederationPeers();
+      await this.rereadDoorways();
     }
+    this.addingPeer.set(false);
+    const answered = this.peers.value()?.find(peer => peer.url === url)?.foundAtLastCheck;
+    this.say(
+      result,
+      `add ${name}`,
+      answered === false
+        ? {
+            text: `${name} is added, but not found. Check the address, or look it up again later.`,
+            tone: 'caution',
+          }
+        : { text: `${name} is added.`, tone: 'done' }
+    );
   }
 
-  async removePeer(url: string): Promise<void> {
+  /** `heading` takes the focus when the row that had it is gone. */
+  async removePeer(url: string, heading: HTMLElement): Promise<void> {
+    if (this.removingPeer()) return;
+    const name = shortAddress(url);
+    const yes = await this.confirmDialog.confirm({
+      title: `Remove ${name}?`,
+      text: 'This takes it off this list. If it is registered with the network, this doorway still finds it and looks it up. One that is named in its settings comes back here when this doorway restarts.',
+      action: 'Remove',
+      danger: true,
+    });
+    if (!yes) return;
+
+    this.outcome.set(null);
     this.removingPeer.set(url);
-    try {
-      const result = await this.adminService.removeFederationPeer(url).toPromise();
-      if (result?.success) {
-        await this.reloadPeerConfig();
-      } else {
-        this.notify.error(result?.message ?? 'Failed to remove peer');
-      }
-    } catch {
-      this.notify.error('Failed to remove peer');
-    } finally {
-      this.removingPeer.set(null);
+    const result = this.access.heed(await this.admin.removeFederationPeer(url));
+    this.removingPeer.set(null);
+    this.say(result, `remove ${name}`, { text: `${name} is off this list.`, tone: 'done' });
+    if (result.kind === 'done') {
+      await this.rereadDoorways();
+      heading.focus();
     }
   }
 
-  async refreshPeers(): Promise<void> {
-    this.refreshing.set(true);
-    try {
-      await this.adminService.refreshFederationPeers().toPromise();
-      await this.reloadPeerConfig();
-    } catch {
-      this.notify.error('Failed to refresh peers');
-    } finally {
-      this.refreshing.set(false);
-    }
+  async checkPeers(): Promise<void> {
+    if (this.checking()) return;
+    this.outcome.set(null);
+    this.checking.set(true);
+    const result = this.access.heed(await this.admin.refreshFederationPeers());
+    if (result.kind === 'done') await this.rereadDoorways();
+    this.checking.set(false);
+    const peers = this.peers.value() ?? [];
+    const found = peers.filter(peer => peer.foundAtLastCheck).length;
+    // "On record": when none of them answers, the doorway keeps what it found before.
+    this.say(result, 'look these doorways up', {
+      text: `Asked them again. ${found} of ${peers.length} are on record as found.`,
+      tone: 'done',
+    });
   }
 
-  private async reloadPeerConfig(): Promise<void> {
-    const configRes = await this.adminService.getFederationPeerConfig().toPromise();
-    if (configRes) {
-      this.peerConfig.set(configRes.peers);
-    }
-    // Also reload discovered doorways since they may have changed
-    const doorwaysRes = await this.adminService.getFederationDoorways().toPromise();
-    if (doorwaysRes) {
-      this.doorways.set(doorwaysRes.doorways);
-    }
+  private say(result: WriteResult, act: string, done: Outcome): void {
+    this.outcome.set(
+      result.kind === 'done' ? done : { text: writeProblem(result, act), tone: 'problem' }
+    );
+  }
+
+  private rereadDoorways(options?: ReadOptions): Promise<boolean> {
+    return anyAnswered([this.peers.load(options), this.doorways.load(options)]);
   }
 }

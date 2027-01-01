@@ -17,3 +17,9 @@ describe('app routes — where sign-in is asked for', () => {
     expect(route(path)?.canActivate).toEqual([authGuard]);
   });
 });
+
+it('gives every page a title of its own', () => {
+  const titles = routes.filter(r => r.redirectTo === undefined).map(r => r.title);
+  expect(titles).not.toContain(undefined);
+  expect(new Set(titles).size).toBe(titles.length);
+});

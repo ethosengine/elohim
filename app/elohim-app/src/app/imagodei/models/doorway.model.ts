@@ -85,8 +85,8 @@ export interface DoorwayInfo {
   /** Approximate number of users (optional, for guidance) */
   userCount?: number;
 
-  /** Whether new registrations are accepted */
-  registrationOpen: boolean;
+  /** Whether the doorway said it accepts new registrations. Absent until it has answered. */
+  registrationOpen?: boolean;
 
   /** When this doorway was registered (ISO string) */
   registeredAt?: string;
@@ -101,6 +101,9 @@ export interface DoorwayInfo {
    * host. Absent means "this doorway vouches for nothing but its own host".
    */
   gatewayDomain?: string;
+
+  /** Other hosts at which this same doorway answers, so that it is not taken for a second one. */
+  alsoAt?: string[];
 }
 
 /**
@@ -108,14 +111,14 @@ export interface DoorwayInfo {
  * Extends DoorwayInfo with runtime health data.
  */
 export interface DoorwayWithHealth extends DoorwayInfo {
-  /** Latency to doorway in ms (null if unreachable) */
+  /** Latency to doorway in ms (null if it did not answer, or was not asked) */
   latencyMs: number | null;
 
-  /** Last successful health check (ISO string) */
-  lastHealthCheck: string;
+  /** When it was last asked (ISO string), or null if nobody has asked it */
+  lastHealthCheck: string | null;
 
-  /** Whether doorway is currently reachable */
-  isReachable: boolean;
+  /** Whether it answered when it was last asked, or null if nobody has asked it */
+  isReachable: boolean | null;
 }
 
 // =============================================================================
@@ -185,6 +188,13 @@ export interface DoorwayCacheEntry {
 /**
  * Bootstrap doorway list for first-time users.
  * Hardcoded fallback when DHT is unavailable.
+ *
+ * It says where a doorway is, never how it is: whether one is up and taking new
+ * people in is known only once it has answered `GET /health`.
+ *
+ * Every doorway that people can sign in at belongs here: a sign-in carried in a
+ * link is taken only from a doorway the app knows. The addresses are declared in
+ * genesis/orchestrator/manifests/doorway/.
  */
 export const BOOTSTRAP_DOORWAYS: DoorwayInfo[] = [
   {
@@ -194,13 +204,25 @@ export const BOOTSTRAP_DOORWAYS: DoorwayInfo[] = [
     // This doorway answers for `user@alpha.elohim.host`. Declared here because
     // the resolver no longer derives `doorway-{host}` from what was typed.
     gatewayDomain: 'alpha.elohim.host',
+    alsoAt: ['doorways.elohim.host'],
     description:
       'Development doorway operated by Matthew Dowell @ Ethos Engine. For alpha/dev testing.',
     region: 'north-america',
     operator: 'Matthew Dowell',
     features: ['premium-content', 'high-availability', 'recovery-service', 'media-hosting'],
-    status: 'online',
-    registrationOpen: true,
+    status: 'unknown',
+    vouchCount: 0,
+  },
+  {
+    id: 'apex-elohim-host',
+    name: 'Elohim Gateway',
+    // The accounts here carry this same name: `user@elohim.host`.
+    url: 'https://elohim.host',
+    description: 'Second doorway on the alpha network, operated by Matthew Dowell @ Ethos Engine.',
+    region: 'north-america',
+    operator: 'Matthew Dowell',
+    features: [],
+    status: 'unknown',
     vouchCount: 0,
   },
 ];
@@ -379,6 +401,11 @@ export function resolveGatewayToDoorwayUrl(
   return outcome.ok ? outcome.doorway.url : null;
 }
 
+function openRank({ registrationOpen }: DoorwayInfo): number {
+  if (registrationOpen === undefined) return 1;
+  return registrationOpen ? 0 : 2;
+}
+
 /**
  * Sort doorways by relevance.
  * Prioritizes: online status, registration open, vouch count.
@@ -395,10 +422,9 @@ export function sortDoorwaysByRelevance(doorways: DoorwayInfo[]): DoorwayInfo[] 
     const statusDiff = statusOrder[a.status] - statusOrder[b.status];
     if (statusDiff !== 0) return statusDiff;
 
-    // Registration open first
-    if (a.registrationOpen !== b.registrationOpen) {
-      return a.registrationOpen ? -1 : 1;
-    }
+    // Registration open first, then not known, then closed
+    const openDiff = openRank(a) - openRank(b);
+    if (openDiff !== 0) return openDiff;
 
     // Higher vouch count first
     const vouchDiff = (b.vouchCount ?? 0) - (a.vouchCount ?? 0);

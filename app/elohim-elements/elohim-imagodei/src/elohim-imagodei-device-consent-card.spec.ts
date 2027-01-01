@@ -337,9 +337,29 @@ describe('<elohim-imagodei-device-consent-card> — phases', () => {
     `);
     await el.updateComplete;
     const live = q(el, '[aria-live="polite"]')!;
-    expect(live.textContent).to.include('About 5 minutes left');
+    expect(live.textContent!.trim()).to.not.equal('');
     const timer = q(el, '[part="countdown"]')!;
     expect(timer.hasAttribute('aria-live')).to.equal(false);
+  });
+
+  it('code: says one remaining time — what is heard is what the clock reads', async () => {
+    const el = await fixture<ElohimImagodeiDeviceConsentCard>(html`
+      <elohim-imagodei-device-consent-card
+        .request=${ENROLL_ONLY}
+        phase="code"
+        code="KQ7M-4XTD"
+        .expiresAt=${Date.now() + 246_000}
+      ></elohim-imagodei-device-consent-card>
+    `);
+    const heard = () => q(el, '[aria-live="polite"]')!.textContent!.trim();
+    expect(heard()).to.equal('Good for 4:06 more');
+    expect(q(el, '[part="countdown"]')!.textContent).to.equal(heard());
+
+    // The clock moves on; the spoken time does not stay behind to contradict it.
+    await aTimeout(3300);
+    await el.updateComplete;
+    expect(heard()).to.equal('');
+    expect(q(el, '[part="countdown"]')!.textContent).to.include('4:0');
   });
 
   it('code: copy uses the clipboard when available and fires code-copied', async () => {
@@ -472,7 +492,7 @@ describe('<elohim-imagodei-device-consent-card> — phases', () => {
     ['something_new', 'Something stopped this request'],
   ];
   for (const [code, sentence] of refusals) {
-    it(`refused (${code}): shows a human sentence and the raw code`, async () => {
+    it(`refused (${code}): shows a human sentence and never the code`, async () => {
       const el = await fixture<ElohimImagodeiDeviceConsentCard>(html`
         <elohim-imagodei-device-consent-card
           .request=${ENROLL_ONLY}
@@ -481,11 +501,11 @@ describe('<elohim-imagodei-device-consent-card> — phases', () => {
         ></elohim-imagodei-device-consent-card>
       `);
       expect(q(el, '[part="message"]')!.textContent).to.include(sentence);
-      expect(q(el, '[part="refusal-code"] code')!.textContent).to.equal(code);
+      expect(text(el)).to.not.include(code);
     });
   }
 
-  it('asks to sign in again as a step, with no reference code', async () => {
+  it('asks to sign in again as a step', async () => {
     const el = await fixture<ElohimImagodeiDeviceConsentCard>(html`
       <elohim-imagodei-device-consent-card
         .request=${ENROLL_ONLY}
@@ -497,7 +517,6 @@ describe('<elohim-imagodei-device-consent-card> — phases', () => {
     expect(q(el, '[part="message"]')!.textContent).to.include(
       'being asked to sign in again before this approval goes ahead'
     );
-    expect(q(el, '[part="refusal-code"]')).to.equal(null);
   });
 
   it('handed back over a private network: the device has it and enrolls itself, no terminal named', async () => {
@@ -541,7 +560,6 @@ describe('<elohim-imagodei-device-consent-card> — phases', () => {
       );
       expect(q(el, '[part="command"]')!.textContent!.trim()).to.equal(COMMAND);
       expect(q(el, '[part="copy-command"]')!.textContent!.trim()).to.equal('Copy command');
-      expect(q(el, '[part="refusal-code"] code')!.textContent).to.equal('consent_unavailable');
     });
 
     it('shows no command when none was given', async () => {

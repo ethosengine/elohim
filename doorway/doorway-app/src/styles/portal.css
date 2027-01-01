@@ -1,7 +1,7 @@
 /* ============================================================================
    Sign-in portal layout — shared by sign in, create account and device approval
    ============================================================================
-   Reads only the --el-* semantic tokens from brand.css. One place, so the three
+   Reads only the --el-* roles of the graphos tokens. One place, so the three
    portal pages cannot drift apart. Component CSS keeps only what is particular
    to one page.
    ============================================================================ */
@@ -13,7 +13,12 @@
   justify-content: center;
   padding: var(--el-space-xl) var(--el-space-sm);
   background:
-    radial-gradient(ellipse 70% 45% at 50% 0%, var(--el-glow), transparent 70%), var(--el-ground);
+    radial-gradient(
+      ellipse 70% 45% at 50% 0%,
+      color-mix(in srgb, var(--el-accent) 12%, transparent),
+      transparent 70%
+    ),
+    var(--el-ground);
   color: var(--el-text);
   font-family: var(--el-font-ui);
 }
@@ -25,7 +30,7 @@
   border: 1px solid var(--el-border);
   border-radius: var(--el-radius-lg);
   padding: var(--el-space-lg) var(--el-space-lg) var(--el-space-md);
-  box-shadow: var(--el-shadow-card);
+  box-shadow: var(--el-shadow-soft);
 }
 
 .portal-card--wide {
@@ -39,7 +44,7 @@
   width: 56px;
   height: 48px;
   margin: 0 auto var(--el-space-sm);
-  background-color: var(--el-mark);
+  background-color: light-dark(var(--el-green-deep), var(--el-starlight));
   -webkit-mask: url('/threshold/images/elohim_logo_light.png') center / contain no-repeat;
   mask: url('/threshold/images/elohim_logo_light.png') center / contain no-repeat;
 }
@@ -74,7 +79,7 @@
   padding: 0.75rem 1rem;
   border-radius: var(--el-radius-md);
   background: var(--el-surface-2);
-  border-inline-start: 3px solid var(--el-amber);
+  border-inline-start: 3px solid var(--el-accent);
   color: var(--el-text);
   font-size: 0.9375rem;
   line-height: 1.5;
@@ -110,8 +115,8 @@
 .portal-field input {
   width: 100%;
   min-height: 44px;
-  background: var(--el-field-bg);
-  border: 1px solid var(--el-field-border);
+  background: var(--el-ground);
+  border: 1px solid var(--el-border-control);
   border-radius: var(--el-radius-md);
   padding: 0.625rem 0.875rem;
   color: var(--el-text-strong);
@@ -126,13 +131,13 @@
 }
 
 .portal-field input:focus-visible {
-  outline: 2px solid var(--el-focus);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 1px;
-  border-color: var(--el-focus);
+  border-color: var(--el-focus-ring);
 }
 
 .portal-field input[aria-invalid='true'] {
-  border-color: var(--el-warm);
+  border-color: var(--el-error);
 }
 
 /* Username + fixed @domain suffix read as ONE field. */
@@ -140,20 +145,20 @@
   display: flex;
   align-items: stretch;
   min-height: 44px;
-  background: var(--el-field-bg);
-  border: 1px solid var(--el-field-border);
+  background: var(--el-ground);
+  border: 1px solid var(--el-border-control);
   border-radius: var(--el-radius-md);
   overflow: hidden;
 }
 
 .portal-page .identifier-wrapper:focus-within {
-  outline: 2px solid var(--el-focus);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 1px;
-  border-color: var(--el-focus);
+  border-color: var(--el-focus-ring);
 }
 
 .portal-page .identifier-wrapper.is-invalid {
-  border-color: var(--el-warm);
+  border-color: var(--el-error);
 }
 
 .portal-field .identifier-wrapper input {
@@ -205,7 +210,7 @@
 
 .portal-page .field-error {
   margin: 0;
-  color: var(--el-warm);
+  color: var(--el-error);
   font-size: 0.875rem;
   font-weight: 500;
   line-height: 1.4;
@@ -229,7 +234,7 @@
 }
 
 .portal-link:focus-visible {
-  outline: 2px solid var(--el-focus);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 2px;
 }
 
@@ -257,21 +262,19 @@
 }
 
 .portal-page .btn-primary:focus-visible,
-.portal-page .btn-secondary:focus-visible,
-.portal-page .federated-link:focus-visible {
-  outline: 2px solid var(--el-focus);
+.portal-page .btn-secondary:focus-visible {
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 2px;
 }
 
-.portal-page .btn-secondary,
-.portal-page .federated-link {
+.portal-page .btn-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   min-height: 44px;
   padding: 0.625rem 1rem;
-  border: 1px solid var(--el-field-border);
+  border: 1px solid var(--el-border-control);
   border-radius: var(--el-radius-md);
   background: transparent;
   color: var(--el-text-strong);
@@ -283,26 +286,8 @@
   transition: background var(--el-duration-fast) var(--el-ease-default);
 }
 
-.portal-page .btn-secondary:hover,
-.portal-page .federated-link:hover {
+.portal-page .btn-secondary:hover {
   background: var(--el-surface-2);
-}
-
-.portal-page .divider {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0.25rem 0 0.75rem;
-  color: var(--el-text-muted);
-  font-size: 0.875rem;
-}
-
-.portal-page .divider::before,
-.portal-page .divider::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--el-border);
 }
 
 /* ---------------------------------------------------------------------------
@@ -325,12 +310,12 @@
   --elohim-witness-trail-current-weight: 600;
   --elohim-witness-trail-mark-size: 0.75em;
   --elohim-witness-trail-mark-color: var(--el-action);
-  --elohim-witness-trail-failed-color: var(--el-warm);
-  --elohim-witness-trail-note-border: 3px solid var(--el-warm);
+  --elohim-witness-trail-failed-color: var(--el-error);
+  --elohim-witness-trail-note-border: 3px solid var(--el-error);
   --elohim-witness-trail-slot-bg: var(--el-surface-2);
   --elohim-witness-trail-slot-padding: 0.75rem;
   --elohim-witness-trail-radius: var(--el-radius-md);
-  --elohim-witness-trail-focus-ring: 2px solid var(--el-focus);
+  --elohim-witness-trail-focus-ring: 2px solid var(--el-focus-ring);
   --elohim-witness-trail-ease-duration: var(--el-duration-fast);
 }
 
@@ -373,8 +358,8 @@
   margin-bottom: var(--el-space-md);
   padding: 0.75rem 0.75rem 0.75rem 1rem;
   border-radius: var(--el-radius-md);
-  background: var(--el-warm-bg);
-  border-inline-start: 3px solid var(--el-warm);
+  background: var(--el-error-soft);
+  border-inline-start: 3px solid var(--el-error);
   color: var(--el-text-strong);
   font-size: 0.9375rem;
   line-height: 1.5;
@@ -398,7 +383,7 @@
 }
 
 .portal-page .dismiss:focus-visible {
-  outline: 2px solid var(--el-focus);
+  outline: 2px solid var(--el-focus-ring);
   outline-offset: 1px;
 }
 
@@ -424,7 +409,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--el-amber);
+  background: var(--el-accent);
   opacity: 0.25;
   animation: trace 1.8s var(--el-ease-default) infinite;
 }

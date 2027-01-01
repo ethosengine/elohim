@@ -1,29 +1,37 @@
 /**
- * Handoff Service — browser-side session token exchange.
+ * Handoff Service — a sign-in carried from a doorway in a link.
  *
- * When doorway redirects the browser to /account?session_token=xxx&doorway_url=yyy
- * this service exchanges the short-lived session token for a full JWT by calling
- * {doorwayUrl}/auth/exchange-session, then sets auth state via AuthService.
+ * A doorway sends a person to /account?session_token=xxx&doorway_url=yyy, where
+ * the token is a code that works once and doorway_url says who issued it. This
+ * service exchanges the code for a sign-in at that doorway and hands the result
+ * to AuthService. The doorway's pages and the security page's "Manage from your
+ * steward" make such links, to open a person's account on their own node.
  *
- * This is the browser equivalent of TauriAuthService's OAuth handoff flow.
- * It lives in the account pillar because it is triggered by the accountGuard
- * during route activation, not during the login flow itself.
- *
- * Sense-and-respond: the browser detects the handoff token in the URL (sensing);
- * AuthService updates auth state (responding). No domain logic lives here.
+ * The code is exchanged only at the doorway serving this page or at one the app
+ * already knows, and never while someone is signed in.
  */
 
 import { HttpClient } from '@angular/common/http';
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
 
 import { firstValueFrom } from 'rxjs';
 
-import { AuthService } from '@app/imagodei';
+import { AuthService, DoorwayRegistryService } from '@app/imagodei';
 
 // Wire shapes (/auth/exchange-session, /auth/session-token) are the
 // schema-contract-pinned generated contracts re-exported by @elohim/identity
 // (auth-wire plan Task 4 — local hand-written duplicates retired).
 import type { ExchangeSessionResponse, SessionTokenResponse } from '@elohim/identity';
+
+/**
+ * What became of the sign-in in a link: the person is signed in by it; someone
+ * was signed in already and still is; the link names a doorway this app does not
+ * know, so nobody was asked; or the doorway did not accept the code.
+ */
+export type HandoffOutcome = 'signed-in' | 'kept' | 'refused' | 'failed';
+
+/** The outcomes that lead to the account, which says there what happened. */
+export type HandoffNotice = Extract<HandoffOutcome, 'signed-in' | 'kept'>;
 
 // ---------------------------------------------------------------------------
 // Service
@@ -33,25 +41,41 @@ import type { ExchangeSessionResponse, SessionTokenResponse } from '@elohim/iden
 export class HandoffService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
+  private readonly registry = inject(DoorwayRegistryService);
+
+  private readonly untold = signal<HandoffNotice | null>(null);
+
+  /** What a link did to the sign-in here, for the account to say. */
+  readonly notice = this.untold.asReadonly();
+
+  /** The person has left the page that told them. */
+  forgetNotice(): void {
+    this.untold.set(null);
+  }
 
   /**
-   * Exchange a doorway-issued session token for a full auth session.
+   * Take the sign-in a link carries, if there is reason to.
    *
-   * @param token      Short-lived session_token from query param.
-   * @param doorwayUrl Base URL of the doorway that issued the token.
-   * @returns          True on success, false if exchange failed.
+   * @param code       The link's session_token.
+   * @param doorwayUrl The link's doorway_url, or '' when it has none.
    */
-  async consumeHandoffToken(token: string, doorwayUrl: string): Promise<boolean> {
+  async consumeHandoffToken(code: string, doorwayUrl: string): Promise<HandoffOutcome> {
+    if (this.keepSignIn()) return 'kept';
+
+    const doorway = await this.knownIssuer(doorwayUrl);
+    if (doorway === null) return 'refused';
+
     try {
       const resp = await firstValueFrom(
         this.http.get<ExchangeSessionResponse>(
-          `${doorwayUrl}/auth/exchange-session?session_token=${encodeURIComponent(token)}`
+          `${doorway}/auth/exchange-session?session_token=${encodeURIComponent(code)}`
         )
       );
 
-      // setAuthFromResult is the existing AuthService API for externally-sourced
-      // auth results (used by the OAuth callback flow). Provider type 'oauth'
-      // is correct for hosted doorway sessions.
+      // Someone may have signed in, here or in another tab, in the meantime.
+      if (this.keepSignIn()) return 'kept';
+
+      // Provider type 'oauth' is the one for hosted doorway sessions.
       this.auth.setAuthFromResult(
         {
           success: true,
@@ -63,12 +87,33 @@ export class HandoffService {
         },
         'oauth'
       );
-
-      return true;
+      this.untold.set('signed-in');
+      return 'signed-in';
     } catch {
-      // Exchange failure is non-fatal — the guard will redirect to /identity/login.
-      return false;
+      return 'failed';
     }
+  }
+
+  private keepSignIn(): boolean {
+    const signedIn = this.auth.stillSignedIn();
+    if (signedIn) this.untold.set('kept');
+    return signedIn;
+  }
+
+  /**
+   * The origin to exchange the code at ('' is the one serving this page), or
+   * null when the link names a doorway the app does not know.
+   */
+  private async knownIssuer(doorwayUrl: string): Promise<string | null> {
+    // The app on a person's own device signs them in itself. Nothing there opens
+    // such a link, and no doorway serves its pages.
+    if ('__TAURI__' in globalThis) return null;
+    if (!doorwayUrl) return '';
+
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: optional chaining, and a render without a location knows only listed doorways
+    const here = globalThis.location?.origin;
+    if (URL.canParse(doorwayUrl) && new URL(doorwayUrl).origin === here) return here;
+    return this.registry.trustedOrigin(doorwayUrl);
   }
 
   /**

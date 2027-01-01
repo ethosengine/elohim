@@ -160,7 +160,11 @@ describe('ProfileComponent', () => {
         { provide: AccountPackageService, useValue: mockAccountPackage },
         {
           provide: AuthService,
-          useValue: { isAuthenticated: vi.fn().mockReturnValue(true), humanId: signedInAs },
+          useValue: {
+            isAuthenticated: vi.fn().mockReturnValue(true),
+            humanId: signedInAs,
+            identifier: signal('ruth@alpha.example'),
+          },
         },
         {
           provide: SessionHumanService,
@@ -416,6 +420,14 @@ describe('ProfileComponent', () => {
     await component.reconnect();
 
     expect(steps).toEqual(['disconnect', 'connect']);
+  });
+
+  it('gives as their address the name they sign in with, not an identifier no page takes', () => {
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    const address = page.querySelector('[data-testid="profile-address"]');
+    expect(address?.textContent?.trim()).toBe('ruth@alpha.example');
+    expect(page.querySelector('details:not([open]) code')?.textContent).toContain('did:web:');
   });
 
   it('shows no cost or room used, because nothing measures them yet', () => {

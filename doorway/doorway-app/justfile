@@ -23,9 +23,9 @@ elements:
 build: elements
     pnpm exec ng build --configuration=development
 
-# Lint
+# Lint: eslint, then the shared icon, token, palette and colour checks (app/scripts)
 lint:
-    pnpm exec eslint src --ext .ts,.html
+    pnpm run lint
 
 # Run unit tests
 test:

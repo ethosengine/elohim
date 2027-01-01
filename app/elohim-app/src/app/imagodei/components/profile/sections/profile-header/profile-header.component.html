@@ -1,16 +1,40 @@
 <div class="who">
   <span class="avatar" aria-hidden="true">{{ initials() }}</span>
   <div class="stack">
-    <h2>{{ displayName() }}</h2>
+    <h2>
+      @for (part of nameParts(); track $index) {
+        <span [textContent]="part"></span>
+        <wbr />
+      }
+    </h2>
     <span class="tag">{{ modeLabel() }}</span>
-    @if (did(); as address) {
+    @if (address(); as address) {
       <div class="row">
-        <code [title]="address">{{ truncateDid(address) }}</code>
-        <button type="button" class="button" (click)="copyDid()">
-          <elohim-icon [attr.name]="didCopied() ? 'check' : 'content_copy'"></elohim-icon>
-          {{ didCopied() ? 'Copied' : 'Copy your address' }}
+        @if (address !== displayName()) {
+          <span data-testid="profile-address">
+            @for (part of addressParts(); track $index) {
+              <span [textContent]="part"></span>
+              <wbr />
+            }
+          </span>
+        }
+        <button type="button" class="button" (click)="copy(address)">
+          <elohim-icon [attr.name]="copied() === address ? 'check' : 'content_copy'"></elohim-icon>
+          {{ copied() === address ? 'Copied' : 'Copy your address' }}
         </button>
       </div>
+    }
+    @if (did(); as did) {
+      <details>
+        <summary>Technical details</summary>
+        <div class="row">
+          <code>{{ did }}</code>
+          <button type="button" class="button" (click)="copy(did)">
+            <elohim-icon [attr.name]="copied() === did ? 'check' : 'content_copy'"></elohim-icon>
+            {{ copied() === did ? 'Copied' : 'Copy identifier' }}
+          </button>
+        </div>
+      </details>
     }
   </div>
 </div>

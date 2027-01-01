@@ -43,6 +43,13 @@ import {
 } from '../models/auth.model';
 import { DOORWAY_CACHE_KEY } from '../models/doorway.model';
 
+/**
+ * Where the doorway's own pages (`/threshold/*`) keep their sign-in when they
+ * share this address: `AUTH_TOKEN_KEY` in doorway-app's
+ * `doorway-session-token.store.ts`.
+ */
+export const DOORWAY_PAGES_TOKEN_KEY = 'doorway_auth_token';
+
 @Injectable({ providedIn: 'root' })
 export class BrowserSessionTokenStore implements SessionTokenStore {
   private readonly isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
@@ -114,6 +121,8 @@ export class BrowserSessionTokenStore implements SessionTokenStore {
     // key existed for them pre-migration and no consumer reads them here.
   }
 
+  // The doorway's pages at this address remove the same keys when a person signs out there:
+  // MAIN_APP_SESSION_KEYS in doorway-app, doorway-session-token.store.ts.
   clear(): void {
     if (!this.isBrowser) {
       this.memory.clear();
@@ -140,6 +149,18 @@ export class BrowserSessionTokenStore implements SessionTokenStore {
     localStorage.removeItem(SIGNING_CREDENTIALS_KEY);
     // eslint-disable-next-line no-restricted-syntax -- SSR-safe: guarded by isPlatformBrowser
     localStorage.removeItem(DOORWAY_CACHE_KEY);
+  }
+
+  /**
+   * Forget the sign-in the doorway's own pages keep at this address. Only for
+   * someone signing out: left behind, it offers whoever comes next a one-click
+   * way in as the person who has just left. A doorway at another address keeps
+   * its own storage, which nothing here can reach.
+   */
+  clearDoorwayPages(): void {
+    if (!this.isBrowser) return;
+    // eslint-disable-next-line no-restricted-syntax -- SSR-safe: guarded by isPlatformBrowser
+    localStorage.removeItem(DOORWAY_PAGES_TOKEN_KEY);
   }
 
   /**

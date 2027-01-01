@@ -135,10 +135,11 @@ function getVisitorPage(world: E2EWorld) {
 
 async function signInThroughDoorwayPortal(
   device: PlaywrightDevice,
-  baseUrl: string,
-  returnTo: string
+  baseUrl: string
 ): Promise<void> {
-  await device.page.goto(`${baseUrl}/threshold/login?returnUrl=${encodeURIComponent(returnTo)}`);
+  // No returnUrl: the portal opens only its own pages after a sign-in, so it cannot lead to
+  // the consent surface. The caller goes there itself.
+  await device.page.goto(`${baseUrl}/threshold/login`);
   const loginPage = new ThresholdLoginPage(device.page);
   await loginPage.login('matthew@alpha.elohim.host', 'shibboleth');
   await device.page.waitForFunction(
@@ -170,7 +171,7 @@ Given(
   async function (this: E2EWorld) {
     const device = await ensureVisitor(this);
     const baseUrl = resolveAlphaDoorwayUrl(this);
-    await signInThroughDoorwayPortal(device, baseUrl, '/auth/portal');
+    await signInThroughDoorwayPortal(device, baseUrl);
 
     const state = getConsentSessionState(this);
     state.matthewSignedIn = true;
@@ -262,8 +263,8 @@ When('matthew clicks Decline', async function (this: E2EWorld) {
 /**
  * Composite precondition for the Decline scenario: sign matthew in (Mode A)
  * and navigate to the consent-card with the graphos-designer params already
- * applied. The hosted human signs in at the doorway portal before returning
- * to the p2p-native consent surface.
+ * applied. The hosted human signs in at the doorway portal, then opens the
+ * p2p-native consent surface.
  */
 Given('matthew is on the consent-card for graphos-designer', async function (this: E2EWorld) {
   const device = await ensureVisitor(this);
@@ -274,7 +275,8 @@ Given('matthew is on the consent-card for graphos-designer', async function (thi
     `&claims=imagodei.displayName` +
     `&redirect_uri=https://graphos-designer.elohim.host/callback` +
     `&state=abc`;
-  await signInThroughDoorwayPortal(device, baseUrl, consentUrl);
+  await signInThroughDoorwayPortal(device, baseUrl);
+  await device.page.goto(consentUrl);
   await device.page.locator(CONSENT_CARD).waitFor({ state: 'visible' });
 });
 

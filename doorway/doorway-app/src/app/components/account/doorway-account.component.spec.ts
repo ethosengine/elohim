@@ -1,15 +1,22 @@
+import { Location as RouterLocation } from '@angular/common';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ActivatedRoute, provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { NEVER, Observable, of, throwError } from 'rxjs';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AccountResponse } from '../../models/doorway.model';
+import { AuthStateService } from '../../services/auth-state.service';
 import { DoorwayAdminService } from '../../services/doorway-admin.service';
 import { AUTH_TOKEN_KEY } from '../../services/doorway-session-token.store';
 
+import { ACCOUNT_READY } from './account-ready';
 import { DoorwayAccountComponent } from './doorway-account.component';
+
+/** Let every answer, already given by the mocks, travel through its promises. */
+const settled = () => new Promise(resolve => setTimeout(resolve));
 
 /**
  * Agency-pipeline coherence (genesis/a2o/features/auth/agency-pipeline-coherence.feature,
@@ -46,7 +53,10 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     lastLoginAt: '2026-09-01T00:00:00Z',
   };
 
-  async function renderWith(account: AccountResponse): Promise<void> {
+  async function renderWith(
+    account: AccountResponse,
+    fragment: string | null = null
+  ): Promise<void> {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [DoorwayAccountComponent],
@@ -54,6 +64,7 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
         provideRouter([]),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: ActivatedRoute, useValue: { fragment: of(fragment) } },
         {
           provide: DoorwayAdminService,
           useValue: {
@@ -68,11 +79,13 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     fixture = TestBed.createComponent(DoorwayAccountComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-    await fixture.whenStable();
+    await settled();
     fixture.detectChanges();
   }
 
   beforeEach(() => {
+    // jsdom has no layout, so it has no scrollIntoView either.
+    Element.prototype.scrollIntoView = vi.fn();
     originalLocation = globalThis.location;
     Object.defineProperty(globalThis, 'location', {
       value: {
@@ -100,30 +113,27 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
       vi.spyOn(history, 'replaceState').mockImplementation(() => {});
     });
 
-    it('offers the panel only for a hosted non-steward account and opens the anchor', async () => {
-      Object.assign(window.location, { hash: '#move-to-node' });
-      await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' });
-      expect(fixture.nativeElement.querySelector('[data-testid="move-to-node-panel"]').open).toBe(
-        true
-      );
-      for (const account of [
-        { ...BASE_ACCOUNT, agencyPhase: 'node' as const },
-        { ...BASE_ACCOUNT, agencyPhase: 'doorway' as const },
-        { ...BASE_ACCOUNT, agencyPhase: 'device' as const },
-        { ...BASE_ACCOUNT, agencyPhase: 'hosted' as const, isSteward: true },
-        BASE_ACCOUNT,
-      ]) {
-        component.account.set(account);
-        fixture.detectChanges();
-        expect(
-          fixture.nativeElement.querySelector('[data-testid="move-to-node-panel"]')
-        ).toBeNull();
-      }
+    it.each(['move-to-node', 'graduation'])('opens the move form for a link to #%s', async to => {
+      await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' }, to);
+      const panel = fixture.nativeElement.querySelector('[data-testid="move-to-node-panel"]');
+      expect(panel.open).toBe(true);
+      expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+    });
+
+    it.each([
+      { agencyPhase: 'node' as const },
+      { agencyPhase: 'doorway' as const },
+      { agencyPhase: 'device' as const },
+      { agencyPhase: 'hosted' as const, isSteward: true },
+      {},
+    ])('does not offer a move the doorway would refuse: %o', async account => {
+      await renderWith({ ...BASE_ACCOUNT, ...account });
+      expect(fixture.nativeElement.querySelector('[data-testid="move-to-node-panel"]')).toBeNull();
     });
 
     it('challenges with the password and navigates with UTF-8 base64url and return URL', async () => {
       const assign = vi.fn();
-      Object.assign(window.location, { hash: '#move-to-node', assign });
+      Object.assign(window.location, { assign });
       await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' });
       const challengeNodeKey = vi.fn().mockResolvedValue({
         challengeId: 'nonce',
@@ -145,7 +155,7 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
       expect(sessionStorage.getItem('elohim.node-key-bind.challengeId')).toBe('nonce');
     });
 
-    it('binds a returned signature as standard base64, replaces the token and shows both keys', async () => {
+    it('binds a returned signature as standard base64, replaces the token and keeps both keys at hand', async () => {
       await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' });
       const bindNodeKey = vi
         .fn()
@@ -161,7 +171,7 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
       });
       const replace = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
       component.ngOnInit();
-      await fixture.whenStable();
+      await settled();
       fixture.detectChanges();
       expect(bindNodeKey).toHaveBeenCalledWith({
         challengeId: 'nonce',
@@ -170,12 +180,29 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
       });
       expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBe('new-session');
       expect(replace).toHaveBeenCalled();
-      expect(
-        fixture.nativeElement.querySelector('[data-testid="move-to-node-result"]').textContent
-      ).toContain("This account now answers to your node's key uhCAk-new-no");
-      expect(component.moveResult()).toContain('old-key');
-      expect(component.isCurrentStep('steward')).toBe(true);
+      const result = fixture.nativeElement.querySelector('[data-testid="move-to-node-result"]');
+      expect(result.textContent).toContain('Your account now answers to your own node');
+      const keys = result.querySelector('[data-testid="move-to-node-keys"]').textContent;
+      expect(keys).toContain('uhCAk-new-node-key');
+      expect(keys).toContain('old-key');
       replace.mockRestore();
+    });
+
+    it('stays signed out when the person left before the doorway answered', async () => {
+      localStorage.setItem(AUTH_TOKEN_KEY, 'old-session');
+      onTestFinished(() => localStorage.removeItem(AUTH_TOKEN_KEY));
+      await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' });
+      let answer = (_: { token: string; agentPubKey: string }): void => undefined;
+      const bindNodeKey = () => new Promise(resolve => (answer = resolve));
+      Object.assign(TestBed.inject(DoorwayAdminService), { bindNodeKey });
+      sessionStorage.setItem('elohim.node-key-bind.challengeId', 'nonce');
+      Object.assign(window.location, { hash: '#challengeId=nonce&agentPubKey=k&signature=-_8' });
+      component.ngOnInit();
+      TestBed.inject(AuthStateService).clearLocalSession();
+      answer({ token: 'new-session', agentPubKey: 'k' });
+      await settled();
+      expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+      expect(component.moved()).toBeNull();
     });
 
     it('drops a returned answer for a move this browser did not start', async () => {
@@ -188,9 +215,9 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
       });
       const replace = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
       component.ngOnInit();
-      await fixture.whenStable();
+      await settled();
       expect(bindNodeKey).not.toHaveBeenCalled();
-      expect(component.moveError()).toContain('not for a move started from this browser');
+      expect(component.moveReturnError()).toContain('not for a move started from this browser');
       expect(replace).toHaveBeenCalled();
       expect(sessionStorage.getItem('elohim.node-key-bind.challengeId')).toBeNull();
       replace.mockRestore();
@@ -234,15 +261,9 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     ])('explains refusal %s in plain words', async code => {
       Object.assign(window.location, { hash: `#refused=${code}` });
       await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'hosted' });
-      expect(component.moveError()).toBeTruthy();
-      expect(component.moveError()).not.toContain('The move could not be completed');
-      expect(component.moveError()).not.toContain(code);
-    });
-
-    it('marks node phase as the current steward stage', async () => {
-      await renderWith({ ...BASE_ACCOUNT, agencyPhase: 'node' });
-      expect(component.isCurrentStep('steward')).toBe(true);
-      expect(component.isCurrentStep('hosted')).toBe(false);
+      expect(component.moveReturnError()).toBeTruthy();
+      expect(component.moveReturnError()).not.toContain('The move could not be completed');
+      expect(component.moveReturnError()).not.toContain(code);
     });
   });
 
@@ -252,11 +273,11 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     });
 
     it('does NOT mark the Steward step completed', () => {
-      expect(component.stewardAccessingThroughDoorway()).toBe(true);
-      expect(component.isStepCompleted('steward')).toBe(false);
-      expect(component.isCurrentStep('steward')).toBe(true);
+      const { done, current } = component.journey();
+      expect(done.has('steward')).toBe(false);
+      expect(current).toBe('steward');
       // Hosted is still done — they did create an account on a doorway.
-      expect(component.isStepCompleted('hosted')).toBe(true);
+      expect(done.has('hosted')).toBe(true);
     });
 
     it('names the state "Hosted Steward" and the doorway host in the banner', () => {
@@ -269,7 +290,7 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     });
 
     it('derives the gateway domain the way threshold-login does', () => {
-      expect(component.gatewayDomain()).toBe('alpha.elohim.host');
+      expect(component.gatewayDomain).toBe('alpha.elohim.host');
     });
   });
 
@@ -279,27 +300,27 @@ describe('DoorwayAccountComponent — hosted-steward is an in-between state', ()
     });
 
     it('marks the Steward step completed and shows no in-between banner', () => {
-      expect(component.stewardAccessingThroughDoorway()).toBe(false);
-      expect(component.isStepCompleted('steward')).toBe(true);
+      expect(component.journey().done.has('steward')).toBe(true);
       expect(fixture.nativeElement.querySelector('.context-banner')).toBeNull();
     });
   });
 
   describe('a hosted visitor (rendering unchanged)', () => {
     beforeEach(async () => {
-      await renderWith({ ...BASE_ACCOUNT, conductorId: 'conductor-alpha-1', keyExported: false });
+      await renderWith({
+        ...BASE_ACCOUNT,
+        agencyPhase: 'hosted',
+        conductorId: 'conductor-alpha-1',
+        keyExported: false,
+      });
     });
 
     it('shows no hosted-steward affordance and keeps the graduation CTA', () => {
-      expect(component.stewardAccessingThroughDoorway()).toBe(false);
-      expect(component.isStepCompleted('steward')).toBe(false);
       expect(fixture.nativeElement.querySelector('.context-banner')).toBeNull();
       expect(fixture.nativeElement.querySelector('.graduation-cta')).not.toBeNull();
-      // A human who has only ever been hosted is AT "Hosted". Key export is the
-      // next GATE — the graduation CTA above names it — not where they are.
-      // See `isCurrentStep`, and hosted-human/05-leaving.feature.
-      expect(component.isCurrentStep('hosted')).toBe(true);
-      expect(component.isCurrentStep('key_export')).toBe(false);
+      // Someone who has only ever been hosted is AT "Hosted". Their own key is the next step,
+      // not where they are. See `accountJourney`, and hosted-human/05-leaving.feature.
+      expect(component.journey().current).toBe('hosted');
     });
   });
 });
@@ -387,12 +408,12 @@ describe('DoorwayAccountComponent — closing an account and the hosting strip',
     fixture = TestBed.createComponent(DoorwayAccountComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-    await fixture.whenStable();
+    await settled();
     fixture.detectChanges();
   }
 
   async function settle(): Promise<void> {
-    await fixture.whenStable();
+    await settled();
     fixture.detectChanges();
   }
 
@@ -473,6 +494,128 @@ describe('DoorwayAccountComponent — closing an account and the hosting strip',
     });
   });
 
+  it('sends a person whose account this doorway no longer has to sign in, not to try again', async () => {
+    await renderAccount(HOSTED);
+    const auth = TestBed.inject(AuthStateService);
+    await auth.init();
+    // Reached from another page: the header knows them, and this page is only now asking.
+    vi.mocked(TestBed.inject(DoorwayAdminService).getAccount).mockReturnValue(
+      throwError(
+        () =>
+          new HttpErrorResponse({
+            status: 404,
+            error: { error: 'User not found', code: 'USER_NOT_FOUND' },
+          })
+      )
+    );
+    const goTo = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    fixture = TestBed.createComponent(DoorwayAccountComponent);
+    await settle();
+    await settle();
+
+    expect(auth.isAuthenticated()).toBe(false);
+    expect(auth.accountGone()).toBe(true);
+    expect(localStorage.getItem(AUTH_TOKEN_KEY)).toBeNull();
+    expect(goTo).toHaveBeenCalled();
+    expect(String(goTo.mock.calls[0][0])).toMatch(/^\/login/);
+  });
+
+  it('says that a new account is ready once, and not again on Back or a reload', async () => {
+    await renderAccount(HOSTED);
+    vi.restoreAllMocks();
+    const router = TestBed.inject(Router);
+    const place = TestBed.inject(RouterLocation);
+    router.resetConfig([
+      { path: 'account', component: DoorwayAccountComponent },
+      { path: '**', children: [] },
+    ]);
+    router.initialNavigation();
+    const harness = await RouterTestingHarness.create();
+    const notice = () => harness.routeNativeElement?.querySelector('[data-testid="account-ready"]');
+
+    await router.navigate(['/account'], { state: ACCOUNT_READY });
+    harness.detectChanges();
+    expect(notice()).not.toBeNull();
+    // What a reload would start from: the router's own record of the entry, and nothing else.
+    expect(place.getState()).toEqual({ navigationId: expect.any(Number) });
+
+    await router.navigateByUrl('/elsewhere');
+    place.back();
+    await vi.waitFor(() => expect(router.url).toBe('/account'));
+    harness.detectChanges();
+    expect(harness.routeNativeElement?.querySelector('h1')).not.toBeNull();
+    expect(notice()).toBeNull();
+  });
+
+  it('shows nothing of one person to the next who signs in from another tab', async () => {
+    await renderAccount(HOSTED);
+    await TestBed.inject(AuthStateService).init();
+    const next = { ...HOSTED, humanId: 'human-wren', identifier: 'wren@alpha.elohim.host' };
+    vi.mocked(TestBed.inject(DoorwayAdminService).getAccount).mockReturnValue(of(next));
+    localStorage.setItem(AUTH_TOKEN_KEY, 'wrens-jwt');
+    globalThis.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_KEY }));
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(testId('account-identifier')?.textContent).toContain('wren');
+    });
+    expect(fixture.nativeElement.textContent).not.toContain('stranger');
+  });
+
+  describe('the way to a person’s own node, when another tab signs someone else in', () => {
+    const node = 'http://strangers-node.example';
+
+    async function renderWithNode(): Promise<DoorwayAdminService> {
+      await renderAccount(HOSTED);
+      const admin = TestBed.inject(DoorwayAdminService);
+      vi.mocked(admin.getPortalHostUrl).mockResolvedValue({
+        reachable: true,
+        hostUrl: node,
+        allHosts: [],
+      });
+      vi.mocked(admin.mintSessionToken).mockResolvedValue({ sessionToken: 'code' } as never);
+      await TestBed.inject(AuthStateService).init();
+      await component.portalHost.load();
+      fixture.detectChanges();
+      return admin;
+    }
+
+    it('asks for a code only with the sign-in the node was found with', async () => {
+      const admin = await renderWithNode();
+      testId('portal-host-redirect')!.click();
+      await settle();
+      expect(admin.mintSessionToken).toHaveBeenCalledExactlyOnceWith('a-session-jwt');
+      const target = new URL(globalThis.location.href);
+      expect(target.origin).toBe(node);
+      expect(target.searchParams.get('session_token')).toBe('code');
+      // The node asks this doorway whose code it is, so it has to know which one.
+      expect(target.searchParams.get('doorway_url')).toBe('https://doorway-alpha.elohim.host');
+    });
+
+    it('asks for none before the browser has told this tab', async () => {
+      const admin = await renderWithNode();
+      localStorage.setItem(AUTH_TOKEN_KEY, 'wrens-jwt');
+      testId('portal-host-redirect')!.click();
+      await settle();
+      expect(admin.mintSessionToken).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, Observable<AccountResponse>]>([
+      ['cannot be read', throwError(() => new HttpErrorResponse({ status: 503 }))],
+      ['is slow to arrive', NEVER],
+      ['has the same humanId', of({ ...HOSTED, identifier: 'wren@alpha.elohim.host' })],
+    ])('leaves nothing of this person on the page when the next account %s', async (_, answer) => {
+      const admin = await renderWithNode();
+      vi.mocked(admin.getAccount).mockReturnValue(answer);
+      vi.mocked(admin.getPortalHostUrl).mockResolvedValue({ reachable: false, allHosts: [] });
+      localStorage.setItem(AUTH_TOKEN_KEY, 'wrens-jwt');
+      globalThis.dispatchEvent(new StorageEvent('storage', { key: AUTH_TOKEN_KEY }));
+      await settle();
+      await settle();
+      expect(fixture.nativeElement.textContent).not.toContain('stranger');
+      expect(testId('portal-host-redirect')).toBeNull();
+    });
+  });
+
   describe('the hosted-by-a-household strip', () => {
     it('names the hosting household and the date the hosting is promised until', async () => {
       await renderAccount({
@@ -528,14 +671,10 @@ describe('DoorwayAccountComponent — closing an account and the hosting strip',
  *
  * Two claims the household run 20260911T041337Z-faca0d95 measured RED at once:
  *
- *  1. ONE BAD INSTANT MUST NOT BLANK THE PAGE. The doorway serves `createdAt`
- *     as `2026-09-11 4:36:34.217 +00:00:00` (the time crate's `Display`, not
- *     RFC3339 — `doorway-service/src/routes/auth_routes.rs` builds it with
- *     `d.to_string()`). `DatePipe` THROWS `NG02100` on a string it cannot parse,
- *     and a throw part-way through this template abandons everything below it:
- *     the gauges, the stepper, the CTA. The a2o glue reads `.step` / `.step-label`
- *     and found NO steps at all — "Agency pipeline has no "Hosted" step" is what a
- *     crashed render looks like from outside.
+ *  1. ONE BAD INSTANT MUST NOT BLANK THE PAGE. Angular's `DatePipe` THROWS `NG02100` on
+ *     a string it cannot parse, and a throw part-way through a template abandons
+ *     everything below it. The a2o glue reads `.step` / `.step-label` and found NO steps
+ *     at all, which is what a crashed render looks like from outside.
  *
  *  2. "HOSTED" IS THE STEP A HOSTED HUMAN IS AT. The story calls it "the first
  *     stage of agency"; the pipeline marks the stage the human is IN, not the
@@ -599,7 +738,7 @@ describe('DoorwayAccountComponent — the agency pipeline a hosted human sees', 
 
     fixture = TestBed.createComponent(DoorwayAccountComponent);
     fixture.detectChanges();
-    await fixture.whenStable();
+    await settled();
     fixture.detectChanges();
   }
 
@@ -630,8 +769,8 @@ describe('DoorwayAccountComponent — the agency pipeline a hosted human sees', 
 
     expect(steps.map(step => step.label)).toEqual([
       'Hosted',
-      'Key Export',
-      'Install App',
+      'Your own key',
+      'Your own device',
       'Steward',
     ]);
     const hosted = steps.find(step => step.label === 'Hosted');
@@ -649,12 +788,11 @@ describe('DoorwayAccountComponent — the agency pipeline a hosted human sees', 
     expect(steps.slice(current + 1).every(step => !step.classes.includes('completed'))).toBe(true);
   });
 
-  it('still renders the pipeline when the doorway sends an instant DatePipe cannot read', async () => {
-    // Measured on the household mesh, run 20260911T041337Z-faca0d95.
+  it('still renders the page when the doorway sends an instant nobody can read', async () => {
     await renderAccount({
       ...FRESHLY_HOSTED,
-      createdAt: '2026-09-11 4:36:34.217 +00:00:00',
-      lastLoginAt: '2026-09-11 4:36:34.217 +00:00:00',
+      createdAt: 'last Tuesday',
+      lastLoginAt: 'last Tuesday',
     });
 
     expect(pipelineSteps().map(step => step.label)).toContain('Hosted');
@@ -663,7 +801,44 @@ describe('DoorwayAccountComponent — the agency pipeline a hosted human sees', 
     expect(fixture.nativeElement.querySelector('.close-account')).not.toBeNull();
     // The unreadable instant is said to be unknown, not silently shown as blank.
     const text = (fixture.nativeElement.textContent ?? '').replaceAll(/\s+/g, ' ');
-    expect(text).toContain('Member Since —');
+    expect(text).toMatch(/Member since\s*Not recorded/);
+  });
+
+  it('says that use is not measured instead of showing a zero nobody counted', async () => {
+    await renderAccount(FRESHLY_HOSTED);
+    const usage: string = fixture.nativeElement.querySelector('.usage-section').textContent;
+
+    expect(usage).toContain('does not measure yet how much you use');
+    expect(usage).toContain('Up to 100 MB');
+    expect(usage).toContain('Up to 1,000 a day');
+    expect(usage).not.toContain('%');
+  });
+
+  it('says so when the person’s own node could not be opened', async () => {
+    localStorage.setItem(AUTH_TOKEN_KEY, 'a-session-jwt');
+    onTestFinished(() => localStorage.removeItem(AUTH_TOKEN_KEY));
+    await renderAccount(FRESHLY_HOSTED);
+    const admin = TestBed.inject(DoorwayAdminService);
+    vi.mocked(admin.getPortalHostUrl).mockResolvedValue({
+      reachable: true,
+      hostUrl: 'https://my-node.example',
+      allHosts: ['https://my-node.example'],
+    });
+    vi.mocked(admin.mintSessionToken).mockRejectedValue(new HttpErrorResponse({ status: 503 }));
+    await fixture.componentInstance.portalHost.load();
+    fixture.detectChanges();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector(
+      '[data-testid="portal-host-redirect"]'
+    );
+    button.click();
+    await settled();
+    fixture.detectChanges();
+
+    const card = button.closest('section');
+    expect(card?.querySelector('[role="alert"]')?.textContent).toContain(
+      "We couldn't open your node just now."
+    );
+    expect(button.textContent).toContain('Try again');
   });
 
   it('reads a hosted human’s promised-until date off the wire', async () => {

@@ -55,3 +55,12 @@ This is the service-side completion of the same principle as
 no longer lies, but the doorway still can't *show the real numbers* when the substrate is
 up — it has no substrate-stats aggregation for the landing. Pairs with the conductor-leak
 work (the recurring cause of the doorway losing substrate visibility).
+
+## 2026-12-31: mostly done; two zeros are left
+
+Read in source. Correction: `/status.json` has measured both figures since 1d8ca0200 (2026-09-10) and a33e3876a
+(2026-09-11). `humansServed` is null when its count fails (`routes/status.rs`, near :490). Two others are not, both from
+`fetch_projection_stats` (near :425): a failed count of records becomes 0 and is sent as `contentAvailable` (near :851),
+and a size that could not be taken becomes 0 and is sent as `managedStorageBytes`. The pages say "Not measured" when the
+doorway has no database, and leave out a size of 0. They cannot tell a failed count from an empty doorway. Closes when
+both are sent as null.

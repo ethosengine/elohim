@@ -37,3 +37,16 @@ move. The two node scenarios are red UNBOUND because no join-peer fixture tears 
 and the copied-session/arbitrary-text stations also wait on a key-bound node-session helper. The first live probe found
 both node-key routes 404 behind AUTH_OWNED_PATHS while 1796 unit tests were green. They were fixed, and a test now
 derives the owned list from the handler's arms.
+DELTA 2026-12-31 (RED preserved; source reading and page renders during the doorway page sweep, no lane run): the account
+page read this account's stage from two unrelated fields. "Key export" came from `custodial_key.exported`, which only
+GET /auth/export-key sets (`routes/auth_routes.rs:4000`), and no app or steward code calls that route; "Install app" came
+from a missing `conductor_id`. So a person already moved onto their own node saw a missing step. The bind itself writes
+what the page should read: `agency_phase: node`, `is_steward` and `node_key_bound_at` (`routes/node_key_bind.rs`).
+What the page does now: "Your journey" (Hosted, Your own key, Your own device, Steward) is read from `agencyPhase` first
+and marks the step the person is at. When the doorway has not recorded a stage, the page says so and ticks nothing. The
+form that moves the account onto a person's own node stands where the graduation checklist stood, and is shown only for
+an account the doorway would accept a move from. Specs in doorway-app cover the journey and the form's answers; no real
+move was made. The story
+`genesis/a2o/features/auth/agency-pipeline-coherence.feature` is still `@wip` and still names the old card, so no story
+proves it yet. Left for the server: an administrator's force-graduate answers `graduated` even when the hosted cell was
+not removed (row 41 of `2026-12-31-frontend-sweep-findings-for-other-owners.md`).

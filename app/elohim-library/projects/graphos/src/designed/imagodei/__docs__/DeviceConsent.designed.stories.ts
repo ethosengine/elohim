@@ -296,7 +296,6 @@ const HE_STRINGS: DeviceConsentStringOverrides = {
     consent_unavailable: 'כרגע אי אפשר לקבל אישורים. נסו שוב בעוד זמן מה.',
   },
   refusedUnknown: 'משהו עצר את הבקשה הזו. התחילו מחדש מהטרמינל שבמכשיר.',
-  refusalCodeLabel: 'מזהה',
 };
 
 // ---------------------------------------------------------------------------
@@ -604,7 +603,7 @@ export const RefusedIncoherent: Story = {
       description: {
         story:
           'A request the doorway would not show: binding a root key without enrolling. The ' +
-          'reference is small and quotable for whoever helps; the sentence is the message.',
+          'sentence is the message; the wire’s own code for it is never shown.',
       },
     },
   },

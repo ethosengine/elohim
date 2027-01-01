@@ -6,7 +6,8 @@
  *   /shefa/cluster      — federated multi-device view
  *   /shefa/peers        — per-household reciprocation topology
  *   /shefa/reciprocity  — inflow/outflow ledger
- *   doorway /threshold/dashboard topology tab — operator vantage
+ *   doorway /threshold/dashboard — what the doorway does not check yet, linked
+ *                         from the Overview
  *   distribution badge + resilience snapshot side-by-side on content-viewer
  *
  * Iter-1 strategy: prove the page RENDERS without error against a seeded
@@ -25,11 +26,11 @@ import { strict as assert } from 'node:assert';
 import { Given, When, Then } from '@cucumber/cucumber';
 
 import { PlaywrightDevice } from '../../src/framework/devices/playwright-device.js';
+import { DoorwayDashboardPage } from '../../src/framework/pages/index.js';
 import {
   SHEFA_CLUSTER,
   SHEFA_PEERS,
   SHEFA_RECIPROCITY,
-  DOORWAY_DASHBOARD,
 } from '../../src/framework/pages/selectors.js';
 import { isSpaRoutingNoise } from '../../src/framework/utils/console-filters.js';
 import { E2EWorld } from '../../src/framework/world.js';
@@ -545,79 +546,39 @@ Then(
 );
 
 // ---------------------------------------------------------------------------
-// Doorway operator dashboard topology tab
+// Doorway dashboard: what the doorway does not check yet
 // ---------------------------------------------------------------------------
 
-When('the operator clicks the "topology" tab', async function (this: E2EWorld) {
-  for (const [, human] of this.humans) {
+function dashboardPage(world: E2EWorld): DoorwayDashboardPage {
+  for (const [, human] of world.humans) {
     for (const device of human.devices) {
-      if (device instanceof PlaywrightDevice) {
-        const tab = device.page.locator(`[data-testid="${DOORWAY_DASHBOARD.TAB_TOPOLOGY}"]`);
-        await tab.waitFor({ state: 'visible', timeout: 15_000 });
-        await tab.click();
-        await device.page.waitForLoadState('networkidle');
-        return;
-      }
+      if (device instanceof PlaywrightDevice) return new DoorwayDashboardPage(device.page);
     }
   }
   assert.fail(NO_PW_DEVICE);
-});
+}
 
-Then(
-  'the tab renders a federation snapshot from {string}',
-  async function (this: E2EWorld, _path: string) {
-    for (const [, human] of this.humans) {
-      for (const device of human.devices) {
-        if (device instanceof PlaywrightDevice) {
-          const panel = device.page.locator(`[data-testid="${DOORWAY_DASHBOARD.TOPOLOGY_PANEL}"]`);
-          await panel.waitFor({ state: 'visible', timeout: 15_000 });
-          return;
-        }
-      }
-    }
-    assert.fail(NO_PW_DEVICE);
+When(
+  'the operator follows "What this doorway does not check yet" from the Overview',
+  async function (this: E2EWorld) {
+    await dashboardPage(this).openTopology();
   }
 );
 
-Then(
-  'the snapshot shows known stewards and recent gossip windows',
-  async function (this: E2EWorld) {
-    for (const [, human] of this.humans) {
-      for (const device of human.devices) {
-        if (device instanceof PlaywrightDevice) {
-          // Either stewards-count (success) OR retry button (error) proves the
-          // tab settled against the topology endpoint. The panel container
-          // (operator-topology) renders immediately in its loading state, so the
-          // previous step passes while GET /admin/dashboard/topology is still in
-          // flight. Poll for whichever terminal testid appears first rather than
-          // snapshotting point-in-time — a bare isVisible() races the fetch and
-          // reads the loading spinner as "neither present." If neither settles
-          // within the timeout the endpoint genuinely hung, which is a real
-          // failure worth surfacing.
-          const stewards = device.page.locator(
-            `[data-testid="${DOORWAY_DASHBOARD.TOPOLOGY_STEWARDS_COUNT}"]`
-          );
-          const retry = device.page.locator(`[data-testid="${DOORWAY_DASHBOARD.TOPOLOGY_RETRY}"]`);
-          const settled = await Promise.race([
-            stewards
-              .waitFor({ state: 'visible', timeout: 15_000 })
-              .then(() => true)
-              .catch(() => false),
-            retry
-              .waitFor({ state: 'visible', timeout: 15_000 })
-              .then(() => true)
-              .catch(() => false),
-          ]);
+// Both read the words. Their being on the page at all would also be true of a page that
+// showed the doorway's fixed answers as if they were measured.
+Then('the page lists what this doorway does not check yet', async function (this: E2EWorld) {
+  const answers = await dashboardPage(this).topologyAnswers();
+  assert.ok(answers.length > 0, 'the list has nothing in it');
+  for (const answer of answers) {
+    assert.match(answer, /^Not (checked|measured)$/);
+  }
+});
 
-          assert.ok(
-            settled,
-            'Topology panel rendered but neither stewards-count nor retry button is visible'
-          );
-          return;
-        }
-      }
-    }
-    assert.fail(NO_PW_DEVICE);
+Then(
+  'the number of storage nodes behind it reads {string}',
+  async function (this: E2EWorld, words: string) {
+    assert.equal(await dashboardPage(this).topologyStewardsCount(), words);
   }
 );
 

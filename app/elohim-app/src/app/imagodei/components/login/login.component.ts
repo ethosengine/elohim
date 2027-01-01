@@ -11,7 +11,7 @@
  *
  * Steps:
  *   'resolve' — which doorway? An address (user@host), or, for someone who has
- *               no account yet (`?create=1`), a doorway that is taking people in
+ *               no account yet (`?create=1`), a doorway to have one at
  *   'login'   — the hand-off notice while the browser leaves for the portal
  *   'resume'  — they came back from the doorway without finishing
  *
@@ -19,8 +19,12 @@
  * environment, a registry entry that answered for itself), there is nothing to
  * resolve and the redirect happens on init. Someone who has just turned back
  * from that doorway is asked instead of being sent out again.
+ *
+ * `?doorway=here` comes from the doorway's own pages (`mainAppAddress` in doorway-app): the
+ * person has just used the doorway at this address, so it is the one, once it answers as one.
  */
 
+import { Location } from '@angular/common';
 import {
   AfterViewInit,
   Component,
@@ -33,7 +37,7 @@ import {
   signal,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterModule } from '@angular/router';
+import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 
 import { EprNavService } from '@app/elohim/services/epr-nav.service';
 
@@ -48,6 +52,7 @@ import { AuthService } from '../../services/auth.service';
 import { DoorwayRegistryService } from '../../services/doorway-registry.service';
 import { OAuthAuthProvider } from '../../services/providers/oauth-auth.provider';
 import { safeReturnUrl } from '../../services/return-address';
+import { titleShown } from '../../services/title-shown';
 
 // SIDE-EFFECT import: registers <elohim-imagodei-federated-resolver> and
 // <elohim-imagodei-portal-shell>. Without it this page renders the custom
@@ -83,12 +88,14 @@ export class LoginComponent implements OnInit, AfterViewInit {
   private readonly doorwayRegistry = inject(DoorwayRegistryService);
   private readonly nav = inject(EprNavService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly location = inject(Location);
   private readonly untilDestroyed = takeUntilDestroyed<Record<string, unknown>>();
 
   // Exposed to template for the remember-key attribute binding
   readonly authIdentifierKey = AUTH_IDENTIFIER_KEY;
 
-  /** Who runs the doorway this page was served from. Null until it has said so. */
+  /** Which address served this page. Null until it has said so. */
   readonly authority = signal<AuthorityResolution | null>(null);
 
   readonly step = signal<Step>('resolve');
@@ -97,6 +104,11 @@ export class LoginComponent implements OnInit, AfterViewInit {
 
   /** The person has no account yet and came to make one. */
   readonly creating = signal(false);
+
+  /** The doorway's own pages at this address sent the person. */
+  private fromThisDoorway = false;
+  /** Whose account the page that sent them was showing. */
+  private sentAs: unknown;
 
   /** Where to go after sign-in, or null for the front page. */
   readonly returnUrl = signal<string | null>(null);
@@ -115,8 +127,8 @@ export class LoginComponent implements OnInit, AfterViewInit {
     return url ? { url, name: hostOf(url) } : null;
   });
 
-  /** Doorways that are taking new people in. */
-  readonly openDoorways = BOOTSTRAP_DOORWAYS.filter(d => d.registrationOpen).map(d => ({
+  /** Doorways to choose from. Whether one takes new people in is for it to say, on its own page. */
+  readonly knownDoorways = BOOTSTRAP_DOORWAYS.map(d => ({
     url: d.url,
     name: d.gatewayDomain ?? hostOf(d.url),
     operator: d.operator,
@@ -130,15 +142,23 @@ export class LoginComponent implements OnInit, AfterViewInit {
     this.wireResolverCallback();
   }
 
+  constructor() {
+    titleShown(this.heading);
+  }
+
   ngOnInit(): void {
     this.route.queryParams.pipe(this.untilDestroyed).subscribe(params => {
       this.returnUrl.set(safeReturnUrl(params['returnUrl']));
       this.creating.set(!!params['create']);
+      this.fromThisDoorway = params['doorway'] === 'here';
+      this.sentAs = params['login_hint'];
     });
 
     // Already authenticated: go where they were going. That page may live in
-    // the other bundle, which only this seam can reach.
-    if (this.authService.stillSignedIn()) {
+    // the other bundle, which only this seam can reach. Unless the doorway's page
+    // was showing someone else's account: then that is who wants to come in.
+    const sameSignIn = !this.fromThisDoorway || this.sentAs === this.authService.identifier();
+    if (this.authService.stillSignedIn() && sameSignIn) {
       this.nav.navigate(this.returnUrl() ?? '/');
       return;
     }
@@ -152,6 +172,42 @@ export class LoginComponent implements OnInit, AfterViewInit {
       // localStorage unavailable — degrade silently
     }
 
+    if (this.fromThisDoorway) {
+      this.goBackThroughThisDoorway();
+      return;
+    }
+    this.findTheDoorway();
+  }
+
+  /**
+   * Ask this address whether it is a doorway, and if so sign in there: someone signed in on its
+   * pages only has to agree. The question leaves the address bar first, so that Back does not
+   * send them out again.
+   */
+  private goBackThroughThisDoorway(): void {
+    this.step.set('login');
+    const asked = this.router.parseUrl(this.router.url);
+    delete asked.queryParams['doorway'];
+    delete asked.queryParams['login_hint'];
+    this.location.replaceState(this.router.serializeUrl(asked));
+
+    const goOn = (): void => {
+      const origin = this.browserOrigin();
+      if (origin && this.authority()) {
+        // No name goes along: that doorway knows better than this app who is signed in there.
+        // Nor is it chosen yet. Someone may still be signed in here through another doorway, and
+        // that is where their sign-in is renewed. Signing in at this one chooses it
+        // (OAuthAuthProvider.handleCallback).
+        this.redirectToPortal(origin);
+        return;
+      }
+      this.step.set('resolve');
+      this.findTheDoorway();
+    };
+    this._prefetchAuthority().then(goOn, goOn);
+  }
+
+  private findTheDoorway(): void {
     // A doorway that has already PROVED itself (workspace origin, configured
     // environment, registry entry that answered for itself) leaves nothing to
     // resolve — send the human straight to its portal.

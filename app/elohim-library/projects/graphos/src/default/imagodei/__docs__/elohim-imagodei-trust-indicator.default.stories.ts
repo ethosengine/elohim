@@ -4,7 +4,7 @@
  * Proves the element works as a blank-slate primitive: no brand tokens bound,
  * CSS system colors as defaults, override surface honest.
  *
- * The trust-indicator chip signals which conductor is signing for the viewer.
+ * The trust-indicator says where this page comes from, or whose device holds the key.
  * Two operational modes: 'doorway-host' (conductor runs on a shared host) and
  * 'peer-conductor' (conductor runs on the viewer's own device). Security framing
  * per spec §0 + §1.1 — both modes carry community-attested security; the difference
@@ -26,13 +26,14 @@ const meta: Meta = {
     docs: {
       description: {
         component: `
-\`<elohim-imagodei-trust-indicator>\` — small chip showing where the conductor lives.
+\`<elohim-imagodei-trust-indicator>\` — small line saying where this page comes from, or whose device holds the key.
 
 Two operational modes:
-- \`doorway-host\` — conductor runs on a shared doorway host (glyph: ⌂)
-- \`peer-conductor\` — conductor runs on the viewer's own device (glyph: ◇)
+- \`doorway-host\` — conductor runs on a shared doorway host (a door icon)
+- \`peer-conductor\` — conductor runs on the viewer's own device (a server icon)
 
-Tap emits \`trust-indicator-tap\` for consumers to surface a details panel.
+It is text. A host that opens something from it sets \`interactive\`; only then is it a button that
+emits \`trust-indicator-tap\`.
 
 **Override surface:** all visual properties are bound via \`--elohim-trust-*\` CSS custom
 properties with neutral CSS system color and color-mix defaults.
@@ -122,7 +123,7 @@ export const DoorwayHost: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Doorway-host mode: glyph ⌂, label "Hosted via alpha.elohim.host". Default border uses host-accent (currentColor mix).',
+        story: 'Doorway-host mode: a door icon and "This page comes from alpha.elohim.host". Default border uses host-accent (currentColor mix).',
       },
     },
   },
@@ -139,7 +140,7 @@ export const PeerConductor: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Peer-conductor mode: glyph ◇, label "Your conductor — your conductor on this device". Border uses peer-accent.',
+        story: 'Peer-conductor mode: a server icon, label "Your conductor — your conductor on this device". Border uses peer-accent.',
       },
     },
   },
@@ -157,7 +158,25 @@ export const WithFlywheelHint: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Flywheel hint shown (doorway-host mode only): the "(flywheel)" affordance surfaces the graduation path to a peer conductor without requiring the user to read docs.',
+        story: 'Flywheel hint shown (doorway-host mode only): "You can move to your own node".',
+      },
+    },
+  },
+};
+
+export const Interactive: Story = {
+  name: 'Interactive (a host opens something from it)',
+  render: () => html`
+    <elohim-imagodei-trust-indicator
+      interactive
+      trust-mode="doorway-host"
+      authority-label="alpha.elohim.host"
+    ></elohim-imagodei-trust-indicator>
+  `,
+  parameters: {
+    docs: {
+      description: {
+        story: 'With `interactive` it is a button: it takes the keyboard focus and emits `trust-indicator-tap`. Without a listener, leave it as text.',
       },
     },
   },

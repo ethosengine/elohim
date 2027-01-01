@@ -22,10 +22,10 @@ export const THRESHOLD = {
   SUBMIT: 'threshold-submit',
   ERROR: 'threshold-error',
   ERROR_DISMISS: 'threshold-error-dismiss',
-  FEDERATED_LOGIN: 'threshold-federated-login',
   REGISTER_LINK: 'threshold-register-link',
   DOMAIN_SUFFIX: 'threshold-domain-suffix',
   DIFFERENT_DOORWAY_HINT: 'threshold-different-doorway-hint',
+  // Signed in here, but the account could not be read.
   RETRY: 'threshold-retry',
   // Already signed in here: one click to the app that asked, or the way back to the form.
   CONTINUE: 'threshold-continue',
@@ -43,11 +43,10 @@ export const THRESHOLD_REGISTER = {
   CONFIRM_PASSWORD: 'threshold-register-confirm-password',
   SUBMIT: 'threshold-register-submit',
   FEDERATED: 'threshold-register-federated',
-  RETRY: 'threshold-register-retry',
   LOGIN_LINK: 'threshold-register-login-link',
 } as const;
 
-// Doorway dashboard (doorway-app: doorway-dashboard.component.html)
+// Doorway dashboard (doorway-app: doorway-dashboard.component.html and dashboard/tabs/)
 export const DOORWAY_DASHBOARD = {
   REFRESH: 'dashboard-refresh',
   ERROR_RETRY: 'dashboard-error-retry',
@@ -57,30 +56,19 @@ export const DOORWAY_DASHBOARD = {
   OVERVIEW_NO_ORCHESTRATOR: 'overview-no-orchestrator',
   NODES_NO_ORCHESTRATOR: 'nodes-no-orchestrator',
   RESOURCES_NO_ORCHESTRATOR: 'resources-no-orchestrator',
+  // The template composes these: 'dashboard-tab-' + the tab's key.
   TAB_OVERVIEW: 'dashboard-tab-overview',
   TAB_NODES: 'dashboard-tab-nodes',
   TAB_USERS: 'dashboard-tab-users',
-  TAB_RESOURCES: 'dashboard-tab-resources',
   TAB_FEDERATION: 'dashboard-tab-federation',
-  TAB_PIPELINE: 'dashboard-tab-pipeline',
-  TAB_GRADUATION: 'dashboard-tab-graduation',
-  TAB_TOPOLOGY: 'dashboard-tab-topology',
+  // Not a tab: a link on the Overview to a disclosure in the Connections tab.
+  TOPOLOGY_LINK: 'dashboard-tab-topology',
   TOPOLOGY_PANEL: 'operator-topology',
-  TOPOLOGY_HOSTNAME: 'topology-hostname',
   TOPOLOGY_STEWARDS_COUNT: 'topology-stewards-count',
-  TOPOLOGY_FEDERATION_COUNT: 'topology-federation-count',
-  TOPOLOGY_DETAILS_TOGGLE: 'topology-details-toggle',
-  TOPOLOGY_RETRY: 'topology-retry',
-  NODES_STATUS_FILTER: 'nodes-status-filter',
-  NODES_SORT_ID: 'nodes-sort-id',
-  NODES_SORT_STATUS: 'nodes-sort-status',
-  NODES_SORT_TIER: 'nodes-sort-tier',
-  NODES_SORT_TRUST: 'nodes-sort-trust',
-  NODES_SORT_SCORE: 'nodes-sort-score',
   USERS_SEARCH: 'users-search',
   USERS_PERMISSION_FILTER: 'users-permission-filter',
   USERS_ACTIVE_FILTER: 'users-active-filter',
-  USERS_QUOTA_FILTER: 'users-quota-filter',
+  // Composed too: 'users-sort-' + the column's testid.
   USERS_SORT_IDENTIFIER: 'users-sort-identifier',
   USERS_SORT_PERMISSION: 'users-sort-permission',
   USERS_SORT_STATUS: 'users-sort-status',
@@ -92,12 +80,16 @@ export const DOORWAY_DASHBOARD = {
   USER_DETAIL_CLOSE: 'user-detail-close',
   USER_DETAIL_PERMISSION: 'user-detail-permission',
   USER_DETAIL_TOGGLE_STATUS: 'user-detail-toggle-status',
-  USER_DETAIL_LOGOUT: 'user-detail-logout',
-  USER_DETAIL_RESET_USAGE: 'user-detail-reset-usage',
   USER_DETAIL_DELETE: 'user-detail-delete',
 } as const;
 
-// Doorway browser (doorway-app: doorway-browser.component.html)
+// The "are you sure" dialog every change goes through (doorway-app: confirm-dialog.component.ts)
+export const CONFIRM_DIALOG = {
+  CONFIRM: 'confirm-dialog-confirm',
+  CANCEL: 'confirm-dialog-cancel',
+} as const;
+
+// Doorway picker (doorway-app: doorway-browser.component.html)
 export const BROWSER = {
   RETRY: 'browser-retry',
   SEARCH: 'browser-search',
@@ -105,35 +97,38 @@ export const BROWSER = {
   BACK_TO_LOGIN: 'browser-back-to-login',
 } as const;
 
-// Doorway federation tab (doorway-app: federation-tab.component.ts)
+// Other doorways tab (doorway-app: federation-tab.component.ts). Drawn only for someone who may
+// change the list.
 export const FEDERATION = {
   REFRESH: 'federation-refresh',
   PEER_URL: 'federation-peer-url',
   ADD_PEER: 'federation-add-peer',
 } as const;
 
-// Doorway pipeline tab (doorway-app: pipeline-tab.component.ts)
+// Accounts by stage tab (doorway-app: pipeline-tab.component.ts)
 export const PIPELINE = {
   RETRY: 'pipeline-retry',
 } as const;
 
-// Doorway account (doorway-app: doorway-account.component.ts)
+// Doorway account (doorway-app: doorway-account.component.html)
 export const ACCOUNT = {
   BACK: 'account-back',
   RETRY: 'account-retry',
 } as const;
 
-// Doorway toolbar (doorway-app: toolbar.component.ts)
+// Doorway toolbar (doorway-app: doorway-toolbar.component.html)
 export const TOOLBAR = {
   PROFILE_BUBBLE: 'toolbar-profile-bubble',
   LOGOUT: 'toolbar-logout',
   BACKDROP: 'toolbar-backdrop',
 } as const;
 
-// Doorway landing (doorway-app: doorway-landing.component.ts)
+// Doorway landing (doorway-app: doorway-landing.component.html)
 export const LANDING = {
+  // Signed out only, and CREATE_ACCOUNT only while the doorway takes new accounts.
   SIGN_IN: 'landing-sign-in',
   CREATE_ACCOUNT: 'landing-create-account',
+  // Signed in only.
   DASHBOARD: 'landing-dashboard',
 } as const;
 

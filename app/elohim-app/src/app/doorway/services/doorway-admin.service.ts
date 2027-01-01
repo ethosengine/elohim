@@ -5,15 +5,11 @@ import { Injectable, inject, signal, computed } from '@angular/core';
 
 import { webSocket, WebSocketSubject } from 'rxjs/webSocket';
 
-import { Observable, Subject, catchError, of, retry, throwError, timeout } from 'rxjs';
+import { Observable, Subject, catchError, retry, throwError, timeout } from 'rxjs';
 
 import { environment } from '../../../environments/environment';
 import {
-  NodesResponse,
-  NodeDetails,
-  ClusterMetrics,
   ResourceSummary,
-  CustodianNetwork,
   DashboardMessage,
   ClientMessage,
   NodeSnapshot,
@@ -63,70 +59,11 @@ export class DoorwayAdminService {
   // REST API Methods
   // ============================================================================
 
-  /**
-   * Get all nodes with detailed resource and social metrics. Null when the list could
-   * not be read, which is not the same as a doorway with no nodes.
-   */
-  getNodes(): Observable<NodesResponse | null> {
-    return this.http
-      .get<NodesResponse>(`${this.baseUrl}/admin/nodes`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<NodesResponse | null>('getNodes', null))
-      );
-  }
-
-  /**
-   * Get specific node details
-   */
-  getNode(nodeId: string): Observable<NodeDetails | null> {
-    return this.http
-      .get<NodeDetails>(`${this.baseUrl}/admin/nodes/${nodeId}`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<NodeDetails | null>('getNode', null))
-      );
-  }
-
-  /**
-   * Get cluster-wide aggregated metrics
-   */
-  getClusterMetrics(): Observable<ClusterMetrics | null> {
-    return this.http
-      .get<ClusterMetrics>(`${this.baseUrl}/admin/cluster`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<ClusterMetrics | null>('getClusterMetrics', null))
-      );
-  }
-
-  /**
-   * Get resource utilization summary
-   */
-  getResources(): Observable<ResourceSummary | null> {
+  /** The machine this doorway runs on, and its cache. A refused or failed read is an error. */
+  getResources(): Observable<ResourceSummary> {
     return this.http
       .get<ResourceSummary>(`${this.baseUrl}/admin/resources`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<ResourceSummary | null>('getResources', null))
-      );
-  }
-
-  /**
-   * Get custodian network overview
-   */
-  getCustodians(): Observable<CustodianNetwork | null> {
-    return this.http
-      .get<CustodianNetwork>(`${this.baseUrl}/admin/custodians`)
-      .pipe(
-        timeout(this.timeout),
-        retry(2),
-        catchError(this.handleError<CustodianNetwork | null>('getCustodians', null))
-      );
+      .pipe(timeout(this.timeout), retry(2));
   }
 
   /**
@@ -287,21 +224,5 @@ export class DoorwayAdminService {
         console.error('[DoorwayAdmin] Server error:', msg.message);
         break;
     }
-  }
-
-  /**
-   * Handle HTTP errors
-   */
-  private handleError<T>(operation: string, fallback: T) {
-    return (error: HttpErrorResponse): Observable<T> => {
-      // Log specific warnings for known error conditions
-      if (operation === 'getCustodians' && error.status === 503) {
-        console.warn(
-          `[DoorwayAdmin] ${operation} failed with 503: Orchestrator not enabled or unavailable`
-        );
-      }
-
-      return of(fallback);
-    };
   }
 }

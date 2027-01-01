@@ -13,7 +13,7 @@
     "test": "vitest run --config vite.config.ts",
     "test:watch": "vitest --config vite.config.ts",
     "test:coverage": "vitest run --config vite.config.ts --coverage",
-    "lint": "npx eslint src --ext .ts,.html",
+    "lint": "eslint src --ext .ts,.html && node ../../app/scripts/lint-icons.mjs src && node ../../app/scripts/lint-dead-tokens.mjs src && node ../../app/scripts/lint-palette.mjs src && node ../../app/scripts/lint-a11y-color.mjs src",
     "lint:fix": "npx eslint src --ext .ts,.html --fix",
     "format": "npx prettier --write \"src/**/*.{ts,html,css,scss}\"",
     "format:check": "npx prettier --check \"src/**/*.{ts,html,css,scss}\""
@@ -30,6 +30,9 @@
     "@angular/router": "^22.1.0",
     "@fontsource-variable/dm-sans": "^5.2.8",
     "@fontsource-variable/fraunces": "^5.2.9",
+    "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@fontsource-variable/source-serif-4": "^5.2.9",
+    "elohim-core": "workspace:*",
     "elohim-imagodei": "workspace:*",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0",

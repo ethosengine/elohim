@@ -13,7 +13,7 @@ elohim-imagodei-device-consent-card {
   --elohim-device-consent-muted-opacity: 1;
   --elohim-device-consent-key-bg: var(--el-surface-2);
   --elohim-device-consent-act-row-bg: transparent;
-  --elohim-device-consent-act-row-border: 1px solid var(--el-field-border);
+  --elohim-device-consent-act-row-border: 1px solid var(--el-border-control);
   --elohim-device-consent-toggle-accent: var(--el-action);
   --elohim-device-consent-note-border: 3px solid var(--el-amber);
   --elohim-device-consent-approve-bg: var(--el-action);
@@ -22,7 +22,7 @@ elohim-imagodei-device-consent-card {
   --elohim-device-consent-decline-fg: var(--el-text-strong);
   --elohim-device-consent-code-bg: var(--el-surface-2);
   --elohim-device-consent-code-font: var(--el-font-mono);
-  --elohim-device-consent-focus-ring: 2px solid var(--el-focus);
+  --elohim-device-consent-focus-ring: 2px solid var(--el-focus-ring);
 }
 
 elohim-imagodei-device-consent-card::part(heading) {
@@ -46,11 +46,16 @@ elohim-imagodei-device-consent-card::part(copy) {
 
 elohim-imagodei-device-consent-card::part(decline),
 elohim-imagodei-device-consent-card::part(copy) {
-  border: 1px solid var(--el-field-border);
+  border: 1px solid var(--el-border-control);
 }
 
 elohim-imagodei-device-consent-card::part(approve) {
   border: 1px solid transparent;
+}
+
+/* The wire's own code for a refusal. The sentence above it says the same in words. */
+elohim-imagodei-device-consent-card::part(refusal-code) {
+  display: none;
 }
 
 /* What the approval rests on: one plain line under the card, set apart from

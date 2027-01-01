@@ -50,3 +50,16 @@ operational projection of it).
 `elohim/holochain/dna/infrastructure/zomes/infrastructure_integrity/src/lib.rs:90-108`
 (`DoorwayRegistration`), `:171-199` (`ContentServer::is_stale`, the sibling primitive). `doorway-service/src/config.rs:268-270`
 (`doorway_endpoint_ttl_secs`). Sibling finding, same registry: `doorway-owner-order-tiebreak-semantic-is-open.md`.
+
+**What a person sees (added 2026-12-31, read in source).** Beside the registry's own gap, the doorway's answer states a
+result. `GET /api/v1/federation/doorways` writes the fixed word `"online"` for each doorway in three places
+(`doorway-service/src/routes/federation.rs:98`, `:136`, `:397`): for itself, for each one in the registry, and for each
+one in the saved peer list. The landing page and the dashboard's Federation tab drew a green "online" from it for a
+doorway nobody had asked. A measured state already exists in the public `/status.json`, under `federation.peers`
+(`selfReportedStatus`, `consensusStatus`). The landing page and the doorway picker now show that one, in words:
+"Answering", "Having trouble", "Not answering" or "Not checked". The dashboard shows no state in its list and says that
+being listed does not mean one is answering now. The picker still links to a doorway that is not answering, with its
+state beside the link. `/status.json` asks only the doorways in this one's saved list (`routes/status.rs:719-727`), so a
+doorway that is registered but that no look-up has reached is never asked and reads "Not checked". This half closes when
+the list's answer sends the measured state or leaves the status out, and registered doorways are asked too. The answer's
+field style is row 42 of `2026-12-31-frontend-sweep-findings-for-other-owners.md`.

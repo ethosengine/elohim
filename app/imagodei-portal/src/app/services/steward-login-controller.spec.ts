@@ -7,7 +7,7 @@ import {
 import type { StandaloneResolver } from './standalone-resolver.js';
 
 function makeResolver(over: Partial<StandaloneResolver>): StandaloneResolver {
-  return over as unknown as StandaloneResolver;
+  return { whoIsSignedIn: async () => null, ...over } as unknown as StandaloneResolver;
 }
 
 function makeEffects(): StewardLoginEffects & {
@@ -104,7 +104,7 @@ describe('runStewardLogin', () => {
   it('on 401: surfaces a non-scary failure with a return-to-doorway action', async () => {
     const loginWithSessionToken = vi
       .fn()
-      .mockResolvedValue({ ok: false, status: 401 });
+      .mockResolvedValue({ ok: false, status: 401, error: 'invalid_token' });
     const resolver = makeResolver({ loginWithSessionToken });
 
     const outcome = await runStewardLogin(
@@ -121,21 +121,61 @@ describe('runStewardLogin', () => {
     expect(effects.calls.authority).toBe(0);
   });
 
-  it('on 403: same return-to-doorway action (issuer not trusted)', async () => {
-    const loginWithSessionToken = vi
-      .fn()
-      .mockResolvedValue({ ok: false, status: 403 });
-    const resolver = makeResolver({ loginWithSessionToken });
+  it.each([
+    ['someone is signed in here already', 'ruth', 'kept'],
+    ['the node does not say who is signed in', undefined, 'unreachable'],
+  ])('does not use the sign-in when %s', async (_, signedIn, status) => {
+    const loginWithSessionToken = vi.fn();
+    const resolver = makeResolver({ loginWithSessionToken, whoIsSignedIn: async () => signedIn });
 
     const outcome = await runStewardLogin(
       resolver,
+      { sessionToken: 'opaque', doorwayUrl: 'https://alpha.elohim.host' },
+      '?session_token=opaque&doorway_url=https://alpha.elohim.host',
+      effects
+    );
+
+    expect(loginWithSessionToken).not.toHaveBeenCalled();
+    expect(outcome.status).toBe(status);
+    expect(outcome.signedInAs).toBe(signedIn);
+  });
+
+  it('offers the way back when a doorway this node knows did not answer', async () => {
+    const outcome = await runStewardLogin(
+      makeResolver({
+        loginWithSessionToken: vi
+          .fn()
+          .mockResolvedValue({ ok: false, status: 502, error: 'doorway_unreachable' }),
+      }),
       { sessionToken: 'code', doorwayUrl: 'https://alpha.elohim.host' },
       '?session_token=code&doorway_url=https://alpha.elohim.host',
       effects
     );
 
-    expect(outcome.status).toBe('failed');
     expect(outcome.returnToDoorwayUrl).toBe('https://alpha.elohim.host');
+  });
+
+  it.each([
+    [403, 'doorway not recognized'],
+    [404, undefined],
+    [401, undefined],
+    [421, undefined],
+    [502, undefined],
+    [503, undefined],
+  ])('on %s (%s): offers no way to the address in the link', async (status, error) => {
+    const loginWithSessionToken = vi.fn().mockResolvedValue({ ok: false, status, error });
+    const resolver = makeResolver({ loginWithSessionToken });
+
+    const outcome = await runStewardLogin(
+      resolver,
+      { sessionToken: 'code', doorwayUrl: 'https://unknown.example' },
+      '?session_token=code&doorway_url=https://unknown.example',
+      effects
+    );
+
+    expect(outcome.status).toBe('failed');
+    expect(outcome.returnToDoorwayUrl).toBeUndefined();
+    expect(outcome.message).toMatch(/open your doorway yourself/i);
   });
 
   it('on network error (no status): conductor-unreachable copy, account still safe', async () => {
@@ -150,7 +190,8 @@ describe('runStewardLogin', () => {
     );
 
     expect(outcome.status).toBe('unreachable');
-    expect(outcome.message).toMatch(/conductor isn.t reachable|account is still safe/i);
-    expect(outcome.returnToDoorwayUrl).toBe('https://alpha.elohim.host');
+    expect(outcome.message).toMatch(/account is still safe/i);
+    // Nobody has said yet whether that address is a doorway of theirs.
+    expect(outcome.returnToDoorwayUrl).toBeUndefined();
   });
 });

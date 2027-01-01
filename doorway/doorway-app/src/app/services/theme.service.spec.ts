@@ -32,14 +32,22 @@ describe('ThemeService', () => {
     expect(service.getCurrentTheme()).toBe('device');
   });
 
-  it('should save theme to localStorage', () => {
+  it('remembers the choice where every bundle on this origin looks for it', () => {
     service.setTheme('dark');
-    expect(localStorage.getItem('doorway-theme')).toBe('dark');
+    expect(localStorage.getItem('elohim-theme')).toBe('dark');
   });
 
-  it('should apply theme class to body', () => {
+  it('puts the choice on the page root, where the shared tokens read it', () => {
     service.setTheme('light');
-    expect(document.body.classList.contains('theme-light')).toBe(true);
-    expect(document.body.getAttribute('data-theme')).toBe('light');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  });
+
+  it('follows a choice made in another tab', () => {
+    service.setTheme('light');
+    globalThis.dispatchEvent(
+      new StorageEvent('storage', { key: 'elohim-theme', newValue: 'dark' })
+    );
+    expect(service.getCurrentTheme()).toBe('dark');
+    expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
   });
 });

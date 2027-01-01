@@ -2,13 +2,19 @@
   <h2 id="hosting-heading">What you use at your doorway</h2>
 
   <div class="panel">
+    @if (!anyMeasured()) {
+      <p>Your doorway does not measure yet how much you use.</p>
+    }
     @for (use of uses(); track use.label) {
       <div class="use">
         <div class="row spread">
           <span [id]="'use-' + use.id">{{ use.label }}</span>
           <span class="quiet">{{ use.words }}</span>
         </div>
-        @if (use.limited) {
+        @if (use.allowed) {
+          <span class="quiet">{{ use.allowed }}</span>
+        }
+        @if (use.percent !== null) {
           <meter
             [attr.aria-labelledby]="'use-' + use.id"
             min="0"
@@ -39,11 +45,18 @@
     </dl>
     @if (accountUrl(); as url) {
       <div class="actions">
-        <a class="button" [href]="url" target="_blank" rel="noopener">
+        <a
+          class="button"
+          [href]="url"
+          target="_blank"
+          rel="noopener"
+          aria-describedby="hosting-link-note"
+        >
           Manage it at the doorway
           <elohim-icon name="open_in_new" label="(opens in a new tab)"></elohim-icon>
         </a>
       </div>
+      <p class="quiet" id="hosting-link-note">Your doorway may ask you to sign in again.</p>
     }
   </div>
 </section>

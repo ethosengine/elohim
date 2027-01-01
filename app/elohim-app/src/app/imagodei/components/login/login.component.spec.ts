@@ -9,6 +9,7 @@
  * component state and service call expectations.
  */
 
+import { Location } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
@@ -31,6 +32,7 @@ describe('LoginComponent (Lit wrapper)', () => {
     registerProvider: ReturnType<typeof vi.fn>;
     stillSignedIn: ReturnType<typeof vi.fn>;
     login: ReturnType<typeof vi.fn>;
+    identifier: ReturnType<typeof signal<string | null>>;
   };
   let mockOAuthProvider: {
     initiateLogin: ReturnType<typeof vi.fn>;
@@ -64,6 +66,7 @@ describe('LoginComponent (Lit wrapper)', () => {
       registerProvider: vi.fn(),
       stillSignedIn: vi.fn().mockReturnValue(false),
       login: vi.fn().mockResolvedValue({ success: true }),
+      identifier: signal(null),
     };
 
     mockOAuthProvider = {
@@ -117,6 +120,63 @@ describe('LoginComponent (Lit wrapper)', () => {
     expect(component.step()).toBe('resolve');
     const shell = fixture.nativeElement.querySelector('elohim-imagodei-portal-shell');
     expect(shell).toBeTruthy();
+  });
+
+  describe('sent here by the doorway at this address', () => {
+    const answer = (response: Partial<Response>) =>
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(response as Response);
+
+    it('goes back through that doorway once it answers as one, and not twice', async () => {
+      const asked = answer({
+        ok: true,
+        json: () => Promise.resolve({ doorwayId: 'here.example' }),
+      });
+      const left = vi.spyOn(TestBed.inject(Location), 'replaceState');
+      vi.spyOn(router, 'url', 'get').mockReturnValue(
+        '/identity/login?doorway=here&returnUrl=%2Fme'
+      );
+      const page = open({ doorway: 'here', returnUrl: '/me' }).componentInstance;
+      expect(page.step()).toBe('login');
+      const origin = window.location.origin;
+      await vi.waitFor(() =>
+        expect(mockOAuthProvider.initiateLogin).toHaveBeenCalledWith(
+          origin,
+          `${origin}/auth/callback`,
+          undefined
+        )
+      );
+      expect(asked).toHaveBeenCalledWith(`${origin}/.well-known/elohim-auth`);
+      expect(mockOAuthProvider.storeReturnUrl).toHaveBeenCalledWith('/me');
+      // Back must find a page that asks, not one that sends them out again.
+      expect(left).toHaveBeenCalledWith('/identity/login?returnUrl=%2Fme');
+    });
+
+    it.each([
+      ['lets in the person it named, when they are signed in here already', 'ada', 1],
+      ['does not let in someone else who is still signed in here', 'wren', 0],
+    ])('%s', (_what, login_hint, letIn) => {
+      answer({ ok: true, json: () => Promise.resolve({}) });
+      mockAuthService.stillSignedIn.mockReturnValue(true);
+      mockAuthService.identifier.set('ada');
+      open({ doorway: 'here', login_hint });
+      expect(nav.navigate).toHaveBeenCalledTimes(letIn);
+    });
+
+    it('leaves the chosen doorway alone until they have signed in at this one', async () => {
+      answer({ ok: true, json: () => Promise.resolve({ doorwayId: 'here.example' }) });
+      mockAuthService.stillSignedIn.mockReturnValue(true);
+      mockAuthService.identifier.set('ada');
+      open({ doorway: 'here', login_hint: 'wren' });
+      await vi.waitFor(() => expect(mockOAuthProvider.initiateLogin).toHaveBeenCalled());
+      expect(mockDoorwayRegistry.selectProbedDoorwayUrl).not.toHaveBeenCalled();
+    });
+
+    it('asks which doorway when this address is not one', async () => {
+      answer({ ok: false });
+      const page = open({ doorway: 'here' }).componentInstance;
+      await vi.waitFor(() => expect(page.step()).toBe('resolve'));
+      expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
+    });
   });
 
   it('starts with no error message', () => {
@@ -388,6 +448,16 @@ describe('LoginComponent (Lit wrapper)', () => {
     expect(mockOAuthProvider.initiateLogin).not.toHaveBeenCalled();
   });
 
+  it('names the tab after what the person came to do', () => {
+    open();
+    TestBed.tick();
+    expect(document.title).toBe('Sign in | Elohim Protocol');
+
+    open({ create: '1' });
+    TestBed.tick();
+    expect(document.title).toBe('Create an account | Elohim Protocol');
+  });
+
   // ==========================================================================
   // Hand-off failure
   // ==========================================================================
@@ -421,7 +491,7 @@ describe('LoginComponent (Lit wrapper)', () => {
     expect(validSteps).toContain(component.step());
   });
   // ==========================================================================
-  // Authority pre-fetch — the trust chip on an ANONYMOUS sign-in page
+  // Authority pre-fetch — whose address this is, on an ANONYMOUS sign-in page
   // ==========================================================================
 
   describe('authority pre-fetch', () => {
@@ -466,12 +536,12 @@ describe('LoginComponent (Lit wrapper)', () => {
 
       expect(fetchMock.mock.calls.some(([url]) => url.endsWith('/auth/me'))).toBe(false);
       fixture.detectChanges();
-      expect(
-        (fixture.nativeElement as HTMLElement)
-          .querySelector('elohim-imagodei-trust-indicator')
-          ?.getAttribute('authority-label')
-      ).toBe('alpha.elohim.host');
-      // The chip used to read "Hosted via" followed by NOTHING here.
+      const servedBy = (fixture.nativeElement as HTMLElement).querySelector(
+        '[data-testid="served-by"]'
+      );
+      expect(servedBy?.textContent?.trim()).toBe('This page comes from alpha.elohim.host');
+      // It used to be a button that did nothing.
+      expect(servedBy?.closest('button')).toBeNull();
       expect(component.authority()).not.toBeNull();
       expect(component.authority()?.authority.label).toBe('alpha.elohim.host');
       expect(component.authority()?.authority.id).toBe('alpha.elohim.host');

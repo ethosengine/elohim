@@ -111,7 +111,7 @@ Then("the domain suffix matches the doorway's gateway hostname", async function 
     (await page.locator(`[data-testid="${THRESHOLD.DOMAIN_SUFFIX}"]`).textContent())?.trim() ?? '';
   assert.ok(suffix.startsWith('@'), `suffix must start with @, got "${suffix}"`);
   const url = new URL(page.url());
-  // gatewayDomain() in threshold-login.component.ts strips a 'doorway-' prefix
+  // gatewayDomain() in doorway-app's core/gateway-domain.ts strips a 'doorway-' prefix
   // from the hostname (e.g., 'doorway-alpha.elohim.host' → 'alpha.elohim.host')
   // and otherwise echoes the hostname as-is (e.g., 'localhost' → 'localhost').
   const expectedDomain = url.hostname.startsWith('doorway-')
@@ -133,6 +133,8 @@ Then(
       hint && !/full email/i.test(hint),
       `expected hint to not mention "full email", got "${hint}"`
     );
+    const domain = new URL(page.url()).hostname.replace(/^doorway-/, '');
+    assert.ok(hint.includes(domain), `expected hint to name "${domain}", got "${hint}"`);
   }
 );
 
@@ -144,13 +146,14 @@ When('I type {string} into the identifier input', async function (this: E2EWorld
   const page = getInspectorPage(this);
   const input = page.locator(`[data-testid="${THRESHOLD.IDENTIFIER}"]`);
   await input.fill(value);
+  // The form tidies the name when the person leaves the field, never under their fingers.
+  await page.keyboard.press('Tab');
 });
 
 Then('the identifier input value is {string}', async function (this: E2EWorld, expected: string) {
   const page = getInspectorPage(this);
   const input = page.locator(`[data-testid="${THRESHOLD.IDENTIFIER}"]`);
-  // The two-way binding strips '@'-segments via onIdentifierChange — wait
-  // for the projection to settle.
+  // Leaving the field drops the domain (tidyIdentifier) — wait for it to settle.
   await page.waitForFunction(
     ({ selector, expected }: { selector: string; expected: string }) => {
       const el = document.querySelector<HTMLInputElement>(selector);
@@ -165,9 +168,12 @@ Then('the identifier input value is {string}', async function (this: E2EWorld, e
 
 Then('the visible domain suffix is unchanged by what I typed', async function (this: E2EWorld) {
   const page = getInspectorPage(this);
-  const suffix =
-    (await page.locator(`[data-testid="${THRESHOLD.DOMAIN_SUFFIX}"]`).textContent())?.trim() ?? '';
-  assert.ok(suffix.startsWith('@'), `expected suffix to start with '@', got "${suffix}"`);
+  const suffixEl = page.locator(`[data-testid="${THRESHOLD.DOMAIN_SUFFIX}"]`);
+  // Hidden while the field holds a whole address, so it has to be back by now.
+  await suffixEl.waitFor({ state: 'visible', timeout: 2_000 });
+  const suffix = (await suffixEl.textContent())?.trim() ?? '';
+  const domain = new URL(page.url()).hostname.replace(/^doorway-/, '');
+  assert.equal(suffix, `@${domain}`, 'typing an address changed the domain the form shows');
   const inputValue = await page.locator(`[data-testid="${THRESHOLD.IDENTIFIER}"]`).inputValue();
   assert.ok(
     !inputValue.includes('@'),

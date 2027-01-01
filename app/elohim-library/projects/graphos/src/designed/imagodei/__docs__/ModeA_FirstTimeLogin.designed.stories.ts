@@ -91,9 +91,7 @@ const RESOLVER_TOKENS_DARK = `
 /**
  * What custom properties cannot reach, through declared parts only:
  *   - the resolver's submit is THE primary action — Vineyard fill (New Growth
- *     in the dark). While the address field is empty the primitive disables
- *     it; it stays recognisably the same button, quieter, until there is
- *     something to continue with.
+ *     in the dark). The primitive disables it only while it looks an address up.
  *   - the input gets a comfortable target and the spec's 4px input radius.
  *   - the panel floats on the table with the warm paper shadow.
  * The welcome heading and lead are the story's own light-DOM elements.
@@ -306,7 +304,7 @@ function signInScene(
   `;
 }
 
-/** Type an address into the resolver, as a person would, so Continue wakes. */
+/** Type an address into the resolver, as a person would, so that Continue has one to look up. */
 async function typeAddress(canvasElement: HTMLElement, address: string): Promise<void> {
   const resolver = canvasElement.querySelector('elohim-imagodei-federated-resolver');
   await (resolver as { updateComplete?: Promise<unknown> } | null)?.updateComplete;
@@ -340,8 +338,8 @@ the household came from a learning path and will be returned there after sign-in
 
 **Composition.** A Fraunces welcome and a one-line Source Serif lead sit above the field;
 the column rests at the optical centre of the window, not pinned to its top edge. Continue
-is the one filled control (Vineyard; New Growth in the dark) — the primitive keeps it
-disabled until an address is typed, so it rests quieter, then wakes (see *Address typed*).
+is the one filled control (Vineyard; New Growth in the dark). Pressed with the field empty, it
+says what to type and puts the cursor there.
 The placeholder is a pattern, not a plausible address, so an empty field never looks filled.
 
 **Brand binding:** Linen panel on a Linen table with the warm paper shadow, Deep Sky text,
@@ -371,7 +369,7 @@ export const Default: Story = {
         story:
           'First-time welcome — Mode A entry point. A welcome heading, one sentence on what ' +
           'happens next, the address field with a plain example, and Continue as the single ' +
-          'primary action (resting, disabled, until there is an address). The footer says where ' +
+          'primary action. The footer says where ' +
           'the person is and offers help in words, not an icon.',
       },
     },
@@ -379,11 +377,11 @@ export const Default: Story = {
 };
 
 // ---------------------------------------------------------------------------
-// Address typed — the primary action awake
+// Address typed
 // ---------------------------------------------------------------------------
 
 export const AddressTyped: Story = {
-  name: 'Address typed (Continue ready)',
+  name: 'Address typed',
   decorators: [lightDecorator],
   render: () => signInScene(EN_COPY),
   play: async ({ canvasElement }) => {
@@ -392,7 +390,7 @@ export const AddressTyped: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'The same welcome once an address is typed: Continue is enabled at full Vineyard.',
+        story: 'The same welcome once an address is typed.',
       },
     },
   },

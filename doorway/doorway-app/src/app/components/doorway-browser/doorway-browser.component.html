@@ -1,114 +1,140 @@
-<div class="browser-container">
-  <div class="browser-content">
-    <!-- Header -->
-    <div class="header">
-      <img src="/threshold/images/elohim_logo_light.png" alt="Elohim" class="logo" />
-      <h1>Select a Doorway</h1>
-      <p class="subtitle">Choose a doorway to authenticate with</p>
-    </div>
-
-    <!-- Error -->
-    @if (error()) {
-      <div class="error-banner">
-        <span>{{ error() }}</span>
-        <button class="btn-secondary" (click)="retry()" data-testid="browser-retry">Retry</button>
+<div class="browser">
+  <header>
+    @if (deciding()) {
+      <h1>Doorways</h1>
+    } @else if (signedIn()) {
+      <h1>Doorways</h1>
+      <p>
+        You are signed in at {{ hereName() }}. An account at one doorway is not an account at
+        another.
+      </p>
+    } @else if (waitingApp) {
+      <h1>{{ act }} to go on to {{ waitingApp }}</h1>
+      <div class="go-on">
+        <p>
+          To go on to {{ waitingApp }} from here,
+          {{ creating ? 'create an account' : 'sign in' }} at {{ hereName() }}. To use another
+          doorway, go back to {{ waitingApp }} and choose it there.
+        </p>
+        <a class="btn-primary" [routerLink]="'/' + page" [queryParams]="pageParams">
+          {{ act }} at {{ hereName() }}
+        </a>
       </div>
+    } @else if (creating) {
+      <h1>Choose where to have your account</h1>
+      <p>A doorway keeps your account and looks after your data. Choose one you trust with that.</p>
+    } @else {
+      <h1>Choose where to sign in</h1>
+      <p>Choose the doorway where you have your account.</p>
     }
+  </header>
 
-    <!-- Loading -->
-    @if (loading()) {
-      <div class="loading-state">
-        <div class="spinner"></div>
-        <p>Discovering doorways...</p>
-      </div>
-    }
-
-    <!-- Filters -->
-    @if (!loading() && doorways().length > 0) {
-      <div class="filters">
+  @if (searchable()) {
+    <div class="filters">
+      <label class="field">
+        Search by address
         <input
-          type="text"
-          class="search-input"
-          placeholder="Search doorways..."
-          [(ngModel)]="searchQuery"
-          (input)="applySearch()"
+          type="search"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          [ngModel]="search()"
+          (ngModelChange)="search.set($event)"
           data-testid="browser-search"
         />
-        @if (regions().length > 1) {
+      </label>
+      @if (regions().length > 1) {
+        <label class="field field--region">
+          Region
           <select
-            class="region-select"
-            [(ngModel)]="regionFilter"
-            (change)="applyRegionFilter()"
+            [ngModel]="region()"
+            (ngModelChange)="region.set($event)"
             data-testid="browser-region-filter"
           >
             <option value="">All regions</option>
-            @for (region of regions(); track region) {
-              <option [value]="region">{{ region }}</option>
+            @for (name of regions(); track name) {
+              <option [value]="name">{{ name }}</option>
             }
           </select>
-        }
-      </div>
-    }
-
-    <!-- Doorway Grid -->
-    @if (!loading() && filteredDoorways().length > 0) {
-      <div class="doorway-grid">
-        @for (doorway of filteredDoorways(); track doorway.id) {
-          <button
-            class="doorway-card"
-            [class.current]="isSelf(doorway)"
-            [class.unreachable]="!doorway.isReachable && doorway.latencyMs === null && !loading()"
-            (click)="selectDoorway(doorway)"
-          >
-            <!-- Status indicator -->
-            <div class="card-header">
-              <span
-                class="status-dot"
-                [class.online]="doorway.isReachable"
-                [class.checking]="doorway.latencyMs === null && !doorway.isReachable"
-              ></span>
-              @if (isSelf(doorway)) {
-                <span class="current-badge">Current</span>
-              }
-            </div>
-
-            <!-- Doorway info -->
-            <div class="card-body">
-              <h3 class="doorway-id">{{ doorway.id }}</h3>
-              <p class="doorway-url">{{ doorway.url }}</p>
-              @if (doorway.region) {
-                <p class="doorway-region">{{ doorway.region }}</p>
-              }
-            </div>
-
-            <!-- Footer -->
-            <div class="card-footer">
-              <span class="doorway-tier">{{ doorway.tier }}</span>
-              @if (doorway.isReachable && doorway.latencyMs !== null) {
-                <span class="doorway-latency">{{ doorway.latencyMs }}ms</span>
-              }
-            </div>
-          </button>
-        }
-      </div>
-    }
-
-    <!-- Empty state -->
-    @if (!loading() && !error() && filteredDoorways().length === 0 && doorways().length > 0) {
-      <div class="empty-state">
-        <p>No doorways match your search</p>
-      </div>
-    }
-
-    @if (!loading() && !error() && doorways().length === 0) {
-      <div class="empty-state">
-        <p>No federated doorways found</p>
-      </div>
-    }
-
-    <!-- Back link -->
-    <div class="footer">
-      <a [href]="loginUrl()" class="back-link" data-testid="browser-back-to-login">Back to login</a>
+        </label>
+      }
     </div>
-  </div>
+    <p class="count" role="status">
+      @if (shown().length === 0) {
+        No doorway here matches your search.
+      } @else {
+        {{ shown().length }} of {{ doorways().length }} doorways
+      }
+    </p>
+  }
+
+  <app-read-notice
+    [read]="list"
+    what="the doorways"
+    [empty]="doorways().length === 0"
+    emptyText="This doorway doesn't know of any others yet."
+    retryTestid="browser-retry"
+  />
+
+  @if (shown().length > 0) {
+    <p class="count">
+      {{ hereName() }} asks the other doorways whether they are running. Each card says what it
+      heard.
+    </p>
+    <ul class="doorways">
+      @for (doorway of shown(); track doorway.id) {
+        <li class="card" [class.card--here]="doorway.standing === 'here'">
+          <h2>{{ doorway.name }}</h2>
+          @if (doorway.address !== doorway.name) {
+            <p class="address" data-testid="browser-real-address">
+              Its pages are at
+              <strong>{{ doorway.address }}</strong>
+            </p>
+          }
+          @if (doorway.nameShared) {
+            <p class="shared-name">
+              More than one doorway here uses this name. Check the address before you go on.
+            </p>
+          }
+          @if (doorway.region) {
+            <p>{{ doorway.region }}</p>
+          }
+          <app-doorway-standing [standing]="doorway.standing" />
+          @if (doorway.standing === 'unchecked' && askedOthers()) {
+            <p>{{ hereName() }} has not asked this one yet.</p>
+          }
+          @if (doorway.standing !== 'here') {
+            @if (!waitingApp) {
+              <a class="card-link" [href]="pageAddress(doorway)">
+                {{ act }} at {{ doorway.address }}
+              </a>
+            }
+          } @else if (signedIn()) {
+            <a class="card-link" routerLink="/account">Go to your account</a>
+          } @else if (!deciding()) {
+            <a class="card-link" [routerLink]="'/' + page" [queryParams]="pageParams">
+              {{ act }} at {{ doorway.name }}
+            </a>
+          }
+        </li>
+      }
+    </ul>
+  }
+
+  @if (!deciding()) {
+    <a
+      class="back"
+      [routerLink]="signedIn() ? '/account' : '/' + page"
+      [queryParams]="signedIn() ? null : pageParams"
+      data-testid="browser-back-to-login"
+    >
+      @if (signedIn()) {
+        Back to your account
+      } @else if (creating) {
+        Back to creating your account
+      } @else {
+        Back to sign in
+      }
+    </a>
+  }
 </div>

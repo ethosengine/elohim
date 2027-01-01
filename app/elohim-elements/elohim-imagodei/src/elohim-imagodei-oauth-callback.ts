@@ -41,11 +41,11 @@ export type ExchangeCodeFn = (code: string, state: string) => Promise<ExchangeOu
  * @prop {string} providerLabel - Human-readable provider name for status messages
  * @prop {ExchangeCodeFn} exchangeCode - Injected code-exchange callback
  *
- * @slot error-detail - Full error envelope for error state (shown below reason)
+ * @slot error-detail - What the host can say about the failure, in the person's words
  * @slot recovery-cta - Try-again / recovery links shown in error state
  *
  * @fires {CustomEvent<{session: unknown}>} success - Exchange completed; detail contains the session
- * @fires {CustomEvent<{reason: string, recoverable: boolean}>} error - Exchange failed; reason is the error message
+ * @fires {CustomEvent<{reason: string, recoverable: boolean}>} error - Exchange failed; reason is the thrown message, for the host to choose words by. It is never shown
  *
  * @cssprop --elohim-callback-padding - Container padding (default: 1rem)
  * @cssprop --elohim-callback-skeleton-bg - Skeleton bone background (default: 14% currentColor mix)
@@ -139,10 +139,9 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
    * on success or reject on failure. Never called without both code and state.
    */
   @property({ attribute: false })
-  exchangeCode: ExchangeCodeFn = async () => ({ session: null });
+  exchangeCode: ExchangeCodeFn = () => Promise.resolve({ session: null });
 
   @state() private _status: 'idle' | 'exchanging' | 'done' | 'error' = 'idle';
-  @state() private _errorReason: string | null = null;
 
   /**
    * Guards against re-triggering the exchange if code/state are re-set
@@ -176,7 +175,7 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
       }, 0);
     } catch (e: unknown) {
       this._status = 'error';
-      this._errorReason = e instanceof Error ? e.message : String(e);
+      const reason = e instanceof Error ? e.message : String(e);
       // `bubbles: false, composed: false` prevents the custom `error` event
       // from propagating to `window` as an unhandled page error. Callers
       // listen on the element directly.
@@ -184,7 +183,7 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
       setTimeout(() => {
         this.dispatchEvent(
           new CustomEvent('error', {
-            detail: { reason: this._errorReason, recoverable: true },
+            detail: { reason, recoverable: true },
             bubbles: false,
             composed: false,
           })
@@ -197,8 +196,8 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
     if (this._status === 'idle') {
       return html`
         <div part="idle">
-          Waiting for OAuth
-          response${this.providerLabel
+          Waiting for your
+          sign-in${this.providerLabel
             ? html`
                 from ${this.providerLabel}
               `
@@ -228,13 +227,13 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
     if (this._status === 'error') {
       return html`
         <div part="error" role="alert">
-          Sign-in
-          failed${this.providerLabel
+          Your
+          sign-in${this.providerLabel
             ? html`
-                (${this.providerLabel})
+                with ${this.providerLabel}
               `
-            : ''}:
-          ${this._errorReason}
+            : ''}
+          was not finished.
         </div>
         <slot name="error-detail"></slot>
         <slot name="recovery-cta"></slot>
@@ -243,7 +242,7 @@ export class ElohimImagodeiOauthCallback extends CapabilityAwareElement(LitEleme
 
     // done
     return html`
-      <p part="done">Signed in. Redirecting…</p>
+      <p part="done">You are signed in. One moment…</p>
     `;
   }
 }

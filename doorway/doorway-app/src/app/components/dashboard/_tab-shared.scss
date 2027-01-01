@@ -1,0 +1,89 @@
+/**
+ * What more than one dashboard tab draws. A tab's stylesheet starts with `@use '../tab-shared';`.
+ */
+
+// Cards
+.card {
+  background: var(--el-surface);
+  border: 1px solid var(--el-border);
+  border-radius: 0.5rem;
+  padding: 1.25rem;
+}
+
+.status-badge {
+  display: inline-block;
+  padding: 0.25rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+
+  &.offline {
+    background: var(--el-surface-3);
+    color: var(--el-text-muted);
+  }
+}
+
+// A section of figures, each an <app-figure class="card">.
+section + section {
+  margin-top: var(--el-space-xl);
+}
+
+section > h2 {
+  margin: 0 0 var(--el-space-sm);
+  font-size: 1.375rem;
+}
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: var(--el-space-sm);
+
+  @media (width < 45rem) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--el-space-xs);
+
+    .card {
+      padding: var(--el-space-sm) 0.75rem;
+    }
+
+    // An odd last figure takes the row, so it does not stand beside a gap.
+    .card:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+.aside {
+  margin: var(--el-space-sm) 0 0;
+  color: var(--el-text-muted);
+}
+
+// Addresses, ids and wire words, closed until someone asks.
+.technical {
+  margin-top: var(--el-space-md);
+
+  summary {
+    width: fit-content;
+    padding-block: 0.625rem;
+    color: var(--el-text-muted);
+    cursor: pointer;
+  }
+
+  dl {
+    display: grid;
+    grid-template-columns: minmax(8rem, auto) minmax(0, 1fr);
+    gap: var(--el-space-2xs) var(--el-space-sm);
+    margin: 0 0 var(--el-space-sm);
+    font-size: 0.875rem;
+  }
+
+  dt {
+    color: var(--el-text-muted);
+    overflow-wrap: anywhere;
+  }
+
+  dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+}

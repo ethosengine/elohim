@@ -26,10 +26,10 @@ const successResolver: ResolveIdentifierFn = async (identifier: string): Promise
   return { ok: true, doorwayUrl: `https://alpha.elohim.host/doorway?for=${encodeURIComponent(identifier)}` };
 };
 
-/** Always fails with 'unknown-host'. */
+/** Never finds a doorway. */
 const errorResolver: ResolveIdentifierFn = async (): Promise<FederatedResolveOutcome> => {
   await new Promise(r => setTimeout(r, 400));
-  return { ok: false, reason: 'unknown-host — no doorway found for this identifier' };
+  return { ok: false, reason: 'We could not find a doorway there. Check the part after the @.' };
 };
 
 /** Never resolves (simulates hung request). */
@@ -144,7 +144,7 @@ export const Default: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Default idle state: input empty, no pre-filled identifier. Submit is disabled until the user types. The successResolver resolves after 600ms on submit.',
+        story: 'Default idle state: input empty, no pre-filled identifier. Submitting it empty says what to type. The successResolver resolves after 600ms on submit.',
       },
     },
   },
@@ -162,7 +162,7 @@ export const WithError: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Error state: enter any identifier and submit. The `errorResolver` returns `{ ok: false, reason: "unknown-host..." }` which renders in the `error` part with `role="alert"`.',
+        story: 'Error state: enter any identifier and submit. The words the `errorResolver` gives show in the `error` part with `role="alert"`, describe the field, and the focus goes back to it.',
       },
     },
   },
@@ -204,7 +204,7 @@ export const WithHelpSlot: Story = {
         placeholder="matthew@alpha.elohim.host"
       >
         <span slot="help-text">
-          Your identifier is in the format <code>you@your-doorway.host</code>.
+          Your address looks like <code>you@your-doorway.host</code>.
           Not sure what this is? <a href="#">Ask your community steward</a>.
         </span>
       </elohim-imagodei-federated-resolver>
@@ -213,7 +213,26 @@ export const WithHelpSlot: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'With help slot: content in the `help-text` slot renders below the input inside the `help` csspart, guiding the user on identifier format.',
+        story: 'With help slot: content in the `help-text` slot renders below the input inside the `help` csspart and is read out with the field.',
+      },
+    },
+  },
+};
+
+export const CreatingAccount: Story = {
+  name: 'CreatingAccount (own label)',
+  render: () => html`
+    <div style="max-inline-size: 480px; padding: 1rem;">
+      <elohim-imagodei-federated-resolver
+        label="The address you would like"
+        .resolveIdentifier=${successResolver}
+      ></elohim-imagodei-federated-resolver>
+    </div>
+  `,
+  parameters: {
+    docs: {
+      description: {
+        story: 'A page where people make an account names the field with `label`; it reads "Your address" otherwise.',
       },
     },
   },
@@ -231,7 +250,7 @@ export const Resolving: Story = {
   parameters: {
     docs: {
       description: {
-        story: 'Busy/resolving state: type any identifier and submit. The `hangingResolver` never resolves, so the element stays in the busy state with the submit button disabled and showing "Resolving…".',
+        story: 'Busy/resolving state: type any identifier and submit. The `hangingResolver` never resolves, so the element stays in the busy state with the submit button disabled and showing "Finding your doorway…".',
       },
     },
   },
