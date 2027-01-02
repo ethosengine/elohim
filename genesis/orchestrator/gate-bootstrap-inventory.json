@@ -148,9 +148,14 @@
       "sha256": "0d7af282e2ef006743c2f3f30a83f773ba51c315294c545a3dea5ac410b6ad81",
       "site": "relative runtime import from the shared gate bootstrap"
     },
+    "genesis/orchestrator/restart-forecast.mjs": {
+      "mode": "100644",
+      "sha256": "68348bde9f85e7a7a8195ba2d6a3c07ac2f5836ef6ef448d7cea7ca5c811a9c8",
+      "site": "relative runtime import from the shared gate bootstrap"
+    },
     "genesis/orchestrator/fleet-roll-guard.mjs": {
       "mode": "100644",
-      "sha256": "6670063c5e25d39c88d177b59e2742848f455ed6b7b3c92ae5993f794bb40c3d",
+      "sha256": "857e48264f91e24f550a73c6a7f5c90032efad56131404b5a107b3e3416bb5e6",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-ark.mjs": {
@@ -195,7 +200,7 @@
     },
     "genesis/orchestrator/gate-edge-image-keys.mjs": {
       "mode": "100644",
-      "sha256": "8ba1d98d9680aa6d761ea9bee14d10fe845cdf76f25477e5fa37800b813fe3e7",
+      "sha256": "ef2eccc4ddb625d910a73a7e5b2ff6ab9885fc3bd78fda44ada13a92ec30cd4c",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-evidence.mjs": {
@@ -220,12 +225,12 @@
     },
     "genesis/orchestrator/gate-governance-paths.mjs": {
       "mode": "100644",
-      "sha256": "bb93b3cbaca36b60bff9c7d18abe05d3fb6fc344456c32a7f108a1b48c88526e",
+      "sha256": "5725f33cbc7cf9aa54f110790ddd29dfb44d95716406d1b6d104b1b236a0c57a",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grade.mjs": {
       "mode": "100644",
-      "sha256": "63ce04a5b118778a87bc0031d657c763b3305d3b9744ec5d657901cd1b1c2a76",
+      "sha256": "0cf8c903e2aeb8c798ce32f9e1051123f02b4edbae4860ef16e414617e1ce5d1",
       "site": "relative runtime import from the shared gate bootstrap"
     },
     "genesis/orchestrator/gate-grant.mjs": {
@@ -265,7 +270,7 @@
     },
     "genesis/orchestrator/gate-preflight.mjs": {
       "mode": "100644",
-      "sha256": "423e59c9b3949494d72b8bc035faf2fcb0e78514bf48f01327dc338f069a5194",
+      "sha256": "4d5aa207ff1d5dca3dfe8b1191b5a7c02842947dde45ab6aeace97fab5cbdc8a",
       "site": "literal fleet, document, station-tick and station-check imports; registry, attested list and policy data; the confinement probe of a carried measurement"
     },
     "genesis/orchestrator/gate-push-record.mjs": {
@@ -305,7 +310,7 @@
     },
     "genesis/orchestrator/gate-recipe-key.mjs": {
       "mode": "100644",
-      "sha256": "ef228241222ea3878c98d0fa6cfbcf28bbbae4690a54399328527a3af03f8441",
+      "sha256": "e563a21c0b4d0e02f4679df0a4fa4b7dfad5e93df570b1b520012f6887b223f3",
       "site": "typed recipe handoff; per-recipe programs are independently inventoried"
     },
     "genesis/orchestrator/gate-recipe-select.mjs": {

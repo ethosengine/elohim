@@ -39,6 +39,9 @@ import { runTop } from './suite-env.mjs';
 let fleetGuard = null;
 let fleetGuardError = null;
 try { fleetGuard = await import('./fleet-roll-guard.mjs'); } catch (error) { fleetGuardError = error; }
+let restartForecast = null;
+let restartForecastError = null;
+try { restartForecast = await import('./restart-forecast.mjs'); } catch (error) { restartForecastError = error; }
 let docCutGuard = null;
 let docCutGuardError = null;
 try { docCutGuard = await import('./doc-cut-guard.mjs'); } catch (error) { docCutGuardError = error; }
@@ -937,6 +940,14 @@ export function fleetRollRows(env, changed, options = {}, guard = fleetGuard, lo
     'node genesis/orchestrator/fleet-roll-guard.mjs names the load error; fix it and push again');
 }
 
+/** The restart-forecast rows, from restart-forecast.mjs, or one WARN when it cannot load. Warn only. */
+export function restartRows(env, forecast = restartForecast, loadError = restartForecastError) {
+  if (String(env.GATE_RESTART_FORECAST ?? '').trim() === 'off') return [];
+  if (forecast) return forecast.checkRestarts({ env });
+  return [row('restart-forecast', 'WARN', `the check could not load, so nothing is forecast: ${String(loadError?.message || loadError).split('\n')[0]}`,
+    'node genesis/orchestrator/restart-forecast.mjs names the load error')];
+}
+
 /**
  * The doc-cut rows, from doc-cut-guard.mjs, or when that module cannot load, one row saying so:
  * red on a push that names dev or main, a WARN otherwise.
@@ -1138,6 +1149,8 @@ export function main(argv, env = process.env) {
     if (process.env.GATE_FLEET_ROLL_MARK && process.env.GATE_PUSH_REFS) {
       try { writeFileSync(process.env.GATE_FLEET_ROLL_MARK, process.env.GATE_PUSH_REFS); } catch { /* no mark: the later preflight runs the check again */ }
     }
+    // What the landing restarts on alpha, printed after the verdict above and never part of it.
+    for (const r of restartRows(process.env)) process.stdout.write(`${formatRow(r)}\n`);
     return rows.some(r => r.level === 'REFUSED') ? 3 : 0;
   }
   if (argv.includes('--doc-cut')) {

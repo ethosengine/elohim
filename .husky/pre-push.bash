@@ -3530,6 +3530,14 @@ fi
 
 # ── Project filter ────────────────────────────────────────────────
 # Projects are stable manifest keys; the shared runner resolves directories.
+# Whole names only: grep -w took eprfs for selected when only eprfs-live-corpus was.
+has_project() {
+  local name
+  for name in $PROJECTS; do
+    if [ "$name" = "$1" ]; then return 0; fi
+  done
+  return 1
+}
 drop_project() {
   DROP_NAME="$1"
   NEW_P=""
@@ -3546,7 +3554,7 @@ drop_project() {
 # catch for push speed — narrower than the all-or-nothing HUSKY=0.
 READING_STARTED_S=$SECONDS
 READING_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
-if [ "${SKIP_SWEETTEST-}" = "1" ] && echo "$PROJECTS" | grep -qw "sweettest-check"; then
+if [ "${SKIP_SWEETTEST-}" = "1" ] && has_project sweettest-check; then
   drop_project "sweettest-check"
   echo "[pre-push] SKIP_SWEETTEST=1 — skipping sweettest compile-check (CI still runs it)."
 fi
@@ -3555,7 +3563,7 @@ fi
 # sweettest-check compiles the full Holochain conductor — keep it at the
 # integration boundary (push to dev/main), not on every feature push.
 # RUN_SWEETTEST=1 forces it anywhere; CI's DNA pipeline is the backstop.
-if echo "$PROJECTS" | grep -qw "sweettest-check" && [ "${RUN_SWEETTEST-}" != "1" ]; then
+if has_project sweettest-check && [ "${RUN_SWEETTEST-}" != "1" ]; then
   IS_INTEGRATION_PUSH=0
   for ref in $PUSH_TARGETS; do
     case "$ref" in
@@ -3626,7 +3634,7 @@ fi
 if [ -n "${DISK_PCT:-}" ] && [ "$DISK_PCT" -ge "$HARD_PCT" ] && [ "${FORCE_HEAVY_GATES-}" != "1" ]; then
   DEFERRED=""
   for h in $HEAVY_GATES; do
-    if echo "$PROJECTS" | grep -qw "$h"; then
+    if has_project "$h"; then
       DEFERRED="$DEFERRED $h"
       drop_project "$h"
     fi

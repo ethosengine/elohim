@@ -16,7 +16,7 @@ const here = fileURLToPath(import.meta.url);
 const warning = why => ({ check: 'edge-image-key', level: 'WARN', why, cure: '' });
 const skipped = (target, reason) => [warning(`Edge image keys not examined for ${target}: ${reason}`)];
 
-function objectIndex(revision, options) {
+export function objectIndex(revision, options) {
   const entries = git(['ls-tree', '-rtz', '--full-tree', revision], options);
   const index = new Map();
   for (const entry of entries.split('\0')) {
@@ -28,7 +28,7 @@ function objectIndex(revision, options) {
   return index;
 }
 
-function objectAt(index, path) {
+export function objectAt(index, path) {
   if (index.has(path)) return index.get(path).oid;
   const parts = path.split('/');
   while (parts.length > 1) {
@@ -37,6 +37,15 @@ function objectAt(index, path) {
     if (entry?.type === 'commit') return entry.oid;
   }
   return null;
+}
+
+/**
+ * The reviewed digest reader has no source-list CLI. This is its own closure_sources with its
+ * normal argument setup, before the per-input OID and dirt checks; null when it has another shape.
+ */
+export function sourceLister(script) {
+  const end = script.indexOf('\n# Object id of <path> in HEAD');
+  return end < 0 ? null : script.slice(0, end) + '\nclosure_sources\n';
 }
 
 function materialPaths(image, script, options) {
@@ -60,12 +69,9 @@ function compare({ root, base, head, target, changed }) {
   const helper = join(root, program);
   const bytes = readFileSync(helper);
   if (createHash('sha256').update(bytes).digest('hex') !== reviewedDigestSha256) return skipped(target, 'unrecognized digest reader');
-  // This reviewed version has no source-list CLI. Invoke its own closure_sources
-  // with its normal argument setup, before the per-input OID and dirt checks.
   const script = bytes.toString('utf8');
-  const end = script.indexOf('\n# Object id of <path> in HEAD');
-  if (end < 0) return skipped(target, 'unrecognized digest reader');
-  const listSources = script.slice(0, end) + '\nclosure_sources\n';
+  const listSources = sourceLister(script);
+  if (!listSources) return skipped(target, 'unrecognized digest reader');
   let before, after;
   const rows = [];
   for (const image of images) {

@@ -277,7 +277,7 @@ export function loadTree(spawn, root, sha) {
 
 // ── Prediction ──────────────────────────────────────────────────────────────
 
-function buildTokens(tip) {
+export function buildTokens(tip) {
   const tokens = [];
   for (const m of tip.matchAll(/\[build:([a-z,-]+)\]/gi)) tokens.push(...m[1].split(',').map(t => t.trim().toLowerCase()));
   return tokens;

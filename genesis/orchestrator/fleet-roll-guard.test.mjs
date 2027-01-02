@@ -213,7 +213,8 @@ test('[run:verify] keeps Edge out unless forced', () => {
 
 // ── Pushes, read from git objects ───────────────────────────────────────────
 
-const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') || k.startsWith('GIT_CONFIG_')));
+// The real CLI also prints the restart forecast, which asks Jenkins; no test here does.
+const cleanEnv = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') || k.startsWith('GIT_CONFIG_'))), GATE_RESTART_FORECAST: 'off' };
 const spawnIn = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, env: cleanEnv });
 const json = value => `${JSON.stringify(value, null, 2)}\n`;
 const MANIFESTS = {

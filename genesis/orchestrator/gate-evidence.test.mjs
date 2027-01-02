@@ -2224,6 +2224,7 @@ test('the sibling governance class covers every added carrier machinery path', (
     'genesis/orchestrator/pipeline-registry.mjs',
     'genesis/orchestrator/scripts/brit-attest.mjs',
     'genesis/orchestrator/fleet-roll-guard.mjs',
+    'genesis/orchestrator/restart-forecast.mjs',
     'genesis/orchestrator/doc-cut-guard.mjs',
     'genesis/orchestrator/station-tick-guard.mjs',
     'genesis/orchestrator/station-check-guard.mjs',

@@ -2758,12 +2758,13 @@ habits:
       - "node --test genesis/orchestrator/prepush-gate-live.test.mjs (run opens before the first check; a pre-gate red is live at once and the push continues; an early pass still refuses; GATE_ON_RED=stop ends at the first red; a stop request is seen; the close follows the hook's exit status and prints the harvest)"
       - "node --test genesis/orchestrator/cargo-affected.test.mjs genesis/orchestrator/serving-receipt.test.mjs (change detection never passes an unreadable range; mandatory receipt refusal still refuses)"
       - "node --test genesis/orchestrator/fleet-roll-guard.test.mjs (a pushed dev or main ref for which CI's own graph would select an Edge build and its deploy step is red unless a pushed commit carries the declaration; each ref read from its own range; tags read on the tip as CI reads them; an undecidable range or a failed evaluator is red on a protected ref; the incident witnesses on real manifests)"
+      - "node --test genesis/orchestrator/restart-forecast.test.mjs (a push to dev prints one line for each alpha workload saying whether the landing restarts it, against what the last deploying Edge run published; the recomputed image keys equal closure-input-digest.sh's own; warn only, and a Jenkins that does not answer is said)"
       - "node genesis/orchestrator/gate-live.mjs harvest --last 20 (live read of this device's run logs; green needs the slices it names to shrink across pushes)"
     evidence: >
-      DELTA 2026-12-30b (no status change; the pin check no longer depends on gate selection): pre-push asks `gate-preflight.mjs --audited-pins` as a leg of its own beside `doc-cut`, so a stale pin of a file that selects no gate project (`.npmrc`, `.claude/settings.json` and 11 more) is refused too. A push that touches no pinned file prints nothing there, and the later preflight still asks.
-    evidence-fingerprint: sha256:61e4ccf8c9e1a908
-    evidence-bytes: 20972
-    evidence-entries: 24
+      DELTA 2027-01-02 (no status change; a landing says what it restarts on alpha): after the `fleet-roll` rows the preflight prints `restart-forecast` (`genesis/orchestrator/restart-forecast.mjs`), one line each for storage, doorways, conductors and website. It recomputes the four image keys and the hApp's inputs from git objects and compares them with the `build.env` of the last deploying Edge run, so work that dev holds and alpha does not run yet is counted. It only warns, takes about a second, and `GATE_RESTART_FORECAST=off` skips it. Replayed on three landings against the record alpha had then, it agrees with each Edge log: 6827ffd79c (storage, doorways, website), 1528cabe79 (doorways), 084158c2b8 (doorways, conductors). Not known to it: whether a rebuilt hApp comes out byte-identical, and a fleet whose coordinators all healed by hot-swap, so conductors may be forecast and then stay up. Also healed: `pre-push.bash` matched project names by word, so `eprfs-live-corpus` read as `eprfs` in the disk deferral; `has_project` compares whole names. Checks: restart-forecast 14/14.
+    evidence-fingerprint: sha256:0040a3c075b49031
+    evidence-bytes: 22061
+    evidence-entries: 25
     guard: >-
       Never let a recorded red reach `exit 0`: every early pass goes through pass_or_refuse. Never move a
       check into the preflight that is not seconds-cheap on a warm tree, and never make a WARN refuse.

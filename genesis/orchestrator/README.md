@@ -314,6 +314,14 @@ alone can roll the alpha fleet. The pre-push `fleet-roll` check cannot see it,
 because it reads only the push's own range. Read the `[owed]` lines in the last
 orchestrator log before you push.
 
+**What a landing restarts.** On a push to dev, pre-push also prints
+`restart-forecast`, one line each for alpha's storage, doorways, conductors and
+website, compared with what the last deploying Edge run published. It only warns.
+It prints nothing when the push's own range selects neither an Edge deploy nor
+the app pipeline, so it does not announce owed work either.
+`GATE_RESTART_FORECAST=off` skips it, and [restart-forecast.mjs](restart-forecast.mjs)
+states its rules and limits.
+
 What each run does to the cut:
 
 | How the run ends | The cut | What is owed afterwards |
