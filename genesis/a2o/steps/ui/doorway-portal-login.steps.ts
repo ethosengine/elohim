@@ -215,8 +215,13 @@ Given(
   }
 );
 
-AfterAll({ timeout: 60_000 }, async function () {
-  for (const close of closeRegisteredHumans.splice(0)) await close();
+/**
+ * A close that is slow or fails is printed by closeAccountCleanup and never ends the run: an
+ * AfterAll hook that throws makes cucumber exit before it writes any scenario's result
+ * (genesis #1877 lost the whole browser report to a 60 s limit here).
+ */
+AfterAll({ timeout: 200_000 }, async function () {
+  await Promise.allSettled(closeRegisteredHumans.splice(0).map(async close => close()));
 });
 
 Given('a browser is open on doorway {string}', async function (this: E2EWorld, doorwayId: string) {

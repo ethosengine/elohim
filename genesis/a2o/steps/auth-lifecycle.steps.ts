@@ -34,6 +34,7 @@ interface CloseAccountResponse {
   closed?: boolean;
   cellUninstalled?: boolean;
   alreadyClosed?: boolean;
+  warnings?: string[];
 }
 
 /**
@@ -136,9 +137,12 @@ export async function closeAccountCleanup(
   identifier: string,
   humanToken: string
 ): Promise<void> {
+  const startedAt = Date.now();
+  const seconds = (): string => `${((Date.now() - startedAt) / 1000).toFixed(1)} s`;
   try {
     const { statusCode, body } = await request(`${doorwayUrl}/auth/close-account`, {
       method: 'POST',
+      headersTimeout: 150_000,
       headers: {
         authorization: `Bearer ${humanToken}`,
         'content-type': 'application/json',
@@ -157,23 +161,24 @@ export async function closeAccountCleanup(
       // evidence rather than silently papered over by the fallback.
       console.warn(
         `[auth-lifecycle cleanup] POST /auth/close-account for ${identifier} returned ` +
-          `${statusCode}, leaving the row as-is: ${text}`
+          `${statusCode} after ${seconds()}, leaving the row as-is: ${text}`
       );
       return;
     }
 
     const result = JSON.parse(text) as CloseAccountResponse;
     console.warn(
-      `[auth-lifecycle cleanup] ${identifier} closed via POST /auth/close-account ` +
+      `[auth-lifecycle cleanup] ${identifier} closed via POST /auth/close-account in ${seconds()} ` +
         `(closed=${String(result.closed)} alreadyClosed=${String(result.alreadyClosed)} ` +
-        `cellUninstalled=${String(result.cellUninstalled)})`
+        `cellUninstalled=${String(result.cellUninstalled)} ` +
+        `warnings=${JSON.stringify(result.warnings ?? [])})`
     );
   } catch (err) {
     // Network-level failure reaching the route at all (not a route-absent
     // 404/405) — still fall back so the household user count converges.
     console.warn(
       `[auth-lifecycle cleanup] close-account request for ${identifier} failed ` +
-        `(${String(err)}); falling back to admin soft-delete`
+        `after ${seconds()} (${String(err)}); falling back to admin soft-delete`
     );
     await adminSoftDeleteFallback(world, doorwayUrl, identifier, 'request-error');
   }
