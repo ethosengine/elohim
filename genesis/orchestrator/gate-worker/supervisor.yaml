@@ -1,6 +1,11 @@
 # For a signed gate run (pod-adapter.mjs): where its pods run, the only network they may use, and what the supervisor
 # may do there. Applied by the steward, and only when a supervisor is set up: the unsigned job needs none of it.
 #
+# DO NOT APPLY THIS YET. The gate pods would share their machines with privileged builds, and whoever controls such a
+# build can enter every container on its machine: a signed result would be worth nothing. They need machines where the
+# cluster refuses privileged and hostPath pods, and this repository has no manifest for the supervisor itself. README.md,
+# "The second way in", steps S5 and S6.
+#
 # Two namespaces, and neither is the Jenkins job's `gate-worker`:
 #   gate-signed      the gate's pods. Jenkins gets no right here. It may enter the pods of `gate-worker`, and whoever
 #                    enters a pod as its root can change what the worker runs, and with it the exit that is signed.
