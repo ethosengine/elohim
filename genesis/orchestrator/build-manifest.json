@@ -314,6 +314,33 @@
           "recipe": "_gate-cargo-coverage"
         }
       },
+      "roll-rules": {
+        "dir": ".",
+        "inputs": {
+          "sources": [
+            "scripts/ci/closure-input-digest.sh",
+            "scripts/ci/harbor-oracle.sh",
+            "scripts/ci/storage-input-digest.sh",
+            "scripts/ci/storage-workload-image.sh",
+            "scripts/ci/pod-inputs-fingerprint.sh",
+            "scripts/ci/happ-roll-key.sh",
+            "scripts/ci/conductor-happ-stamp.sh",
+            "scripts/ci/fleet-coordswap.sh",
+            "scripts/ci/fleet-coordswap-dispatch.sh",
+            "scripts/ci/fleet-coordswap.test.sh",
+            "scripts/ci/content-keyed-roll.test.sh",
+            "elohim/holochain/Jenkinsfile",
+            "elohim/holochain/dna/Jenkinsfile",
+            "genesis/orchestrator/manifests/doorway/**",
+            "genesis/orchestrator/manifests/humans/**"
+          ],
+          "buildProcess": []
+        },
+        "run": {
+          "kind": "root-just",
+          "recipe": "_gate-roll-rules"
+        }
+      },
       "pipeline-list-fresh": {
         "dir": ".",
         "inputs": {

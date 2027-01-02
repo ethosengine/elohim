@@ -135,6 +135,7 @@
       "rakia-codegen": "no step fingerprint: gate-only inputs, so no closure key can be computed",
       "rakia-validate": "no step fingerprint: gate-only inputs, so no closure key can be computed",
       "cargo-coverage": "no step fingerprint: gate-only inputs, so no closure key can be computed",
+      "roll-rules": "no step fingerprint: gate-only inputs, so no closure key can be computed",
       "pipeline-list-fresh": "no step fingerprint: gate-only inputs, so no closure key can be computed",
       "rust-style": "no step fingerprint: gate-only inputs, so no closure key can be computed; the scan also reads the moving origin/dev baseline and adapter files"
     }

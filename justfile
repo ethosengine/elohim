@@ -1001,6 +1001,17 @@ _gate-rakia-validate:
 _gate-cargo-coverage:
     pnpm run validate:cargo-coverage
 
+# Which deploy restarts which alpha pod: the image keys, the hApp roll key and the coordinator swap's
+# verdicts (fake curl, no network). Both scripts run at once and both always report.
+_gate-roll-rules:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    bash scripts/ci/content-keyed-roll.test.sh & keyed=$!
+    bash scripts/ci/fleet-coordswap.test.sh; swap=$?
+    wait "$keyed"; keyed=$?
+    echo "content-keyed-roll exit $keyed, fleet-coordswap exit $swap"
+    [ "$keyed" -eq 0 ] && [ "$swap" -eq 0 ]
+
 _gate-pipeline-list-fresh:
     node genesis/orchestrator/scripts/generate-pipeline-list.mjs
     git diff --exit-code -- genesis/orchestrator/pipeline-list.json
