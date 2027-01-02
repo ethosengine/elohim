@@ -6535,7 +6535,10 @@ A landing that changed only doorway pages also restarted every alpha peer's stor
 69217933 to b11893bf, Edge build 2048). The preflight warns `edge-image-key` only when the push selects no Edge build, or only asks for a deploy.
 With `[edge:roll]` nothing names the peers' storage. All the peers restarted together, and the site had no holder for about 2.5 minutes.
 
-Wanted: the preflight compares the storage, conductor and doorway keys with the last deployed ones and names what would restart. To weigh
+A change to coordinator code has the same gap: 084158c2b8 was forecast as a doorway restart, and every conductor restarted too (Edge 2053),
+because the hApp bundle moved and no image key shows that.
+
+Wanted: the preflight compares the storage, conductor and doorway keys and the hApp bundle with the last deployed ones and names what would restart. To weigh
 separately: restart the peers one at a time, so the site stays served.
 
 ## Row 365 — a one-line habit edit under an image input moves image keys (OPEN; owner: unassigned; 2026-12-31)
@@ -6588,3 +6591,27 @@ ThinkPad reports two things. The first matches the code; the second was not chec
 Not known: whether the packaged player builds that stylesheet at all (a guess is that it does not).
 
 Cure to weigh: ship the player and React with the Learn bundle; build the stylesheet or stop asking for it.
+
+## Row 371 — one hosted account that cannot take new coordinator code makes every conductor restart (OPEN; owner: unassigned; 2027-01-02)
+
+DNA build 1584 gave all seven alpha peers the new coordinator code without a restart. 9 roles on adam and 15 on matthew, all in hosted apps,
+could not take it, as in the December rolls. `fleet-coordswap` then ends UNHEALED, `scripts/ci/happ-roll-key.sh` keys on the bundle's bytes,
+and the Edge deploy restarts all seven conductors, five of which already ran the new code. After adam's restart the conductor view at
+elohim.host was away for 34 minutes.
+
+In December every one of these failures was a missing cell. The January ones were not read one by one.
+
+Cures to weigh: a hosted app whose cell is missing is no reason to roll; retire those apps; or restart only the peers that did not heal.
+
+## Row 372 — genesis seeds and tests alpha while its peers are still coming back from a restart (OPEN; owner: unassigned; 2027-01-02)
+
+Genesis 1876 started right after the conductor restarts of Edge 2053. Four humans' cells were disabled when it seeded them, one scenario waited
+600 s for elohim.host to catch up and failed, and two sign-up steps passed their 31 s limit. The diagnostics read 95 running cells by then, so
+that count does not show that sign-up works.
+
+Cure to weigh: genesis waits until every peer it seeds runs its cells, with a limit that names the peer.
+
+## Row 373 — the orchestrator Jenkinsfile's pipeline block is over its own size line (OPEN; owner: unassigned; 2027-01-02)
+
+The block is 65,721 bytes; `genesis/orchestrator/scripts/check-jenkinsfile-method-size.sh` draws the line at 65,000. Orchestrator 2843 still
+compiled it. Cure: move shell bodies into `scripts/ci/` before anything is added there.
