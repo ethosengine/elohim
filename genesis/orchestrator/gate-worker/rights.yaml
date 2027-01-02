@@ -4,11 +4,18 @@
 # FILL IN FIRST: the service account at the end is not known to this repository. It is the account of the
 # controller's own pod, unless the Kubernetes cloud in Jenkins logs in with a credential: then it is that
 # credential's account. It is not jenkins-deployer, which the build pods use. The name below is not a valid one,
-# so that the file cannot be applied by mistake.
+# so that the file cannot be applied by mistake. A wrong but valid name is accepted without an error, so ask the
+# cluster after applying (`kubectl auth can-i`). README.md has the commands for both.
 #
 # The verbs are those the Jenkins Kubernetes plugin uses for an agent pod, from its documentation: start and remove
 # the pod, follow its state, run commands in its containers, and read its log and events when it fails to start. It
 # holds no right to secrets, and none to change a pod or a policy. Not tried in the cluster.
+#
+# Two limits, read in the plugin's public source and not tried either; the installed version may differ:
+#   - The plugin watches for lost pods only in the cloud's own namespace, and that is not this one. So Jenkins learns
+#     late that a pod here was displaced (priority.yaml says how late). No right given here changes that.
+#   - If garbage collection is switched on for the cloud, the plugin also wants to patch its agent pods. This role
+#     refuses that, which shows only as a repeated message in Jenkins' log.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

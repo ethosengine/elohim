@@ -14,10 +14,17 @@
 #     alpha's TURN relay (../manifests/infra/alpha-coturn-operations.yaml). That relay uses the machine's own
 #     network, its password is in this repository, and it relays to every pod, so to alpha's conductor too.
 #     The worker tries those three ports over TCP before it fetches a commit, and stops if one answers. It does not
-#     try UDP, which the relay also speaks: test UDP 3478 by hand, as the hand-over describes.
+#     try UDP, which the relay also speaks. Test all of it by hand before the first run, with a second pod that no
+#     policy covers: a closed port proves nothing unless the same port is open there (README.md, step 5).
 #   - The controller's pods answer at the two ports named here. Narrow that rule to the controller with its
 #     podSelector: as written it also opens these two ports on every other job's pod in the jenkins namespace.
-#     The repository does not show the controller's labels, so the selector is not filled in.
+#     The repository does not show the controller's labels, so the selector is not filled in. Once you know them, bring
+#     the selector to dev. A selector that exists only in the cluster or in one checkout is lost when somebody applies
+#     this file again: the rule then covers every pod in jenkins once more, and nothing reports it. Run
+#     `kubectl diff -f network.yaml` before every later apply. The selector belongs in the same list item as the
+#     namespaceSelector; as an item of its own it would widen the rule.
+#   - The ports are the pod's own, which need not be those of the Service in front of it. And the address that Jenkins
+#     gives its agents resolves here: a short Service name works only inside the controller's own namespace.
 #   - Every download host resolves to a public address inside the cluster (github.com, crates.io, npm,
 #     static.rust-lang.org and nexus.ethosengine.com). A private one needs its own rule, by address and port.
 # The controller's own rights in this namespace are in rights.yaml.

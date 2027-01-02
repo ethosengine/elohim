@@ -8,6 +8,9 @@
 #   - A node that runs short of memory ends first the pods that use more than they asked for, and among those
 #     the ones with the lowest priority.
 #   - It does not reorder Jenkins' own queue, and it does not slow the worker's processor or disk use.
+#   - The build that displaces a worker does not wait for Jenkins, but the worker's record does. Nothing tells Jenkins
+#     that the pod is gone (rights.yaml says why). It sees the lost connection, and by its plugins' public source it
+#     then waits about five minutes before it ends the step. Only after that is the record written. Not measured.
 #
 # Without this class the API refuses the worker's pods ("no PriorityClass with name gate-worker was found") and
 # Jenkins ends the wait for them at once. The run ends as not-started, and no record can be written either,
@@ -18,6 +21,9 @@
 #     its preemptionPolicy, and a Never there would let no build displace the worker.
 #   - Jenkins' Kubernetes cloud has room in its own limit of agent pods (container cap) for one worker beside
 #     the builds. That limit does not know priorities: at the limit, a worker pod would make a build wait.
+#   - One operations node has room that no other pod has requested, for the gate and its agent together: 600m of
+#     processor, 5.5Gi of memory and 12Gi of ephemeral storage. The scheduler wants all three. If one is missing the
+#     pod waits, and the run ends as not-started after 70 minutes. The sizes are in the Jenkinsfile.
 # Check in the first run: the pod has `spec.priority: -1000` and `spec.preemptionPolicy: Never`.
 apiVersion: scheduling.k8s.io/v1
 kind: PriorityClass

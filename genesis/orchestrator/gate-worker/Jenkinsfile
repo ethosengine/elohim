@@ -7,7 +7,12 @@
  * checked, run and recorded is genesis/orchestrator/gate-worker/worker.mjs, which knows no CI service.
  * The record is unsigned and counts for nothing in any gate decision.
  *
+ * README.md beside this file is the operator's page: setup, tests, first runs and undo.
+ *
  * The job has to be set up so that this text can only come from dev:
+ *   - its name is gate-worker, or <folder>/gate-worker. The name is part of the run's id, which may hold only
+ *     letters, digits and . _ / # - and begins with a letter or digit, 160 characters at most with the build
+ *     number. With a space in the name every run ends as not-started, with the reason ADAPTER_INVALID;
  *   - an ordinary Pipeline job (not multibranch), "Pipeline script from SCM", this repository over
  *     public HTTPS with no credential, branch refs/heads/dev, this script path, no submodules;
  *   - no webhook, no timer, no remote token, and no credential bound to the job or its folder;

@@ -644,6 +644,12 @@ from its Build with Parameters page. Webhook and timer runs use the defaults.
 | `VERIFY_DEPLOYMENT` | on | run the Verify Deployment stage |
 | `FORCE_COMMIT` | empty | diff from this commit instead of the global baseline |
 
+### The gate worker
+
+`gate-worker/` holds a separate Jenkins job that runs one named gate for one commit, as an early warning that no
+gate decision reads. A person sets it up and starts it. The orchestrator never does. Setup, tests, first runs and undo:
+[gate-worker/README.md](gate-worker/README.md).
+
 ### Health checks
 
 The orchestrator keeps no list of health endpoints: each manifest's
