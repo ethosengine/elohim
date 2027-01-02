@@ -8423,8 +8423,6 @@ async fn handle_request(
         .filter(|id| is_observation_id(id))
         .map(|s| s.to_string());
 
-    // Snapshot storage URL before state is moved into match arms.
-
     // ── Name-route relay snapshot ─────────────────────────────────────────────
     // Taken HERE because the dispatch match below consumes both `req` and
     // `method`. `is_read` (GET, or a HEAD served as one) outlives the move;
