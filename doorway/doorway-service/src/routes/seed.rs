@@ -35,6 +35,7 @@ use seam_contracts::freshness::NetworkStage;
 
 use crate::auth::{extract_http_permission, ApiKeyValidator, PermissionLevel};
 use crate::server::AppState;
+use crate::services::caller_statement::{self, Voucher};
 
 // =============================================================================
 // Authorization gate — Stage A (CI seed authority)
@@ -123,7 +124,7 @@ pub(crate) fn require_seed_authority<B>(
     // `extract_http_permission`'s ladder, so it authorizes seeding and cache
     // mutation and nothing else: it cannot read a user, mint a token, promote an
     // account, or reach the conductor.
-    if pre_coordination && fleet_seed_authority_presented(state, req) {
+    if seed_key_presented(state, req) {
         return Ok(());
     }
 
@@ -144,6 +145,11 @@ pub(crate) fn require_seed_authority<B>(
             "Authentication required to seed content",
         )))
     }
+}
+
+/// Does this request carry the seed key, at a stage that still accepts it?
+pub(crate) fn seed_key_presented<B>(state: &AppState, req: &Request<B>) -> bool {
+    state.network_stage < NetworkStage::Coordinated && fleet_seed_authority_presented(state, req)
 }
 
 /// Does this request carry the fleet's declared seed-authority key?
@@ -229,6 +235,7 @@ pub async fn handle_seed_blob(
         return *resp;
     }
 
+    let voucher = state.vouch_for(&req);
     let claimed = match claimed_seed_cid(&req) {
         Ok(cid) => cid,
         Err(resp) => return *resp,
@@ -253,7 +260,7 @@ pub async fn handle_seed_blob(
         info!(cid = %expected_hash, "Blob already in local cache");
 
         // Still try to forward to storage in case it's missing there
-        let forwarded = forward_to_storage(&state, &claimed, None).await;
+        let forwarded = forward_to_storage(&state, &claimed, None, voucher.as_ref()).await;
 
         return json_response(
             StatusCode::OK,
@@ -313,7 +320,7 @@ pub async fn handle_seed_blob(
     info!(hash = %expected_hash, size = blob_size, "Blob cached locally");
 
     // Forward to elohim-storage (authoritative store)
-    let forwarded = forward_to_storage(&state, &claimed, Some(&body)).await;
+    let forwarded = forward_to_storage(&state, &claimed, Some(&body), voucher.as_ref()).await;
 
     match &forwarded {
         Ok(()) => info!(hash = %expected_hash, "Blob forwarded to elohim-storage"),
@@ -530,6 +537,7 @@ async fn forward_to_storage(
     state: &AppState,
     cid: &ByteCid,
     body: Option<&Bytes>,
+    voucher: Option<&Voucher<'_>>,
 ) -> Result<(), String> {
     let key = cid.to_string();
     let hash = key.as_str();
@@ -569,7 +577,7 @@ async fn forward_to_storage(
 
     let mut attempt = 1u32;
     loop {
-        match forward_once(&client, &url, &data, timeout_secs, hash).await {
+        match forward_once(&client, &url, &data, timeout_secs, hash, voucher).await {
             Ok(()) => return Ok(()),
             Err((reason, retry_after)) => match retry_after {
                 Some(wait) if attempt < FORWARD_BACKPRESSURE_ATTEMPTS => {
@@ -600,15 +608,14 @@ async fn forward_once(
     data: &[u8],
     timeout_secs: u64,
     hash: &str,
+    voucher: Option<&Voucher<'_>>,
 ) -> Result<(), (String, Option<std::time::Duration>)> {
-    match client
+    let put = client
         .put(url)
         .header("Content-Type", "application/octet-stream")
         .body(data.to_vec())
-        .timeout(std::time::Duration::from_secs(timeout_secs))
-        .send()
-        .await
-    {
+        .timeout(std::time::Duration::from_secs(timeout_secs));
+    match caller_statement::send(put, voucher).await {
         Ok(response) => {
             if let Some(wait) = backpressure_wait(&response) {
                 return Err((
@@ -1186,7 +1193,7 @@ mod tests {
 
         // Mirrors the `already_cached` branch in `handle_seed_blob`: body=None
         // forces forward_to_storage to read the bytes back out of the cache.
-        let forwarded = forward_to_storage(&state, &cid, None).await;
+        let forwarded = forward_to_storage(&state, &cid, None, None).await;
         assert!(
             forwarded.is_err(),
             "no storage_url is configured, so the real forward must fail — \
@@ -1200,7 +1207,8 @@ mod tests {
         let mut state = test_state(true);
         state.args.storage_url = Some("http://127.0.0.1:1".to_string());
 
-        let forwarded = forward_to_storage(&state, &compute_bytes_cid(b"never cached"), None).await;
+        let forwarded =
+            forward_to_storage(&state, &compute_bytes_cid(b"never cached"), None, None).await;
         assert!(
             forwarded.is_err(),
             "a hash with no cache entry and no supplied body has nothing to forward"
@@ -1216,7 +1224,7 @@ mod tests {
         let mut state = test_state(true);
         state.args.storage_url = None;
 
-        let reason = forward_to_storage(&state, &compute_bytes_cid(b"anything"), None)
+        let reason = forward_to_storage(&state, &compute_bytes_cid(b"anything"), None, None)
             .await
             .expect_err("no storage_url must refuse");
         assert!(

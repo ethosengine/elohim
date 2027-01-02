@@ -409,7 +409,9 @@ where
 
     let agent_cid_owned = crate::server::http::resolve_agent_cid_from_request(&state, &req);
     let agent_id_owned = crate::server::http::resolve_agent_key_from_request(&state, &req);
+    let voucher = state.vouch_for(&req);
     let ctx = crate::routes::ForwardCtx {
+        voucher: voucher.as_ref(),
         agent_cid: agent_cid_owned.as_deref(),
         agent_id: agent_id_owned.as_deref(),
         pantry: Some(state.freshness_pantry.as_ref()),

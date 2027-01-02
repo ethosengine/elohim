@@ -29,7 +29,8 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
-use crate::services::ImportConfigStore;
+use crate::server::AppState;
+use crate::services::{caller_statement, ImportConfigStore};
 
 // =============================================================================
 // Request/Response Types
@@ -154,11 +155,11 @@ pub fn match_import_route(
 /// - GET /import/status/{batch_id} → forward to storage
 pub async fn handle_import_request(
     req: Request<Incoming>,
-    storage_url: Option<String>,
+    state: &AppState,
     batch_type: String,
     batch_id: Option<String>,
 ) -> Response<Full<Bytes>> {
-    let storage_url = match storage_url {
+    let storage_url = match state.args.storage_url.clone() {
         Some(url) => url,
         None => {
             warn!("Import request received but STORAGE_URL not configured");
@@ -174,7 +175,7 @@ pub async fn handle_import_request(
     match method {
         Method::POST if batch_id.is_none() => {
             // POST /import/{batch_type} → forward to storage /import/queue
-            forward_queue_import(req, &storage_url, &batch_type).await
+            forward_queue_import(req, state, &storage_url, &batch_type).await
         }
         Method::GET if batch_id.is_some() => {
             // GET /import/{batch_type}/{batch_id} → forward to storage /import/status/{batch_id}
@@ -190,9 +191,11 @@ pub async fn handle_import_request(
 /// Forward POST queue request to elohim-storage
 async fn forward_queue_import(
     req: Request<Incoming>,
+    state: &AppState,
     storage_url: &str,
     batch_type: &str,
 ) -> Response<Full<Bytes>> {
+    let voucher = state.vouch_for(&req);
     // Read request body
     let body = match req.collect().await {
         Ok(collected) => collected.to_bytes(),
@@ -256,12 +259,8 @@ async fn forward_queue_import(
         }
     };
 
-    match client
-        .post(&storage_endpoint)
-        .json(&storage_req)
-        .send()
-        .await
-    {
+    let queue = client.post(&storage_endpoint).json(&storage_req);
+    match caller_statement::send(queue, voucher.as_ref()).await {
         Ok(resp) => {
             let status = resp.status();
             match resp.text().await {

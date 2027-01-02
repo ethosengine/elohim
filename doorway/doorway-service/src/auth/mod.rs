@@ -18,7 +18,7 @@ pub(crate) mod release_rows;
 pub use api_key::ApiKeyValidator;
 pub(crate) use http_permission::{
     at_or_under, extract_http_permission, is_canonical_head_write, is_operator_actuator,
-    is_steward_signing_write, path_is_ambiguous, require_admin_permission,
+    is_steward_signing_write, path_is_ambiguous, proven_caller, require_admin_permission,
 };
 pub use jwt::{
     extract_token_from_header, Claims, JwtValidator, OperatorSnapshot, TokenInput,

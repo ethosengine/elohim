@@ -30,6 +30,7 @@ use crate::projection::{ProjectionConfig, ProjectionStore};
 use crate::render::warm_shell::ShellProvenance;
 use crate::routes;
 use crate::server::websocket;
+use crate::services::caller_statement::{self, states_caller, Caller, Voucher};
 use crate::services::{
     spawn_health_probe_task, standing_from_request, CustodianService, CustodianServiceConfig,
     RequesterStanding, RouteRegistry, VerificationService, VerifyBlobRequest,
@@ -587,6 +588,10 @@ pub struct AppState {
     /// `DOORWAY_NODE_KEY_FILE` on a persistent volume (operator menu item 3,
     /// the dual-alg migration window).
     pub node_signing_key: Option<ed25519_dalek::SigningKey>,
+    /// Which node each storage URL reaches, as the node states it: what a caller
+    /// statement is addressed to (`services::caller_statement`). In memory,
+    /// rebuilt by asking.
+    pub peer_ids: Arc<crate::services::caller_statement::PeerIds>,
     /// Shared `kid` → Ed25519 public key cache for verifying sibling-minted
     /// JWTs (Task 2.1's `PeerJwksCache`). Refreshed by
     /// `spawn_peer_jwks_refresh_task` off the existing peer-discovery cache —
@@ -1076,6 +1081,24 @@ impl AppState {
         Some(validator)
     }
 
+    /// A voucher for `caller`, or `None` when this doorway has no node key.
+    pub(crate) fn vouch(&self, caller: Caller) -> Option<Voucher<'_>> {
+        Some(Voucher {
+            key: self.node_signing_key.as_ref()?,
+            peers: &self.peer_ids,
+            caller,
+        })
+    }
+
+    /// A voucher for whoever sent `req`. `None` for a read, which carries no
+    /// statement.
+    pub(crate) fn vouch_for<B>(&self, req: &Request<B>) -> Option<Voucher<'_>> {
+        if !states_caller(req.method()) {
+            return None;
+        }
+        self.vouch(crate::auth::proven_caller(self, req))
+    }
+
     /// Create AppState without external services (dev mode, direct proxy)
     pub fn new(args: Args) -> Self {
         let bootstrap = if args.bootstrap_enabled {
@@ -1140,6 +1163,7 @@ impl AppState {
             conductor_router: None,
             node_verifying_key: None,
             node_signing_key: None,
+            peer_ids: Arc::default(),
             peer_jwks_cache: crate::services::federation::new_peer_jwks_cache(),
             zome_caller: None,
             peer_cache: crate::services::federation::new_peer_cache(),
@@ -1269,6 +1293,7 @@ impl AppState {
             conductor_router: None,
             node_verifying_key: None,
             node_signing_key: None,
+            peer_ids: Arc::default(),
             peer_jwks_cache: crate::services::federation::new_peer_jwks_cache(),
             zome_caller: None,
             peer_cache: crate::services::federation::new_peer_cache(),
@@ -1413,6 +1438,7 @@ impl AppState {
             conductor_router: None,
             node_verifying_key: None,
             node_signing_key: None,
+            peer_ids: Arc::default(),
             peer_jwks_cache: crate::services::federation::new_peer_jwks_cache(),
             zome_caller: None,
             peer_cache: crate::services::federation::new_peer_cache(),
@@ -1575,6 +1601,7 @@ impl AppState {
             conductor_router: None,
             node_verifying_key: None,
             node_signing_key: None,
+            peer_ids: Arc::default(),
             peer_jwks_cache: crate::services::federation::new_peer_jwks_cache(),
             zome_caller: None,
             peer_cache: crate::services::federation::new_peer_cache(),
@@ -6404,8 +6431,10 @@ async fn ssr_fallback_response(
             }
             SsrFallbackReason::SpecParseError | SsrFallbackReason::RendererAbsent => {
                 let agent_cid_owned = resolve_agent_cid_from_request(state, &req);
+                let voucher = state.vouch_for(&req);
                 let ctx = routes::ForwardCtx {
                     agent_cid: agent_cid_owned.as_deref(),
+                    voucher: voucher.as_ref(),
                     pantry: Some(state.freshness_pantry.as_ref()),
                     stage: Some(state.network_stage),
                     ..Default::default()
@@ -8395,7 +8424,6 @@ async fn handle_request(
         .map(|s| s.to_string());
 
     // Snapshot storage URL before state is moved into match arms.
-    let storage_url_for_obs: Option<String> = state.args.storage_url.clone();
 
     // ── Name-route relay snapshot ─────────────────────────────────────────────
     // Taken HERE because the dispatch match below consumes both `req` and
@@ -9512,7 +9540,7 @@ async fn handle_request(
             return Ok(to_boxed(
                 routes::handle_import_request(
                     req,
-                    state.args.storage_url.clone(),
+                    &state,
                     batch_type,
                     batch_id,
                 )
@@ -9882,7 +9910,9 @@ async fn handle_request(
                     // falls back to its local_sessions resolution or visitor branch.
                     let agent_cid_owned = resolve_agent_cid_from_request(&state, &req);
                     let agent_id_owned = resolve_agent_key_from_request(&state, &req);
+                    let voucher = state.vouch_for(&req);
                     let ctx = routes::ForwardCtx {
+                        voucher: voucher.as_ref(),
                         agent_cid: agent_cid_owned.as_deref(),
                         agent_id: agent_id_owned.as_deref(),
                         pantry: Some(state.freshness_pantry.as_ref()),
@@ -10173,9 +10203,7 @@ async fn handle_request(
     if let Some(ref obs_id) = observation_id {
         let status = response.status().as_u16();
         if status >= 400 {
-            if let Some(ref storage_url) = storage_url_for_obs {
-                maybe_contribute_observation(obs_id, storage_url, &method_str, &path, status);
-            }
+            maybe_contribute_observation(&relay_state, obs_id, &method_str, &path, status);
         }
     }
 
@@ -10192,12 +10220,15 @@ async fn handle_request(
 /// The spawn is intentionally detached — we never await it. A failure to deliver the
 /// observation entry must never affect the original response.
 fn maybe_contribute_observation(
+    state: &Arc<AppState>,
     observation_id: &str,
-    storage_url: &str,
     method: &str,
     path: &str,
     status_code: u16,
 ) {
+    let Some(storage_url) = state.args.storage_url.as_deref() else {
+        return;
+    };
     let category = "route";
     let severity = if status_code >= 500 {
         "error"
@@ -10220,14 +10251,15 @@ fn maybe_contribute_observation(
         "message": message
     });
 
+    let state = Arc::clone(state);
     tokio::spawn(async move {
-        let client = reqwest::Client::new();
-        let _ = client
+        let entry = reqwest::Client::new()
             .post(&url)
             .header("Content-Type", "application/json")
-            .body(body.to_string())
-            .send()
-            .await;
+            .body(body.to_string());
+        // The doorway's own note: no person wrote it.
+        let voucher = state.vouch(Caller::default());
+        let _ = caller_statement::send(entry, voucher.as_ref()).await;
     });
 }
 
@@ -13466,6 +13498,242 @@ mod root_projection_shadow_regression_tests {
             send_actuator(addr, "GET", "/api/v1/commitments", None).await,
             200
         );
+    }
+
+    /// Every way this doorway writes to storage, through the real dispatch: the
+    /// write states the caller this doorway verified, and nothing the caller
+    /// brought under that name arrives.
+    #[tokio::test]
+    async fn every_write_to_storage_states_the_verified_caller() {
+        use crate::auth::{JwtValidator, PermissionLevel, TokenInput};
+        use crate::services::caller_statement::test_support::{read, Node};
+        use crate::services::caller_statement::CALLER_HEADER;
+        use crate::services::route_registry::{CompiledRoute, RouteSource, RouteTarget};
+        const SECRET: &str = "test-secret-that-is-at-least-32-characters-long";
+        const NODE: &str = "12D3KooWNode";
+
+        let node = Node::start(Some(NODE)).await;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let mut args = Args::parse_from(["doorway", "--listen", "127.0.0.1:0"]);
+        args.storage_url = Some(node.url.clone());
+        args.elohim_node_url = String::new();
+        args.jwt_secret = Some(SECRET.to_string());
+        args.api_key_admin = Some("test-admin-key".to_string());
+        args.api_key_seed = Some("test-seed-key".to_string());
+        let mut state = AppState::new(args);
+        // Pre-coordination, so the loopback test peer is also the on-the-box
+        // caller: that standing must not turn into a statement about them.
+        state.network_stage = seam_contracts::freshness::NetworkStage::Bootstrap;
+        state.node_signing_key = Some(key.clone());
+        for (method, path) in [
+            (HttpMethod::Post, "/db/content"),
+            (HttpMethod::Delete, "/db/content/:id"),
+            (HttpMethod::Get, "/db/content/:id"),
+        ] {
+            state
+                .route_registry
+                .compiled_routes
+                .write()
+                .await
+                .push(CompiledRoute {
+                    method,
+                    path: path.to_string(),
+                    source: RouteSource::StewardPeer {
+                        storage_url: node.url.clone(),
+                    },
+                    target: RouteTarget::StorageProxy {
+                        endpoint: node.url.clone(),
+                    },
+                    auth_required: true,
+                    cache_ttl_secs: 0,
+                    rate_limit_rpm: 0,
+                    render_spec: None,
+                });
+        }
+        let addr = spawn_test_doorway(Arc::new(state)).await;
+
+        let token = JwtValidator::new(SECRET.into(), 3600)
+            .unwrap()
+            .generate_token(TokenInput {
+                human_id: "human-susan".into(),
+                agent_pub_key: "uhCAkSusan".into(),
+                identifier: "susan@example.com".into(),
+                permission_level: PermissionLevel::Authenticated,
+                session_id: None,
+                doorway_id: None,
+                doorway_url: None,
+                conductor_id: None,
+                installed_app_id: None,
+                is_steward: false,
+                has_local_conductor: false,
+            })
+            .unwrap();
+        let susan = ("authorization", format!("Bearer {token}"));
+        let admin = ("x-api-key", "test-admin-key".to_string());
+        let seed = ("x-api-key", "test-seed-key".to_string());
+        let cid = elohim_address::compute_bytes_cid(b"bytes").to_string();
+        let blob = format!("/blob/{cid}");
+        let import =
+            r#"{"blob_cid":"bafkr4i","total_items":1,"schema_version":1,"batch_id":"b-1"}"#;
+
+        // (method, path, body, credential, path at storage, sub, key, role)
+        type Row<'a> = (
+            &'a str,
+            &'a str,
+            &'a str,
+            Option<&'a (&'a str, String)>,
+            &'a str,
+            Option<&'a str>,
+            Option<&'a str>,
+            Option<&'a str>,
+        );
+        let person = (Some("human-susan"), Some("uhCAkSusan"));
+        let rows: [Row<'_>; 9] = [
+            (
+                "POST",
+                "/db/content",
+                r#"{"id":"a"}"#,
+                Some(&susan),
+                "/db/content",
+                person.0,
+                person.1,
+                None,
+            ),
+            (
+                "DELETE",
+                "/db/content/a",
+                "",
+                Some(&susan),
+                "/db/content/a",
+                person.0,
+                person.1,
+                None,
+            ),
+            (
+                "PUT",
+                "/api/v1/identity/me",
+                "{}",
+                Some(&susan),
+                "/api/v1/identity/me",
+                person.0,
+                person.1,
+                None,
+            ),
+            (
+                "POST",
+                "/api/v1/collectives",
+                "{}",
+                Some(&susan),
+                "/db/collectives",
+                person.0,
+                person.1,
+                None,
+            ),
+            (
+                "POST",
+                "/db/content",
+                r#"{"id":"a"}"#,
+                None,
+                "/db/content",
+                None,
+                None,
+                None,
+            ),
+            (
+                "POST",
+                "/db/content",
+                r#"{"id":"a"}"#,
+                Some(&seed),
+                "/db/content",
+                None,
+                None,
+                Some("seed"),
+            ),
+            (
+                "POST",
+                "/api/v1/identity/heal",
+                "{}",
+                Some(&admin),
+                "/api/v1/identity/heal",
+                None,
+                None,
+                Some("operator"),
+            ),
+            (
+                "POST",
+                "/import/content",
+                import,
+                Some(&admin),
+                "/import/queue",
+                None,
+                None,
+                Some("operator"),
+            ),
+            (
+                "PUT",
+                "/admin/seed/blob",
+                "bytes",
+                Some(&seed),
+                &blob,
+                None,
+                None,
+                Some("seed"),
+            ),
+        ];
+        let client = reqwest::Client::new();
+        for (method, path, body, credential, at_storage, sub, agent_key, role) in rows {
+            node.received.lock().unwrap().clear();
+            let mut request = client
+                .request(method.parse().unwrap(), format!("http://{addr}{path}"))
+                .header("content-type", "application/json")
+                .header("x-content-address", cid.as_str())
+                .header(CALLER_HEADER, "forged.by.caller")
+                .body(body.to_string());
+            if let Some((name, value)) = credential {
+                request = request.header(*name, value);
+            }
+            let status = request.send().await.unwrap().status();
+            assert!(status.is_success(), "{method} {path}: {status}");
+            let write = node.take_write();
+            assert_eq!(write.path, at_storage, "{method} {path}");
+            let claims = read(&write, &key.verifying_key(), NODE)
+                .unwrap_or_else(|why| panic!("{method} {path}: {why}"));
+            let said = (
+                claims["sub"].as_str(),
+                claims["key"].as_str(),
+                claims["role"].as_str(),
+            );
+            assert_eq!(said, (sub, agent_key, role), "{method} {path}");
+        }
+
+        // A read brings no statement, and passes none on.
+        node.received.lock().unwrap().clear();
+        client
+            .get(format!("http://{addr}/db/content/a"))
+            .header(CALLER_HEADER, "forged.by.caller")
+            .header(susan.0, &susan.1)
+            .send()
+            .await
+            .unwrap();
+        assert!(!node.last().headers.contains_key(CALLER_HEADER));
+
+        // The doorway's own note about a request it refused.
+        node.received.lock().unwrap().clear();
+        client
+            .get(format!("http://{addr}/api/v1/no-such-route"))
+            .header("x-observation-id", "run-1")
+            .header(susan.0, &susan.1)
+            .send()
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if !node.received.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        let claims = read(&node.take_write(), &key.verifying_key(), NODE).unwrap();
+        assert!(claims["sub"].is_null() && claims.get("role").is_none());
     }
 
     type Recorded = Arc<std::sync::Mutex<Vec<(Method, String, Bytes)>>>;

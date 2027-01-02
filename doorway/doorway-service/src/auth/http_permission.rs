@@ -243,6 +243,40 @@ pub(crate) fn require_admin_permission<B>(
         .unwrap())
 }
 
+/// What this request proves about its caller, for the statement the doorway
+/// signs on the writes it sends to storage.
+///
+/// Only credentials count: a sign-in checked with this doorway's own configured
+/// secret, its operator credential, or the seed key. The on-the-box affordance
+/// gives nothing here: being nearby is not proof of who someone is, and the
+/// development secret is public, so a sign-in checked with it proves nothing.
+pub(crate) fn proven_caller<B>(
+    state: &AppState,
+    req: &Request<B>,
+) -> crate::services::caller_statement::Caller {
+    use crate::services::caller_statement::{Caller, CallerRole};
+    let claims = state
+        .args
+        .configured_jwt_secret()
+        .and_then(|_| crate::server::http::resolve_verified_claims_from_request(state, req));
+    let (person, agent_key) = claims.map_or((None, None), |c| {
+        let stated = |value: String| (!value.trim().is_empty()).then_some(value);
+        (stated(c.human_id), stated(c.agent_pub_key))
+    });
+    let role = if resolve_http_permission(state, req, false, true) >= PermissionLevel::Admin {
+        Some(CallerRole::Operator)
+    } else if crate::routes::seed::seed_key_presented(state, req) {
+        Some(CallerRole::Seed)
+    } else {
+        None
+    };
+    Caller {
+        person,
+        agent_key,
+        role,
+    }
+}
+
 /// Validate a bearer JWT for an OPERATOR ACTUATOR: only a token this doorway
 /// issued, checked with the same validator its own auth path uses
 /// ([`AppState::federation_jwt_validator`] — own doorway id, node verifying
@@ -295,6 +329,80 @@ mod tests {
     use clap::Parser;
     use http_body_util::Empty;
     use hyper::body::Bytes;
+
+    fn signed_with(validator: &JwtValidator, level: PermissionLevel) -> Request<Empty<Bytes>> {
+        let token = validator
+            .generate_token(TokenInput {
+                human_id: "human-susan".into(),
+                agent_pub_key: String::new(),
+                identifier: "susan@example.com".into(),
+                permission_level: level,
+                session_id: None,
+                doorway_id: None,
+                doorway_url: None,
+                conductor_id: None,
+                installed_app_id: None,
+                is_steward: false,
+                has_local_conductor: false,
+            })
+            .unwrap();
+        Request::builder()
+            .header("authorization", format!("Bearer {token}"))
+            .body(Empty::new())
+            .unwrap()
+    }
+
+    #[test]
+    fn a_proven_caller_is_what_a_credential_proves() {
+        use crate::services::caller_statement::{Caller, CallerRole};
+        let mut state = test_state(true);
+        let secret = state.args.configured_jwt_secret().unwrap().to_string();
+        let ours = JwtValidator::new(secret, 3600).unwrap();
+
+        let person = proven_caller(&state, &signed_with(&ours, PermissionLevel::Authenticated));
+        assert_eq!(person.person.as_deref(), Some("human-susan"));
+        assert_eq!(person.agent_key, None, "an empty key is no key");
+        assert_eq!(person.role, None);
+        let operator = proven_caller(&state, &signed_with(&ours, PermissionLevel::Admin));
+        assert_eq!(operator.person.as_deref(), Some("human-susan"));
+        assert_eq!(operator.role, Some(CallerRole::Operator));
+
+        // A member key is a credential, but of nobody in particular.
+        for request in [
+            Request::builder().body(Empty::<Bytes>::new()).unwrap(),
+            Request::builder()
+                .header("x-api-key", "test-auth-key")
+                .body(Empty::new())
+                .unwrap(),
+        ] {
+            assert_eq!(proven_caller(&state, &request), Caller::default());
+        }
+
+        // With no secret of its own the doorway checks sign-ins with the public
+        // development one, which proves nothing about anyone.
+        state.args.jwt_secret = None;
+        let development = JwtValidator::new_dev();
+        let request = signed_with(&development, PermissionLevel::Admin);
+        assert!(
+            crate::server::http::resolve_verified_claims_from_request(&state, &request).is_some()
+        );
+        assert_eq!(proven_caller(&state, &request), Caller::default());
+    }
+
+    #[test]
+    fn a_seed_key_proves_seeding_only_while_the_stage_accepts_it() {
+        use crate::services::caller_statement::CallerRole;
+        let mut state = test_state(false);
+        state.args.api_key_seed = Some("test-seed-key".into());
+        let request = Request::builder()
+            .header("x-api-key", "test-seed-key")
+            .body(Empty::<Bytes>::new())
+            .unwrap();
+        state.network_stage = NetworkStage::Bootstrap;
+        assert_eq!(proven_caller(&state, &request).role, Some(CallerRole::Seed));
+        state.network_stage = NetworkStage::Coordinated;
+        assert_eq!(proven_caller(&state, &request).role, None);
+    }
 
     /// Build an AppState with the given dev_mode and a configured prod JWT
     /// secret so non-dev JWT validation works.

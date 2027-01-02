@@ -204,8 +204,9 @@ impl ResolverFetcher {
             req_builder = req_builder.body(body);
         }
 
-        let resp = req_builder
-            .send()
+        // A page's own headers are copied above; a caller statement is not
+        // something a page may bring.
+        let resp = crate::services::caller_statement::send(req_builder, None)
             .await
             .map_err(|e| RenderError::DataFetch(format!("storage fetch error: {e}")))?;
         phase.store(FetchPhase::Body as u8, Ordering::Relaxed);

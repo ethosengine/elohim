@@ -5,6 +5,8 @@
 //!
 //! ## Services
 //!
+//! - **CallerStatement**: who is calling, signed by this doorway on each write it
+//!   sends to storage (Category C, nothing stored)
 //! - **Custodian**: P2P blob distribution and custodian selection
 //! - **Verification**: SHA256 blob integrity verification
 //! - **Recording**: WebRTC to blob recording pipeline
@@ -28,6 +30,7 @@
 //!   conductor signing credentials, so a reconnect authors no new `CapGrant`
 //! - **ElohimVerifier**: AI-assisted identity verification for disaster recovery
 
+pub mod caller_statement;
 pub mod custodian;
 pub mod dashboard_topology;
 pub mod did_resolver;

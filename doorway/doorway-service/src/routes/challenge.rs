@@ -54,6 +54,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::server::AppState;
+use crate::services::caller_statement::{self, Voucher};
 use crate::services::name_routing::FEDERATION_HOP_HEADER;
 use crate::services::owed_response::{
     challenge_commitment_id, challenge_reference_from_words, due_from_responsive_reach,
@@ -214,6 +215,8 @@ pub async fn handle_challenge_post(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
 
+    let voucher = state.vouch_for(&req);
+
     let Ok(collected) = req.collect().await else {
         return bad_request("This doorway could not read your challenge. Please send it again.");
     };
@@ -350,7 +353,7 @@ pub async fn handle_challenge_post(
         "metadata": metadata,
     });
 
-    match write_commitment(&state, &body, authorization.as_deref()).await {
+    match write_commitment(&state, &body, authorization.as_deref(), voucher.as_ref()).await {
         Some(status) if status == 201 || status == 200 => answer(
             ChallengeOutcome::Witnessed,
             ChallengeAnswer {
@@ -545,6 +548,7 @@ async fn write_commitment(
     state: &AppState,
     body: &serde_json::Value,
     authorization: Option<&str>,
+    voucher: Option<&Voucher<'_>>,
 ) -> Option<u16> {
     let storage = state.args.storage_url.as_deref()?.trim_end_matches('/');
     let url = format!("{storage}/api/v1/commitments");
@@ -557,7 +561,7 @@ async fn write_commitment(
     if let Some(auth) = authorization {
         request = request.header("authorization", auth);
     }
-    match request.send().await {
+    match caller_statement::send(request, voucher).await {
         Ok(resp) => Some(resp.status().as_u16()),
         Err(e) => {
             tracing::warn!(error = %e, "challenge: the ledger write could not be made — shedding");

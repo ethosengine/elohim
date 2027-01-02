@@ -42,6 +42,7 @@ use seam_contracts::ReasonLabel as _;
 use crate::cache::ContentCache;
 use crate::routes::freshness::{FreshnessPantry, PantryEntry};
 use crate::routes::UpstreamBreakers;
+use crate::services::caller_statement::{self, Voucher};
 
 /// Connect timeout for the pooled storage-proxy client (fail fast on a dead peer).
 pub const STORAGE_PROXY_CONNECT_TIMEOUT_SECS: u64 = 3;
@@ -353,6 +354,9 @@ pub struct ForwardCtx<'a> {
     /// fail-closed `NetworkStage::default()` (Bootstrap) a missing declaration
     /// does — the stage is never inferred from a request.
     pub stage: Option<NetworkStage>,
+    /// Who is calling, as this doorway verified it, signed on a write
+    /// (`services::caller_statement`). `None` sends no statement.
+    pub voucher: Option<&'a Voucher<'a>>,
 }
 
 /// Maximum blob size (in bytes) written to the local pantry via the registry path.
@@ -794,7 +798,7 @@ where
     // from the distribution (that is coordinated omission: the stall
     // under-represents itself and the cascade reads as "fewer, faster").
     let proxy_started = std::time::Instant::now();
-    match builder.send().await {
+    match caller_statement::send(builder, ctx.voucher).await {
         Ok(response) => {
             let status = response.status();
             let status_u16 = status.as_u16();

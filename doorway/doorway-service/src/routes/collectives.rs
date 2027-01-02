@@ -24,6 +24,7 @@ use std::sync::Arc;
 use tracing::{debug, info, warn};
 
 use crate::server::AppState;
+use crate::services::caller_statement;
 
 // ---------------------------------------------------------------------------
 // Serde types — mirror the storage-client TypeScript / Rust views.rs types
@@ -123,6 +124,7 @@ pub struct CollectiveQuery {
 /// Maps `/api/v1/humans/{id}/collectives` → `{storage_url}/db/humans/{id}/collectives`
 async fn forward_to_storage(
     req: Request<Incoming>,
+    state: &AppState,
     storage_url: &str,
     storage_path: &str,
 ) -> Response<Full<Bytes>> {
@@ -137,6 +139,7 @@ async fn forward_to_storage(
         storage_endpoint
     };
 
+    let voucher = state.vouch_for(&req);
     let method = req.method().clone();
     debug!(method = %method, url = %full_url, "Forwarding collectives request to elohim-storage");
 
@@ -192,7 +195,7 @@ async fn forward_to_storage(
     }
 
     // Send the request
-    match builder.send().await {
+    match caller_statement::send(builder, voucher.as_ref()).await {
         Ok(response) => {
             let status = response.status();
             let content_type = response
@@ -275,7 +278,7 @@ pub async fn handle_collectives_request(
         if let Some(rest) = path.strip_prefix("/api/v1/humans/") {
             if rest.ends_with("/collectives") && method == Method::GET {
                 let storage_path = format!("/db/humans/{rest}");
-                return forward_to_storage(req, &storage_url, &storage_path).await;
+                return forward_to_storage(req, &state, &storage_url, &storage_path).await;
             }
         }
         return Response::builder()
@@ -303,7 +306,7 @@ pub async fn handle_collectives_request(
         }
     };
 
-    forward_to_storage(req, &storage_url, &storage_path).await
+    forward_to_storage(req, &state, &storage_url, &storage_path).await
 }
 
 // ---------------------------------------------------------------------------

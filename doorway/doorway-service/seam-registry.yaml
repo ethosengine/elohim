@@ -6419,3 +6419,37 @@ decisionPoints:
         testName: name_routing_a_websocket_upgrade_is_never_relayed_to_the_holder
         kind: unit
     gapNote: No test compares the list with the dispatch arms.
+
+  - name: proven_caller
+    kind: pure-decision-predicate
+    sourceLocation:
+      file: src/auth/http_permission.rs
+      modulePath: auth::http_permission::proven_caller
+      line: 249
+    summary: >
+      What a request's own credentials prove about its caller, for the statement the doorway signs
+      on a write it sends to storage: a person and key from a sign-in checked with the configured
+      secret, and the operator or seed role from their keys. Nothing proven is stated as nobody.
+    concernIds:
+      - id: C0
+        status: answered
+        justification: Doorway-local reading of one request; no state is read or written and the statement is not stored.
+      - id: C4
+        status: answered
+        justification: A caller who proved nothing is stated with a null subject, distinct from a request that carries no statement.
+      - id: C5
+        status: answered
+        justification: The statement is evidence signed for one request to one node. It grants nothing here; the node decides.
+      - id: C12
+        status: answered
+        justification: Only a credential counts. A loopback caller and the public development secret prove nothing.
+    contractTests:
+      - path: doorway/doorway-service/src/auth/http_permission.rs
+        testName: a_proven_caller_is_what_a_credential_proves
+        kind: unit
+      - path: doorway/doorway-service/src/auth/http_permission.rs
+        testName: a_seed_key_proves_seeding_only_while_the_stage_accepts_it
+        kind: unit
+      - path: doorway/doorway-service/src/server/http.rs
+        testName: every_write_to_storage_states_the_verified_caller
+        kind: integration

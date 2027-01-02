@@ -44,6 +44,7 @@ use crate::routes::zome_helpers::{
     ACCOUNT_CLOSED_REASON,
 };
 use crate::server::AppState;
+use crate::services::caller_statement::{self, Caller};
 use crate::types::DoorwayError;
 use rand::Rng;
 
@@ -2587,13 +2588,16 @@ async fn bind_human_projection_key(
     });
 
     let client = reqwest::Client::new();
-    match client
+    let heal = client
         .post(&url)
         .timeout(std::time::Duration::from_secs(5))
-        .json(&body)
-        .send()
-        .await
-    {
+        .json(&body);
+    // The doorway's own act, naming the one key it is about.
+    let voucher = state.vouch(Caller {
+        agent_key: Some(agent_pub_key.to_string()),
+        ..Caller::default()
+    });
+    match caller_statement::send(heal, voucher.as_ref()).await {
         Ok(resp) if resp.status().is_success() => {
             info!(
                 human_id = %human_id,
@@ -6443,6 +6447,24 @@ mod tests {
                 "camelCase wire shape, as HealHumanInputView expects: {}",
                 seen[0].1
             );
+        }
+
+        /// The binding is the doorway's own act: it states no person, and the
+        /// one key it is about.
+        #[tokio::test]
+        async fn a_binding_states_the_key_it_is_about_and_no_person() {
+            use crate::services::caller_statement::test_support::{read, Node};
+            let node = Node::start(Some("12D3KooWNode")).await;
+            let mut state = state_with_storage("127.0.0.1:1".parse().unwrap());
+            state.args.storage_url = Some(node.url.clone());
+            let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+            state.node_signing_key = Some(key.clone());
+
+            bind_human_projection_key(&state, "human-james", "uhCAkJames", "human-james").await;
+
+            let claims = read(&node.take_write(), &key.verifying_key(), "12D3KooWNode").unwrap();
+            assert!(claims["sub"].is_null() && claims.get("role").is_none());
+            assert_eq!(claims["key"], "uhCAkJames");
         }
 
         /// A registrant that named NO canonical human has a doorway-minted id
