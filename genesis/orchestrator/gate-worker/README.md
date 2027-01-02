@@ -367,6 +367,9 @@ five minutes were read in the source and not measured, and your version may diff
 
 To pause, disable the job in Jenkins and abort its running build. Everything else may stay.
 
+Nothing here stops the second way in (last section). If it is set up, remove it first, as described there. If it is to
+stay, skip step 5, because its pods need the priority class too, and leave `gate-signed` and `gate-supervisor` alone.
+
 To remove everything, keep this order. The policy has to outlast the last pod, and the controller needs its rights to
 remove its pods. If you stopped before there was a job, skip the steps about it.
 
@@ -400,47 +403,267 @@ other change. `../scripts/gate-tools.sh` also serves the doorway gate observatio
 
 ## The second way in: a signed result
 
-Nothing below is set up, and the steps above do not need it. No gate reads a signed result either, until that is decided
-on its own.
+**Nothing below is set up, and the job above works without it. It cannot be completed yet either**, because this
+repository holds no manifest for the supervisor itself. Until one exists, do not apply `supervisor.yaml`. The steps are
+here so that they can be read and decided on. Each is a decision of its own, for the person who owns the cluster. No
+gate decision reads a signed result.
 
-The job's result cannot be signed, because Jenkins learns the exit of a step from a file that the candidate's pod can
-write to. So a supervisor (`../scripts/jenkins-supervisor.mjs`) starts the pods itself, through `pod-adapter.mjs`. They
-have the size of the job's pod and run in a namespace of their own, `gate-signed`, because Jenkins may enter every pod in
-`gate-worker` and could change what runs there:
+**How it works.** The job's result cannot be signed, because Jenkins learns the exit of a step from a file that the
+candidate's pod can write to. So a program, the supervisor (`../scripts/jenkins-supervisor.mjs`), starts the pods
+itself, through `pod-adapter.mjs`. They run in a namespace of their own, `gate-signed`, because Jenkins may enter every
+pod in `gate-worker` and could change what runs there. The supervisor and its key belong in another, `gate-supervisor`.
 
 1. One pod computes the closure key from the commit's files. It runs none of the commit's programs.
-2. The supervisor hashes that material itself, compares the key with the one asked for, and once more reads the
-   grant: the steward's signed permission for this service to run these gates.
-3. A second pod runs the gate. The worker is its first process, and the supervisor reads that process's exit from the
-   pod's status. Exit 0 is a pass and 99 a red of the gate's own recipe. Any other end is no verdict: a displaced pod, one
-   out of memory or time, a red style check, or a missing tool. Nor is a red on a machine that
-   does not show its memory kills (`memory.events` of cgroup v2): it could be such a kill. The supervisor prints the
-   worker's last words for a run without a verdict.
-4. The supervisor signs what it saw. Its signing key never enters `gate-signed`.
+2. The supervisor hashes that material itself, compares the closure key with the one asked for, and reads the grant
+   again: the steward's signed permission for this supervisor to sign for these gates.
+3. A second pod runs the gate. Its first process is the worker, and the supervisor reads that process's exit from the
+   pod's status. Exit 0 is a pass and 99 a red of the gate's own recipe. Any other end gives no verdict, for example a
+   displaced pod, one out of memory or time, or a missing tool.
+4. The supervisor signs what it saw.
 
-This does not stop a commit whose own gate recipe reports a pass that it did not earn, because the gate runs the commit's
-own code. A gate run on a developer's machine has the same limit.
+This does not stop a commit whose own gate recipe reports a pass that it did not earn, because the gate runs the
+commit's own code. A gate run on a developer's machine has the same limit.
 
-What it needs from the steward before a first run, each a decision of its own:
+| Act | What it allows | How long | How to take it back |
+|---|---|---|---|
+| `priority.yaml` (S1) | pods may name the class `gate-worker` | until removed | step 5 of Undo, when neither way in needs it |
+| `supervisor.yaml` (S2) | the account `gate-supervisor` may start, read and delete pods in `gate-signed`, and read their logs | until removed | "Remove this part", below |
+| the signing key and the supervisor (S6) | signing, but only under a grant | until removed | the same |
+| the grant (S7) | this signing key may sign for the gates and branches it names | 24 hours at most | S7 says how to end it early |
 
-- `supervisor.yaml` applied. It creates the two namespaces and the network policy of the gate's pods, and gives one account
-  the right to start, read and delete pods in `gate-signed` and to read their logs. Steps 2 and 5 then have to be done
-  again for `gate-signed`: the room for a pod, and the test of the policy. `priority.yaml` is needed too.
-- A supervisor in `gate-supervisor` that runs as that account with its token mounted, and a home there for its key.
-- Nobody else who may create, change or enter pods in those two namespaces. Administrators of the cluster always can, so a
-  signed result also rests on them.
-  A wide right from somewhere else would undo this, so ask for every account that Jenkins uses: the controller's (`ACCOUNT`
-  from step 1) and the ones its builds run as, such as `jenkins-deployer`. Each answer must be `no`:
+The steps are called S1 to S7, to tell them from steps 1 to 7 above. Use the shell from step 1, with its facts. Keep the
+order: every check comes before the signing key. If a check fails and the step names no cure, remove this part.
 
-  ```bash
-  for a in "$ACCOUNT" jenkins-deployer; do for n in gate-signed gate-supervisor; do
-    for what in 'create pods' 'patch pods' 'create pods --subresource=exec' 'create pods --subresource=ephemeralcontainers' \
-      'patch pods --subresource=ephemeralcontainers' 'get secrets' 'create serviceaccounts --subresource=token'; do
-      echo "$(kubectl auth can-i $what -n "$n" --as="system:serviceaccount:jenkins:$a") $a $n $what"
-    done
-  done; done
-  ```
-- A grant that names the key, the gates and the branches, and that ends within a day.
+### S1. Check the room and the class
 
-The first pod's size is an estimate. To remove this part, stop the supervisor, wait until `gate-signed` holds no pod, and run
-`kubectl delete --ignore-not-found -f supervisor.yaml`. This removes the supervisor's key too, if it is kept there.
+Do step 2 again. One `operations` machine must have **500m of processor, 5Gi of memory and 10Gi of ephemeral storage**
+not yet requested, beside what a run of the job may be using. That is for the second pod, and the first asks for less.
+Without the room, a run ends within two hours and gives no verdict. Then:
+
+```bash
+kubectl get priorityclass gate-worker
+```
+
+It must show the value `-1000`. If the class is not found, run `kubectl apply -f priority.yaml`.
+
+### S2. Apply, and read the policy
+
+```bash
+kubectl apply -f supervisor.yaml
+kubectl -n gate-signed get networkpolicy -o yaml
+```
+
+The second command must show one policy, `gate-signed-closed`, with two rules under `egress`: the name service, and port
+443 of public addresses. Neither may name `jenkins`. If there is another rule or another policy, remove this part.
+Policies add up, so one more can only open something.
+
+### S3. Check the supervisor's account
+
+```bash
+ask() { printf '%-4s %s in %s\n' "$(kubectl auth can-i $2 -n "$1" --as=system:serviceaccount:gate-supervisor:gate-supervisor 2>/dev/null)" "$2" "$1"; }
+echo 'each must say yes:'
+for what in 'create pods' 'delete pods' 'get pods' 'list pods' 'get pods --subresource=log'; do ask gate-signed "$what"; done
+echo 'each must say no:'
+for what in 'patch pods' 'create pods --subresource=exec' 'get pods --subresource=exec' 'get secrets'; do ask gate-signed "$what"; done
+for n in gate-supervisor gate-worker jenkins elohim-alpha; do ask "$n" 'create pods'; ask "$n" 'get secrets'; done
+```
+
+- **No word at all before a question:** the question failed. Ask it again without `2>/dev/null`.
+- **A `no` in the first group:** apply the file again and read what it answers.
+- **A `yes` in the second group:** the account has rights from somewhere else. Stop until you know where they come from.
+
+### S4. Test the network policy in `gate-signed`
+
+Step 5 tested `gate-worker`, which says nothing about this namespace. Run the block of step 5 that begins with
+`cat > /tmp/netcheck.mjs` once more. Its `MACHINE=` line may say that there is no pod. The next block sets that value.
+
+```bash
+kubectl create namespace gate-worker-compare
+for n in gate-worker-compare gate-signed; do
+kubectl -n $n apply -f - <<'EOF'
+apiVersion: v1
+kind: Pod
+metadata: { name: netcheck }
+spec:
+  nodeSelector: { node-type: operations }
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: netcheck
+      image: docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
+      command: [sleep, "7200"]
+      resources:
+        requests: { cpu: 100m, memory: 64Mi, ephemeral-storage: 64Mi }
+        limits: { cpu: 500m, memory: 256Mi, ephemeral-storage: 256Mi }
+EOF
+kubectl -n $n wait --for=condition=Ready pod/netcheck --timeout=180s
+kubectl -n $n get pod netcheck -o jsonpath='{.status.hostIP}{"\n"}'
+done
+MACHINE=$(kubectl -n gate-signed get pod netcheck -o jsonpath='{.status.hostIP}')
+netcheck gate-worker-compare
+netcheck gate-signed
+netcheck gate-worker-compare
+```
+
+The two addresses must be the same. As in step 5, every line must read OPEN in `gate-worker-compare`, both times, and the
+test is done once for each `operations` machine. **For the two Jenkins lines, `gate-signed` differs from step 5: they
+must be closed.**
+
+| Line | In `gate-signed` |
+|---|---|
+| the six download hosts | OPEN |
+| the Jenkins URL and the Jenkins tunnel | `no answer` |
+| every line under "must be closed to the worker" | `no answer` |
+
+- **Add no rule for Jenkins.** Step 5 tells you to repair a closed Jenkins line. Here it is right. These pods have no
+  business with Jenkins, and a way there would be a way for the candidate.
+- **OPEN or `ECONNREFUSED` on a line that must be closed:** stop, and remove this part.
+- For any other answer, see step 5.
+
+Remove both pods. No gate pod can start in `gate-signed` while `netcheck` is there.
+
+```bash
+kubectl -n gate-signed delete pod netcheck
+kubectl delete namespace gate-worker-compare
+```
+
+### S5. Check that nobody else can reach the two namespaces
+
+Whoever can start, change or enter a pod in `gate-signed`, or write its status, can make a pass. Whoever can do that in
+`gate-supervisor`, or read its secrets, has the signing key. `supervisor.yaml` allows it to nobody else, but a wide right
+from somewhere else would. `jenkins-deployer`, for one, applies Deployments, and a Deployment starts pods for an account
+that may not start one itself. This repository does not show how far that right reaches.
+
+First list the accounts. Whoever can start pods in a namespace can use every account in it, so take all accounts of the
+namespaces that Jenkins and its builds work in. Add every other namespace that your builds deploy to:
+
+```bash
+ACCOUNTS=$(for n in jenkins gate-worker elohim-alpha elohim-staging elohim-prod; do
+  kubectl -n "$n" get serviceaccounts -o jsonpath='{range .items[*]}system:serviceaccount:{.metadata.namespace}:{.metadata.name}{"\n"}{end}'
+done)
+echo "$ACCOUNTS"
+echo "the controller: $ACCOUNT"
+```
+
+Under `jenkins` the list must hold the controller's account from step 1, `default`, `ee-jenkins` and `jenkins-deployer`.
+The last line must name the controller's account. If Jenkins or a build logs in to the cluster as somebody else, add that
+full name to `ACCOUNTS`, on a line of its own. Then ask every question for every account, which takes some minutes:
+
+```bash
+RIGHTS='create,update,patch pods
+update,patch pods --subresource=status
+update,patch pods --subresource=ephemeralcontainers
+create,get pods --subresource=exec
+create,get pods --subresource=attach
+create,get pods --subresource=portforward
+create,get pods --subresource=proxy
+create,update,patch deployments.apps
+create,update,patch statefulsets.apps
+create,update,patch daemonsets.apps
+create,update,patch replicasets.apps
+create,update,patch replicationcontrollers
+create,update,patch jobs.batch
+create,update,patch cronjobs.batch
+get,list,watch,create,update,patch secrets
+create,update,patch configmaps
+create serviceaccounts --subresource=token
+impersonate serviceaccounts
+create,update,patch,escalate,bind roles.rbac.authorization.k8s.io
+create,update,patch rolebindings.rbac.authorization.k8s.io
+create,update,patch,delete networkpolicies.networking.k8s.io
+update,patch,delete namespaces
+create,get nodes --subresource=proxy
+impersonate users
+impersonate groups
+create,update,patch,escalate,bind clusterroles.rbac.authorization.k8s.io
+create,update,patch clusterrolebindings.rbac.authorization.k8s.io
+create,update,patch mutatingwebhookconfigurations.admissionregistration.k8s.io'
+while read -r a; do
+  no=0; yes=0; failed=0
+  for n in gate-signed gate-supervisor; do
+    while read -r verbs what; do for v in ${verbs//,/ }; do
+      case "$(kubectl auth can-i "$v" $what -n "$n" --as="$a" 2>/dev/null </dev/null)" in
+        no*) no=$((no + 1)) ;;
+        yes*) yes=$((yes + 1)); echo "YES: $v $what in $n" ;;
+        *) failed=$((failed + 1)); echo "FAILED: $v $what in $n" ;;
+      esac
+    done; done <<< "$RIGHTS"
+  done
+  echo "$a: $no no, $yes yes, $failed failed"
+done <<< "$ACCOUNTS"
+```
+
+- **Every account must have a line that ends in `0 yes, 0 failed`.** An account without a line was not asked.
+- **One YES means stop.** Place no signing key and start no supervisor. Find the binding that gives the right, and let the
+  person who owns the cluster decide whether to narrow it. If it stays, remove this part.
+- **FAILED** is no answer. Ask that question again without `2>/dev/null`.
+- If a program in your cluster starts pods from objects of its own kind, add a line for that kind to `RIGHTS`.
+
+Repeat this step after any change to the rights of Jenkins or its builds. Administrators of the cluster can always reach
+both namespaces, so a signed result also rests on them.
+
+### S6. The signing key and the supervisor: not possible yet
+
+Here the manifest is missing. It has to run the supervisor in `gate-supervisor`, as the account of that name and with its
+token mounted. What else the supervisor needs is listed in `../ci-qualification.md`, section "Jenkins-carry-return", and
+at the head of `../scripts/jenkins-supervisor.mjs`. The signing key is an Ed25519 key made for this alone. Its file has
+mode 0600, lies outside every checkout and never enters `gate-signed`. Place it only when S1 to S5 have all passed.
+
+### S7. The grant
+
+The steward gives it, in their own words. It names the signing key, each gate as `service:jenkins:gate-only:<gate>`, and
+each branch by its exact short name. **`dev` and `main` are refused**, and so are patterns and names that begin with
+`refs/`. The command is in `../ci-qualification.md`, section "CD-jenkins-shadow". Check the grant where the supervisor
+reads it:
+
+```bash
+GRANT='<the id of the grant>'
+SERVICE='<the did:key of the signing key>'
+epr flow carry verify-grant "$GRANT" --jenkins-runner "$SERVICE" --json
+```
+
+`status` must be `verified`, and `verifiedBound` must name the gates and branches you meant and no others. If it is not
+`verified`, the supervisor declines every run, and the failed line under `checks` says why.
+
+To end the grant early, in the same place:
+
+```bash
+epr flow grant-end "$GRANT" --why 'no longer wanted'
+```
+
+The check above must then no longer say `verified`. The supervisor reads the grant before it starts a gate and again after
+the gate's exit, so a run that is going then gives no verdict. If you end the grant on another computer, that counts only
+once the two have exchanged their records.
+
+### Remove this part
+
+Only the supervisor deletes its pods. If it stopped in the middle of a run, a pod stays listed even after its time is up,
+so do not wait for it to go.
+
+1. If there is a grant, end it as in S7.
+2. Save the signed records that you want to keep from the supervisor's outbox. Then stop the supervisor. This must show no
+   pod:
+   ```bash
+   kubectl -n gate-supervisor get pods
+   ```
+3. Delete what is left in `gate-signed`, finished pods too. The second command must show none. If a pod stays, its machine
+   probably does not answer. Go on only when it is gone, because the policy has to outlast it.
+   ```bash
+   kubectl -n gate-signed delete pods --all --timeout=120s
+   kubectl -n gate-signed get pods
+   ```
+4. Remove the two namespaces, and with them the account, its rights and a signing key that is kept there. Destroy every
+   other copy of that key.
+   ```bash
+   kubectl delete --ignore-not-found -f supervisor.yaml
+   ```
+5. Check. This must answer `NotFound` twice:
+   ```bash
+   kubectl get namespace gate-signed gate-supervisor
+   ```
+6. Remove what a test may have left. The priority class stays if the job uses it. If not, do step 5 of Undo.
+   ```bash
+   kubectl delete --ignore-not-found namespace gate-worker-compare
+   rm -f /tmp/netcheck.mjs
+   ```
