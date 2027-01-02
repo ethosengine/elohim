@@ -18,8 +18,10 @@
 // - conductors keep their image unless the conductor pin moves or the tip says [conductor-roll]
 //   (resolveConductorWorkloadImage). They restart when the hApp's roll key moves
 //   (scripts/ci/conductor-happ-stamp.sh). That key covers every byte of the hApp, coordinators
-//   included, unless the coordinator hot-swap healed every hosted app (scripts/ci/happ-roll-key.sh),
-//   which no run has done so far; so changed DNA inputs are forecast as a restart.
+//   included, unless the coordinator hot-swap left nothing that a restart could heal: then only the
+//   DNA set counts (scripts/ci/happ-roll-key.sh, verdicts SUCCESS and NO-CELL; NO-CELL means that
+//   the only roles not swapped belong to apps that are not enabled). The swap runs after the push,
+//   so changed DNA inputs are forecast as a restart, also when it turns out that none was needed.
 // - website: deployAppToEnvironment restarts the site whenever CI runs the app pipeline on dev.
 // The image keys are computed here from git objects by scripts/ci/closure-input-digest.sh's own
 // source list, and restart-forecast.test.mjs holds them equal to that script's own output.
