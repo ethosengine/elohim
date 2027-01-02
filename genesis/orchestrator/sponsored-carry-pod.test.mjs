@@ -10,8 +10,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse, parseAllDocuments } from 'yaml';
 import { endOf, inCluster, NAMESPACE, podAdapter, podName, podOf } from './gate-worker/pod-adapter.mjs';
-import { EXITS, exitOf, MEASURED, OUTCOMES, readRequest } from './gate-worker/worker.mjs';
+import { EXITS, exitOf, mayChangeGate, MEASURED, OUTCOMES, readRequest } from './gate-worker/worker.mjs';
 import { carry, ENVIRONMENT, material } from './sponsored-carry-fixture.mjs';
+import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { gateChildEnv } from './gate-runner.mjs';
 import { loadGateRegistry } from './pipeline-registry.mjs';
 import { verdictOf } from './sponsored-carry.mjs';
@@ -225,6 +226,45 @@ test('a pod that ends any other way releases the claim, and its pods are removed
     assert.equal(kube.pods.size, 0);
     assert.equal(kube.asked.filter(line => line.startsWith('POST')).length, unmeasured ? 1 : 2, 'no gate starts unmeasured');
   }
+});
+
+test('a change that only the worker\'s list knows is returned and marked, never released', async t => {
+  const page = 'genesis/orchestrator/gate-worker/README.md';
+  assert.ok(mayChangeGate(page, isSiblingGovernancePath) && !isSiblingGovernancePath(page), 'the two lists differ on this path');
+  const log = gateChanged => `${MEASURED}${JSON.stringify({ execRootCommit: JOB.execRootCommit, gateChanged, material: material('tool') })}\n`;
+  for (const [worker, supervisor] of [[true, false], [false, true], [true, true], [false, false]]) {
+    const fixture = carry(t, { adapter: cluster({ log: log(worker) }).adapter });
+    const answer = await fixture.run({ gateChange: () => supervisor });
+    assert.equal(answer.state, 'returned', answer.why);
+    assert.equal(fixture.record(answer.return).gateChanged, worker || supervisor);
+    assert.equal(fixture.readCid(answer.return).state, worker || supervisor ? 'unusable' : 'green');
+  }
+});
+
+test('a pod that is still being started when the claim ends is removed, and none is started after it', async () => {
+  let arrive;
+  const late = new Promise(ready => { arrive = ready; });
+  const kube = cluster();
+  const slow = podAdapter({ api: async (...call) => { if (call[0] === 'POST') await late; return kube.api(...call); }, everyMs: 1, offered: ['tool'] });
+  const launched = slow.launch(JOB);
+  const stopped = slow.stop({ claim: CLAIM, runId: null });
+  arrive();
+  await Promise.all([launched, stopped]);
+  assert.equal(kube.pods.size, 0);
+  await assert.rejects(slow.launch(JOB), /the claim is over/);
+  assert.equal(kube.pods.size, 0);
+});
+
+test('the quota lets one pod run: a refusal is asked again, and a lasting one ends the run', async () => {
+  const quota = parseAllDocuments(read('./gate-worker/supervisor.yaml')).map(part => part.toJS()).find(part => part.kind === 'ResourceQuota');
+  assert.deepEqual([quota.metadata.namespace, quota.spec.hard], [NAMESPACE, { pods: '1' }]);
+  let refusals = 2;
+  const before = method => (method === 'POST' && refusals-- > 0 ? { status: 403, text: '' } : undefined);
+  const kube = cluster({ before });
+  await kube.adapter.launch(JOB);
+  assert.equal(kube.pods.size, 1);
+  refusals = Infinity;
+  await assert.rejects(cluster({ before }).adapter.launch(JOB), /403/);
 });
 
 test('a few unanswered readings are borne; a pod that vanished or was replaced is no verdict', async () => {

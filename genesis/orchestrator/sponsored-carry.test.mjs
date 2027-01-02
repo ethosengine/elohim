@@ -76,7 +76,6 @@ test('a closure or execution root that the runner measures otherwise releases th
     [/another closure/, { adapter: measure({ material: material('other') }), misses: [missRow('tool', { closure: closureOf('other') })] }],
     [/another execution root/, { adapter: measure({ execRootCommit: 'e'.repeat(40) }) }],
     ...[undefined, null, 'false', 0].map(gateChanged => [/does not say whether/, { adapter: measure({ gateChanged }) }]),
-    [/differs on whether/, { adapter: measure({ gateChanged: true }) }],
     [/expired before the launch/, { expiresAtMs: Date.now() - 1 }],
   ]) {
     const f = carry(t, over);
@@ -98,8 +97,8 @@ test('a commit that changes what judges it is bound as such and is not usable, g
     const f = carry(t);
     const adapter = { ...f.adapter, measure: job => ({ ...f.adapter.measure(job), gateChanged: true }),
       outcome: ({ runId }) => ({ runId, environment: ENVIRONMENT, observedBy: 'container-runtime', ended: 'exited', exitCode, gateChanged: false }) };
-    assert.match((await f.run({ adapter: { ...adapter, measure: f.adapter.measure }, gateChange: () => true })).why, /differs on whether/, 'a runner that hides it');
-    const { return: cid } = await f.run({ adapter, gateChange: () => true });
+    // A runner that says no does not hide what this process found.
+    const { return: cid } = await f.run({ adapter: { ...adapter, measure: f.adapter.measure }, gateChange: () => true });
     assert.equal(f.record(cid).gateChanged, true);
     const reading = f.readCid(cid);
     assert.equal(reading.state, 'unusable');

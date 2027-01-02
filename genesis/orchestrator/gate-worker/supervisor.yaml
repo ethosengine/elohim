@@ -7,6 +7,7 @@
 #                    The same is true of everybody who may create, change or enter pods here: give that to nobody.
 #   gate-supervisor  the supervisor, its account and its signing key. Whoever may create pods in a namespace can use
 #                    every account and secret in it.
+# One pod at a time may run in gate-signed (the quota at the end). A finished pod does not count.
 # The network policy is the one of network.yaml without the way to Jenkins. What that file says to check first holds
 # here too, and has to be tested in this namespace on its own.
 apiVersion: v1
@@ -80,3 +81,12 @@ subjects:
   - kind: ServiceAccount
     name: gate-supervisor
     namespace: gate-supervisor
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: gate-signed-one-run
+  namespace: gate-signed
+spec:
+  hard:
+    pods: "1"

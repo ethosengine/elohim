@@ -14,7 +14,8 @@
 //   the closure    this process hashes the key material itself. The material comes from `adapter.measure`, which runs
 //                  the execution root's own programs over the candidate's tree as data, before any of its code has run.
 //   gateChanged    whether the commit changes programs that judge gates. This process works it out from the commit's
-//                  changed paths (../gate-change-class.mjs), and a runner that says otherwise, or nothing, is refused.
+//                  changed paths (../gate-change-class.mjs). The runner's programs may know more kinds of such a change
+//                  than this list does, so a yes of either is recorded as yes. A runner that does not say is refused.
 //   the exit       `adapter.outcome` reads it from the container runtime, which the candidate does not write to.
 //                  Jenkins' own result of an `sh` step does not do: that step writes its exit status to a
 //                  file in the workspace, where the candidate can change it.
@@ -170,7 +171,6 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
     const key = createHash('sha256').update(measured.material).digest('hex');
     if (key !== closure || JSON.parse(measured.material).project !== project) throw new NoVerdict('the runner computes another closure');
     if (typeof measured.gateChanged !== 'boolean') throw new NoVerdict('the runner does not say whether the commit changes what judges it');
-    if (measured.gateChanged !== gateChanged) throw new NoVerdict('the runner differs on whether the commit changes what judges it');
     if (Date.now() >= miss.expiresAtMs) throw new NoVerdict('the miss expired before the launch');
     const still = () => JSON.stringify(standing()) === JSON.stringify(bound);
     if (!still()) throw new NoVerdict('the grant changed before the launch');
@@ -183,7 +183,8 @@ export async function superviseMiss({ root, env = process.env, spawn = spawnSync
     if (seen.runId !== runId || seen.environment !== measured.environment) throw new NoVerdict('the exit is of another run or image');
     if (seen.ended !== 'exited' || verdictOf(seen.exitCode) === null) throw new NoVerdict('the run ended without a verdict');
     if (!still()) throw new NoVerdict('the grant changed during the run');
-    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'candidate', gateChanged,
+    const cid = await put({ kind: 'return', ...common, claim, worker: { ...worker, runId, sourceRef: from }, ...work, machinery: 'candidate',
+      gateChanged: gateChanged || measured.gateChanged,
       environment: measured.environment, startedAt, exitedAt, exitObservedBy: seen.observedBy, exitStatus: seen.exitCode });
     writeFileSync(live, JSON.stringify({ until, returned: cid }));
     return { state: 'returned', claim, return: cid, exitStatus: seen.exitCode };

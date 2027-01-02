@@ -142,7 +142,7 @@ export function endOf(pod) {
   return { ended: own ? 'exited' : taken ?? over.reason ?? 'no-verdict', exitCode: over.exitCode, environment: digestOf(box.imageID) };
 }
 
-export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offeredGates(), misses = 6, say = line => console.error(`pod-adapter: ${line}`) } = {}) {
+export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offeredGates(), misses = 60, tries = 6, say = line => console.error(`pod-adapter: ${line}`) } = {}) {
   const pods = `/api/v1/namespaces/${NAMESPACE}/pods`;
   const ask = async (method, path, body) => {
     const { status, text } = await api(method, path, body);
@@ -150,7 +150,24 @@ export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offere
     return text;
   };
   const list = async (query = '') => JSON.parse(await ask('GET', `${pods}${query}`)).items;
-  const start = async (job, kind) => JSON.parse(await ask('POST', pods, podOf(job, kind))).metadata;
+  const starting = new Map(); // claim -> the start that has no answer yet
+  const over = new Set(); // claims that were stopped: nothing may start for them any more
+  // The quota counts a pod that has just ended for a moment longer, so a refusal (403) is asked again a few times.
+  const create = async (job, kind) => {
+    for (let refused = 0; ; await sleep(everyMs)) {
+      if (over.has(job.claim)) throw new Error('the claim is over');
+      try {
+        return JSON.parse(await ask('POST', pods, podOf(job, kind))).metadata;
+      } catch (error) {
+        if (error.status !== 403 || ++refused >= tries) throw error;
+      }
+    }
+  };
+  const start = (job, kind) => {
+    const answer = create(job, kind).finally(() => starting.delete(job.claim));
+    starting.set(job.claim, answer);
+    return answer;
+  };
   const remove = async name => {
     try { await ask('DELETE', `${pods}/${name}`); } catch (error) { if (error.status !== 404) throw error; }
   };
@@ -162,7 +179,8 @@ export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offere
       for (const line of own) say(`  ${line.replace(/[^\x20-\x7e]/g, '?').slice(0, 300)}`);
     } catch { /* a pod that never began has no log */ }
   };
-  // The same pod until it ends: a name can be used again, a uid cannot. A few unanswered reads are borne.
+  // The same pod until it ends: a name can be used again, a uid cannot. Unanswered reads are borne for
+  // some minutes, because a cluster that is being updated does not answer and the pod runs on.
   const finished = async (name, uid) => {
     for (let failed = 0; ; await sleep(everyMs)) {
       let pod;
@@ -185,7 +203,8 @@ export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offere
   };
 
   return {
-    /** One run at a time: a second pod of this size would only wait beside the first. */
+    /** One run at a time: a second pod of this size would only wait beside the first. Two supervisors can both be
+     * admitted here at once. The namespace's quota then refuses the second pod (supervisor.yaml). */
     async admit({ project }) {
       if (!offered.includes(project)) return { admitted: false, reason: 'the gate is not offered' };
       const found = await list();
@@ -217,6 +236,9 @@ export function podAdapter({ api = inCluster(), everyMs = 5000, offered = offere
       return { runId, environment: end.environment, observedBy: 'container-runtime', ended: end.ended, exitCode: end.exitCode };
     },
     async stop({ claim }) {
+      // A start that is still on its way would leave its pod behind the removal.
+      over.add(claim);
+      await starting.get(claim)?.catch(() => {});
       // Each on its own, and a second time: a pod that stays would run until its deadline.
       const ends = await Promise.allSettled(Object.keys(SHAPES).map(async kind => {
         const name = podName(claim, kind);
