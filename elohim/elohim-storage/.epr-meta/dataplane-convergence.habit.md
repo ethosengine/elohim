@@ -19,6 +19,7 @@ checks:
   - "a2o @concern:hub-carries-edit (genesis/a2o/features/dataplane/hub-carries-edit.feature — RED-FIRST 2026-09-22, runnable on the household mesh with A2O_ALLOW_DESTRUCTIVE=1: a write through doorway alpha reaches the peer that stays up within 5s and a stopped peer after restart with nothing written to it. Seam of the local-first shared-sheet vision, features/federation/local-first-shared-sheet.feature)"
   - "a2o @concern:household-follows-head (genesis/a2o/features/devflow/epr-follows-its-head.feature — Act I host, the binary class of this invariant: a device that missed a landing heals at its next session, a session keeps its pinned CID, a failed health check or a dirty build never becomes the head, and moving back is a revert. Spec genesis/docs/superpowers/specs/2026-10-23-household-follows-latest-design.md, slices 1–2 = epr plus brit following its attested gitlink pin on one workspace)"
   - "a2o @device-declared-target (genesis/a2o/features/devflow/device-declared-target.feature, @concern:dataplane-convergence) — offline private declaration, projection replay, pinned-session notice and committed-base recovery; slice M"
+  - "epr flow report --bound runtime-harvest-unsampled-closures-ceiling — folds runtime-harvest-unsampled-closures@1 (runtime findings deleted by a harvest run that sampled no node; hard 1, observation only; algedonic-designer 2027-01-02)"
 guard: >
   Regression risk = the fleet-safety invariants in sync/projector.rs
   (empty-never-projects, reconcile-offers/events-assert, broadcast-tier reach

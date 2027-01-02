@@ -2012,6 +2012,51 @@ measures:
       ledger stayed still. Past 10 builds of lag one harvest drops the oldest builds for good,
       because the cursor jumps to the newest one seen.
 
+  # ── algedonic-designer firing 2027-01-02 (seed 1017547263; repetition, apology-and-rant,
+  # numbness / 2d). The runtime harvester read its own blindness as health: a poll that reached
+  # no node still counted as a clean poll for every ledger row and deleted one at CLOSE_STREAK.
+  - id: runtime-harvest-unsampled-closures
+    version: 1
+    family: algedonic-sensing
+    unit: rows
+    procedure: >
+      A harvest run is UNSAMPLED when .claude/data/runtime-cursor.json `poll_index` rose across
+      the run while every `windows.<node>` list is byte-identical before and after it (no node
+      returned a sample: .claude/scripts/runtime-harvest.py `poll_node` gave None for each, so
+      nothing was appended). Over the window, for each unsampled run (read as a before/after pair:
+      a snapshot taken around one `runtime-harvest.py` invocation, or consecutive tracked
+      revisions of runtime-cursor.json and runtime-findings.jsonl in `git log -p`), count the
+      .claude/data/runtime-findings.jsonl rows present before the run and absent after it (closed
+      by disappearance, `_lib/runtime_harvest.py` `reconcile`, CLOSE_STREAK = 5). Fold the sum:
+      `epr flow note --kind observation --measure runtime-harvest-unsampled-closures@1 --subject .
+      --value <rows> --env window_days=<n>`, one `--env fp=<fp>` per closed row when it is one.
+      A run in which any node stored a sample is excluded (its closures are the designed rule).
+      When no before/after pair can be read, fold nothing: UNMEASURED, never 0. Rows whose
+      `clean_poll_streak` merely rose in an unsampled run are provenance, not the value.
+    env-sensitivity: [window_days, fp]
+    provenance: >
+      Harvest at 2027-01-02T09:21Z on branch pain/20270102-1017547263, working tree vs HEAD
+      0c41a05ae: runtime-cursor.json poll_index 236 -> 237 with both windows (alpha, alpha-b,
+      8 samples each) unchanged; doorway-alpha.elohim.host and elohim.host both unreachable from
+      the session (HTTP 000, proxy refusal). In the same run runtime-findings.jsonl advanced
+      clean_poll_streak on ccce437a2ecf (3 -> 4), afc100835f7c (0 -> 1) and 2b4761b2eaf6 (0 -> 1)
+      and DELETED da8bb3bdd7e1 (self-heal-exhaustion, alpha render-degenerate, status blocked,
+      backlog self-heal-alpha-ssr-post-bundle-swap-cold-fetch-stall.md) at streak 4 -> 5. Value at
+      mint: 1 row closed, 3 rows advanced. The `harvester-blind` self-check did not fire, because
+      it asks only whether every window is EMPTY and both windows still hold October samples.
+    default-authority: observation
+    status: active
+    established_by: algedonic-designer-2027-01-02
+    why: >
+      runtime-harvest.py declares "a dead node cannot self-report" and skips an unreachable node's
+      append, but reconcile() still treats every fingerprint absent from that poll as absent from
+      the node, so silence advances each row toward deletion and at CLOSE_STREAK erases it, blocked
+      rows and their backlog links included. A session that cannot reach the fleet (a cloud seat,
+      an outage, a proxy refusal) thus retires runtime findings it never looked at, and the ledger
+      reads cleaner exactly when the channel is deaf. dataplane-convergence's own atom already
+      records this poller's blindness as a finding against its invariant ("runtime-findings.jsonl
+      is empty by construction, not by health").
+
 lenses:
   # The carrying device's steward reads the latest recorded exception at session start.
   # These are event readings: silence after an exception does not clear it.
@@ -3133,3 +3178,30 @@ lenses:
       files a BUDGET_EXHAUSTED finding, and the native-delivery plan's D2 rules that ci-harvest
       findings serve that habit. Read with `epr flow report --bound ci-harvest-cursor-lag-ceiling`
       and on the habit row (the atom's checks: line).
+
+  # ── unsampled-closure bound (algedonic-designer, 2027-01-02; seed 1017547263) ──
+  - id: runtime-harvest-unsampled-closures-ceiling
+    version: 1
+    binding: binding-local
+    class: measure
+    consumes: [runtime-harvest-unsampled-closures@1]
+    subject: .
+    context: runtime-findings-ledger
+    compare: at-or-above
+    hard: 1
+    concern: dataplane-convergence
+    retire-when: >
+      when a runtime finding can only close on a poll that actually sampled its node (the
+      harvester's reconcile reads reachability), so an unsampled run can close nothing
+    status: active
+    established_by: algedonic-designer-2027-01-02
+    why: >
+      Hard 1, no soft: a closure deletes the row outright (reconcile keeps no line, D5), so the
+      first one is already unrecoverable evidence loss, and honest absence (the canon's §4b) prices
+      a closure on a poll that saw no node at zero. At mint the working-tree harvest of
+      2027-01-02T09:21Z closed da8bb3bdd7e1 with both nodes unreachable, so 1 >= 1 reads red. The
+      concern is dataplane-convergence: its atom (elohim/elohim-storage/.epr-meta/
+      dataplane-convergence.habit.md, finding (2) of the adam-wedge entry) names the runtime-harvest
+      poller's blindness as a finding for that habit's invariant. Read with
+      `epr flow report --bound runtime-harvest-unsampled-closures-ceiling` and on the habit row
+      (the atom's checks: line); the bound declares no headline slot.
