@@ -4,9 +4,9 @@ For the person who sets up, tries out or removes the gate worker in Jenkins and 
 may administer both, a `bash` shell with `kubectl`, and a checkout of `dev` that holds this directory.
 
 **What it is.** A Jenkins job that a person starts by hand. It takes one gate (a named check of this repository), one
-commit, the branch that holds it, and the closure key that the requester expects: a hash of everything that the gate
-declares as its input. Only the gate `doorway` is offered. The job starts a pod in the cluster, computes the key, runs
-the gate if the key is the expected one, and keeps one record.
+commit, the branch that holds it, and the closure key (this project's word) that the requester expects: a hash of
+everything that the gate declares as its input. Only the gate `doorway` is offered. The job starts a pod in the
+cluster, computes the key, runs the gate if the key is the expected one, and keeps one record.
 
 **What it is for.** An early warning. The record is unsigned, and no gate decision reads it. A pass is the commit's own
 word, because the commit brings its own gate runner.
@@ -65,7 +65,8 @@ between versions of the plugin.
 
 - **Credentials.** If one is set, the cloud logs in with it, and the account you need is the one behind that credential.
   If none is set, it is the pod's account from above. It is not the account that build pods use.
-- **Jenkins URL and Jenkins tunnel.** Agents connect to these addresses. If the URL is empty, Jenkins uses the one under
+- **Jenkins URL and Jenkins tunnel.** Agents connect to these addresses: to the URL over HTTP, and to the tunnel, if one is
+  set, over the agents' own port (often 50000). If the URL is empty, Jenkins uses the one under
   Manage Jenkins, System. The worker's pods run in another namespace than the cloud's other pods. So a short name such
   as `http://jenkins:8080` does not resolve there, although every other job works with it. The full form does:
   `http://<service>.jenkins.svc.cluster.local:<port>`. A change here affects every job. Make it while no build runs, and
@@ -248,6 +249,7 @@ EOF
 MACHINE=$(kubectl -n gate-worker get pod netcheck -o jsonpath='{.status.hostIP}')
 SERVICES=$(grep -oE '[a-z0-9.-]+\.svc\.cluster\.local:[0-9]+' Jenkinsfile | sort -u | tr '\n' ' ')
 echo "$SERVICES"
+# $SERVICES stays without quotes, so that each name is an argument of its own.
 netcheck() { kubectl -n "$1" exec -i netcheck -- node --input-type=module - "$MACHINE" "$URL_AT" "$TUNNEL_AT" $SERVICES < /tmp/netcheck.mjs; }
 ```
 
@@ -271,7 +273,8 @@ netcheck gate-worker-compare
 - **A line of the second group that is OPEN in `gate-worker`: stop, create no job, and undo** (below). Code from a commit
   could reach alpha or the machine itself. Port 3478 is alpha's relay, which passes traffic on to alpha's pods.
   Kubernetes does not promise that a policy closes a pod's own machine. That depends on the network plugin.
-- **`ECONNREFUSED` in `gate-worker`** means that something answered. Treat it as OPEN until you know what it was.
+- **`ECONNREFUSED` in `gate-worker`** means that something answered. Treat it as OPEN, and create no job
+  until you know what it was.
 - **`ENOTFOUND`** means that the name has no address there, so nothing was tested. `EAI_AGAIN` means that the name service
   did not answer.
 - **A needed line that is OPEN only in the comparison pod.** For a download host, the cluster probably gives it a private
@@ -323,7 +326,8 @@ artifacts. A finished build without that file is no result.
 
 Runs 1 and 2 run no program of the commit. Run 3 is the first that does, and it uses dev's own head.
 
-**Before run 1**, start this in a second shell. For the worker's pod it must show `-1000` and `Never`:
+**Before run 1**, start this in a second shell. For the worker's pod it must show `-1000` (any
+build comes first) and `Never` (the worker displaces nobody), as `priority.yaml` sets them:
 
 ```bash
 kubectl -n gate-worker get pods -w -o custom-columns=NAME:.metadata.name,PRIORITY:.spec.priority,PREEMPTION:.spec.preemptionPolicy,MACHINE:.spec.nodeName,PHASE:.status.phase
