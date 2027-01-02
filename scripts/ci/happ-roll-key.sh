@@ -13,7 +13,10 @@
 #                          (role modifiers/properties fold into the INSTALLED
 #                          hash but not the packed one, so they are keyed too).
 #                          Emitted ONLY when this same build's coordinator
-#                          hot-swap reported SUCCESS for this exact bundle: the
+#                          hot-swap reported SUCCESS for this exact bundle, or
+#                          NO-CELL (every peer took it, and the only roles left
+#                          are hosted ones the conductor holds no cell for, which
+#                          a restart would not load either): the
 #                          coordinator bytes are then already on every peer via
 #                          update_coordinators, so an identical DNA set needs
 #                          no restart. This is what stops an identical-hash DNA
@@ -21,7 +24,7 @@
 #                          walking a restart across the whole fleet.
 #   bundle:sha256:<hex>    the dna-set material plus the .happ bytes. Emitted
 #                          whenever the hot-swap did not provably complete (not
-#                          run, DEFERRED, INCOMPLETE, stale result file, main
+#                          run, DEFERRED, UNHEALED, INCOMPLETE, stale result file, main
 #                          branch): any byte change — coordinators included —
 #                          still reaches the conductors the old way, by a roll.
 #
@@ -61,8 +64,8 @@ if [ -n "${RESULT}" ] && [ -s "${RESULT}" ]; then
     fi
 fi
 
-if [ "${VERDICT}" = "SUCCESS" ]; then
-    echo "happ-roll-key: coordinator hot-swap SUCCESS for this bundle — keying on the DNA set (identical DNAs will not roll conductors)" >&2
+if [ "${VERDICT}" = "SUCCESS" ] || [ "${VERDICT}" = "NO-CELL" ]; then
+    echo "happ-roll-key: coordinator hot-swap ${VERDICT} for this bundle — keying on the DNA set (identical DNAs will not roll conductors)" >&2
     printf 'dna-set:sha256:%s\n' "$(printf '%s' "${MATERIAL}" | sha256sum | awk '{print $1}')"
 else
     echo "happ-roll-key: coordinator hot-swap ${VERDICT:-not run} — keying on the bundle bytes (any byte change rolls conductors)" >&2

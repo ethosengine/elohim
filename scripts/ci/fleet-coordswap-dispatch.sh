@@ -40,7 +40,7 @@ DEPLOYMENTS_JSON="${DEPLOYMENTS_JSON:-genesis/orchestrator/data/deployments.json
 DRIVER="$(dirname "$0")/fleet-coordswap.sh"
 
 # Optional verdict record for the hApp roll key (scripts/ci/happ-roll-key.sh):
-# COORDSWAP_RESULT_FILE receives "<SUCCESS|DEFERRED|INCOMPLETE> sha256:<bundle>"
+# COORDSWAP_RESULT_FILE receives "<SUCCESS|NO-CELL|DEFERRED|UNHEALED|INCOMPLETE> sha256:<bundle>"
 # only when the driver actually ran. Truncated FIRST, so every skip path —
 # and a stale file from an earlier build in a reused workspace — reads as
 # "hot-swap not run" (conductors then roll on any bundle byte change).
@@ -115,6 +115,9 @@ elif [ "$rc" -eq 4 ]; then
 elif [ "$rc" -eq 5 ]; then
   verdict=UNHEALED
   echo "COORDSWAP: UNHEALED — every reachable peer took this bundle on its own app, but one or more hosted apps could not be swapped; they are named on their peer's row above."
+elif [ "$rc" -eq 6 ]; then
+  verdict=NO-CELL
+  echo "COORDSWAP: NO-CELL — every peer took this bundle; the only roles left are hosted ones their conductor holds no cell for, named on their peer's row above. A restart would not update them, so they do not ask for one."
 else
   verdict=INCOMPLETE
   echo "COORDSWAP: INCOMPLETE (driver rc=$rc) — see the rollout table above."

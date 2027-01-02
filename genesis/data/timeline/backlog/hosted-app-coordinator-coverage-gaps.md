@@ -77,6 +77,17 @@ Since `616768fb0` the rolling driver names them on the peer's row and goes on
 - The driver's log has no per-app `applied` row, so whether a named app was swapped cannot be read
   from it; only the failures are named.
 
+2027-01-01, alpha, DNA #1584: nine such roles on adam (three apps) and fifteen on matthew (five
+apps), all `CellMissing`. By reading the conductor (`initialize_conductor`), it loads the code of
+every enabled app before it opens its admin port, so this answer means the app is installed and not
+enabled. A restart loads enabled apps only, so it does not help either: adam gave the same count
+before and after two restarts. Why those apps are not enabled is still open.
+
+The unhealed verdict also made every DNA build roll all seven conductors, because the hApp's roll
+key then follows the bundle bytes. When roles without a cell are the only ones left, the driver now
+exits 6, the verdict is `NO-CELL`, and the key follows the DNA set as after a clean swap. Any other
+failure on a hosted app, and any peer not reached, still rolls.
+
 Probe: `POST /admin/coordinators/sync?apply=false&allApps=true` on gertrude; any app in the
 unhealed list above reporting `drifted: true` is this gap.
 

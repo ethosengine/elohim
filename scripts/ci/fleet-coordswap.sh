@@ -90,6 +90,8 @@
 #   4  apply: one or more peers refused the connection and were deferred
 #   5  apply (--all-apps): every reachable peer took the bundle on its own
 #      app, but a hosted app on some peer could not be swapped
+#   6  apply (--all-apps): every peer took the bundle, and the only roles left
+#      are hosted ones the conductor holds no cell for (see is_no_cell_error)
 #   64 usage error (bad/missing args)
 #
 # Implementation notes: bash + curl + (jq OR python3). No heredocs feeding remote
@@ -420,6 +422,18 @@ except Exception:
   fi
 }
 
+# True when the conductor itself answered that it holds no cell for the role. A
+# conductor loads every ENABLED app before it opens its admin port, so this is
+# the answer for an app that is installed and not enabled: no code of it runs,
+# and a restart loads enabled apps only. Alpha's adam gave it for the same nine
+# roles before and after two restarts (2026-12-31 to 2027-01-01).
+is_no_cell_error() {
+  case "$1" in
+    */*": update_coordinators failed: "*"CellMissing(CellId("*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # ---------------------------------------------------------------------------
 # Per-peer report accumulator (for the final table and --json output).
 # Each report is one compact JSON object appended to REPORTS[].
@@ -534,7 +548,7 @@ SETTLE_WAITS=3
 
 run_rolling_apply() {
   local settle_waits_left="${SETTLE_WAITS}"
-  local updated_count=0 current_count=0 deferred_count=0 unhealed_count=0
+  local updated_count=0 current_count=0 deferred_count=0 unhealed_count=0 no_cell_count=0
   [ "${JSON_OUT}" -eq 1 ] || { echo "=== fleet-coordswap: rolling apply ==="; echo "happ: ${HAPP_PATH}  app-id: ${APP_ID}"; echo ""; }
 
   local total="${#PEER_URLS[@]}"
@@ -608,7 +622,7 @@ run_rolling_apply() {
       return 1
     fi
 
-    local applied apply_error hosted_unhealed hosted_unhealed_count=0
+    local applied apply_error hosted_unhealed hosted_unhealed_count=0 no_cell_roles=0
     applied="$(applied_count "${LAST_BODY}")"
     apply_error="$(role_errors "${LAST_BODY}")"
     # Roles the apply could not heal on apps other than the peer's own. They
@@ -618,6 +632,10 @@ run_rolling_apply() {
       local unhealed_lines=()
       mapfile -t unhealed_lines <<< "${hosted_unhealed}"
       hosted_unhealed_count="${#unhealed_lines[@]}"
+      local unhealed_line
+      for unhealed_line in "${unhealed_lines[@]}"; do
+        if is_no_cell_error "${unhealed_line}"; then no_cell_roles=$((no_cell_roles + 1)); fi
+      done
     fi
     if [ -n "${apply_error}" ]; then
       add_report "${name}" "${url}" "failed-apply" "${LAST_HTTP_CODE}" "${pre_drifted}" "${applied}" "${apply_error}"
@@ -670,9 +688,15 @@ run_rolling_apply() {
     if [ "${hosted_unhealed_count}" -gt 0 ] && [ "${post_drifted}" -le "${hosted_unhealed_count}" ] 2>/dev/null; then
       # Every role still drifted is one the apply named as failed on a hosted
       # app. The peer took the bundle; those apps did not. Say so and go on.
-      unhealed_count=$((unhealed_count + 1))
       local unhealed_note
       unhealed_note="${hosted_unhealed//$'\n'/; }"
+      if [ "${no_cell_roles}" -eq "${hosted_unhealed_count}" ]; then
+        no_cell_count=$((no_cell_count + 1))
+        add_report "${name}" "${url}" "updated-except-no-cell" "${LAST_HTTP_CODE}" "${post_drifted}" "${applied}" "${unhealed_note}"
+        [ "${JSON_OUT}" -eq 1 ] || print_human_line "${name}" "${post_drifted}" "${applied}" "updated; NO CELL for ${no_cell_roles} hosted roles: ${unhealed_note}"
+        continue
+      fi
+      unhealed_count=$((unhealed_count + 1))
       add_report "${name}" "${url}" "updated-with-unhealed" "${LAST_HTTP_CODE}" "${post_drifted}" "${applied}" "${unhealed_note}"
       [ "${JSON_OUT}" -eq 1 ] || print_human_line "${name}" "${post_drifted}" "${applied}" "UNHEALED hosted apps (${hosted_unhealed_count} roles): ${unhealed_note}"
       continue
@@ -695,9 +719,11 @@ run_rolling_apply() {
     print_final_table
     echo ""
     if [ "${unhealed_count}" -gt 0 ]; then
-      echo "ROLLOUT REACHED EVERY PEER, HOSTED APPS UNHEALED: ${updated_count}/${total} peers updated, ${current_count} already current, ${unhealed_count} with hosted apps the swap could not heal (named above), ${deferred_count} deferred"
+      echo "ROLLOUT REACHED EVERY PEER, HOSTED APPS UNHEALED: ${updated_count}/${total} peers updated, ${current_count} already current, ${unhealed_count} with hosted apps the swap could not heal (named above), ${no_cell_count} updated except hosted roles without a cell, ${deferred_count} deferred"
+    elif [ "${no_cell_count}" -gt 0 ] && [ "${deferred_count}" -eq 0 ]; then
+      echo "ROLLOUT COMPLETE, SOME HOSTED ROLES HAVE NO CELL: ${updated_count}/${total} peers updated, ${current_count} already current, ${no_cell_count} updated except hosted roles the conductor holds no cell for (named above)"
     elif [ "${deferred_count}" -gt 0 ]; then
-      echo "ROLLOUT COMPLETE WITH DEFERRALS: ${updated_count}/${total} peers updated, ${current_count} already current, ${deferred_count} deferred (unreachable — re-run to cover them)"
+      echo "ROLLOUT COMPLETE WITH DEFERRALS: ${updated_count}/${total} peers updated, ${current_count} already current, ${no_cell_count} updated except hosted roles without a cell, ${deferred_count} deferred (unreachable — re-run to cover them)"
     else
       echo "ROLLOUT COMPLETE: ${updated_count}/${total} peers updated, ${current_count} already current"
     fi
@@ -710,6 +736,8 @@ run_rolling_apply() {
   # somewhere did not — not a clean rollout, and not a stopped one.
   [ "${unhealed_count}" -eq 0 ] || return 5
   [ "${deferred_count}" -eq 0 ] || return 4
+  # 6: nothing failed and nobody was missed; what is left has no cell.
+  [ "${no_cell_count}" -eq 0 ] || return 6
   return 0
 }
 

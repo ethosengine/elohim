@@ -86,6 +86,8 @@ curl() {
   url="${!#}"; apply=false; case "$url" in *'apply=true'*) apply=true ;; esac
   peer="${url#http://}"; peer="${peer%%/*}"
   printf '%s %s\n' "$peer" "$apply" >> "$CALLS"
+  # A peer named away is not reachable at all.
+  if [ "$peer" = away ]; then printf '\n000'; return 7; fi
   n="$(awk -v p="$peer" '$1==p {n++} END {print n+0}' "$CALLS")"
   if [ "$peer" = one ] && [ "$apply" = false ] && [ "$n" -gt 1 ]; then
     body="$(cat "$ROOT/one-false-after.json")"
@@ -171,6 +173,54 @@ for engine_path in "$PATH" "$ROOT/python-path"; do
     || fail "a stranded hosted app was not named on its peer's row"
 done
 
+# A hosted role the conductor holds no cell for has nothing a restart would update: the
+# conductor loads every enabled app before it answers, so only an app that is not enabled
+# answers CellMissing. When those are the only failures the roll says so with its own code.
+# The error text is the one alpha's conductors gave on 2027-01-01.
+no_cell_error() { printf '"%s: update_coordinators failed: External API wire error: InternalError(\\"Conductor returned an error while using a ConductorApi: CellMissing(CellId(DnaHash(uhC0kWcM), AgentPubKey(uhCAkq4k)))\\")"' "$1"; }
+no_cell_applied() { printf '{"apply":true,"apps":[],"primaryAppId":"elohim","driftedCount":3,"appliedCount":1,"pendingCount":2,"blockingErrors":[%s]}' "$1"; }
+for engine_path in "$PATH" "$ROOT/python-path"; do
+  : > "$CALLS"
+  printf '%s' "$stranded_pending" > "$ROOT/one-false.json"
+  no_cell_applied "$(no_cell_error hosted-x/lamad),$(no_cell_error hosted-x/imagodei)" > "$ROOT/one-true.json"
+  printf '%s' "$stranded_after" > "$ROOT/one-false-after.json"
+  printf '%s' "$all_clean" > "$ROOT/two-false.json"
+  set +e
+  PATH="$engine_path" bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > "$ROOT/no-cell.json" 2> "$ROOT/no-cell.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 6 ] || { cat "$ROOT/no-cell.json" "$ROOT/no-cell.err" >&2; fail "only roles without a cell returned $rc, expected 6"; }
+  jq -e '.[0].verdict == "updated-except-no-cell" and (.[0].note | contains("hosted-x/lamad")) and (.[0].note | contains("hosted-x/imagodei")) and .[1].verdict == "up-to-date"' "$ROOT/no-cell.json" >/dev/null \
+    || fail "a role without a cell was not named on its peer's row"
+
+  # A peer nobody reached still counts: it did not take the bundle.
+  : > "$CALLS"
+  set +e
+  PATH="$engine_path" bash "$DRIVER" --happ "$HAPP" --peers one=http://one,away=http://away --apply --all-apps --json > "$ROOT/no-cell-away.json" 2>/dev/null
+  rc=$?
+  set -e
+  [ "$rc" -eq 4 ] || fail "a role without a cell beside an unreachable peer returned $rc, expected 4"
+  jq -e '.[0].verdict == "updated-except-no-cell" and .[1].verdict == "deferred"' "$ROOT/no-cell-away.json" >/dev/null || fail "the unreachable peer was not reported as deferred"
+
+  # One other failure beside it keeps the unhealed verdict.
+  : > "$CALLS"
+  no_cell_applied "$(no_cell_error hosted-x/lamad),\"hosted-x/imagodei: update_coordinators failed: Websocket error: Timeout\"" > "$ROOT/one-true.json"
+  set +e
+  PATH="$engine_path" bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > "$ROOT/no-cell-mixed.json" 2>/dev/null
+  rc=$?
+  set -e
+  [ "$rc" -eq 5 ] || fail "a role without a cell beside another failure returned $rc, expected 5"
+done
+
+# An app whose NAME holds the words is not the conductor saying so.
+: > "$CALLS"
+no_cell_applied '"CellMissing(CellId(x/lamad: update_coordinators failed: boom","hosted-x/imagodei: read failed: CellMissing(CellId(y))"' > "$ROOT/one-true.json"
+set +e
+bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > /dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 5 ] || fail "CellMissing outside the conductor's answer returned $rc, expected 5"
+
 # More drift left than the apply named as failed is still a failed verification.
 : > "$CALLS"
 printf '%s' '{"apply":false,"apps":[],"primaryAppId":"elohim","driftedCount":3,"appliedCount":0,"pendingCount":3,"blockingErrors":[]}' > "$ROOT/one-false-after.json"
@@ -180,6 +230,15 @@ rc=$?
 set -e
 [ "$rc" -eq 1 ] || fail "unexplained drift after apply returned $rc, expected 1"
 jq -e '.[0].verdict == "failed-verify"' "$ROOT/all-apps-unexplained.json" >/dev/null || fail "unexplained drift was not a failed verification"
+
+# That holds when the named ones are roles without a cell.
+: > "$CALLS"
+no_cell_applied "$(no_cell_error hosted-x/lamad),$(no_cell_error hosted-x/imagodei)" > "$ROOT/one-true.json"
+set +e
+bash "$DRIVER" --happ "$HAPP" --peers one=http://one,two=http://two --apply --all-apps --json > /dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 1 ] || fail "unexplained drift beside roles without a cell returned $rc, expected 1"
 
 # The peer's own app failing stops the roll, hosted errors beside it or not.
 : > "$CALLS"
@@ -302,5 +361,5 @@ waits="$(grep -c '^sleep 30$' "$CALLS")"
 [ "$waits" -ge 1 ] && [ "$waits" -le 2 ] || fail "a peer that hangs was asked again $waits times past the clock limit"
 ! grep -q '^two' "$CALLS" || fail "a peer that hangs did not stop the rollout"
 
-echo 'fleet-coordswap: a returning peer, a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, and stranded hosted apps passed'
+echo 'fleet-coordswap: a returning peer, a second look after the next pass, large report, role-error refusal, first-peer stop, clean apply, all-apps, stranded hosted apps and roles without a cell passed'
 

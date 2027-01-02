@@ -285,6 +285,14 @@ printf 'DEFERRED sha256:%s\n' "$(sha256sum "${H}/b1.happ" | awk '{print $1}')" >
 [[ "$(bash "${HRK}" "${H}/hashes" "${H}/happ.yaml" "${H}/b1.happ" "${H}/result" 2>/dev/null)" == bundle:* ]] || fail "DEFERRED must key on bytes"
 pass "roll key: no/stale/DEFERRED hot-swap → bundle bytes keyed"
 
+verdict_key() { printf '%s sha256:%s\n' "$1" "$(sha256sum "$2" | awk '{print $1}')" > "${H}/result"; bash "${HRK}" "${H}/hashes" "${H}/happ.yaml" "$2" "${H}/result" 2>/dev/null; }
+[ "$(verdict_key NO-CELL "${H}/b1.happ")" = "${k1}" ] || fail "NO-CELL must give the same key as SUCCESS"
+[ "$(verdict_key NO-CELL "${H}/b2.happ")" = "${k1}" ] || fail "NO-CELL must not key on the bundle bytes"
+for v in UNHEALED INCOMPLETE NO-CELLS no-cell; do
+  [[ "$(verdict_key "${v}" "${H}/b1.happ")" == bundle:* ]] || fail "${v} must key on bytes"
+done
+pass "roll key: only hosted roles without a cell left → keyed on the DNA set; any other failure → bytes"
+
 ok_result "${H}/b1.happ"
 echo 'roles: [changed]' > "${H}/happ2.yaml"
 [ "$(bash "${HRK}" "${H}/hashes" "${H}/happ2.yaml" "${H}/b1.happ" "${H}/result" 2>/dev/null)" != "${k1}" ] || fail "happ.yaml modifiers must be keyed"
@@ -348,7 +356,7 @@ DD="${T}/dispatch"; mkdir -p "${DD}"
 cp "${CI}/fleet-coordswap-dispatch.sh" "${DD}/"
 printf 'bundle' > "${DD}/b.happ"; echo '{"humans":[]}' > "${DD}/d.json"
 BSHA="sha256:$(sha256sum "${DD}/b.happ" | awk '{print $1}')"
-for rc_case in "0 SUCCESS" "4 DEFERRED" "1 INCOMPLETE"; do
+for rc_case in "0 SUCCESS" "4 DEFERRED" "5 UNHEALED" "6 NO-CELL" "1 INCOMPLETE" "2 INCOMPLETE"; do
   set -- ${rc_case}
   printf '#!/usr/bin/env bash\nexit %s\n' "$1" > "${DD}/fleet-coordswap.sh"
   echo stale > "${DD}/result"
