@@ -340,14 +340,16 @@ const above = dir => dir.split('/').map((_, depth, parts) => parts.slice(0, dept
  *     package.json there can give its own directory the name of a package;
  *   - everything in the directories of the gate's programs;
  *   - cargo's settings in any directory (the key holds the root's and the crate's own), a workspace above the
- *     crate (`directory`), and the files that choose a toolchain or how strict rustfmt and clippy are.
+ *     crate (`directory`), and the files that choose a toolchain or how strict rustfmt and clippy are;
+ *   - .gitattributes in any directory: it can write a file with other bytes than the key holds, such as a
+ *     script whose line ends then hide a failing command.
  * It errs towards yes. It knows kinds of files, and cannot prove that there is no other.
  */
 export function mayChangeGate(path, listed, directory = '') {
   const parts = path.split('/');
   const name = parts.at(-1);
   const dir = parts.slice(0, -1).join('/');
-  return listed(path) || parts.includes('node_modules') || parts.includes('.cargo') ||
+  return listed(path) || parts.includes('node_modules') || parts.includes('.cargo') || name === '.gitattributes' ||
     [GATE_PROGRAMS, 'genesis/agentic'].some(root => path === root || path.startsWith(root + '/')) ||
     (name === 'package.json' && above(GATE_PROGRAMS).includes(dir)) ||
     (/^Cargo\.(?:toml|lock)$/.test(name) && above(directory).includes(dir)) ||

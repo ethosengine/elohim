@@ -442,7 +442,8 @@ test('what can alter the gate outside its key is known by its kind, and ordinary
   const marked = path => mayChangeGate(path, isSiblingGovernancePath, directory);
   for (const path of ['.husky/pre-push', 'node_modules', 'genesis/node_modules/yaml/index.js', 'package.json', 'genesis/package.json', 'genesis/orchestrator/package.json',
     'genesis/orchestrator/new.mjs', 'genesis/orchestrator', 'genesis/agentic/bin/pool-lib.sh', '.cargo/config.toml', 'doorway/.cargo/config.toml', 'doorway/.cargo/config',
-    'doorway/.cargo', 'doorway/Cargo.toml', 'Cargo.toml', 'doorway/Cargo.lock', 'rust-toolchain', 'doorway/rust-toolchain.toml', 'doorway/clippy.toml', '.rustfmt.toml']) {
+    'doorway/.cargo', 'doorway/Cargo.toml', 'Cargo.toml', 'doorway/Cargo.lock', 'rust-toolchain', 'doorway/rust-toolchain.toml', 'doorway/clippy.toml', '.rustfmt.toml',
+    '.gitattributes', 'doorway/doorway-service/.gitattributes']) {
     assert.equal(marked(path), true, path);
   }
   for (const path of ['doorway/doorway-service/src/main.rs', 'doorway/doorway-service/Cargo.toml', 'doorway/doorway-service/Cargo.lock', 'doorway/README.md', 'justfile',
