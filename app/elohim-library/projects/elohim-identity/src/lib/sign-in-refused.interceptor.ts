@@ -7,11 +7,13 @@ const BEARER = 'Bearer ';
 
 /** Whoever keeps the person's sign-in, and can say whether it is over. */
 export interface SignInKeeper {
+  /** The token of whoever is signed in at this moment, or null. */
+  signInNow(): string | null;
   /** A server answered 401 to `token`. Resolves once that is settled; never rejects. */
   signInRefused(token: string): Promise<void>;
 }
 
-/** Every bundle that uses `signInRefusedInterceptor` provides this. */
+/** Every bundle that uses these interceptors provides this. */
 export const SIGN_IN_KEEPER = new InjectionToken<SignInKeeper>('SignInKeeper');
 
 /**

@@ -20,7 +20,11 @@ import { LEARNER_BACKEND } from '@app/lamad/interfaces/learner-backend.interface
 import { LAMAD_STORAGE_API, LAMAD_STORAGE_CLIENT } from '@app/lamad/interfaces/storage.interface';
 import { LearnerBackendApiService } from '@app/lamad/services/learner-backend-api.service';
 
-import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
+import {
+  SIGN_IN_KEEPER,
+  signedWritesInterceptor,
+  signInRefusedInterceptor,
+} from '@elohim/identity';
 import {
   ECONOMIC_EVENT_FACTORY,
   EVENT_API,
@@ -72,10 +76,11 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
-    // Outermost first: a refused sign-in is judged on the final answer, after any failover.
+    // Outermost first: a refused sign-in is judged on the final answer, after any failover,
+    // and a write is signed for the address the failover chose.
     provideHttpClient(
       withXhr(),
-      withInterceptors([signInRefusedInterceptor, apiBaseUrlInterceptor])
+      withInterceptors([signInRefusedInterceptor, apiBaseUrlInterceptor, signedWritesInterceptor])
     ),
     { provide: SIGN_IN_KEEPER, useExisting: AuthService },
     // ElohimClient - mode-aware content client (browser via doorway, tauri via local storage)
@@ -206,8 +211,9 @@ export const appConfig: ApplicationConfig = {
       deps: [StorageClientService],
     },
     // OBSERVATION_BEARER — the attention write is made AS the signed-in person
-    // (ruling R-A12). There is no auth interceptor on this bundle's HttpClient,
-    // so the emitter attaches the session bearer itself, from the same live
+    // (ruling R-A12). It can outlive the page, so it does not always go through
+    // this bundle's HttpClient and its interceptors: the emitter attaches the
+    // session bearer itself, from the same live
     // AuthService signal every other doorway client reads. Signed out ⇒ null ⇒
     // no write at all (the doorway resolves the caller only from a verified
     // bearer, and the node refuses an observation naming nobody).

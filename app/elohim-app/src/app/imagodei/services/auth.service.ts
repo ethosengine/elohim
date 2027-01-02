@@ -406,6 +406,11 @@ export class AuthService {
     return this.isAuthenticated();
   }
 
+  /** The token of whoever is signed in at this moment, or null. */
+  signInNow(): string | null {
+    return this.stillSignedIn() ? this.token() : null;
+  }
+
   /**
    * A server answered 401 to a request made with `token`. One server's word is
    * not enough: another doorway may simply not know this sign-in. So the

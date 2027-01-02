@@ -23,7 +23,11 @@ import { AgentService } from '@app/elohim/services/agent.service';
 import { DataLoaderService } from '@app/elohim/services/data-loader.service';
 import { EprNavService } from '@app/elohim/services/epr-nav.service';
 import { HolochainClientService } from '@app/elohim/services/holochain-client.service';
-import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
+import {
+  SIGN_IN_KEEPER,
+  signedWritesInterceptor,
+  signInRefusedInterceptor,
+} from '@elohim/identity';
 
 import { LoginComponent } from '../components/login/login.component';
 import { identityGuard } from '../guards/identity.guard';
@@ -93,7 +97,7 @@ describe('signing in', () => {
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
-        provideHttpClient(withInterceptors([signInRefusedInterceptor])),
+        provideHttpClient(withInterceptors([signInRefusedInterceptor, signedWritesInterceptor])),
         provideHttpClientTesting(),
         { provide: SIGN_IN_KEEPER, useExisting: AuthService },
         { provide: IDENTITY_API, useExisting: IdentityApiService },
@@ -165,6 +169,25 @@ describe('signing in', () => {
       http.expectOne('/api/v1/account').flush({}, { status: 401, statusText: 'Unauthorized' });
 
       await expect(asked).resolves.toEqual([401, false]);
+    });
+  });
+
+  describe('and then changing something', () => {
+    const sentAs = () => {
+      TestBed.inject(HttpClient).post('/api/v1/presences', {}).subscribe();
+      const { request } = http.expectOne('/api/v1/presences');
+      return request.headers.get('Authorization');
+    };
+
+    it('sends the change as that person, and as nobody once they are signed out', () => {
+      vi.useFakeTimers();
+      expect(sentAs()).toBeNull();
+      signIn('human-adam');
+      expect(sentAs()).toBe('Bearer token-of-human-adam');
+      signIn('human-susan');
+      expect(sentAs()).toBe('Bearer token-of-human-susan');
+      vi.setSystemTime(Date.now() + 2 * HOUR);
+      expect(sentAs()).toBeNull();
     });
   });
 

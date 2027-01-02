@@ -41,7 +41,9 @@ export * from './lib/attestations.model';
 export * from './lib/doorway-session-client';
 
 // ============================================================================
-// Refused sign-in — the HTTP interceptor every bundle shares. The keeper of the
-// sign-in stays in the app, which binds it to SIGN_IN_KEEPER.
+// Sign-in on requests — the HTTP interceptors every bundle shares: a person's
+// writes go as theirs, and a refused sign-in is told. The keeper of the sign-in
+// stays in the app, which binds it to SIGN_IN_KEEPER.
 // ============================================================================
 export * from './lib/sign-in-refused.interceptor';
+export * from './lib/signed-writes.interceptor';

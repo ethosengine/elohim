@@ -16,7 +16,11 @@ import {
   type BundleRouteContext,
 } from '@elohim/service';
 import { resolveDoorwayUrl } from '@elohim/service/angular/services/runtime-doorway';
-import { SIGN_IN_KEEPER, signInRefusedInterceptor } from '@elohim/identity';
+import {
+  SIGN_IN_KEEPER,
+  signedWritesInterceptor,
+  signInRefusedInterceptor,
+} from '@elohim/identity';
 import { LAMAD_ROUTE_CLAIMS } from './generated/route-claims';
 import {
   AGENT_CONTEXT,
@@ -95,7 +99,11 @@ export const appConfig: ApplicationConfig = {
     provideZoneChangeDetection({ eventCoalescing: true }),
     provideRouter(routes),
     // The shell and this bundle share one sign-in, so a refused one ends in both.
-    provideHttpClient(withXhr(), withInterceptors([signInRefusedInterceptor])),
+    // A person's writes go as theirs.
+    provideHttpClient(
+      withXhr(),
+      withInterceptors([signInRefusedInterceptor, signedWritesInterceptor]),
+    ),
     { provide: SIGN_IN_KEEPER, useExisting: AuthService },
     // ELOHIM_ENV — maps lamad-local environment to the @elohim/service token contract.
     // doorwayUrl uses the same origin-first resolution as the ElohimClient below.
@@ -174,8 +182,9 @@ export const appConfig: ApplicationConfig = {
       deps: [StorageClientService],
     },
     // OBSERVATION_BEARER — the attention write is made AS the signed-in person
-    // (ruling R-A12). This bundle has NO auth interceptor either, so the emitter
-    // attaches the session bearer itself. AuthService restores the session from
+    // (ruling R-A12). It can outlive the page, so it does not always go through
+    // this bundle's HttpClient and its interceptors: the emitter attaches the
+    // session bearer itself. AuthService restores the session from
     // the shared browser token store in its constructor, so the same person's
     // token is read here as in the shell — one session, two bundles. Signed out
     // ⇒ null ⇒ no write at all (the node refuses a write naming nobody).
