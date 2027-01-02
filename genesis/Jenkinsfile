@@ -895,6 +895,21 @@ def runProbedSeeder(String stageLabel, String scriptName, String seedResultsName
     ]
 }
 
+/**
+ * Wait until every peer's conductor runs its cells. A peer that is not ready in
+ * time makes the build UNSTABLE and is named; the rest is still seeded ("seed
+ * whoever is ready"). Genesis #1876 seeded and signed people up while four
+ * conductors were still starting. Staging has no conductors in the list.
+ */
+def waitForConductorCells() {
+    if ((env.TARGET_HOST ?: '').contains('staging')) { return }
+    def notReady = "${env.WORKSPACE}/cells-not-ready.txt"
+    def rc = sh(script: "bash '${env.WORKSPACE}/genesis/scripts/ci/wait-for-conductor-cells.sh' '${getConductorAppUrls()}' '${notReady}'", returnStatus: true)
+    if (rc != 0) {
+        unstable(fileExists(notReady) ? readFile(notReady).trim() : "The wait for the peers' cells did not run (exit ${rc})")
+    }
+}
+
 def shouldRunStep(String stepName) {
     def steps = (params.STEPS ?: 'all').split(',').collect { it.trim() }
     return steps.contains('all') || steps.contains(stepName)
@@ -1738,6 +1753,7 @@ Seed IDs: ${params.SEED_IDS ?: '(all)'}
                         // This includes: conductor connectivity, storage health, cell discovery
                         echo "Verifying Doorway readiness (internal): ${internalDoorway}"
                         sh "bash '${env.WORKSPACE}/genesis/scripts/ci/verify-doorway-readiness.sh' '${internalDoorway}' '${doorwayHost}' '${env.INTERNAL_STORAGE_URL}'"
+                        waitForConductorCells()
                     }
                 }
             }

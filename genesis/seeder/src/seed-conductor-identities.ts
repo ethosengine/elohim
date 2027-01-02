@@ -182,7 +182,7 @@ const CONNECT_TIMEOUT_MS = parseInt(
   10
 );
 
-async function withTimeout<T>(
+export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
   label: string
