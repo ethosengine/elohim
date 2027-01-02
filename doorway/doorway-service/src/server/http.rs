@@ -13704,6 +13704,7 @@ mod root_projection_shadow_regression_tests {
                 claims["role"].as_str(),
             );
             assert_eq!(said, (sub, agent_key, role), "{method} {path}");
+            assert_eq!(write.headers["forwarded"], "for=unknown", "{method} {path}");
         }
 
         // A read brings no statement, and passes none on.
@@ -13715,7 +13716,9 @@ mod root_projection_shadow_regression_tests {
             .send()
             .await
             .unwrap();
-        assert!(!node.last().headers.contains_key(CALLER_HEADER));
+        let read_on = node.last();
+        assert!(!read_on.headers.contains_key(CALLER_HEADER));
+        assert_eq!(read_on.headers["forwarded"], "for=unknown");
 
         // The doorway's own note about a request it refused.
         node.received.lock().unwrap().clear();
@@ -13732,8 +13735,10 @@ mod root_projection_shadow_regression_tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        let claims = read(&node.take_write(), &key.verifying_key(), NODE).unwrap();
+        let note = node.take_write();
+        let claims = read(&note, &key.verifying_key(), NODE).unwrap();
         assert!(claims["sub"].is_null() && claims.get("role").is_none());
+        assert!(!note.headers.contains_key("forwarded"));
     }
 
     type Recorded = Arc<std::sync::Mutex<Vec<(Method, String, Bytes)>>>;

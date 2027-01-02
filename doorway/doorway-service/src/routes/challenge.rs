@@ -561,7 +561,7 @@ async fn write_commitment(
     if let Some(auth) = authorization {
         request = request.header("authorization", auth);
     }
-    match caller_statement::send(request, voucher).await {
+    match caller_statement::forward(request, voucher).await {
         Ok(resp) => Some(resp.status().as_u16()),
         Err(e) => {
             tracing::warn!(error = %e, "challenge: the ledger write could not be made — shedding");

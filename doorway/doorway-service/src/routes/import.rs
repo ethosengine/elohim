@@ -260,7 +260,7 @@ async fn forward_queue_import(
     };
 
     let queue = client.post(&storage_endpoint).json(&storage_req);
-    match caller_statement::send(queue, voucher.as_ref()).await {
+    match caller_statement::forward(queue, voucher.as_ref()).await {
         Ok(resp) => {
             let status = resp.status();
             match resp.text().await {
@@ -327,7 +327,7 @@ async fn forward_get_status(storage_url: &str, batch_id: &str) -> Response<Full<
         }
     };
 
-    match client.get(&storage_endpoint).send().await {
+    match caller_statement::forward(client.get(&storage_endpoint), None).await {
         Ok(resp) => {
             let status = resp.status();
             match resp.text().await {

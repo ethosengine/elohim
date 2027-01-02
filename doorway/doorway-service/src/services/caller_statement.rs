@@ -33,7 +33,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use dashmap::DashMap;
 use ed25519_dalek::{Signer as _, SigningKey};
 use hyper::Method;
-use reqwest::header::{HeaderName, HeaderValue};
+use reqwest::header::{HeaderName, HeaderValue, FORWARDED};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tracing::{debug, warn};
@@ -253,6 +253,27 @@ pub async fn send(
     voucher: Option<&Voucher<'_>>,
 ) -> Result<reqwest::Response, reqwest::Error> {
     state_caller(builder, voucher).await?.send().await
+}
+
+/// Send on a request somebody else made: as [`send`], and marked with the
+/// standard `Forwarded` header (RFC 7239), so a node on this machine does not
+/// take a visitor's request for one made here. Who the visitor is stays out of
+/// it: `unknown` is the standard's word for that. What the doorway does of its
+/// own accord goes through [`send`].
+pub async fn forward(
+    builder: reqwest::RequestBuilder,
+    voucher: Option<&Voucher<'_>>,
+) -> Result<reqwest::Response, reqwest::Error> {
+    let (client, request) = builder.build_split();
+    let mut request = request?;
+    request
+        .headers_mut()
+        .insert(FORWARDED, HeaderValue::from_static("for=unknown"));
+    send(
+        reqwest::RequestBuilder::from_parts(client, request),
+        voucher,
+    )
+    .await
 }
 
 async fn statement_for(request: &reqwest::Request, voucher: &Voucher<'_>) -> Option<HeaderValue> {
@@ -566,6 +587,25 @@ mod tests {
         }
         send(forged(client.get(&url)), Some(&voucher)).await;
         assert!(!node.last().headers.contains_key(CALLER_HEADER), "a read");
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_request_is_marked_once_and_names_nobody() {
+        let node = Node::start(Some("12D3KooWNode")).await;
+        let client = reqwest::Client::new();
+        let url = format!("{}/db/x", node.url);
+        for request in [client.get(&url), client.post(&url)] {
+            let request = request.header("Forwarded", "for=192.0.2.7;proto=https");
+            forward(request, None).await.unwrap();
+            let received = node.last();
+            let marks: Vec<_> = received.headers.get_all("forwarded").iter().collect();
+            assert_eq!(marks, ["for=unknown"]);
+        }
+        super::send(client.post(&url), None).await.unwrap();
+        assert!(
+            !node.last().headers.contains_key("forwarded"),
+            "its own act"
+        );
     }
 
     #[tokio::test]

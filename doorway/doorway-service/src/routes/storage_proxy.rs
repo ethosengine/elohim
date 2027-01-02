@@ -798,7 +798,7 @@ where
     // from the distribution (that is coordinated omission: the stall
     // under-represents itself and the cascade reads as "fewer, faster").
     let proxy_started = std::time::Instant::now();
-    match caller_statement::send(builder, ctx.voucher).await {
+    match caller_statement::forward(builder, ctx.voucher).await {
         Ok(response) => {
             let status = response.status();
             let status_u16 = status.as_u16();
@@ -1250,7 +1250,7 @@ where
     // folding hits and misses into one series would report a cache-effectiveness
     // change as a latency change, which is lane C's whole concern mislabelled.
     let blob_started = std::time::Instant::now();
-    match builder.send().await {
+    match caller_statement::forward(builder, ctx.voucher).await {
         Ok(upstream) => {
             let status = upstream.status();
             let status_u16 = status.as_u16();

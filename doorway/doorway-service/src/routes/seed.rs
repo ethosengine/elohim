@@ -615,7 +615,7 @@ async fn forward_once(
         .header("Content-Type", "application/octet-stream")
         .body(data.to_vec())
         .timeout(std::time::Duration::from_secs(timeout_secs));
-    match caller_statement::send(put, voucher).await {
+    match caller_statement::forward(put, voucher).await {
         Ok(response) => {
             if let Some(wait) = backpressure_wait(&response) {
                 return Err((

@@ -195,7 +195,7 @@ async fn forward_to_storage(
     }
 
     // Send the request
-    match caller_statement::send(builder, voucher.as_ref()).await {
+    match caller_statement::forward(builder, voucher.as_ref()).await {
         Ok(response) => {
             let status = response.status();
             let content_type = response
