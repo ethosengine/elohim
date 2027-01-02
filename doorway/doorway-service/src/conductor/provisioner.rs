@@ -2527,6 +2527,47 @@ impl AgentProvisioner {
         Err("the provisioning record kept changing".to_string())
     }
 
+    /// The record of a closed account whose row names no conductor.
+    ///
+    /// Such an account may still have an app here: it was hosted once, moved
+    /// onto its own key, and its app could not be removed at the time. That app
+    /// is set aside like any other ([`Self::set_aside`]) and its agent returned,
+    /// so that the caller can remove it. With no such app the record is
+    /// forgotten, as it would only keep this person's identifier.
+    ///
+    /// The app is found by this identifier's own record, or by the full-hash app
+    /// id derived from it. Never by a key from the account's row, which a
+    /// registration may have supplied, and never by the short id, which two
+    /// people can share.
+    pub async fn retire_record(&self, user_identifier: &str) -> Result<Option<String>, String> {
+        let recorded = match self.registry.intents().get(user_identifier).await {
+            // Already set aside, or an app nobody has proven theirs: not this
+            // account's to remove, and not to be forgotten.
+            Ok(Some(intent)) if intent.stuck == Some(StuckReason::AppConflict) => return Ok(None),
+            Ok(Some(intent)) if intent.may_have_landed() => intent.agent_pub_key,
+            Ok(_) => None,
+            Err(e) => return Err(e),
+        };
+        let agent = recorded.or_else(|| {
+            self.registry
+                .list_conductors()
+                .iter()
+                .find_map(|conductor| {
+                    let id = &conductor.conductor_id;
+                    let app_id = generate_app_id(&self.app_id, id, user_identifier);
+                    self.registry
+                        .list_agents_on_conductor(id)
+                        .into_iter()
+                        .find_map(|(key, entry)| (entry.app_id == app_id).then_some(key))
+                })
+        });
+        match &agent {
+            Some(agent) => self.set_aside(user_identifier, agent).await?,
+            None => self.forget(user_identifier).await,
+        }
+        Ok(agent)
+    }
+
     /// Has another agent been given `app_id` on `conductor_id` since?
     ///
     /// An app id is unique on a conductor and is reused when its identifier
@@ -5325,6 +5366,58 @@ mod tests {
 
         let next = doorway.provision_agent(USER).await.expect("provisioned");
         assert_ne!(next.agent_pub_key, first.agent_pub_key, "a new identity");
+    }
+
+    /// An account that moved onto its own key while its app stayed here: closing
+    /// it sets that app aside, found by the record or, without one, by the id.
+    #[tokio::test]
+    async fn closing_a_graduated_account_sets_aside_the_app_it_left() {
+        for with_record in [true, false] {
+            let pool = Arc::new(FakePool::default());
+            let store = Arc::new(MemoryIntentStore::new());
+            let doorway = ungated_doorway_over(&pool, &store).await;
+            let first = doorway.provision_agent(USER).await.unwrap();
+            if !with_record {
+                doorway.forget(USER).await;
+            }
+
+            let left = doorway.retire_record(USER).await.unwrap();
+
+            let left = left.expect("the app is found");
+            assert_eq!(
+                crate::conductor::normalize_agent_key(&left),
+                crate::conductor::normalize_agent_key(&first.agent_pub_key)
+            );
+            let next = doorway.provision_agent(USER).await;
+            assert!(
+                matches!(next, Err(ProvisionError::Unresolved { .. })),
+                "with_record={with_record}: {next:?}"
+            );
+
+            // A second close of the name leaves what was set aside alone.
+            assert_eq!(doorway.retire_record(USER).await, Ok(None));
+            assert_eq!(store.stuck_records().await.unwrap().len(), 1);
+
+            doorway.deprovision_agent(&left).await.expect("removed");
+            assert!(store.is_empty(), "the record goes with the app");
+            let next = doorway.provision_agent(USER).await.expect("provisioned");
+            assert_ne!(next.agent_pub_key, first.agent_pub_key);
+        }
+    }
+
+    /// An account that never had an app here leaves no record behind, and
+    /// closing it finds nobody else's app.
+    #[tokio::test]
+    async fn closing_an_account_without_an_app_finds_nothing_to_remove() {
+        let pool = Arc::new(FakePool::default());
+        let store = Arc::new(MemoryIntentStore::new());
+        let doorway = ungated_doorway_over(&pool, &store).await;
+        let other = doorway.provision_agent(USER).await.unwrap();
+
+        assert_eq!(doorway.retire_record("nobody@here").await, Ok(None));
+
+        assert!(doorway.provisioned_for(USER, &other).await);
+        assert_eq!(store.stuck_records().await.unwrap().len(), 0);
     }
 
     /// A name that is registered again while the old removal is still being

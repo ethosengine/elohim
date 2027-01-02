@@ -3588,21 +3588,25 @@ async fn close_account(
     };
     revoke_session_transfer_tokens(&session_identifier).await;
     state.signing.sessions().remove_human(&user.human_id);
+    // The cell to return: the one the row names, or one an account that moved
+    // onto its own key left here.
+    let mut cell_agent = user
+        .conductor_id
+        .as_ref()
+        .map(|_| user.agent_pub_key.clone());
     if let Some(provisioner) = &provisioner {
-        if user.conductor_id.is_some() {
-            if let Err(e) = provisioner
-                .set_aside(&session_identifier, &user.agent_pub_key)
+        let set_aside = match &cell_agent {
+            Some(agent) => provisioner.set_aside(&session_identifier, agent).await,
+            None => provisioner
+                .retire_record(&session_identifier)
                 .await
-            {
-                error!(
-                    agent = %user.agent_pub_key,
-                    "close-account: the hosted cell could not be set aside: {}", e
-                );
-            }
-        } else {
-            // No cell was lent, so there is nothing to remove; the record would
-            // only keep this person's identifier.
-            provisioner.forget(&session_identifier).await;
+                .map(|left| cell_agent = left),
+        };
+        if let Err(e) = set_aside {
+            error!(
+                agent = %user.agent_pub_key,
+                "close-account: the hosted cell could not be set aside: {}", e
+            );
         }
     }
     drop(serial);
@@ -3680,20 +3684,20 @@ async fn close_account(
     // nothing that would host this person. While the cell is still there the
     // record stays set aside, which is what keeps the cell from anyone else.
     let mut cell_uninstalled = false;
-    if user.conductor_id.is_some() {
+    if let Some(agent) = &cell_agent {
         if let Some(provisioner) = &provisioner {
-            match provisioner.deprovision_agent(&user.agent_pub_key).await {
+            match provisioner.deprovision_agent(agent).await {
                 Ok(()) => {
                     cell_uninstalled = true;
                     info!(
                         identifier = %session_identifier,
-                        agent = %user.agent_pub_key,
+                        agent = %agent,
                         "close-account: cell uninstalled and agent unregistered"
                     );
                 }
                 Err(e) => {
                     warn!(
-                        agent = %user.agent_pub_key,
+                        agent = %agent,
                         "close-account: deprovision failed (non-fatal): {}", e
                     );
                     warnings.push(format!("The hosted cell could not be uninstalled: {e}"));
@@ -4451,7 +4455,10 @@ async fn handle_confirm_stewardship(
                     agent = %user.agent_pub_key,
                     "Conductor cell deprovisioned during stewardship graduation"
                 );
+                provisioner.forget(&user.identifier).await;
             }
+            // The cell may still be there, and its record names it: kept, so
+            // that recovery and a later removal find it.
             Err(e) => {
                 warn!(
                     agent = %user.agent_pub_key,
@@ -4460,7 +4467,6 @@ async fn handle_confirm_stewardship(
                 );
             }
         }
-        provisioner.forget(&user.identifier).await;
     }
 
     // Deactivate ALL cached signing keys for this user
