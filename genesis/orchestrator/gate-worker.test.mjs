@@ -15,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   holdsPrivate, judge, makeRecord, mayChangeGate, outputCopier, OUTCOMES, reachable, readClosed, readPressure, readReport, REASONS, readRequest,
-  recordLost, renderPage, replaceable, runWorker, sweepUser, validRef, weakProgram,
+  EXITS, recordLost, renderPage, replaceable, runForExit, runWorker, sweepUser, validRef, weakProgram,
 } from './gate-worker/worker.mjs';
 import { isSiblingGovernancePath } from './gate-governance-paths.mjs';
 import { runProject } from './gate-runner.mjs';
@@ -625,6 +625,20 @@ test('another closure stops the run before the gate, and nothing is prepared for
   assert.equal(existsSync(marker), false);
 });
 
+test('a run that only measures gives the key and material and prepares and starts nothing', async t => {
+  const fx = forge(t);
+  const marker = join(fx.cwd, 'started');
+  const mark = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, '');`;
+  const prepared = { environment: {}, gates: { standin: { limitMinutes: 1, prepare: [{ reason: 'CRATES_UNAVAILABLE', command: ['touch', marker] }] } } };
+  // Also for another key than the one asked for: whoever asked compares them.
+  for (const WORKER_CLOSURE of [KEY, 'd'.repeat(64)]) {
+    const { record } = await fx.run({ ...fx.candidate(mark), WORKER_CLOSURE }, { config: prepared, measureOnly: true });
+    assert.deepEqual(ends(record), ['not-started', 'MEASURE_ONLY', null, null]);
+    assert.deepEqual([record.closureComputed, record.gateChanged, record.gateStartedAt], [KEY, true, null]);
+  }
+  assert.equal(existsSync(marker), false);
+});
+
 test('whatever is missing before the gate is not started, each with its own reason', async t => {
   const fx = forge(t);
   const good = fx.candidate(reports(0));
@@ -855,6 +869,28 @@ test('a stop, a kill and the time limit each leave one true record, and end what
   const { record: late, work } = await fx.run(fx.candidate(body), { limitMs: 1500 });
   assert.deepEqual(ends(late), ['timed-out', 'GATE_TIME_LIMIT', null, null]);
   for (const pid of JSON.parse(readFileSync(join(work, 'pids'), 'utf8'))) await gone(pid);
+});
+
+test('as one exit: a pass is 0, a red 99, and a style red, a missing tool, an unwatched red or a stop is none', async t => {
+  const fx = forge(t);
+  const watched = { host: { pressure: () => ({ kills: 0, free: null }) } };
+  const exit = (body, extra = watched) => runForExit({ ...fx.options(fx.candidate(body)), print() {}, ...extra });
+  const style = { executed: false, reason: 'rust-style preflight failed', commit: null, closure: null };
+  assert.equal(await exit(reports(0)), EXITS.passed);
+  assert.equal(await exit(reports(101) + 'process.exit(1);'), EXITS.failed);
+  assert.equal(await exit(reports(101) + 'process.exit(1);', { host: { pressure: () => ({ kills: null, free: null }) } }), EXITS.none);
+  assert.equal(await exit(reports(127) + 'process.exit(1);'), EXITS.none);
+  assert.equal(await exit(reports(1, style) + 'process.exit(1);'), EXITS.none);
+  assert.equal(await exit('process.exit(1);'), EXITS.none);
+
+  const set = fx.options(fx.candidate("import { writeFileSync } from 'node:fs'; writeFileSync('../begun', ''); setInterval(() => {}, 1000);"));
+  const driver = join(fx.cwd, 'exit-driver.mjs');
+  writeFileSync(driver, `import { runForExit } from ${JSON.stringify(WORKER)}; process.exit(await runForExit(JSON.parse(process.argv[2])));`);
+  const worker = spawn(process.execPath, [driver, JSON.stringify(set)], { stdio: 'ignore' });
+  const exited = once(worker, 'exit');
+  for (let i = 0; i < 1500 && !existsSync(join(set.work, 'begun')); i++) await sleep(20);
+  worker.kill('SIGTERM');
+  assert.deepEqual(await exited, [EXITS.none, null]);
 });
 
 test('a run that left no record gets one, and only with an outcome that can be true', t => {
