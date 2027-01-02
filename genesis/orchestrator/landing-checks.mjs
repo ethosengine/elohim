@@ -152,6 +152,7 @@ export const NOT_ASKED = Object.freeze({
   submodules: 'every submodule pin is refused before any check',
   'security-paydown': 'advisory at its default (SECURITY_PAYDOWN=warn never refuses), and it reads a ledger only this device holds',
   'station-tick': 'advisory: it never refuses a push',
+  'restart-forecast': 'advisory: it never refuses a push, and a pair of documents selects no deploy for it to forecast',
   'reviewed-texts': 'advisory: it never refuses a push, and here a text that nobody read refuses by itself',
   'brit-advisory': 'advisory: it never refuses a push',
   'audited-pins': 'only a change of a pinned program or of one of its two pin files selects it, and no document a landing may change is one',
@@ -177,8 +178,8 @@ export const NOT_ASKED = Object.freeze({
  * Not seen here: a program the hook already calls that starts to refuse for a new reason.
  */
 export const REVIEWED = Object.freeze({
-  '.husky/pre-push.bash': 'a09cc52999c55871e734aba5ffa82ba81547ba684b4167783490e0ba02c95b0a',
-  [`${DIR}/gate-preflight.mjs`]: '7fe173438f73b51438cf99cee8184779f48bb79deb477b72bf9d55e874f32360',
+  '.husky/pre-push.bash': '6c1ea8360835c7bc1acd18e55e78534063ba616b7f564541912b90f643c120cf',
+  [`${DIR}/gate-preflight.mjs`]: '3334063be7362d427b5b05e5f0f0255c51fcb85588a63ad1cf9ffb9a97fa38af',
   [`${DIR}/scripts/t2-receipt.sh`]: 'fb4941254e4451b82f2acb7eb7a9f26af4157dcdf3d139e3dd7948b16b4c2ec6',
 });
 
