@@ -1306,6 +1306,10 @@ const CRATE_READ_FNS: &[&str] = &[
     // fails and the content chrome's witness reads amber.
     "get_record_witness_facts",
     "list_feedback_signal_refs_by_signer",
+    // The declarations of one head and the id's standing, over the same local
+    // gather `resolve_content_head_local` runs; commits nothing
+    // (content_store/src/declaration_standing.rs).
+    "read_declaration_standing",
     "resolve_canonical_election",
     "resolve_canonical_elections",
     "resolve_content_head",
