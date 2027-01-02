@@ -693,7 +693,9 @@ test('the real gate list starts doorway only, and tells the runner to record and
   const style = readFileSync(new URL('./rust-style-build-env.sh', import.meta.url), 'utf8');
   assert.deepEqual(Object.keys(real.prepareEnvironment), ['CARGO_REGISTRY_GLOBAL_CREDENTIAL_PROVIDERS', 'CARGO_REGISTRIES_ELOHIM_TOKEN']);
   for (const [name, value] of Object.entries(real.prepareEnvironment)) assert.ok(style.includes(`export ${name}=${value}\n`), name);
-  for (const value of Object.values(real.environment)) assert.equal(value, 'off');
+  const { CARGO_BUILD_JOBS: jobs, ...switches } = real.environment;
+  assert.match(jobs, /^[1-9]\d*$/);
+  for (const value of Object.values(switches)) assert.equal(value, 'off');
   for (const name of ['GATE_RECORD', 'GATE_EVIDENCE', 'GATE_TASK', 'GATE_CARRY_WAIT']) assert.ok(Object.hasOwn(real.environment, name), name);
 });
 

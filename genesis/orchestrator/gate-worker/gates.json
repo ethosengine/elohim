@@ -5,7 +5,7 @@
     "It starts outside the checkout, so nothing of the candidate chooses its toolchain or its configuration. {source} is the checkout and {dev} is dev's.",
     "directory: where the recipe starts cargo. The worker looks above it for files that the closure key does not hold.",
     "prepareEnvironment: our registry serves reads to anybody and still says it wants a token. This is no credential: rust-style-build-env.sh sends the same public word.",
-    "environment: the gate runner's switches. A run here reuses, records, asks and grades nothing. None of them is in the key.",
+    "environment: the gate runner's switches, and the number of build jobs. A run here reuses, records, asks and grades nothing. CARGO_BUILD_JOBS is the cpu limit of gateSize() in the Jenkinsfile. None of them is in the key.",
     "Add a gate only after a worker has computed a device's own key for it and has run it once inside the pod's limits."
   ],
   "prepareEnvironment": {
@@ -23,7 +23,8 @@
     "GATE_FENCE_SCOPE": "off",
     "GATE_GRADE": "off",
     "GATE_READ_NARROW": "off",
-    "GATE_READING": "off"
+    "GATE_READING": "off",
+    "CARGO_BUILD_JOBS": "4"
   },
   "gates": {
     "doorway": {

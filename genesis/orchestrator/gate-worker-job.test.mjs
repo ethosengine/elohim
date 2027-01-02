@@ -53,6 +53,9 @@ test('no pod carries a token, a secret, the host, a privilege or an unpinned ima
   }
   const gate = pod('gatePod').spec.containers.find(box => box.name === 'gate');
   assert.deepEqual(gate.securityContext.capabilities.add, ['SETUID', 'SETGID', 'KILL', 'DAC_OVERRIDE']);
+  // The measured size holds for this number of build jobs.
+  const { environment } = JSON.parse(read('./gate-worker/gates.json'));
+  assert.equal(environment.CARGO_BUILD_JOBS, gate.resources.limits.cpu);
   assert.deepEqual(gate.volumeMounts.find(mount => mount.name === 'node'), { name: 'node', mountPath: '/node', readOnly: true });
   const sharers = containers(pod('gatePod').spec).filter(box => box.volumeMounts?.some(mount => mount.name === 'candidate'));
   assert.deepEqual(sharers.map(box => box.name), ['gate'], 'no other container sees the candidate\'s volume');

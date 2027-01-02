@@ -27,21 +27,22 @@
  * holds no record is no result.
  */
 
-// THE SIZE OF THE GATE: the one place to edit when the doorway gate's peak memory has been measured.
+// THE SIZE OF THE GATE: the one place to edit when the doorway gate has been measured again.
 //
-// Memory is NOT measured; 4Gi and 8Gi are guesses. What is known is a time from another pod and recipe step:
-// the stage Quality Gate: Doorway took 513 s in the large build pod (Edge PR-226, build 2).
-//   - Set the request to the measured peak with some room, and the limit at or above it.
-//   - The request was not lowered, because nothing measured supports less. It does not make a build wait: the
-//     pod gives way whatever it asked for. A request below the real use hides the pod from the scheduler, which
-//     then puts a build beside it instead of in its place. The node can run out of memory, and the kernel may
-//     then end the build, or alpha's doorway on that node, and not the worker. 4Gi with a limit of 8Gi already
-//     carries this risk for the 4Gi between them.
-//   - A request above what the node has free keeps the pod waiting until the stage's limit: not-started.
-// cpu: under contention processor time is shared by request. 500m is half of the 1 that the smallest Rust build
-// pods ask for, so the builds get the larger share. Too little ends as timed-out, never as a failed gate.
+// Measured on 2027-01-01, one run per setting, on another machine with the crates already downloaded and an
+// empty target: 4 build jobs took 316 s and at most 4.32 GiB of memory, 2 jobs took 522 s and 4.86 GiB. Both
+// left a target of 3.88 GiB. This pod, its downloads and its preparation have not been measured.
+//   - Memory: a request below the real use hides the pod from the scheduler, which then puts a build beside it
+//     instead of in its place. The node can run out of memory, and the kernel may then end the build, or alpha's
+//     doorway on that node, and not the worker. What the gate uses above its request still carries this risk.
+//   - A request above what the node has free keeps the pod waiting until the stage's limit: not-started. It makes
+//     no build wait, because the pod gives way whatever it asked for.
+//   - Processors: the limit equals CARGO_BUILD_JOBS in gates.json. Under contention time is shared by request.
+//     500m is half of the 1 that the smallest Rust build pods ask for, so the builds get the larger share. Too
+//     little ends as timed-out, never as a failed gate.
+//   - Disk: 10Gi holds the measured target and leaves 6Gi for the checkout, the crates and the style check.
 def gateSize() {
-    return '{ requests: { cpu: 500m, memory: 4Gi, ephemeral-storage: 10Gi }, limits: { cpu: "4", memory: 8Gi, ephemeral-storage: 20Gi } }'
+    return '{ requests: { cpu: 500m, memory: 5Gi, ephemeral-storage: 10Gi }, limits: { cpu: "4", memory: 8Gi, ephemeral-storage: 20Gi } }'
 }
 
 // Jenkins adds its own connection secret to the agent container, which the gate container cannot see.
