@@ -273,7 +273,9 @@ test('every rollout restart in the edge Jenkinsfile is earned by a pod-inputs fi
 
 test('closure reuse shares one decision across gates, release builds and pushes', () => {
   const edge = readFileSync(join(root, 'elohim/holochain/Jenkinsfile'), 'utf8');
-  assert.match(edge, /def runQualityGates\(\) \{\s*decideImageClosures\(\)/);
+  // Only a run of the doorway gate alone returns before the decision: it builds no image and pushes none.
+  const beforeDecision = /def runQualityGates\(\) \{\n([\s\S]*?)^ {4}decideImageClosures\(\)/m.exec(edge)[1];
+  assert.match(beforeDecision, /^(?: {4}\/\/.*\n)* {4}if \(isDoorwayGateOnly\(\)\) \{\n {8}sh "bash '\$\{env\.WORKSPACE\}\/genesis\/orchestrator\/scripts\/doorway-gate-observation\.sh' --verdict"\n {8}return\n {4}\}\n$/);
   assert.equal((edge.match(/^\s+decideImageClosures\(\)/gm) ?? []).length, 1);
   for (const [kind, title] of [['STORAGE', 'Storage'], ['DOORWAY', 'Doorway']]) {
     assert.ok(edge.includes(`closurePresent('${kind}', 'Quality Gate: ${title}')`));
