@@ -881,7 +881,9 @@ async fn a_floor_read_that_never_answers_reports_zero_progress() {
         &TreeLimits::default(),
         FoldPlan {
             limits: FoldLimits {
-                floor_read: Duration::from_millis(10),
+                // The stub never answers a read, so this only has to be long
+                // enough for the request to reach it on a busy machine.
+                floor_read: Duration::from_secs(2),
                 read_deadline: Some(Instant::now()),
                 ..FoldLimits::default()
             },
