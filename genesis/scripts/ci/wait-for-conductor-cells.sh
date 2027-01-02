@@ -14,4 +14,6 @@ NOT_READY_FILE="${2:?usage: wait-for-conductor-cells.sh <conductor-urls> <not-re
 
 rm -f "${NOT_READY_FILE}"
 cd "$(dirname "${BASH_SOURCE[0]}")/../../seeder"
+# A run that only tests (SEED_DATA off) has not installed the seeder.
+[ -x node_modules/.bin/tsx ] || pnpm install --frozen-lockfile
 exec npx tsx src/wait-for-cells.ts "${URLS}" "${NOT_READY_FILE}"
