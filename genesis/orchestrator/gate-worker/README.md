@@ -1,7 +1,8 @@
 # The gate worker: an operator's page
 
 For the person who sets up, tries out or removes the gate worker in Jenkins and the cluster. You need an account that
-may administer both, a `bash` shell with `kubectl`, and a checkout of `dev` that holds this directory.
+may administer both, a `bash` shell with `kubectl`, and a checkout of `dev` that holds this directory. Some steps name
+*the steward*: the person who answers for this repository and the computers it uses. If that is not you, ask them there.
 
 **What it is.** A Jenkins job that a person starts by hand. It takes one gate (a named check of this repository), one
 commit, the branch that holds it, and the closure key (this project's word) that the requester expects: a hash of
@@ -21,8 +22,9 @@ away from alpha (the deployed test environment in the same cluster) and from the
 | `priority.yaml` | a priority class for the whole cluster, so that any build may displace the worker |
 | `network.yaml` | the namespace `gate-worker` and the only network its pods may use |
 | `rights.yaml` | what the Jenkins controller may do in that namespace |
+| `pod-adapter.mjs`, `supervisor.yaml` | the second way in, for a signed result (last section). The job needs neither |
 
-No pipeline applies the three YAML files, and none creates the job. You do, in the order of this page. Do not go on past
+No pipeline applies the YAML files, and none creates the job. You do, in the order of this page. Do not go on past
 a step whose check fails.
 
 ## What only the cluster can show
@@ -395,3 +397,50 @@ remove its pods. If you stopped before there was a job, skip the steps about it.
 
 The files in this repository do nothing without the job. To remove them too, revert their commits through `dev` like any
 other change. `../scripts/gate-tools.sh` also serves the doorway gate observation, so a plain deletion would break that.
+
+## The second way in: a signed result
+
+Nothing below is set up, and the steps above do not need it. No gate reads a signed result either, until that is decided
+on its own.
+
+The job's result cannot be signed, because Jenkins learns the exit of a step from a file that the candidate's pod can
+write to. So a supervisor (`../scripts/jenkins-supervisor.mjs`) starts the pods itself, through `pod-adapter.mjs`. They
+have the size of the job's pod and run in a namespace of their own, `gate-signed`, because Jenkins may enter every pod in
+`gate-worker` and could change what runs there:
+
+1. One pod computes the closure key from the commit's files. It runs none of the commit's programs.
+2. The supervisor hashes that material itself, compares the key with the one asked for, and once more reads the
+   grant: the steward's signed permission for this service to run these gates.
+3. A second pod runs the gate. The worker is its first process, and the supervisor reads that process's exit from the
+   pod's status. Exit 0 is a pass and 99 a red of the gate's own recipe. Any other end is no verdict: a displaced pod, one
+   out of memory or time, a red style check, or a missing tool. Nor is a red on a machine that
+   does not show its memory kills (`memory.events` of cgroup v2): it could be such a kill. The supervisor prints the
+   worker's last words for a run without a verdict.
+4. The supervisor signs what it saw. Its signing key never enters `gate-signed`.
+
+This does not stop a commit whose own gate recipe reports a pass that it did not earn, because the gate runs the commit's
+own code. A gate run on a developer's machine has the same limit.
+
+What it needs from the steward before a first run, each a decision of its own:
+
+- `supervisor.yaml` applied. It creates the two namespaces and the network policy of the gate's pods, and gives one account
+  the right to start, read and delete pods in `gate-signed` and to read their logs. Steps 2 and 5 then have to be done
+  again for `gate-signed`: the room for a pod, and the test of the policy. `priority.yaml` is needed too.
+- A supervisor in `gate-supervisor` that runs as that account with its token mounted, and a home there for its key.
+- Nobody else who may create, change or enter pods in those two namespaces. Administrators of the cluster always can, so a
+  signed result also rests on them.
+  A wide right from somewhere else would undo this, so ask for every account that Jenkins uses: the controller's (`ACCOUNT`
+  from step 1) and the ones its builds run as, such as `jenkins-deployer`. Each answer must be `no`:
+
+  ```bash
+  for a in "$ACCOUNT" jenkins-deployer; do for n in gate-signed gate-supervisor; do
+    for what in 'create pods' 'patch pods' 'create pods --subresource=exec' 'create pods --subresource=ephemeralcontainers' \
+      'patch pods --subresource=ephemeralcontainers' 'get secrets' 'create serviceaccounts --subresource=token'; do
+      echo "$(kubectl auth can-i $what -n "$n" --as="system:serviceaccount:jenkins:$a") $a $n $what"
+    done
+  done; done
+  ```
+- A grant that names the key, the gates and the branches, and that ends within a day.
+
+The first pod's size is an estimate. To remove this part, stop the supervisor, wait until `gate-signed` holds no pod, and run
+`kubectl delete --ignore-not-found -f supervisor.yaml`. This removes the supervisor's key too, if it is kept there.

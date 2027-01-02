@@ -180,6 +180,7 @@
       {"file": "test-lanes.test.mjs", "reads": []},
       {"file": "gate-carry.test.mjs", "reads": []},
       {"file": "miss-feed.test.mjs", "reads": [".ci-ignore", ".gitmodules", ".husky/pre-push.bash"]},
+      {"file": "sponsored-carry-pod.test.mjs", "reads": []},
       {"file": "sponsored-carry.test.mjs", "reads": []},
       {"file": "gate-carry-claim.test.mjs", "reads": []},
       {"file": "gate-grant.test.mjs", "reads": []},

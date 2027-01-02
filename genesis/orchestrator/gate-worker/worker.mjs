@@ -47,6 +47,7 @@ const CANDIDATE_USER = Object.freeze({ uid: 10001, gid: 10001 });
 const OUTPUT_LIMIT = 16 * 1024 * 1024;
 const DEPTH_LIMIT = 2000;
 const MATERIAL = 'material.json';
+export const MEASURED = 'gate-worker-measured@1 '; // begins the one line that `measure` prints
 const MATERIAL_LIMIT = 64 * 1024; // bytes; doorway's is under 7 KiB
 const BUSY_EXIT = 73; // gate-runner.mjs GATE_SLOT_BUSY_EXIT: the gate did not run
 const STYLE_RED = 'rust-style preflight failed'; // gate-runner.mjs: the style check stopped the run before the recipe
@@ -80,6 +81,7 @@ export const REASONS = Object.freeze({
     'the room may have displaced it, but the worker cannot know that.',
   WORKER_STOPPED: 'Somebody or something asked the worker to stop.',
   WORKER_ERROR: 'The worker itself failed.',
+  MEASURE_ONLY: 'Only the closure was asked for.',
   ADAPTER_INVALID: 'The job did not say who runs and sponsors this run.',
   EVENT_INVALID: 'The miss event is not the content id of an event, so the result could not find its requester.',
   GATE_NOT_OFFERED: 'The named gate is not one this worker offers.',
@@ -599,6 +601,24 @@ const HOST = Object.freeze({
   uid: () => process.getuid(), run: runReaderCommand, spawn, sweep: sweepUser, reachable, pressure: readPressure,
 });
 
+/**
+ * The worker's own exit codes where the container runtime is the one that is asked (`verdict` and `measure`).
+ * Node itself exits 1 to 14 when a program cannot start or throws, and a shell or a signal gives 126 and up, so
+ * none of those is ever a verdict. Only `passed` is 0.
+ */
+export const EXITS = Object.freeze({ passed: 0, failed: 99, none: 125 });
+
+/**
+ * The exit that a record earns. A red is the recipe's own: not the style check, which is under no closure key,
+ * and not a recipe exit that says nothing of the code (75 come back later, 124 a time limit, 126 and up not run
+ * or killed). `watched` is false where a memory kill could not have been seen: a red there may be that kill.
+ */
+export function exitOf({ outcome, recipeExit } = {}, watched = true) {
+  if (outcome === 'passed' && recipeExit === 0) return EXITS.passed;
+  const red = Number.isInteger(recipeExit) && recipeExit > 0 && recipeExit < 124 && recipeExit !== 75;
+  return outcome === 'failed' && red && watched ? EXITS.failed : EXITS.none;
+}
+
 /** The run is over and its record could not be written. */
 class RecordLost extends Error {}
 
@@ -610,7 +630,7 @@ export async function runWorker({
   env = process.env, out = env.WORKER_OUT, work = WORK, tools = TOOLS, trusted = TRUSTED, forge = FORGE,
   user = CANDIDATE_USER, config = JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')),
   prepareTools = true, readKey = join(HERE, 'read-key.mjs'), limitMs = null, print = text => process.stdout.write(text),
-  searchPath = process.env.PATH, host: given = {},
+  searchPath = process.env.PATH, host: given = {}, measureOnly = false, haltExit = 0,
 } = {}) {
   const { fields, reason: refused } = readRequest(env, config.gates);
   const state = { ...fields, startedAt: utc(), outcome: 'not-started', reason: 'WORKER_STOPPED_EARLY' };
@@ -646,7 +666,7 @@ export async function runWorker({
   };
   save({});
   const halt = () => {
-    let code = 0;
+    let code = haltExit;
     try {
       finish({ outcome: state.gateStartedAt ? 'interrupted' : 'not-started', reason: 'WORKER_STOPPED' });
     } catch { code = 1; }
@@ -759,6 +779,7 @@ export async function runWorker({
     const places = [out, work, tools, trusted, ...['HOME', 'CARGO_HOME', 'RUSTUP_HOME'].map(name => process.env[name])];
     if (holdsPrivate(material, places, { ...process.env, ...env })) throw new NotStarted('MATERIAL_PRIVATE');
     save({ material: { sha256, bytes } }, material);
+    if (measureOnly) return finish({ outcome: 'not-started', reason: 'MEASURE_ONLY' });
     if (key !== closure) return finish({ outcome: 'closure-differs', reason: null });
 
     say('preparing the gate');
@@ -815,6 +836,12 @@ export async function runWorker({
   }
 }
 
+/** The whole run as one exit, for a container runtime to read. A stop is no verdict either. */
+export async function runForExit(options = {}) {
+  const watched = ({ ...HOST, ...options.host }).pressure(options.work ?? WORK).kills !== null;
+  return exitOf(await runWorker({ ...options, haltExit: EXITS.none }).catch(() => ({})), watched);
+}
+
 /**
  * The record of a run that left none, because its pod never came or was lost. A bad request would never
  * have started a gate, so its own reason is the one recorded.
@@ -840,9 +867,21 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   if (command === 'run') {
     await runWorker();
     process.exit(0);
+  } else if (command === 'verdict') {
+    // The container runtime reads this exit, and the candidate does not write to it.
+    process.exit(await runForExit());
+  } else if (command === 'measure') {
+    // One line for whoever reads this container's log. No program of the candidate has run in it.
+    const print = text => process.stderr.write(text);
+    const { reason, execRootCommit, gateChanged } = await runWorker({ measureOnly: true, haltExit: EXITS.none, print }).catch(() => ({}));
+    if (reason !== 'MEASURE_ONLY') process.exit(EXITS.none);
+    const material = readFileSync(join(process.env.WORKER_OUT, MATERIAL), 'utf8');
+    const line = `${MEASURED}${JSON.stringify({ execRootCommit, gateChanged, material })}\n`;
+    await new Promise(written => process.stdout.write(line, written));
+    process.exit(0);
   } else if (command === 'record') {
     recordLost({ lostAs, gates: JSON.parse(readFileSync(join(HERE, 'gates.json'), 'utf8')).gates });
   } else {
-    throw new Error('usage: worker.mjs run | record not-started|interrupted|pod-lost');
+    throw new Error('usage: worker.mjs run | verdict | measure | record not-started|interrupted|pod-lost');
   }
 }

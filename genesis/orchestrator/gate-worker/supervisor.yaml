@@ -1,0 +1,82 @@
+# For a signed gate run (pod-adapter.mjs): where its pods run, the only network they may use, and what the supervisor
+# may do there. Applied by the steward, and only when a supervisor is set up: the unsigned job needs none of it.
+#
+# Two namespaces, and neither is the Jenkins job's `gate-worker`:
+#   gate-signed      the gate's pods. Jenkins gets no right here. It may enter the pods of `gate-worker`, and whoever
+#                    enters a pod as its root can change what the worker runs, and with it the exit that is signed.
+#                    The same is true of everybody who may create, change or enter pods here: give that to nobody.
+#   gate-supervisor  the supervisor, its account and its signing key. Whoever may create pods in a namespace can use
+#                    every account and secret in it.
+# The network policy is the one of network.yaml without the way to Jenkins. What that file says to check first holds
+# here too, and has to be tested in this namespace on its own.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gate-signed
+  labels:
+    pod-security.kubernetes.io/enforce: baseline
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gate-signed-closed
+  namespace: gate-signed
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # Public addresses only. No pod, service, other machine, private or metadata address is named, and no IPv6.
+    # The pod's own machine is closed only if the plugin filters that traffic (see above).
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gate-supervisor
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gate-supervisor
+  namespace: gate-supervisor
+# The supervisor's own pod has to ask for the token: automountServiceAccountToken: true in its spec.
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gate-supervisor
+  namespace: gate-signed
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete", "get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gate-supervisor
+  namespace: gate-signed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gate-supervisor
+subjects:
+  - kind: ServiceAccount
+    name: gate-supervisor
+    namespace: gate-supervisor
