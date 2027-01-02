@@ -374,7 +374,8 @@ To remove everything, keep this order. The policy has to outlast the last pod, a
 remove its pods. If you stopped before there was a job, skip the steps about it.
 
 1. Disable the job in Jenkins, and abort its running build.
-2. Wait until this shows no pod. If one stays longer than ten minutes, delete it by name.
+2. Wait until this shows no pod. If one stays longer than ten minutes, delete it by name. If it still stays, do what
+   step 3 of "Remove this part", at the end of this page, says about a pod that stays, here in `gate-worker`.
    ```bash
    kubectl -n gate-worker get pods
    ```
@@ -403,10 +404,11 @@ other change. `../scripts/gate-tools.sh` also serves the doorway gate observatio
 
 ## The second way in: a signed result
 
-**Nothing below is set up, and the job above works without it. It cannot be completed yet either**, because this
-repository holds no manifest for the supervisor itself. Until one exists, do not apply `supervisor.yaml`. The steps are
-here so that they can be read and decided on. Each is a decision of its own, for the person who owns the cluster. No
-gate decision reads a signed result.
+**Nothing below is set up, and the job above works without it. It cannot be completed yet either**, for two reasons:
+this repository holds no manifest for the supervisor itself, and the gate pods would share their machines with privileged
+builds, which can enter them (S5). Until both are solved, do not apply `supervisor.yaml`. The steps are here so that they
+can be read and decided on. Each is a decision of its own, for the person who owns the cluster. No gate decision reads a
+signed result.
 
 **How it works.** The job's result cannot be signed, because Jenkins learns the exit of a step from a file that the
 candidate's pod can write to. So a program, the supervisor (`../scripts/jenkins-supervisor.mjs`), starts the pods
@@ -510,6 +512,10 @@ The two addresses must be the same. As in step 5, every line must read OPEN in `
 test is done once for each `operations` machine. **For the two Jenkins lines, `gate-signed` differs from step 5: they
 must be closed.**
 
+Before you run the block, look at `URL_AT` and `TUNNEL_AT`. Here both must be addresses inside the cluster, because the
+policy leaves port 443 of every public address open, also that of Jenkins. If one is public, replace it for this step by
+`<service>.jenkins.svc.cluster.local:<port>`, with the Service and its HTTP or agents' port from step 1.
+
 | Line | In `gate-signed` |
 |---|---|
 | the six download hosts | OPEN |
@@ -535,11 +541,19 @@ Whoever can start, change or enter a pod in `gate-signed`, or write its status, 
 from somewhere else would. `jenkins-deployer`, for one, applies Deployments, and a Deployment starts pods for an account
 that may not start one itself. This repository does not show how far that right reaches.
 
-First list the accounts. Whoever can start pods in a namespace can use every account in it, so take all accounts of the
+**First, the machines. As things are, this check fails.** The questions below ask the cluster's API, and a privileged pod
+does not need the API. The App and Edge builds run a privileged container and mount their machine's containerd socket.
+Steward's build is privileged too. All three may run on the `operations` machines, where `pod-adapter.mjs` puts the gate
+pods. Whoever controls such a build can enter any container on its machine, and so change a gate's exit or read the
+supervisor's key. So the gate pods and the supervisor need machines where the cluster refuses every other pod that is
+privileged or mounts a `hostPath`. A label or a taint alone does not do that, because a build writes its own pod's
+settings. Until this exists, place no signing key, whatever the questions below answer.
+
+Then list the accounts. Whoever can start pods in a namespace can use every account in it, so take all accounts of the
 namespaces that Jenkins and its builds work in. Add every other namespace that your builds deploy to:
 
 ```bash
-ACCOUNTS=$(for n in jenkins gate-worker elohim-alpha elohim-staging elohim-prod; do
+ACCOUNTS=$(for n in jenkins gate-worker elohim-alpha elohim-staging elohim-prod ethosengine; do
   kubectl -n "$n" get serviceaccounts -o jsonpath='{range .items[*]}system:serviceaccount:{.metadata.namespace}:{.metadata.name}{"\n"}{end}'
 done)
 echo "$ACCOUNTS"
@@ -547,8 +561,12 @@ echo "the controller: $ACCOUNT"
 ```
 
 Under `jenkins` the list must hold the controller's account from step 1, `default`, `ee-jenkins` and `jenkins-deployer`.
-The last line must name the controller's account. If Jenkins or a build logs in to the cluster as somebody else, add that
-full name to `ACCOUNTS`, on a line of its own. Then ask every question for every account, which takes some minutes:
+Every other namespace that exists must show at least its `default`. The last line must name the controller's account.
+If Jenkins or a build logs in to the cluster as somebody else, add that full name to `ACCOUNTS`, on a line of its own. If
+that is no service account, its groups can give it rights too, and `--as` does not know them. Then run the next block for
+it alone, with `--as-group=<group>` after `--as="$a"` for each of its groups.
+
+Ask every question for every account, which takes some minutes:
 
 ```bash
 RIGHTS='create,update,patch pods
@@ -600,15 +618,27 @@ done <<< "$ACCOUNTS"
 - **FAILED** is no answer. Ask that question again without `2>/dev/null`.
 - If a program in your cluster starts pods from objects of its own kind, add a line for that kind to `RIGHTS`.
 
-Repeat this step after any change to the rights of Jenkins or its builds. Administrators of the cluster can always reach
-both namespaces, so a signed result also rests on them.
+These questions do not show a right that is limited to objects it names. Look for those:
+
+```bash
+kubectl -n gate-signed get roles,rolebindings
+kubectl -n gate-supervisor get roles,rolebindings
+kubectl get clusterroles -o go-template='{{range .items}}{{$role := .metadata.name}}{{range .rules}}{{if .resourceNames}}{{$role}}: {{.verbs}} {{.resources}} {{.resourceNames}}{{"\n"}}{{end}}{{end}}{{end}}'
+```
+
+The first must show one role and one binding, both `gate-supervisor`, and the second none. In the third, no line may name
+one of the two namespaces or an object in them. Otherwise stop, as for a YES.
+
+Repeat this step after any change to the machines, or to the rights of Jenkins or its builds. Administrators of the
+cluster can always reach both namespaces, so a signed result also rests on them.
 
 ### S6. The signing key and the supervisor: not possible yet
 
-Here the manifest is missing. It has to run the supervisor in `gate-supervisor`, as the account of that name and with its
-token mounted. What else the supervisor needs is listed in `../ci-qualification.md`, section "Jenkins-carry-return", and
-at the head of `../scripts/jenkins-supervisor.mjs`. The signing key is an Ed25519 key made for this alone. Its file has
-mode 0600, lies outside every checkout and never enters `gate-signed`. Place it only when S1 to S5 have all passed.
+The machines of S5 and the manifest are missing. The manifest has to run the supervisor in `gate-supervisor`, as the
+account of that name and with its token mounted. What else the supervisor needs is listed in `../ci-qualification.md`,
+section "Jenkins-carry-return", and at the head of `../scripts/jenkins-supervisor.mjs`. The signing key is an Ed25519
+key made for this alone. Its file has mode 0600, lies outside every checkout and never enters `gate-signed`. Place it
+only when S1 to S5 have all passed.
 
 ### S7. The grant
 
@@ -647,11 +677,17 @@ so do not wait for it to go.
    ```bash
    kubectl -n gate-supervisor get pods
    ```
-3. Delete what is left in `gate-signed`, finished pods too. The second command must show none. If a pod stays, its machine
-   probably does not answer. Go on only when it is gone, because the policy has to outlast it.
+3. Delete what is left in `gate-signed`, finished pods too. The second command must show none. Go on only then,
+   because the policy has to outlast the last pod.
    ```bash
    kubectl -n gate-signed delete pods --all --timeout=120s
    kubectl -n gate-signed get pods
+   ```
+   If a pod stays, its machine probably does not answer. Bring the machine back, and the pod goes. If that is not
+   possible, make sure that the machine is switched off, because the pod may still be running there. Only then take the
+   pod off the list. This command stops nothing by itself:
+   ```bash
+   kubectl -n gate-signed delete pod '<pod>' --grace-period=0 --force
    ```
 4. Remove the two namespaces, and with them the account, its rights and a signing key that is kept there. Destroy every
    other copy of that key.
