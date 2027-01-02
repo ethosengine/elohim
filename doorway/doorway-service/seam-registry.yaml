@@ -3041,13 +3041,19 @@ decisionPoints:
         justification: >
           close_account_is_idempotent_and_never_404s pins that replay against a settled row
           mints nothing: the second call neither re-deprovisions a cell nor re-stamps the
-          closure, it reports alreadyClosed.
+          closure, it reports alreadyClosed. Two calls that both read an open row are
+          settled by the atomic take in close_account: one receives the row, the other
+          reports alreadyClosed (mongo_concurrent_closes_close_once, which needs a mongod;
+          a_close_ends_only_the_row_it_read pins the filter without one).
     contractTests:
       - path: doorway/doorway-service/src/routes/auth_routes.rs
         testName: close_account_mismatched_confirmation_changes_nothing
         kind: unit
       - path: doorway/doorway-service/src/routes/auth_routes.rs
         testName: close_account_is_idempotent_and_never_404s
+        kind: unit
+      - path: doorway/doorway-service/src/routes/auth_routes.rs
+        testName: a_close_ends_only_the_row_it_read
         kind: unit
     notes: >
       The route's advertise/serve symmetry (closeAccount in /.well-known/elohim-auth vs

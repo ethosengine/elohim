@@ -222,6 +222,16 @@ enum Step {
 /// writer before reporting that someone else is provisioning this person.
 const CLAIM_ROUNDS: u32 = 3;
 
+/// How long each step of a removal waits for the conductor to answer.
+///
+/// Well under the admin socket's own limit ([`admin_request_timeout`]), because
+/// an uninstall's answer is not its effect: the conductor drops the app from its
+/// list first and answers only once every cell has stopped, which took minutes
+/// on a busy one. Past this the conductor is asked what it still lists.
+///
+/// [`admin_request_timeout`]: super::typed_admin::admin_request_timeout
+const REMOVAL_ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The intent log could not be read or written, at a point where nothing had
 /// been sent to any conductor. Provisioning blind would be provisioning
 /// without the one thing that prevents a second identity, so it stops — and
@@ -2378,6 +2388,7 @@ impl AgentProvisioner {
         match self.registry.intents().get(user_identifier).await {
             Ok(Some(intent)) => {
                 intent.is_live()
+                    && intent.stuck != Some(StuckReason::AppConflict)
                     && intent.conductor_id == agent.conductor_id
                     && intent.installed_app_id == agent.installed_app_id
                     && intent.agent_pub_key.as_deref() == Some(agent.agent_pub_key.as_str())
@@ -2446,6 +2457,7 @@ impl AgentProvisioner {
         match self.registry.intents().get(user_identifier).await {
             Ok(Some(intent)) => {
                 intent.is_live()
+                    && intent.stuck != Some(StuckReason::AppConflict)
                     && intent.conductor_id == entry.conductor_id
                     && intent.installed_app_id == entry.app_id
                     && intent
@@ -2467,7 +2479,73 @@ impl AgentProvisioner {
         }
     }
 
+    /// Set a closed account's app aside until it has been removed.
+    ///
+    /// Closing releases the identifier before the conductor has removed the app,
+    /// and app ids are derived from the identifier. So the record is turned into
+    /// an app conflict instead of being deleted: nobody who registers the name
+    /// next is given this app, and an app that could not be removed stays in the
+    /// operator's recovery report. [`Self::deprovision_agent`] deletes the record
+    /// with the app; with the store gate off it also clears by itself once the
+    /// app is gone.
+    ///
+    /// Writes nothing when this doorway knows of no app for the agent.
+    pub async fn set_aside(
+        &self,
+        user_identifier: &str,
+        agent_pub_key: &str,
+    ) -> Result<(), String> {
+        let store = self.registry.intents();
+        let placed = self.registry.get_conductor_for_agent(agent_pub_key);
+        for _ in 0..CLAIM_ROUNDS {
+            let stored = store.get(user_identifier).await?;
+            // Where the removal will look for the app is the registry's answer;
+            // the record's own is used only when the registry has none.
+            let (conductor_id, app_id) = match (&placed, &stored) {
+                (Some(entry), _) => (entry.conductor_id.clone(), entry.app_id.clone()),
+                (None, Some(intent)) if intent.may_have_landed() => {
+                    (intent.conductor_id.clone(), intent.installed_app_id.clone())
+                }
+                (None, _) => return Ok(()),
+            };
+            let mut held = ProvisionIntent::intended(user_identifier, &conductor_id, &app_id);
+            held.agent_pub_key = Some(super::agent_key::normalize_agent_key(agent_pub_key));
+            held.state = IntentState::AccountRecorded;
+            held.stuck = Some(StuckReason::AppConflict);
+            let written = match stored {
+                Some(stored) => {
+                    held.version = stored.version + 1;
+                    held.created_at = stored.created_at;
+                    store.replace(stored.version, &held).await?
+                }
+                None => store.insert_new(&held).await?,
+            };
+            if written {
+                return Ok(());
+            }
+        }
+        Err("the provisioning record kept changing".to_string())
+    }
+
+    /// Has another agent been given `app_id` on `conductor_id` since?
+    ///
+    /// An app id is unique on a conductor and is reused when its identifier
+    /// registers again, so a mapping from another agent to the same id means the
+    /// earlier app is gone, and removing by id now would remove that person's.
+    fn app_id_belongs_to_another(&self, conductor_id: &str, app_id: &str, agent: &str) -> bool {
+        let canonical = super::agent_key::normalize_agent_key(agent);
+        self.registry
+            .list_agents_on_conductor(conductor_id)
+            .iter()
+            .any(|(key, entry)| {
+                entry.app_id == app_id && super::agent_key::normalize_agent_key(key) != canonical
+            })
+    }
+
     /// Deprovision an agent — uninstall the app from its conductor.
+    ///
+    /// An error leaves the agent registered, so a later call can find the app
+    /// and try again.
     pub async fn deprovision_agent(&self, agent_pub_key: &str) -> Result<(), String> {
         // Look up conductor assignment
         let entry = self
@@ -2489,37 +2567,45 @@ impl AgentProvisioner {
             "Deprovisioning agent"
         );
 
-        let admin = self
-            .connector
-            .connect(&conductor.admin_url)
-            .await
-            .map_err(|e| {
-                format!(
-                    "Failed to connect to admin on {}: {}",
-                    entry.conductor_id, e
-                )
-            })?;
-        if let Err(e) = admin.uninstall_app(&entry.app_id).await {
-            // A busy conductor (just restarted, re-syncing) can finish an uninstall after the
-            // admin call has timed out. Ask it what is installed before calling this a failure:
-            // keeping a gone app registered pins its capacity slot until the doorway restarts,
-            // and the pool then refuses hosting at a ceiling it is not at.
-            let installed = match self.connector.connect(&conductor.admin_url).await {
-                Ok(fresh) => fresh.list_apps().await.ok(),
-                Err(_) => None,
-            };
-            if !uninstall_settled(&entry.app_id, installed.as_deref()) {
-                return Err(format!(
-                    "Failed to uninstall app {} on {}: {}",
-                    entry.app_id, entry.conductor_id, e
-                ));
-            }
+        if self.app_id_belongs_to_another(&entry.conductor_id, &entry.app_id, agent_pub_key) {
             warn!(
                 conductor = %entry.conductor_id,
+                agent = %agent_pub_key,
                 app_id = %entry.app_id,
-                error = %e,
-                "uninstall answered with an error but the conductor no longer lists the app"
+                "The app id now names another agent's app; only the old mapping is removed"
             );
+        } else {
+            let admin = answered("connect", self.connector.connect(&conductor.admin_url))
+                .await
+                .map_err(|e| {
+                    format!(
+                        "Failed to connect to admin on {}: {}",
+                        entry.conductor_id, e
+                    )
+                })?;
+            if let Err(e) = answered("uninstall_app", admin.uninstall_app(&entry.app_id)).await {
+                // A busy conductor (just restarted, re-syncing) can finish an uninstall after the
+                // admin call has timed out. Ask it what is installed before calling this a failure:
+                // keeping a gone app registered pins its capacity slot until the doorway restarts,
+                // and the pool then refuses hosting at a ceiling it is not at.
+                let fresh = answered("connect", self.connector.connect(&conductor.admin_url)).await;
+                let installed = match fresh {
+                    Ok(fresh) => answered("list_apps", fresh.list_apps()).await.ok(),
+                    Err(_) => None,
+                };
+                if !uninstall_settled(&entry.app_id, agent_pub_key, installed.as_deref()) {
+                    return Err(format!(
+                        "Failed to uninstall app {} on {}: {}",
+                        entry.app_id, entry.conductor_id, e
+                    ));
+                }
+                warn!(
+                    conductor = %entry.conductor_id,
+                    app_id = %entry.app_id,
+                    error = %e,
+                    "uninstall did not answer cleanly but the conductor no longer lists the app"
+                );
+            }
         }
 
         // Remove from registry
@@ -2767,14 +2853,39 @@ fn generate_app_id(app_id: &str, conductor_id: &str, user_identifier: &str) -> S
     format!("{app_id}-{conductor_id}-{digest}")
 }
 
-/// Did an uninstall that answered with an error actually take effect? Pure. Only a
-/// successful `list_apps` that no longer names the app says yes; an unreadable conductor
-/// (`None`) leaves the app counted, because a still-installed cell must keep its slot.
+/// Wait for one answer during a removal, at most [`REMOVAL_ANSWER_WAIT`].
+async fn answered<T>(
+    what: &str,
+    call: impl std::future::Future<Output = Result<T, super::typed_admin::AdminFault>>,
+) -> Result<T, String> {
+    match tokio::time::timeout(REMOVAL_ANSWER_WAIT, call).await {
+        Ok(answer) => answer.map_err(|fault| fault.to_string()),
+        Err(_elapsed) => Err(format!(
+            "no answer to {what} within {}s",
+            REMOVAL_ANSWER_WAIT.as_secs()
+        )),
+    }
+}
+
+/// Did an uninstall that gave no clean answer actually take effect? Pure. Only a
+/// successful `list_apps` that no longer names this agent's app says yes; an unreadable
+/// conductor (`None`) leaves the app counted, because a still-installed cell must keep its
+/// slot. An app under the same id with another agent's key is somebody else's: the
+/// identifier was registered again after this one went.
 pub(crate) fn uninstall_settled(
     app_id: &str,
+    agent_pub_key: &str,
     installed: Option<&[super::typed_admin::InstalledAppInfo]>,
 ) -> bool {
-    installed.is_some_and(|apps| apps.iter().all(|app| app.installed_app_id != app_id))
+    use super::agent_key::{is_agent_key_form, normalize_agent_key};
+    let anothers = |key: &[u8]| {
+        is_agent_key_form(agent_pub_key)
+            && provisioned_agent_key(key) != normalize_agent_key(agent_pub_key)
+    };
+    installed.is_some_and(|apps| {
+        apps.iter()
+            .all(|app| app.installed_app_id != app_id || anothers(&app.agent_pub_key))
+    })
 }
 
 #[cfg(test)]
@@ -2787,25 +2898,33 @@ mod tests {
     use tokio::sync::Notify;
 
     /// An uninstall that timed out is settled only when the conductor, asked afresh, no
-    /// longer lists the app; an unreadable conductor keeps the slot counted.
+    /// longer lists the app; an unreadable conductor keeps the slot counted. An app under
+    /// the same id with another agent's key is somebody else's.
     #[test]
     fn a_late_uninstall_settles_only_on_a_listing_without_the_app() {
         use super::super::typed_admin::InstalledAppInfo;
-        let app = |id: &str| InstalledAppInfo {
+        let app = |id: &str, seed: u8| InstalledAppInfo {
             installed_app_id: id.to_string(),
-            agent_pub_key: vec![0; 39],
+            agent_pub_key: raw_agent_key(seed),
         };
-        let others = [app("elohim"), app("elohim-conductor-0-aaaaaa")];
-        assert!(uninstall_settled(
-            "elohim-conductor-0-bbbbbb",
-            Some(&others)
-        ));
-        assert!(!uninstall_settled(
-            "elohim-conductor-0-aaaaaa",
-            Some(&others)
-        ));
-        assert!(!uninstall_settled("elohim-conductor-0-bbbbbb", None));
-        assert!(uninstall_settled("elohim-conductor-0-bbbbbb", Some(&[])));
+        let agent = provisioned_agent_key(&raw_agent_key(1));
+        let settled = |id: &str, installed: Option<&[InstalledAppInfo]>| {
+            uninstall_settled(id, &agent, installed)
+        };
+        let listed = [
+            app("elohim", 9),
+            app("elohim-conductor-0-aaaaaa", 1),
+            app("elohim-conductor-0-cccccc", 2),
+        ];
+        assert!(settled("elohim-conductor-0-bbbbbb", Some(&listed)));
+        assert!(!settled("elohim-conductor-0-aaaaaa", Some(&listed)));
+        assert!(!settled("elohim-conductor-0-bbbbbb", None));
+        assert!(settled("elohim-conductor-0-bbbbbb", Some(&[])));
+        assert!(settled("elohim-conductor-0-cccccc", Some(&listed)));
+        assert!(
+            !uninstall_settled("elohim-conductor-0-cccccc", "not-a-key", Some(&listed)),
+            "a key that cannot be compared proves nothing"
+        );
     }
 
     // ── a scripted conductor pool ───────────────────────────────────────────
@@ -2868,6 +2987,14 @@ mod tests {
         installs_received: u32,
         enables_received: u32,
         uninstalls_received: u32,
+        /// An uninstall is received and never answered. `removes` says whether
+        /// the app leaves the conductor's list all the same.
+        uninstall_silent: Option<UninstallSilent>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct UninstallSilent {
+        removes: bool,
     }
 
     impl FakeConductor {
@@ -2888,6 +3015,7 @@ mod tests {
                 installs_received: 0,
                 enables_received: 0,
                 uninstalls_received: 0,
+                uninstall_silent: None,
             }
         }
     }
@@ -3105,11 +3233,17 @@ mod tests {
         }
 
         async fn uninstall_app(&self, installed_app_id: &str) -> Result<(), AdminFault> {
-            self.with(|c| {
+            let silent = self.with(|c| {
                 c.uninstalls_received += 1;
-                c.apps.remove(installed_app_id);
-                Ok(())
-            })
+                if c.uninstall_silent.is_none_or(|silent| silent.removes) {
+                    c.apps.remove(installed_app_id);
+                }
+                c.uninstall_silent.is_some()
+            });
+            if silent {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
         }
 
         async fn list_apps(
@@ -5111,6 +5245,144 @@ mod tests {
         );
         doorway.forget(USER).await;
         assert!(store.is_empty());
+    }
+
+    // ── removing a closed account's app ─────────────────────────────────────
+
+    const ON_A: &str = "conductor-a";
+
+    /// A conductor that never answers the uninstall does not hold the caller:
+    /// its own list says the app is gone.
+    #[tokio::test(start_paused = true)]
+    async fn a_removal_the_conductor_never_answers_is_settled_by_its_list() {
+        let pool = Arc::new(FakePool::default());
+        let store = Arc::new(MemoryIntentStore::new());
+        let doorway = ungated_doorway_over(&pool, &store).await;
+        let agent = doorway.provision_agent(USER).await.unwrap();
+        pool.with(ON_A, |c| {
+            c.uninstall_silent = Some(UninstallSilent { removes: true });
+        });
+
+        let began = tokio::time::Instant::now();
+        doorway
+            .deprovision_agent(&agent.agent_pub_key)
+            .await
+            .expect("the conductor no longer lists the app");
+
+        assert!(
+            began.elapsed() <= std::time::Duration::from_secs(11),
+            "one unanswered step, not the admin socket's own limit: {:?}",
+            began.elapsed()
+        );
+        assert!(doorway
+            .registry
+            .get_conductor_for_agent(&agent.agent_pub_key)
+            .is_none());
+    }
+
+    /// An app that could not be removed is given to nobody, stays in the
+    /// operator's report, and a later removal finds it.
+    #[tokio::test(start_paused = true)]
+    async fn an_app_that_could_not_be_removed_is_kept_findable_and_given_to_nobody() {
+        let pool = Arc::new(FakePool::default());
+        let store = Arc::new(MemoryIntentStore::new());
+        let doorway = ungated_doorway_over(&pool, &store).await;
+        let first = doorway.provision_agent(USER).await.unwrap();
+        pool.with(ON_A, |c| {
+            c.uninstall_silent = Some(UninstallSilent { removes: false });
+        });
+
+        doorway
+            .set_aside(USER, &first.agent_pub_key)
+            .await
+            .expect("set aside");
+        doorway
+            .deprovision_agent(&first.agent_pub_key)
+            .await
+            .expect_err("the conductor still lists the app");
+
+        let next = doorway.provision_agent(USER).await;
+        assert!(
+            matches!(next, Err(ProvisionError::Unresolved { .. })),
+            "the name's next holder is not given the earlier app: {next:?}"
+        );
+        assert!(
+            !doorway.provisioned_for(USER, &first).await
+                && !doorway.records_agent_for(USER, &first.agent_pub_key).await,
+            "a record that is set aside is nobody's evidence"
+        );
+        let stuck = store.stuck_records().await.unwrap();
+        assert_eq!(stuck.len(), 1, "the operator's report names it");
+        assert_eq!(stuck[0].identifier, USER);
+
+        // A later removal, once the conductor answers again.
+        pool.with(ON_A, |c| c.uninstall_silent = None);
+        doorway
+            .deprovision_agent(&first.agent_pub_key)
+            .await
+            .expect("found and removed");
+        assert!(store.is_empty(), "the record goes with the app");
+
+        let next = doorway.provision_agent(USER).await.expect("provisioned");
+        assert_ne!(next.agent_pub_key, first.agent_pub_key, "a new identity");
+    }
+
+    /// A name that is registered again while the old removal is still being
+    /// answered keeps its new app, its mapping and its record.
+    #[tokio::test]
+    async fn a_late_removal_leaves_the_names_next_holder_alone() {
+        let pool = Arc::new(FakePool::default());
+        let store = Arc::new(MemoryIntentStore::new());
+        let doorway = ungated_doorway_over(&pool, &store).await;
+        let first = doorway.provision_agent(USER).await.unwrap();
+        doorway.set_aside(USER, &first.agent_pub_key).await.unwrap();
+        // The conductor has dropped the app; its answer is still to come.
+        pool.with(ON_A, |c| c.apps.clear());
+
+        let next = doorway.provision_agent(USER).await.expect("provisioned");
+        assert_ne!(next.agent_pub_key, first.agent_pub_key);
+        assert_eq!(next.installed_app_id, first.installed_app_id, "same id");
+
+        doorway
+            .deprovision_agent(&first.agent_pub_key)
+            .await
+            .expect("the old mapping is removed");
+
+        assert!(
+            pool.with(ON_A, |c| c.apps.contains_key(&next.installed_app_id)),
+            "the next holder's app is still installed"
+        );
+        assert!(doorway.provisioned_for(USER, &next).await);
+        assert!(doorway
+            .registry
+            .get_conductor_for_agent(&next.agent_pub_key)
+            .is_some());
+        assert!(doorway
+            .registry
+            .get_conductor_for_agent(&first.agent_pub_key)
+            .is_none());
+    }
+
+    /// A person from before the log has no record; closing still sets their app
+    /// aside. An agent this doorway knows no app for leaves nothing behind.
+    #[tokio::test]
+    async fn setting_aside_needs_no_earlier_record_and_invents_no_app() {
+        let pool = Arc::new(FakePool::default());
+        let store = Arc::new(MemoryIntentStore::new());
+        let doorway = ungated_doorway_over(&pool, &store).await;
+        let agent = doorway.provision_agent(USER).await.unwrap();
+        doorway.forget(USER).await;
+
+        doorway.set_aside(USER, &agent.agent_pub_key).await.unwrap();
+        let next = doorway.provision_agent(USER).await;
+        assert!(
+            matches!(next, Err(ProvisionError::Unresolved { .. })),
+            "{next:?}"
+        );
+
+        let nobody = provisioned_agent_key(&raw_agent_key(200));
+        doorway.set_aside("nobody@here", &nobody).await.unwrap();
+        assert!(store.get("nobody@here").await.unwrap().is_none());
     }
 
     // ── an unknown is never a negative: the wiped-store verdict ─────────────

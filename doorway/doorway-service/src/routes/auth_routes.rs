@@ -341,6 +341,22 @@ pub struct CloseAccountResponse {
     pub warnings: Vec<String>,
 }
 
+impl CloseAccountResponse {
+    /// The answer to a close that found the account already ended, by this
+    /// person's earlier request or by one still clearing up. It claims only
+    /// what this request knows: the account is closed.
+    fn already_closed() -> Self {
+        Self {
+            closed: true,
+            cell_uninstalled: false,
+            already_closed: true,
+            revocation_cid: None,
+            hosted_cell_grant_revoked: false,
+            warnings: Vec::new(),
+        }
+    }
+}
+
 /// What `POST /auth/close-account` should DO for this (confirmation, row) pair.
 ///
 /// Pure. The three arms are the three answers this route may give, and keeping
@@ -453,10 +469,11 @@ pub fn close_account_row_update(now: bson::DateTime, identifier: &str) -> bson::
             "metadata.deleted_at": now,
             "metadata.updated_at": now,
             "closed_at": now,
-            // The hosting promise is withdrawn on the substrate before this
-            // runs, so the row must stop claiming it. Leaving a stale cid here
-            // would keep the human inside `humans_served` forever — the
-            // doorway counting a promise it has already given back.
+            // The close withdraws the hosting promise on the substrate right
+            // after this, from the row as it was, so the row must stop claiming
+            // it. Leaving a stale cid here would keep the human inside
+            // `humans_served` forever: the doorway counting a promise it has
+            // given back.
             "hosted_cell_grant_cid": bson::Bson::Null,
             "hosted_cell_valid_until": bson::Bson::Null,
             // And the row stops naming the household that was keeping it: the
@@ -474,6 +491,32 @@ pub fn close_account_row_update(now: bson::DateTime, identifier: &str) -> bson::
 /// never registered a closed human.
 pub fn active_user_filter(identifier: &str) -> bson::Document {
     doc! { "identifier": identifier, "is_active": true }
+}
+
+/// The filter that ends exactly the row a close request read.
+///
+/// Used with an atomic take ([`crate::db::MongoCollection::take_one`]), so of any
+/// number of concurrent close requests exactly one receives the row and does the
+/// closing; the rest find nothing to take and answer that it is already closed.
+/// `_id` pins the row itself: a name that was released and registered again in
+/// between names another person's account, which this must not end.
+fn close_claim_filter(identifier: &str, row: &UserDoc) -> bson::Document {
+    let mut filter = active_user_filter(identifier);
+    if let Some(id) = row._id {
+        filter.insert("_id", id);
+    }
+    filter
+}
+
+/// Run `work` to its end even if whoever is waiting for it goes away.
+///
+/// A handler's future is dropped with its connection, which would stop a
+/// sequence of steps between two of them. The work runs in its own task, so a
+/// closed browser tab only loses the answer. `Err` means the task itself died.
+async fn run_to_the_end<T: Send + 'static>(
+    work: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    tokio::spawn(work).await
 }
 
 /// Every timestamp `AccountResponse` puts on the wire, in ONE format.
@@ -3323,23 +3366,11 @@ async fn handle_account(
 /// POST /auth/close-account
 ///
 /// A hosted human ends their own account. Bearer-authorised, confirmed by typing
-/// their own identifier back, and ordered so the reclaim is monotone: authority
-/// first, then compute, then the row.
+/// their own identifier back. The handler decides and answers; the closing itself
+/// is [`close_account`], which runs to its end whether or not the person waits.
 ///
-/// 1. **Revoke the live session surface** — pending session-transfer tokens, any
-///    unspent OAuth authorization code, and the human's cached signing session.
-///    This runs FIRST because everything after it can fail, and a half-closed
-///    account that still mints tokens is worse than one that still owns a cell.
-/// 2. **Return the cell** — `deprovision_agent` uninstalls the app and
-///    unregisters the agent. Non-fatal and reported: a conductor that is down
-///    must not trap a human inside an account they asked to leave.
-/// 3. **End the row** — `is_active=false`, `metadata.is_deleted=true`,
-///    `closed_at=now`. `handle_login` then refuses it (it selects on
-///    `active_user_filter`) and `handle_me` then refuses it (via
-///    `session_revoked_by_user_doc`), so an already-minted JWT stops
-///    authenticating without a token blacklist.
-///
-/// A second call answers `200 { alreadyClosed: true }`, never `404`.
+/// A second call, during the first or after it, answers
+/// `200 { alreadyClosed: true }`, never `404`, and starts nothing.
 async fn handle_close_account(
     req: Request<hyper::body::Incoming>,
     state: Arc<AppState>,
@@ -3457,31 +3488,133 @@ async fn handle_close_account(
             );
         }
         CloseVerdict::AlreadyClosed => {
-            return json_response(
-                StatusCode::OK,
-                &CloseAccountResponse {
-                    closed: true,
-                    cell_uninstalled: false,
-                    already_closed: true,
-                    revocation_cid: None,
-                    hosted_cell_grant_revoked: false,
-                    warnings: Vec::new(),
-                },
-            );
+            return json_response(StatusCode::OK, &CloseAccountResponse::already_closed());
         }
         CloseVerdict::Close => {}
     }
 
     let user = row.expect("CloseVerdict::Close is only returned for an existing row");
-    let mut warnings: Vec<String> = Vec::new();
+    let work = close_account(Arc::clone(&state), collection, user, session_identifier);
+    match run_to_the_end(work).await {
+        Ok(Ok(answer)) => json_response(StatusCode::OK, &answer),
+        // The row could not be ended, so nothing was: the human is still hosted
+        // and must be told the close did not take.
+        Ok(Err(e)) => {
+            error!("close-account: failed to end the row: {}", e);
+            json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &ErrorResponse {
+                    error: format!("Failed to close account: {e}"),
+                    code: Some("DB_ERROR".into()),
+                },
+            )
+        }
+        Err(e) => {
+            error!("close-account: the closing task ended early: {}", e);
+            json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                &ErrorResponse {
+                    error: "The close did not finish. Ask again to see whether the account is \
+                            closed"
+                        .into(),
+                    code: Some("CLOSE_INTERRUPTED".into()),
+                },
+            )
+        }
+    }
+}
 
-    // ── (1) Revoke the live session surface ────────────────────────────────
+/// How long a close waits for a registration of the same name already under way
+/// in this process before it goes ahead.
+const CLOSE_PROVISION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Close `user`'s account: every step of it, in the order that leaves the least
+/// standing if a later one fails.
+///
+/// 1. **End the row**: `is_active=false`, `metadata.is_deleted=true`,
+///    `closed_at=now`, the name released. `handle_login` then refuses it (it
+///    selects on `active_user_filter`) and `handle_me` too (via
+///    `session_revoked_by_user_doc`), so an already-minted JWT stops
+///    authenticating without a token blacklist. It is one atomic take, so it
+///    also decides which of two concurrent requests closes the account. It is
+///    the only step whose failure is an error, and then nothing else is done.
+/// 2. **Set the cell aside**, so the released name cannot lead to it, and drop
+///    what could still mint a session: transfer tokens, the cached signing
+///    session, unspent OAuth codes.
+/// 3. **Record the closure** on the human's own chain and withdraw the hosting
+///    promise, while there is a cell to author from.
+/// 4. **Return the cell.** Non-fatal and reported: a conductor that is down must
+///    not trap a human inside an account they asked to leave. A cell that could
+///    not be removed stays registered and in the operator's recovery report, so
+///    a later removal finds it.
+///
+/// `Err` is the row that could not be ended.
+async fn close_account(
+    state: Arc<AppState>,
+    users: crate::db::MongoCollection<UserDoc>,
+    row: UserDoc,
+    session_identifier: String,
+) -> Result<CloseAccountResponse, String> {
+    let mut warnings: Vec<String> = Vec::new();
+    let provisioner = state.conductor_registry.as_ref().map(|registry| {
+        AgentProvisioner::new(Arc::clone(registry))
+            .with_app_id(state.args.installed_app_id.clone())
+            .with_bundle_path(state.args.happ_bundle_path.clone())
+    });
+
+    // ── (1) End the row, (2) set the cell aside ────────────────────────────
+    //
+    // Under the lock provisioning takes for this name: a registration that finds
+    // the name free must also find the cell already set aside.
+    let serial = match &state.conductor_registry {
+        Some(registry) => {
+            registry
+                .provision_locks()
+                .acquire_within(&session_identifier, CLOSE_PROVISION_WAIT)
+                .await
+        }
+        None => None,
+    };
+    let taken = users
+        .take_one(
+            close_claim_filter(&session_identifier, &row),
+            close_account_row_update(bson::DateTime::now(), &session_identifier),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(user) = taken else {
+        // Another request ended it first, and does the rest.
+        return Ok(CloseAccountResponse::already_closed());
+    };
     revoke_session_transfer_tokens(&session_identifier).await;
     state.signing.sessions().remove_human(&user.human_id);
-    if let Ok(oauth) = mongo
-        .collection::<OAuthSessionDoc>(OAUTH_SESSION_COLLECTION)
-        .await
-    {
+    if let Some(provisioner) = &provisioner {
+        if user.conductor_id.is_some() {
+            if let Err(e) = provisioner
+                .set_aside(&session_identifier, &user.agent_pub_key)
+                .await
+            {
+                error!(
+                    agent = %user.agent_pub_key,
+                    "close-account: the hosted cell could not be set aside: {}", e
+                );
+            }
+        } else {
+            // No cell was lent, so there is nothing to remove; the record would
+            // only keep this person's identifier.
+            provisioner.forget(&session_identifier).await;
+        }
+    }
+    drop(serial);
+
+    let oauth = match &state.mongo {
+        Some(mongo) => mongo
+            .collection::<OAuthSessionDoc>(OAUTH_SESSION_COLLECTION)
+            .await
+            .ok(),
+        None => None,
+    };
+    if let Some(oauth) = oauth {
         if let Err(e) = oauth
             .inner()
             .delete_many(doc! { "identifier": &session_identifier })
@@ -3492,7 +3625,7 @@ async fn handle_close_account(
         }
     }
 
-    // ── (1½) Say out loud that this human left ─────────────────────────────
+    // ── (3) Say out loud that this human left ──────────────────────────────
     //
     // BEFORE the cell is uninstalled, because after it there is no cell to
     // author from. An `account-closed` self-revocation is the human's own last
@@ -3523,7 +3656,11 @@ async fn handle_close_account(
                     // Non-fatal by design. A notary that cannot be reached must
                     // not hold a human inside an account they asked to end; the
                     // stale promise is reported, and the row is cleared anyway.
-                    warn!("close-account: grant withdrawal failed (non-fatal): {}", e);
+                    // The row no longer names the promise, so the log must.
+                    warn!(
+                        grant_cid = %cid,
+                        "close-account: grant withdrawal failed (non-fatal): {}", e
+                    );
                     warnings.push(format!("The hosting promise could not be withdrawn: {e}"));
                 }
             },
@@ -3537,13 +3674,14 @@ async fn handle_close_account(
         }
     }
 
-    // ── (2) Return the cell ────────────────────────────────────────────────
+    // ── (4) Return the cell ────────────────────────────────────────────────
+    //
+    // The provisioning record goes with the cell: closing means the doorway keeps
+    // nothing that would host this person. While the cell is still there the
+    // record stays set aside, which is what keeps the cell from anyone else.
     let mut cell_uninstalled = false;
     if user.conductor_id.is_some() {
-        if let Some(registry) = &state.conductor_registry {
-            let provisioner = AgentProvisioner::new(Arc::clone(registry))
-                .with_app_id(state.args.installed_app_id.clone())
-                .with_bundle_path(state.args.happ_bundle_path.clone());
+        if let Some(provisioner) = &provisioner {
             match provisioner.deprovision_agent(&user.agent_pub_key).await {
                 Ok(()) => {
                     cell_uninstalled = true;
@@ -3554,43 +3692,16 @@ async fn handle_close_account(
                     );
                 }
                 Err(e) => {
-                    warn!("close-account: deprovision failed (non-fatal): {}", e);
+                    warn!(
+                        agent = %user.agent_pub_key,
+                        "close-account: deprovision failed (non-fatal): {}", e
+                    );
                     warnings.push(format!("The hosted cell could not be uninstalled: {e}"));
                 }
             }
         } else {
             warnings.push("No conductor pool is configured; the cell was not uninstalled".into());
         }
-    }
-    // The provisioning record holds this person's identifier and the agent key
-    // generated for them. Closing means the doorway keeps nothing that would
-    // host them — and a record left behind would hand the closed account's app
-    // to whoever registers the released identifier next. Forget it, whether or
-    // not the cell could be uninstalled.
-    if let Some(registry) = &state.conductor_registry {
-        AgentProvisioner::new(Arc::clone(registry))
-            .forget(&session_identifier)
-            .await;
-    }
-
-    // ── (3) End the row ────────────────────────────────────────────────────
-    if let Err(e) = collection
-        .update_one(
-            doc! { "identifier": &session_identifier },
-            close_account_row_update(bson::DateTime::now(), &session_identifier),
-        )
-        .await
-    {
-        // The row is the only step that is NOT best-effort: if it survives, the
-        // human is still hosted and must be told the close did not take.
-        error!("close-account: failed to end the row: {}", e);
-        return json_response(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            &ErrorResponse {
-                error: format!("Failed to close account: {e}"),
-                code: Some("DB_ERROR".into()),
-            },
-        );
     }
 
     info!(
@@ -3600,17 +3711,14 @@ async fn handle_close_account(
         "Account closed by its own human"
     );
 
-    json_response(
-        StatusCode::OK,
-        &CloseAccountResponse {
-            closed: true,
-            cell_uninstalled,
-            already_closed: false,
-            revocation_cid,
-            hosted_cell_grant_revoked,
-            warnings,
-        },
-    )
+    Ok(CloseAccountResponse {
+        closed: true,
+        cell_uninstalled,
+        already_closed: false,
+        revocation_cid,
+        hosted_cell_grant_revoked,
+        warnings,
+    })
 }
 
 /// The cell this doorway lent the account, or `None` when it lent none.
@@ -7096,6 +7204,99 @@ mod tests {
             close_account_verdict(ident, ident, Some(&suspended)),
             CloseVerdict::AlreadyClosed
         );
+    }
+
+    /// The take that ends a row names that row, and only while it is open.
+    #[test]
+    fn a_close_ends_only_the_row_it_read() {
+        let ident = "ruth@alpha.elohim.host";
+        let mut row = hosted_row(ident);
+        let id = bson::oid::ObjectId::new();
+        row._id = Some(id);
+        let filter = close_claim_filter(ident, &row);
+        assert_eq!(filter.get_object_id("_id").ok(), Some(id));
+        assert_eq!(filter.get_str("identifier").ok(), Some(ident));
+        assert_eq!(filter.get_bool("is_active").ok(), Some(true));
+    }
+
+    /// The person leaving does not stop the work: every step still runs.
+    #[tokio::test(start_paused = true)]
+    async fn the_work_finishes_when_the_caller_leaves() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let step = std::time::Duration::from_secs(30);
+        let done = Arc::new(AtomicU32::new(0));
+        let steps = Arc::clone(&done);
+        let waiting = run_to_the_end(async move {
+            for _ in 0..3 {
+                tokio::time::sleep(step).await;
+                steps.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        // The caller gives up during the second step; its future is dropped.
+        assert!(tokio::time::timeout(step + step / 2, waiting)
+            .await
+            .is_err());
+        assert_eq!(done.load(Ordering::SeqCst), 1);
+
+        tokio::time::sleep(step * 3).await;
+        assert_eq!(done.load(Ordering::SeqCst), 3, "the remaining steps ran");
+    }
+
+    /// Two requests at once close an account once, and a name registered again
+    /// afterwards is not ended by a request that read the earlier row.
+    #[tokio::test]
+    #[ignore = "needs a mongod: set DOORWAY_TEST_MONGODB_URI and run with --ignored"]
+    async fn mongo_concurrent_closes_close_once() {
+        let uri = std::env::var("DOORWAY_TEST_MONGODB_URI")
+            .expect("DOORWAY_TEST_MONGODB_URI names the mongod this test needs");
+        let client = mongodb::Client::with_uri_str(&uri).await.expect("a URI");
+        let name = format!("doorway_close_test_{}", uuid::Uuid::new_v4().simple());
+        let users: crate::db::MongoCollection<UserDoc> =
+            crate::db::MongoCollection::new(&client, &name, USER_COLLECTION)
+                .await
+                .expect("a mongod that answers");
+        let ident = "ruth@alpha.elohim.host";
+        users.insert_one(hosted_row(ident)).await.expect("insert");
+        let row = users
+            .find_one(doc! { "identifier": ident })
+            .await
+            .expect("read")
+            .expect("the row");
+
+        let state = Arc::new(AppState::new(
+            <crate::config::Args as clap::Parser>::parse_from(["doorway"]),
+        ));
+        let close = || {
+            close_account(
+                Arc::clone(&state),
+                users.clone(),
+                row.clone(),
+                ident.to_string(),
+            )
+        };
+        let answers = futures_util::future::join_all((0..8).map(|_| close())).await;
+        let answers: Vec<_> = answers.into_iter().map(|a| a.expect("answered")).collect();
+        assert!(answers.iter().all(|a| a.closed));
+        assert_eq!(
+            answers.iter().filter(|a| !a.already_closed).count(),
+            1,
+            "one request closes; the others are told it is closed"
+        );
+
+        users
+            .insert_one(hosted_row(ident))
+            .await
+            .expect("the name is free again");
+        assert!(close().await.expect("answered").already_closed);
+        assert!(
+            users
+                .find_one(active_user_filter(ident))
+                .await
+                .expect("read")
+                .is_some(),
+            "the account registered since is untouched"
+        );
+        client.database(&name).drop().await.expect("drop");
     }
 
     /// The closure is what login refuses on. `handle_login` selects candidates
